@@ -446,6 +446,13 @@ if(Python3_EXECUTABLE)
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:CaesuraAmeKAG>"
     )
     add_test(
+        NAME CaesuraStudioWorkspace
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/studio_workspace_smoke.py
+                $<TARGET_FILE:CaesuraAmeKAG>
+    )
+    set_tests_properties(CaesuraStudioWorkspace PROPERTIES LABELS "entry;cli;rpc;studio" TIMEOUT 120)
+    add_test(
         NAME CaesuraHeadlessErrorSmoke
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/headless_error_smoke.py

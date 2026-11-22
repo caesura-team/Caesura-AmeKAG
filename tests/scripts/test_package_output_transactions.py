@@ -559,6 +559,121 @@ class TestWebOutputTransactions(OutputTransactions, unittest.TestCase):
         self.check_preserved(before, self.invoke(self.output, label=self._testMethodName))
 
 
+class TestOfflineWebPackaging(unittest.TestCase):
+    """Run the actual creator CLI from a read-only tool tree with an empty PATH."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dist = Path(os.environ.get("CAESURA_TEST_WEB_DIST", ROOT / "web/dist")).resolve()
+        cls.node = Path(caesura_build.find_node()).resolve()
+        cls.lua = Path(caesura_build.find_lua()).resolve()
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="caesura-offline-web-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.tool = self.root / "只读 工具"
+        self.project = self.root / "作者 作品"
+        self.deliver = self.root / "选择的 交付目录"
+        self.extra = self.root / "另一个 目录"
+        self.empty_path = self.root / "empty-path"
+        for directory in (self.tool, self.project, self.deliver, self.extra, self.empty_path):
+            directory.mkdir()
+
+        # Reproduce the install's exact compiled-player input manifest.
+        # The optional prebuilt path may belong to another clean checkout.
+        profile = json.loads((self.dist / "capabilities-build.json").read_text(encoding="utf-8"))
+        for relative in profile["source_files"]:
+            target = self.tool / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.dist.parent.parent / relative, target)
+        for name in ("caesura.py", "caesura_build.py", "cubism_assets.py", "package_game.mjs"):
+            shutil.copy2(ROOT / "scripts" / name, self.tool / "scripts" / name)
+        shutil.copytree(self.dist, self.tool / "web/dist")
+        for directory in ("fonts", "lang"):
+            shutil.copytree(ROOT / "assets" / directory, self.tool / "assets" / directory)
+        for name in ("icon-192.png", "icon-512.png"):
+            shutil.copy2(ROOT / "assets" / name, self.tool / "assets" / name)
+        self.author_asset = "assets/bg/subdir/author.png"
+        for root, payload in ((self.tool, b"shared asset"), (self.project, b"author asset")):
+            asset = root / self.author_asset
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(payload)
+        lua = self.tool / "external/lua" / self.lua.name
+        lua.parent.mkdir(parents=True)
+        shutil.copy2(self.lua, lua)
+        (self.project / "caesura.project.json").write_text('{"capabilities":{}}\n', encoding="utf-8")
+        (self.project / "story.ks").write_text('[ch text="AUTHOR_OFFLINE_STORY"]\n[end]\n', encoding="utf-8")
+        self.env = {**os.environ, "PATH": str(self.empty_path), "CAESURA_NODE": str(self.node)}
+        self.env.pop("CAESURA_LUA", None)
+        self.env.pop("NODE_OPTIONS", None)
+        # POSIX permissions enforce read-only installation for normal writers.
+        # Snapshot the entire tree on all hosts, including Windows where chmod
+        # on a directory alone cannot enforce a read-only directory policy.
+        if os.name != "nt":
+            def restore_write():
+                for path in [self.tool, *self.tool.rglob("*")]:
+                    path.chmod(path.stat().st_mode | 0o200)
+            self.addCleanup(restore_write)
+            for path in [*self.tool.rglob("*"), self.tool]:
+                path.chmod(path.stat().st_mode & ~0o222)
+            if os.geteuid() != 0:
+                self.assertFalse(os.access(self.tool, os.W_OK))
+        self.before = tree_bytes(self.tool)
+
+    def run_cli(self, *args, env=None):
+        return subprocess.run([sys.executable, str(self.tool / "scripts/caesura.py"), "package",
+                               str(self.project), "--target", "web", *args],
+                              cwd=self.project, env=self.env if env is None else env,
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+
+    def test_offline_export_keeps_tool_readonly_and_creates_verified_zip(self):
+        result = self.run_cli("--offline", "--output-root", str(self.deliver))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PACKAGE COMPLETE", result.stdout)
+        directory = self.deliver / (self.project.name + "-web")
+        archive = directory.with_suffix(".zip")
+        story = directory / "cache/story/story.lua"
+        self.assertIn(b"AUTHOR_OFFLINE_STORY", story.read_bytes())
+        self.assertEqual((directory / self.author_asset).read_bytes(), b"author asset")
+        self.assertEqual(tree_bytes(self.tool), self.before)
+        import zipfile
+        with zipfile.ZipFile(archive) as output:
+            self.assertIsNone(output.testzip())
+            self.assertEqual(output.read("cache/story/story.lua"), story.read_bytes())
+            self.assertEqual(output.read(self.author_asset), b"author asset")
+        rebuild = self.run_cli("--offline", "--output-root", str(self.deliver))
+        self.assertEqual(rebuild.returncode, 0, rebuild.stdout + rebuild.stderr)
+        self.assertEqual(tree_bytes(self.tool), self.before)
+        self.assertFalse(list(self.deliver.glob("*.staging-*")))
+        self.assertFalse(list(self.deliver.glob("*.previous-*")))
+
+    def test_offline_rejects_unselected_outputs_and_invalid_node(self):
+        sentinel = self.extra / "existing.txt"
+        sentinel.write_bytes(b"must stay")
+        external_zip = self.extra / "escape.zip"
+        before_external = tree_bytes(self.extra)
+        escaped = self.run_cli("--offline", "--output-root", str(self.deliver), "--out", str(self.extra))
+        self.assertNotEqual(escaped.returncode, 0, escaped.stdout + escaped.stderr)
+        self.assertIn("output root", escaped.stderr.lower())
+        zipped = subprocess.run(
+            [str(self.node), str(self.tool / "scripts/package_game.mjs"), str(self.project),
+             "--offline", "--output-root", str(self.deliver), "--out", str(self.deliver / "game"),
+             "--zip", str(external_zip), "--python", sys.executable],
+            cwd=self.project, env=self.env, capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=180,
+        )
+        self.assertNotEqual(zipped.returncode, 0, zipped.stdout + zipped.stderr)
+        self.assertIn("--zip", zipped.stderr)
+        invalid_node = self.run_cli("--offline", "--output-root", str(self.deliver),
+                                    env={**self.env, "CAESURA_NODE": "an-invalid-node"})
+        self.assertNotEqual(invalid_node.returncode, 0, invalid_node.stdout + invalid_node.stderr)
+        self.assertIn("CAESURA_NODE", invalid_node.stderr)
+        self.assertEqual(tree_bytes(self.extra), before_external)
+        self.assertEqual(tree_bytes(self.tool), self.before)
+        self.assertEqual(list(self.deliver.iterdir()), [])
+
+
 class TestCombinedOutputTransactions(unittest.TestCase):
     """One real --target both command owns the complete delivery transaction."""
     kind = "both"
@@ -571,6 +686,25 @@ class TestCombinedOutputTransactions(unittest.TestCase):
     invoke = classmethod(OutputTransactions.invoke.__func__)
     setUp = OutputTransactions.setUp
     check_preserved = OutputTransactions.check_preserved
+
+    def test_offline_combined_transaction_publishes_to_authorized_root(self):
+        selected = self.fixture / "作者选择的 输出目录"
+        selected.mkdir()
+        command, env = self.command(selected)
+        command.extend(["--offline", "--output-root", str(selected)])
+        env["PATH"] = str(self.fixture / "no-system-tools")
+        result = subprocess.run(command, cwd=self.tool, env=env, capture_output=True,
+                                text=True, encoding="utf-8", errors="replace", timeout=180)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("PACKAGE COMPLETE (2 artifacts)", result.stdout)
+        native, native_zip = self.paths(selected)
+        web = selected / (self.project.name + "-web")
+        web_zip = web.with_suffix(".zip")
+        self.assertTrue((native / "BUILD-INFO.json").is_file())
+        self.assertIn(b"REPLACEMENT_PACKAGE", (web / "cache/story/story.lua").read_bytes())
+        self.assertTrue(native_zip.is_file())
+        self.assertTrue(web_zip.is_file())
+        self.assertEqual(len(list(selected.iterdir())), 6)
 
     @classmethod
     def command(cls, parent, fault=None, barrier=None):

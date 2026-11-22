@@ -319,6 +319,7 @@ caesura_add_module(Rpc
     src/rpc/StdioRpcOutput.cpp
     src/rpc/EditorServer.cpp
     src/rpc/services/ProjectService.cpp
+    src/rpc/services/StudioWorkspace.cpp
     src/rpc/services/PackagingService.cpp
     src/rpc/services/AssetService.cpp
 )

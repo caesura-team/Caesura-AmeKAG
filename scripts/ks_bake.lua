@@ -28,11 +28,14 @@ local asset_dependencies = require("kag.asset_dependencies")
 
 local OUT_ROOT = "cache/ksc"
 local IS_WINDOWS = package.config:sub(1, 1) == BS
+local has_lfs, lfs = pcall(require, "lfs")
 
 -- mkdir -p equivalent. cmd.exe mkdir is recursive but rejects '/' and needs
 -- 2>nul to stay quiet when the dir exists; on POSIX that redirection would
 -- create a literal file named "nul", so the two branches must not share text.
 local function ensureDir(path)
+    -- The offline Web packager already provisioned its writable stage.
+    if has_lfs and lfs.attributes(path, "mode") == "directory" then return end
     if IS_WINDOWS then
         os.execute('mkdir "' .. path:gsub("/", BS) .. '" 2>nul')
     else
@@ -159,6 +162,7 @@ local is_script = arg and arg[0]
 
 if is_script then
     local inputs, dirs, outRoot, checkOnly, webOut, webCheck = {}, {}, OUT_ROOT, false, nil, nil
+    local preparedWebDir = false
     local i = 1
     while i <= #arg do
         local a = arg[i]
@@ -171,6 +175,8 @@ if is_script then
         elseif a == "--web" then
             i = i + 1
             webOut = arg[i]
+        elseif a == "--prepared-web-dir" then
+            preparedWebDir = true
         elseif a == "--check" then
             checkOnly = true
         elseif a == '--check-web' then
@@ -224,7 +230,9 @@ if is_script then
         end
         local encoded = compiler.encode_lua_literal(bundle)
         local outPath = webOut .. "/story.lua"
-        ensureDir(webOut)
+        -- The Node offline packager passes the existing private stage it
+        -- created with mkdtemp; the output open below still fails if absent.
+        if not preparedWebDir then ensureDir(webOut) end
         local w = io.open(outPath, "w")
         if not w then
             print("[error] cannot write " .. outPath)

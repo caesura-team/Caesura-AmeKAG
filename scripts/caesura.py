@@ -8,6 +8,9 @@ import sys, os, json, subprocess, shutil, argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
+# The creator tools run from a read-only installation during offline export.
+if "--offline" in sys.argv:
+    sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from caesura_build import cmd_build, cmd_package  # noqa: E402
 import caesura_build
@@ -305,6 +308,9 @@ def main():
     p_pkg.add_argument("--target", choices=["windows", "web", "both", "auto"], default="windows",
                        help="windows = game-only desktop ZIP, web = static site via package_game.mjs")
     p_pkg.add_argument("-o", "--out", help="Output directory (default dist/)")
+    p_pkg.add_argument("--offline", action="store_true",
+                       help="Reuse the installed Web player and bundled export tools")
+    p_pkg.add_argument("--output-root", help="Authorize export under an existing absolute folder")
     p_pkg.add_argument("--engine", help="Engine binary or its directory (desktop target)")
     p_pkg.add_argument("--config", choices=["Debug", "Release", "RelWithDebInfo"],
                        help="Prefer this build configuration when searching for the engine")

@@ -28,6 +28,8 @@ extern "C" {
 #include "rpc/EditorServer.h"
 #include <nlohmann_json.hpp>
 #include "rpc/RpcServer.h"
+#include "rpc/services/StudioWorkspace.h"
+#include "archive/api/ICryptoEngine.h"
 #include "rpc/api/IRpcDispatcher.h"
 #include <atomic>
 #include <charconv>
@@ -87,12 +89,13 @@ namespace Caesura {
 std::string discoverStartupScriptDir();
 void configureStartupLuaPath(lua_State* L, const std::string& scriptDir);
 void applyDevModeToTextureManager(lua_State* L);
+std::unique_ptr<carc::ICryptoEngine> createCryptoEngine();
 }
 
 namespace {
 
-bool archivePublisherKeyPath(int argc, char* argv[], int optionIndex,
-                             std::filesystem::path& path) {
+bool commandLinePath(int argc, char* argv[], int optionIndex, const char* option,
+                     std::filesystem::path& path) {
     try {
         if (optionIndex < 1 || optionIndex + 1 >= argc) return false;
 #if defined(_WIN32)
@@ -102,9 +105,9 @@ bool archivePublisherKeyPath(int argc, char* argv[], int optionIndex,
         const std::unique_ptr<wchar_t*, decltype(&LocalFree)> wideArgs(
             CommandLineToArgvW(GetCommandLineW(), &wideArgc), &LocalFree);
         if (!wideArgs || wideArgc != argc ||
-            std::wstring(wideArgs.get()[optionIndex]) != L"--carc-public-key" ||
-            std::string(argv[optionIndex]) != "--carc-public-key") {
-            fprintf(stderr, "[main] ERROR: --carc-public-key command-line mapping failed.\n");
+            std::filesystem::path(wideArgs.get()[optionIndex]) != std::filesystem::path(option) ||
+            std::string(argv[optionIndex]) != option) {
+            fprintf(stderr, "[main] ERROR: %s command-line mapping failed.\n", option);
             return false;
         }
         path = std::filesystem::path(wideArgs.get()[optionIndex + 1]);
@@ -113,8 +116,8 @@ bool archivePublisherKeyPath(int argc, char* argv[], int optionIndex,
 #endif
         return !path.empty();
     } catch (const std::exception& error) {
-        fprintf(stderr, "[main] ERROR: --carc-public-key path could not be resolved: %s\n",
-                error.what());
+        fprintf(stderr, "[main] ERROR: %s path could not be resolved: %s\n",
+                option, error.what());
         return false;
     }
 }
@@ -1253,6 +1256,7 @@ extern "C" int main(int argc, char* argv[]) {
     bool headless = false;
     bool editorMode = false;
     bool editorStdio = false;
+    bool studioPreviewStdio = false;
     std::string resourceRoot;
     bool rootExplicit = false;
     Caesura::ArchiveTrustMode archiveTrustMode = Caesura::ArchiveTrustMode::Compatible;
@@ -1288,6 +1292,16 @@ extern "C" int main(int argc, char* argv[]) {
     // from any working directory with zero side effects).
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
+        if (a == "--studio-workspace") {
+            if (argc != 3 || i != 1) {
+                fprintf(stderr, "[main] ERROR: --studio-workspace requires one absolute project directory.\n");
+                return 1;
+            }
+            std::filesystem::path root;
+            if (!commandLinePath(argc, argv, i, "--studio-workspace", root)) return 1;
+            auto crypto = Caesura::createCryptoEngine();
+            return Caesura::rpc::service::runStudioWorkspace(root, *crypto);
+        }
         if (a == "--capabilities-json") {
             if (argc != 2) {
                 fprintf(stderr, "[main] ERROR: --capabilities-json must be used alone.\n");
@@ -1312,6 +1326,8 @@ extern "C" int main(int argc, char* argv[]) {
             printf("  --headless            run without a GPU window (headless/stdio mode)\n");
             printf("  --editor              run the HTTP editor server (127.0.0.1:9876, hidden GPU window)\n");
             printf("  --editor-stdio        run the stdin/stdout JSON-RPC editor transport\n");
+            printf("  --studio-preview-stdio  boot the packaged game with a hidden renderer and stdio controls\n");
+            printf("  --studio-workspace <dir> serve the selected author project on stdin/stdout\n");
             printf("  --editor-insecure     disable the default-deny editor auth gate (loud warning; use at your own risk)\n");
             printf("  --backend <name>      GPU backend override (opengl|vulkan|dx11|dx12|metal|webgpu)\n");
             printf("  --audio-output <mode> device (default) or software (real mixer; no physical output)\n");
@@ -1347,6 +1363,9 @@ extern "C" int main(int argc, char* argv[]) {
         } else if (arg == "--editor-stdio") {
             editorMode = true;
             editorStdio = true;
+        } else if (arg == "--studio-preview-stdio") {
+            editorMode = true;
+            studioPreviewStdio = true;
         } else if (arg == "--resource-root") {
             const std::string value = argv[++i];
             if (!rootExplicit) resourceRoot = value;
@@ -1367,7 +1386,7 @@ extern "C" int main(int argc, char* argv[]) {
             archiveTrustExplicit = true;
         } else if (arg == "--carc-public-key") {
             std::filesystem::path value;
-            if (!archivePublisherKeyPath(argc, argv, i, value)) return 1;
+            if (!commandLinePath(argc, argv, i, "--carc-public-key", value)) return 1;
             ++i;
             if (!publisherKeyPath.empty() && value.native() != publisherKeyPath.native()) {
                 fprintf(stderr, "[main] ERROR: Conflicting --carc-public-key options.\n");
@@ -1547,7 +1566,7 @@ extern "C" int main(int argc, char* argv[]) {
     CAESURA_LOGI("[main] Engine init OK");
 
     // -- Editor mode: hidden window + owner-thread RPC dispatcher ----------
-    if (editorMode) {
+    if (editorMode && !studioPreviewStdio) {
         fprintf(stderr, editorStdio
             ? "[main] Editor mode: JSON-RPC on stdin/stdout (GPU enabled)\n"
             : "[main] Editor mode: HTTP editor (default 127.0.0.1:9876; GPU enabled)\n");
@@ -1736,8 +1755,12 @@ extern "C" int main(int argc, char* argv[]) {
     // C3+W8: lockdown after startup scripts and explicit replay input are loaded.
     engine.lua().lockdownScriptEnv();
 
-    engine.run();
-    engine.shutdown();
+    if (studioPreviewStdio) {
+        if (!runStdioRpc(engine)) return 1;
+    } else {
+        engine.run();
+        engine.shutdown();
+    }
 
     if (engine.hasRenderFailure()) return 1;
     printf("Caesura (AmeKAG) shut down cleanly.\n");

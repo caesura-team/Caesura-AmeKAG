@@ -11,8 +11,9 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run --no-file-parallelism",
+    "test:electron": "node --test electron/workspace.node-tests.cjs electron/asset-preview.node-tests.cjs",
     "electron": "electron .",
-    "electron:dev": "vite --port 5173 & electron ."
+    "electron:dev": "npm run build && electron ."
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

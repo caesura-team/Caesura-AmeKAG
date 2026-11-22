@@ -282,6 +282,14 @@ RpcServer::~RpcServer() {
 }
 
 void RpcServer::run() {
+    runWithRequestHandler([this](const std::string& line) {
+        if (line.front() != '{') return std::string{};
+        return processRequestLine(line);
+    });
+}
+
+void RpcServer::runWithRequestHandler(
+    const std::function<std::string(const std::string&)>& handler) {
     if (m_stopRequested.load(std::memory_order_acquire)) return;
     if (!outputReady()) {
         fprintf(stderr, "[RpcServer] No usable protocol output descriptor.\n");
@@ -308,9 +316,7 @@ void RpcServer::run() {
         if (readResult != RpcLineReadResult::Line) break;
         stripUtf8Bom(line);
         if (line.empty()) continue;
-        if (line[0] != '{') continue;  // skip non-JSON
-
-        std::string response = processRequestLine(line);
+        std::string response = handler(line);
         if (!response.empty()) {
             writeLine(response);
         }

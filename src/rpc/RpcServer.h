@@ -39,6 +39,8 @@ public:
 
     // Run the JSON-RPC loop (blocks until stop or stdin EOF)
     void run() override;
+    // Workspace mode reuses the owned stdio transport with its own method set.
+    void runWithRequestHandler(const std::function<std::string(const std::string&)>& handler);
 
     // Signal stop from outside
     void stop() override;
