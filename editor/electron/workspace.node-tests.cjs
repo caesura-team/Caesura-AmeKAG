@@ -20,12 +20,14 @@ async function fixture(t) {
 
 test('a cancelled or failed switch leaves the current project usable and success invalidates it', async (t) => {
   const { one, two, userData } = await fixture(t)
+  const canonicalOne = await fs.realpath(one)
+  const canonicalTwo = await fs.realpath(two)
   const closed = []
   let rejectSecond = true
   const projects = new StudioProjects(userData, (root) => ({
     async request(method, params) {
       if (method === 'workspace.info') {
-        if (root === two && rejectSecond) throw new Error('worker unavailable')
+        if (root === canonicalTwo && rejectSecond) throw new Error('worker unavailable')
         return { root, name: path.basename(root), entry: 'story.ks', documents: ['story.ks'] }
       }
       return { path: params.path, text: '新台词', revision: 'a'.repeat(64) }
@@ -37,13 +39,13 @@ test('a cancelled or failed switch leaves the current project usable and success
   assert.equal(await projects.open(null), null)
   await assert.rejects(projects.open(two), /worker unavailable/)
   assert.equal((await projects.read(first.sessionId, 'story.ks')).text, '新台词')
-  assert.deepEqual(closed, [two])
+  assert.deepEqual(closed, [canonicalTwo])
   rejectSecond = false
   const second = await projects.open(two)
   assert.notEqual(first.sessionId, second.sessionId)
   await assert.rejects(projects.read(first.sessionId, 'story.ks'), { code: 'STALE_SESSION' })
-  assert.deepEqual(closed, [two, one])
-  assert.deepEqual((await projects.recentProjects()).map(item => item.root), [two, one])
+  assert.deepEqual(closed, [canonicalTwo, canonicalOne])
+  assert.deepEqual((await projects.recentProjects()).map(item => item.root), [canonicalTwo, canonicalOne])
 })
 
 test('drafts survive restart and conditional clear cannot delete newer typing', async (t) => {
@@ -146,7 +148,9 @@ test('asset import uses the current session and returns only scoped paths', asyn
   const first = await projects.open(one)
   assert.deepEqual(await projects.listAssets(first.sessionId), { assets: [firstAsset] })
   assert.deepEqual(await projects.importAsset(first.sessionId, selected, 'bg'), firstAsset)
-  assert.deepEqual(calls.at(-1), { method: 'assets.import', params: { source: selected, kind: 'bg' }, root: one })
+  assert.deepEqual(calls.at(-1), {
+    method: 'assets.import', params: { source: selected, kind: 'bg' }, root: await fs.realpath(one),
+  })
   await assert.rejects(projects.importAsset(first.sessionId, selected, 'other'), { code: 'INVALID_ASSET' })
   await projects.open(two)
   await assert.rejects(projects.importAsset(first.sessionId, selected, 'bg'), { code: 'STALE_SESSION' })
