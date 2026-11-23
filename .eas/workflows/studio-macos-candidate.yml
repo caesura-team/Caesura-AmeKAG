@@ -14,7 +14,7 @@ on:
       archive_sha256:
         type: string
         required: true
-        description: SHA-256 of the uploaded tracked-source archive
+        description: SHA-256 of the uploaded source bundle based on v1.1.0
 
 jobs:
   candidate:
@@ -29,10 +29,20 @@ jobs:
       - name: Package and exercise the author app
         run: |
           set -eu
-          mkdir -p studio-candidate-evidence
-          printf '%s  studio-source.tar.gz\n' "$CAESURA_STUDIO_ARCHIVE" | shasum -a 256 -c -
-          tar -xOf studio-source.tar.gz scripts/eas/studio_macos_candidate.sh > studio-macos-candidate.sh
-          bash studio-macos-candidate.sh
+          root="$PWD"
+          evidence="$root/studio-candidate-evidence"
+          mkdir -p "$evidence"
+          printf '%s  studio-source.bundle\n' "$CAESURA_STUDIO_ARCHIVE" | shasum -a 256 -c -
+          source="$(mktemp -d)/source"
+          git init "$source"
+          git -C "$source" fetch --depth=1 https://github.com/caesura-team/Caesura-AmeKAG.git refs/tags/v1.1.0
+          test "$(git -C "$source" rev-parse 'FETCH_HEAD^{commit}')" = 1ed5e50d19b1fe5f25ee0ee4ee87b9d0d6d58637
+          git -C "$source" checkout --detach 'FETCH_HEAD^{commit}'
+          git -C "$source" bundle verify "$root/studio-source.bundle"
+          git -C "$source" fetch "$root/studio-source.bundle" refs/heads/codex/studio-foundation
+          test "$(git -C "$source" rev-parse FETCH_HEAD)" = "$CAESURA_STUDIO_SOURCE"
+          git -C "$source" checkout --detach FETCH_HEAD
+          bash "$source/scripts/eas/studio_macos_candidate.sh" "$source" "$evidence"
       - uses: eas/upload_artifact
         if: ${{ always() }}
         with:

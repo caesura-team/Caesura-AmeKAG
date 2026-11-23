@@ -120,6 +120,7 @@ class StudioGameTasks {
     this.commands = new Set()
     this.captures = new Set()
     this.previewHistory = null
+    this.warmCapture = null
     this.disposing = false
   }
 
@@ -184,13 +185,15 @@ class StudioGameTasks {
     return spawn(this.python, args, { cwd: this.engineRoot, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
-  async sceneBoundaries(text) {
+  async sceneBoundaries(text, signature = false) {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const env = { ...process.env }
     for (const name of ['LUA_INIT', 'LUA_INIT_5_4', 'LUA_PATH', 'LUA_PATH_5_4', 'LUA_CPATH', 'LUA_CPATH_5_4']) {
       delete env[name]
     }
-    const command = run(this.#lua(), [path.join(this.engineRoot, 'scripts', 'studio_scene_outline.lua')], this.engineRoot, {
+    const outlineArgs = [path.join(this.engineRoot, 'scripts', 'studio_scene_outline.lua')]
+    if (signature) outlineArgs.push('--preview-signature')
+    const command = run(this.#lua(), outlineArgs, this.engineRoot, {
       input: text, env,
     }).closed
     this.commands.add(command)
@@ -298,11 +301,21 @@ class StudioGameTasks {
 
   async #capturePreview(project, replay) {
     await fs.mkdir(this.cache, { recursive: true })
-    const attempt = await fs.mkdtemp(path.join(this.cache, 'caesura-preview-'))
-    let runtime
+    const snapshot = replay ? null : await this.#staticPreview(project)
+    const previous = this.warmCapture
+    this.warmCapture = null
+    clearTimeout(previous?.expiry)
+    const reusable = snapshot && previous && !previous.runtime.failure &&
+      previous.projectRoot === project.root && previous.sessionId === project.sessionId &&
+      previous.signature === snapshot.signature && previous.dependencies === snapshot.dependencies
+    if (!reusable) await this.#releaseWarmCapture(previous)
+    const attempt = reusable ? previous.attempt : await fs.mkdtemp(path.join(this.cache, 'caesura-preview-'))
+    let runtime = reusable ? previous.runtime : undefined
+    let keep
     try {
       const game = path.join(attempt, 'game')
-      await this.#buildPreview(project, game)
+      if (reusable) await fs.writeFile(previous.entry, snapshot.bytes)
+      else await this.#buildPreview(project, game)
       if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
       const buildInfo = JSON.parse(await fs.readFile(path.join(game, 'BUILD-INFO.json'), 'utf8'))
       const entry = path.resolve(game, buildInfo.entry_scene)
@@ -313,20 +326,28 @@ class StudioGameTasks {
       const revision = createHash('sha256').update(await fs.readFile(entry)).digest('hex')
       const inventory = JSON.parse(await fs.readFile(path.join(game, '.caesura-output.json'), 'utf8'))
       const fingerprint = createHash('sha256').update(JSON.stringify(
-        Object.entries(inventory.files).filter(([name]) => /^(projects|assets|scripts)\//u.test(name)),
+        Object.entries(inventory.files).filter(([name]) => /^(projects|assets|scripts)\//u.test(name))
+          .map(([name, digest]) => [name, name === buildInfo.entry_scene ? revision : digest]),
       )).digest('hex')
       if (replay && replay.fingerprint !== fingerprint) {
         throw studioError('PREVIEW_INPUT_STALE', '工程文件已改变，请从头预览。')
       }
-      const env = { ...process.env }
-      delete env.CAESURA_RESOURCE_ROOT
-      delete env.CAESURA_STUDIO_BREAK_TOKEN
-      if (replay?.stopAt) env.CAESURA_STUDIO_BREAK_TOKEN = String(replay.stopAt)
-      const child = spawn(this.#engine(game), ['--studio-preview-stdio', '--resolution', '1280x720'], {
-        cwd: game, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-      })
-      runtime = new WorkspaceWorker(child, { runtime: true })
-      await runtime.request('ping')
+      if (runtime) {
+        const { result } = await runtime.request('eval', {
+          code: "local k = require('kag_runner'); k.stop(); return k.start(" + JSON.stringify(buildInfo.entry_scene) + ")",
+        })
+        if (result !== 'true') throw studioError('PREVIEW_FAILED', 'The saved scene could not restart.')
+      } else {
+        const env = { ...process.env }
+        delete env.CAESURA_RESOURCE_ROOT
+        delete env.CAESURA_STUDIO_BREAK_TOKEN
+        if (replay?.stopAt) env.CAESURA_STUDIO_BREAK_TOKEN = String(replay.stopAt)
+        const child = spawn(this.#engine(game), ['--studio-preview-stdio', '--resolution', '1280x720'], {
+          cwd: game, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+        })
+        runtime = new WorkspaceWorker(child, { runtime: true })
+        await runtime.request('ping')
+      }
       for (const click of replay?.clicks ?? []) {
         if (!await this.#replayClick(runtime, click)) break
       }
@@ -359,16 +380,77 @@ class StudioGameTasks {
       if (png.length < 24 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
         throw studioError('PREVIEW_FAILED', 'The engine did not return a preview image.')
       }
+      const current = snapshot && (reusable ? snapshot : await this.#staticPreview(project))
+      if (current?.revision === revision && current.dependencies === snapshot.dependencies &&
+          state.scene === buildInfo.entry_scene && state.waiting && !this.disposing) {
+        const parked = { projectRoot: project.root, sessionId: project.sessionId, attempt, entry, runtime,
+          signature: snapshot.signature, dependencies: snapshot.dependencies, expiry: null }
+        parked.expiry = setTimeout(() => {
+          if (this.warmCapture !== parked) return
+          this.warmCapture = null
+          void this.#releaseWarmCapture(parked).catch(() => {})
+        }, 10000)
+        parked.expiry.unref()
+        this.warmCapture = parked
+        keep = true
+      }
       return {
         frameId: randomUUID(), scene: state.scene, tokenIndex: state.tokenIndex,
         pausedAt: state.pausedAt, requestedStop: replay?.stopAt,
         source: project.entry, revision, fingerprint, logicalWidth: Number(dimensions[1]), logicalHeight: Number(dimensions[2]),
         anchors: matched && state.scene === buildInfo.entry_scene ? state.anchors : [],
         width: png.readUInt32BE(16), height: png.readUInt32BE(20), png: frame,
+        reusedPreview: Boolean(reusable),
       }
     } finally {
-      await runtime?.close()
-      await removeAttempt(this.cache, attempt)
+      if (!keep) {
+        await runtime?.close()
+        await removeAttempt(this.cache, attempt)
+      }
+    }
+  }
+
+  async #releaseWarmCapture(parked) {
+    if (!parked) return
+    clearTimeout(parked.expiry)
+    await parked.runtime.close()
+    await removeAttempt(this.cache, parked.attempt)
+  }
+
+  async #staticPreview(project) {
+    try {
+      const items = await fs.readdir(project.root, { recursive: true, withFileTypes: true })
+      if (items.length > 512) return null
+      const dependencies = createHash('sha256')
+      let bytes, total = 0
+      const relative = item => path.relative(project.root, path.join(item.parentPath, item.name)).split(path.sep).join('/')
+      for (const item of items.sort((a, b) => relative(a).localeCompare(relative(b)))) {
+        const name = relative(item)
+        if (name.startsWith('../') || !name) return null
+        if (item.isDirectory()) continue
+        if (!item.isFile() || (/\.(?:lua|ks)$/iu.test(name) && name !== project.entry && name !== 'entry.lua')) return null
+        const filename = path.join(item.parentPath, item.name)
+        const status = await fs.lstat(filename)
+        total += status.size
+        if (!status.isFile() || total > 16 * 1024 * 1024) return null
+        const data = await fs.readFile(filename)
+        if (name === 'entry.lua') {
+          const templates = await Promise.all(['blank', 'basic', 'showcase'].map(template =>
+            fs.readFile(path.join(this.engineRoot, 'tools', 'project_templates', template, 'entry.lua')).catch(() => null)))
+          if (!templates.some(template => template?.equals(data))) return null
+        }
+        if (name === project.entry) bytes = data
+        else dependencies.update(name + '\0').update(createHash('sha256').update(data).digest())
+      }
+      if (!bytes || bytes.byteLength > 2 * 1024 * 1024) return null
+      const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      const { signature } = await this.sceneBoundaries(source, true)
+      if (!Array.isArray(signature)) return null
+      return { bytes, revision: createHash('sha256').update(bytes).digest('hex'),
+        signature: JSON.stringify(signature), dependencies: dependencies.digest('hex') }
+    } catch {
+      // The ordinary isolated build handles anything outside the static fast path.
+      return null
     }
   }
 
@@ -461,6 +543,8 @@ class StudioGameTasks {
   async dispose() {
     this.disposing = true
     await Promise.allSettled([this.stopPreview(), this.exportJobs.dispose(), ...this.commands, ...this.captures])
+    await this.#releaseWarmCapture(this.warmCapture)
+    this.warmCapture = null
   }
 
   #engine(directory) {

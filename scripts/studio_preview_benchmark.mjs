@@ -18,6 +18,8 @@ await writeFile(path.join(root, 'caesura.project.json'), '{"name":"Studio previe
 const project = { root, entry: 'story.ks', projectId: createHash('sha256').update(root).digest('hex') }
 const tasks = new StudioGameTasks(engine, python, path.join(evidence, 'preview'))
 const durationMs = []
+let warmReuses = 0
+const screenshots = new Set()
 
 try {
   for (let take = 0; take < 33; take++) {
@@ -28,8 +30,18 @@ try {
     const elapsed = performance.now() - start
     assert.equal(frame.revision, createHash('sha256').update(source).digest('hex'))
     assert.ok(frame.png.length && frame.scene.endsWith('/story.ks'))
-    if (take >= 3) durationMs.push(Number(elapsed.toFixed(2)))
+    if (take >= 3) {
+      durationMs.push(Number(elapsed.toFixed(2)))
+      if (frame.reusedPreview) warmReuses++
+      screenshots.add(createHash('sha256').update(frame.png).digest('hex'))
+      if (take === 3 || take === 32) {
+        await writeFile(path.join(evidence, take === 3 ? 'first-warm.png' : 'last-warm.png'), Buffer.from(frame.png, 'base64'))
+      }
+    }
   }
+  await writeFile(path.join(root, project.entry), '*start\n[bg storage="assets/bg/hana.png"]\n[ch text="更新了背景"]\n[p]\n[end]\n')
+  assert.equal((await tasks.capturePreview(project)).reusedPreview, false, 'A changed media reference must cause a fresh build')
+  assert.equal(screenshots.size, 30, 'Every updated dialogue produced a distinct native frame')
 } finally {
   await tasks.dispose()
 }
@@ -39,7 +51,7 @@ const p95Ms = ordered[Math.ceil(ordered.length * 0.95) - 1]
 const payload = {
   platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model,
   method: 'Save a changed dialogue, rebuild its preview, launch and capture a native engine frame',
-  initialWarmupRuns: 3, samples: durationMs, p95Ms, targetMs: 2000, withinTarget: p95Ms <= 2000,
+  initialWarmupRuns: 3, samples: durationMs, warmReuses, p95Ms, targetMs: 2000, withinTarget: p95Ms <= 2000,
 }
 await writeFile(path.join(evidence, 'preview-benchmark.json'), JSON.stringify(payload, null, 2) + '\n')
-console.log(JSON.stringify({ p95Ms, targetMs: payload.targetMs, withinTarget: payload.withinTarget, evidence }))
+console.log(JSON.stringify({ p95Ms, warmReuses, targetMs: payload.targetMs, withinTarget: payload.withinTarget, evidence }))

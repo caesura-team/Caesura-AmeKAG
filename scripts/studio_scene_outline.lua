@@ -194,12 +194,37 @@ end
 
 if ... == "studio_scene_outline" then return outline end
 
+local function preview_signature(source)
+    tokenizer.parse(source)
+    local allowed = { bg = true, csp = true, fg = true, ch = true, p = true, r = true, ["end"] = true }
+    local signature = json.array()
+    for _, token in ipairs(tokenizer.parse_with_offsets(source)) do
+        if token.type == "label" then
+            signature[#signature + 1] = { label = token.name }
+        elseif token.type == "text" and not token.content:find("[$&{}]") then
+            signature[#signature + 1] = "text"
+        elseif token.type == "command" and allowed[token.cmd] then
+            local params = json.array()
+            for _, pair in ipairs(token.params) do
+                if type(pair[2]) ~= "string" or pair[2]:find("[$&{}]") then return { signature = json.null } end
+                if token.cmd ~= "ch" or pair[1] ~= "text" then
+                    params[#params + 1] = json.array({ pair[1], pair[2] })
+                end
+            end
+            signature[#signature + 1] = { cmd = token.cmd, params = params }
+        else
+            return { signature = json.null }
+        end
+    end
+    return { signature = signature }
+end
+
 local source = io.read(2 * 1024 * 1024 + 1) or ""
 if #source > 2 * 1024 * 1024 then
     io.stderr:write("The script is larger than the Studio outline limit.\n")
     os.exit(1)
 end
-local ok, result = pcall(outline, source)
+local ok, result = pcall(arg[1] == "--preview-signature" and preview_signature or outline, source)
 if not ok then
     io.stderr:write(tostring(result), "\n")
     os.exit(1)
