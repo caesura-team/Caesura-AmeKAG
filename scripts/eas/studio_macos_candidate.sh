@@ -61,6 +61,8 @@ npm --prefix editor ci --no-audit --no-fund
 dmg=("$work"/delivery/*.dmg)
 [[ ${#dmg[@]} == 1 && -f "${dmg[0]}" ]]
 hdiutil verify "${dmg[0]}" > "$result/dmg-verify.txt"
+cp "${dmg[0]}" "$result/"
+(cd "$result" && shasum -a 256 ./*.dmg > SHA256SUMS.txt)
 mount="$work/mount"
 mkdir "$mount"
 trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
@@ -68,6 +70,4 @@ hdiutil attach "${dmg[0]}" -readonly -nobrowse -mountpoint "$mount"
 exe="$mount/Caesura Studio.app/Contents/MacOS/Caesura Studio"
 file "$exe" > "$result/studio-binary.txt"
 node scripts/studio_desktop_smoke.mjs "$exe" "$result/desktop"
-cp "${dmg[0]}" "$result/"
-(cd "$result" && shasum -a 256 ./*.dmg > SHA256SUMS.txt)
 echo "::endgroup::"

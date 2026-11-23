@@ -27,7 +27,12 @@ jobs:
     steps:
       - uses: eas/checkout
       - name: Package and exercise the author app
-        run: bash scripts/eas/studio_macos_candidate.sh
+        run: |
+          set -eu
+          mkdir -p studio-candidate-evidence
+          printf '%s  studio-source.tar.gz\n' "$CAESURA_STUDIO_ARCHIVE" | shasum -a 256 -c -
+          tar -xOf studio-source.tar.gz scripts/eas/studio_macos_candidate.sh > studio-macos-candidate.sh
+          bash studio-macos-candidate.sh
       - uses: eas/upload_artifact
         if: ${{ always() }}
         with:
