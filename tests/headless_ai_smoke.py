@@ -45,23 +45,6 @@ proc = subprocess.Popen(
     errors="replace",
 )
 
-startup_deadline = time.monotonic() + 45.0
-boot_line = None
-while time.monotonic() < startup_deadline:
-    line = proc.stdout.readline()
-    if not line:
-        break
-    boot_line = line.strip()
-    if "Backends ready" in line:
-        break
-if not boot_line or "Backends ready" not in boot_line:
-    try:
-        proc.kill()
-    except Exception:
-        pass
-    raise RuntimeError("engine did not reach Backends ready within 45s "
-                       "(last line: %r)" % (boot_line or "<none>"))
-
 results = []
 _line_queue = queue.Queue()
 
@@ -76,16 +59,18 @@ def _reader_loop():
 threading.Thread(target=_reader_loop, daemon=True).start()
 
 _req_id = [0]
-def request(code, timeout=20):
+def request(code=None, timeout=20):
     _req_id[0] += 1
-    req = {"id": _req_id[0], "method": "eval", "code": code}
+    req = {"id": _req_id[0], "method": "ping" if code is None else "eval"}
+    if code is not None:
+        req["code"] = code
     proc.stdin.write(json.dumps(req) + "\n")
     proc.stdin.flush()
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError("timeout waiting for eval: " + code[:80])
+            raise RuntimeError("timeout waiting for " + req["method"])
         try:
             line = _line_queue.get(timeout=min(remaining, 5.0))
         except queue.Empty:
@@ -100,13 +85,15 @@ def request(code, timeout=20):
             continue
         if parsed.get("id") == _req_id[0]:
             return parsed
-    raise RuntimeError("timeout waiting for eval: " + code[:80])
+    raise RuntimeError("timeout waiting for " + req["method"])
 
 def check(name, condition):
     results.append((name, bool(condition)))
     print(("PASS " if condition else "FAIL ") + name)
 
 try:
+    if request(timeout=45).get("result") != "ok":
+        raise RuntimeError("engine did not acknowledge the startup ping")
     # 1. Sync query with model auto-discovery (empty model -> binding asks
     # the server for its first available model).
     r = request(
