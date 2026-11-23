@@ -7,8 +7,11 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
 
 const [app, evidence, ...modes] = process.argv.slice(2)
+const upgradeIndex = modes.indexOf('--upgrade-from')
+const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undefined
+if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
 if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets'].includes(mode))) {
-  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets]')
+  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--upgrade-from <older Studio.exe>]')
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
@@ -31,8 +34,8 @@ async function until(operation, description) {
   throw new Error('Timed out waiting for ' + description)
 }
 
-async function withStudio(name, action) {
-  const studio = spawn(executable, [
+async function withStudio(name, action, binary = executable) {
+  const studio = spawn(binary, [
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--user-data-dir=' + path.join(evidenceDirectory, 'profile'), '--project', project,
   ], { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -137,9 +140,9 @@ await withStudio('save', async ({ call, evaluate }) => {
   await until(() => evaluate('!(' + save + ').disabled'), 'the file to become dirty')
   await evaluate('(' + save + ').click()')
   await until(async () => (await readFile(filename, 'utf8')) === original + inserted, 'the updated raw file on disk')
-})
+}, upgradeFrom && path.resolve(upgradeFrom))
 
-await withStudio('reopen', async ({ evaluate }) => {
+async function verifySavedDialogue({ evaluate }) {
   await until(async () => {
     const content = await evaluate(
       'Array.from(document.querySelectorAll(".monaco-editor .view-line")).map(line => line.textContent).join("\\n")',
@@ -147,7 +150,12 @@ await withStudio('reopen', async ({ evaluate }) => {
     return content.replaceAll('\u00a0', ' ').includes('从 Studio 保存后的台词 🌙')
   }, 'the saved dialogue in the reopened editor')
   assert.equal(await readFile(filename, 'utf8'), original + inserted)
-})
+}
+await withStudio('reopen', verifySavedDialogue)
+if (upgradeFrom) {
+  await withStudio('rollback', verifySavedDialogue, path.resolve(upgradeFrom))
+  console.log('The prior and new installed payloads both reopened the same unchanged project and profile.')
+}
 console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
 
 if (modes.includes('--visual')) {
