@@ -225,7 +225,13 @@ function i18n.localize(text, scene)
     if not text or #text == 0 then return text or "" end
     local lineKey = i18n.line_key(scene, text)
     local line = i18n.lines[lineKey]
-    if line ~= nil and #tostring(line) > 0 then return i18n.expand(tostring(line)) end
+    if line ~= nil and #tostring(line) > 0 then
+        local expansion = i18n.strings.__studio_expand_lines
+        if type(expansion) == "table" and expansion[lineKey] == 1 then
+            return i18n.expand(tostring(line))
+        end
+        return tostring(line)
+    end
     return i18n.expand(text)
 end
 

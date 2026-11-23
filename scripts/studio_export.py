@@ -41,6 +41,14 @@ def checkpoint(phase):
 
 def prepare_output(selected, project):
     selected = Path(os.path.abspath(selected))
+    # These stock Darwin spellings are system aliases. Resolve only that
+    # first component before checking the author-selected directory chain.
+    if sys.platform == "darwin":
+        for prefix in (Path("/var"), Path("/tmp")):
+            private = Path("/private") / prefix.name
+            if selected.is_relative_to(prefix) and prefix.resolve() == private:
+                selected = private / selected.relative_to(prefix)
+                break
     _no_output_links(selected)
     output = selected.resolve()
     if output.is_relative_to(project) or output.is_relative_to(ROOT):

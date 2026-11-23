@@ -245,9 +245,16 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
                       key=key, scene=scene)
             elif proposed:
                 translation = proposed
+                expansion = dictionary.setdefault("__studio_expand_lines", {})
+                if not isinstance(expansion, dict):
+                    issue("error", "LANGUAGE_FORMAT_UNSUPPORTED", "The Studio placeholder metadata must be a table.")
+                    continue
                 for alias in row["aliases"]:
                     if lines.get(alias) != proposed:
                         lines[alias] = proposed
+                        changed = True
+                    if row["placeholders"] and expansion.get(alias) != 1:
+                        expansion[alias] = 1
                         changed = True
         status = "unproven" if row["dynamic"] else ("translated" if translation else "missing")
         if status == "missing":
