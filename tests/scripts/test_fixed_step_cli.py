@@ -66,13 +66,23 @@ def main():
             if error is not None:
                 record['passed'] = completed.returncode != 0 and error in text and not clocks and 'U29_CLOCK_CONFIG_LOADED' not in text
             else:
-                responses = []
+                responses, stray_stdout = [], []
+                banner = {
+                    '============================================',
+                    '  Cross-platform Visual Novel Engine',
+                    '  SDL3 + bgfx + SoLoud + Lua',
+                    '  [HEADLESS MODE]',
+                }
                 for line in stdout.decode('utf-8', errors='replace').splitlines():
+                    if not line or line in banner or line.startswith('  Caesura (AmeKAG) v'):
+                        continue
                     try: responses.append(json.loads(line))
-                    except ValueError: pass
+                    except ValueError: stray_stdout.append(line)
+                record['stray_stdout_lines'] = stray_stdout
                 ping = any(isinstance(row, dict) and row.get('id') == 101 and row.get('result') == 'ok' for row in responses)
                 expected = '[Engine] Simulation clock: realtime' if step == 0 else f'[Engine] Simulation clock: fixed; step_ms={step}'
-                record['passed'] = completed.returncode == 0 and ping and clocks == [expected] and 'U29_CLOCK_CONFIG_LOADED' in text
+                record['passed'] = (completed.returncode == 0 and ping and not stray_stdout
+                                    and clocks == [expected] and 'U29_CLOCK_CONFIG_LOADED' in text)
         except subprocess.TimeoutExpired as caught:
             stdout, stderr = caught.stdout or b'', caught.stderr or b''
             record['error'] = 'Owned subprocess exceeded 30 seconds and was killed by subprocess.run'

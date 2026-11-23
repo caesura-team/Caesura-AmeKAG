@@ -1082,18 +1082,15 @@ template Caesura::RpcReply EngineRpcDispatcher::executeDebug<Caesura::RpcInspect
 template Caesura::RpcReply EngineRpcDispatcher::executeDebug<Caesura::RpcGetDebugStateRequest>(
     Caesura::RpcGetDebugStateRequest const&);
 
-bool runStdioRpc(Caesura::Engine& engine) {
-    auto dispatcher = std::make_shared<EngineRpcDispatcher>(engine);
-    // Preserve the startup banner, then reserve the captured descriptor for
-    // protocol JSON. Keep console output on stderr through main's final exit
-    // messages and C/C++ teardown, so it cannot refill the protocol pipe.
+std::unique_ptr<Caesura::RpcServer> reserveStdioRpc() {
+    // Before any engine workers start, keep the original stdout for JSON
+    // replies and send all later logging to stderr. A worker already writing
+    // stdout during the descriptor swap can otherwise corrupt a reply.
     fflush(stdout);
-    Caesura::RpcServer rpc;
-    if (!rpc.outputReady()) {
+    auto rpc = std::make_unique<Caesura::RpcServer>();
+    if (!rpc->outputReady()) {
         fprintf(stderr, "[RpcServer] Could not retain protocol stdout.\n");
-        engine.quit();
-        engine.shutdown();
-        return false;
+        return nullptr;
     }
 #if defined(_WIN32)
     const bool redirected = ::_dup2(::_fileno(stderr), ::_fileno(stdout)) == 0
@@ -1103,10 +1100,13 @@ bool runStdioRpc(Caesura::Engine& engine) {
 #endif
     if (!redirected) {
         fprintf(stderr, "[RpcServer] Could not reserve stdout for the protocol.\n");
-        engine.quit();
-        engine.shutdown();
-        return false;
+        return nullptr;
     }
+    return rpc;
+}
+
+bool runStdioRpc(Caesura::Engine& engine, Caesura::RpcServer& rpc) {
+    auto dispatcher = std::make_shared<EngineRpcDispatcher>(engine);
     rpc.setDispatcher(dispatcher);
 
     std::atomic<bool> transportFinished{false};
@@ -1528,6 +1528,12 @@ extern "C" int main(int argc, char* argv[]) {
     if (headless) printf("  [HEADLESS MODE]\n");
     printf("============================================\n\n");
 
+    std::unique_ptr<Caesura::RpcServer> stdioRpc;
+    if (studioPreviewStdio || editorStdio || (headless && !editorMode)) {
+        stdioRpc = reserveStdioRpc();
+        if (!stdioRpc) return 1;
+    }
+
     Caesura::EngineConfig config;
     config.title      = "Caesura (AmeKAG)";
     config.width      = resW;
@@ -1578,7 +1584,7 @@ extern "C" int main(int argc, char* argv[]) {
         engine.lua().lockdownScriptEnv();
 
         const bool editorOk = editorStdio
-            ? runStdioRpc(engine)
+            ? runStdioRpc(engine, *stdioRpc)
             : runHttpEditor(engine, editorToken, editorInsecure);
         if (!editorOk || engine.hasRenderFailure()) return 1;
         printf("Caesura (AmeKAG) shut down cleanly.\n");
@@ -1596,7 +1602,7 @@ extern "C" int main(int argc, char* argv[]) {
         engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
         engine.lua().lockdownScriptEnv();
 
-        if (!runStdioRpc(engine)) return 1;
+        if (!runStdioRpc(engine, *stdioRpc)) return 1;
         if (engine.hasRenderFailure()) return 1;
         printf("Caesura (AmeKAG) shut down cleanly.\n");
         return 0;
@@ -1761,7 +1767,7 @@ extern "C" int main(int argc, char* argv[]) {
     engine.lua().lockdownScriptEnv();
 
     if (studioPreviewStdio) {
-        if (!runStdioRpc(engine)) return 1;
+        if (!runStdioRpc(engine, *stdioRpc)) return 1;
     } else {
         engine.run();
         engine.shutdown();
