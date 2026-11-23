@@ -70,10 +70,11 @@ try {
     await assert.rejects(tasks.capturePreview(project, { frameId: paused.frameId, x: 120, y: 500 }),
       { code: 'PREVIEW_INPUT_STALE' })
   }
-  const exported = await tasks.exportWindows(project, path.join(evidence, '导出'))
-  assert.ok((await readdir(exported.output)).some(file => file.endsWith('-win64.zip')))
+  const exported = await tasks.exportNative(project, path.join(evidence, '导出'))
+  const suffix = process.platform === 'win32' ? '-win64.zip' : `-${process.platform}.zip`
+  assert.ok((await readdir(exported.output)).some(file => file.endsWith(suffix)))
   assert.deepEqual(await readdir(root), ['caesura.project.json', 'story.ks'], 'Preview kept saves outside the author project')
-  console.log('Native preview, isolated save persistence and Windows export verified in', evidence)
+  console.log('Native preview, isolated save persistence and desktop export verified in', evidence)
 } finally {
   await tasks.dispose()
 }

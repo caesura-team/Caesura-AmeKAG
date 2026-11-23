@@ -249,6 +249,7 @@ def verify_payload(output, target, expected, unsigned):
     if measured != pinned:
         if target.name != "macos-arm64" or unsigned:
             raise ValueError("A packaged Studio tool differs from its verified input.")
+    if target.name == "macos-arm64" and not unsigned:
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(resources.parent.parent)], check=True)
 
 

@@ -115,8 +115,9 @@ async function exportProject(sessionId, target, background = false) {
   if (selected.canceled || !output) return null
   const { workspace } = projects.require(sessionId)
   if (background) return gameTaskService().startExport(sessionId, workspace, target, output)
-  return target === 'web' ? gameTaskService().exportWeb(workspace, output)
-    : gameTaskService().exportWindows(workspace, output)
+  if (target === 'web') return gameTaskService().exportWeb(workspace, output)
+  if (target === 'native') return gameTaskService().exportNative(workspace, output)
+  return gameTaskService().exportWindows(workspace, output)
 }
 
 function projectArgument() {

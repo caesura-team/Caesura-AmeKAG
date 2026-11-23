@@ -1,0 +1,36 @@
+name: Studio macOS candidate
+run_name: Studio macOS ${{ inputs.source_sha }}
+
+defaults:
+  image: macos-tahoe-26.5-xcode-26.6
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+        description: Source commit recorded by the candidate producer
+      archive_sha256:
+        type: string
+        required: true
+        description: SHA-256 of the uploaded tracked-source archive
+
+jobs:
+  candidate:
+    name: Assemble and run the unsigned offline Studio candidate
+    type: custom
+    runs_on: macos-medium
+    env:
+      CAESURA_STUDIO_SOURCE: ${{ inputs.source_sha }}
+      CAESURA_STUDIO_ARCHIVE: ${{ inputs.archive_sha256 }}
+    steps:
+      - uses: eas/checkout
+      - name: Package and exercise the author app
+        run: bash scripts/eas/studio_macos_candidate.sh
+      - uses: eas/upload_artifact
+        if: ${{ always() }}
+        with:
+          type: other
+          name: studio-macos-candidate-evidence
+          path: studio-candidate-evidence/**/*

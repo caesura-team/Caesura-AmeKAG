@@ -125,8 +125,11 @@ await withStudio('save', async ({ call, evaluate }) => {
   })()`)
   await call('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 })
   await call('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 })
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 })
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 })
+  const end = process.platform === 'darwin'
+    ? { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 4 }
+    : { key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 }
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', ...end })
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', ...end })
   await call('Input.insertText', { text: inserted.replace('\r\n', '\n') })
   const save = 'Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === "保存")'
   await until(() => evaluate('!(' + save + ').disabled'), 'the file to become dirty')

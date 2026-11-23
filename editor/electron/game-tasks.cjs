@@ -142,6 +142,10 @@ class StudioGameTasks {
     return this.#waitLegacyExport(project, 'windows', output)
   }
 
+  async exportNative(project, output) {
+    return this.#waitLegacyExport(project, 'native', output)
+  }
+
   async exportWeb(project, output) {
     return this.#waitLegacyExport(project, 'web', output)
   }
