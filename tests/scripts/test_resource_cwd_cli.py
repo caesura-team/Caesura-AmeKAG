@@ -76,7 +76,7 @@ def main() -> int:
                 replies.append(reply)
         path_line = ('[main] Working directory: ' + str(resource) + '\n').encode('utf-8')
         record['utf8_resource_path_reported'] = path_line in stderr.replace(b'\r\n', b'\n')
-        record['config_loaded'] = b'RESOURCE_CWD_CONFIG_LOADED' in stdout
+        record['config_loaded'] = b'RESOURCE_CWD_CONFIG_LOADED' in stderr
         record['ping_ok'] = any(item.get('id') == 101 and item.get('result') == 'ok' for item in replies)
         record['passed'] = (not record['timed_out'] and record.get('exit_code') == 0
                             and record['utf8_resource_path_reported']
