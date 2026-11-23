@@ -110,7 +110,7 @@ class WorkspaceWorker {
     this.fail(error)
     if (!this.closing) {
       this.closing = true
-      this.child.kill()
+      this.child.kill('SIGKILL')
     }
   }
 
@@ -119,7 +119,7 @@ class WorkspaceWorker {
     if (this.closing) return this.closed
     this.closing = true
     this.child.stdin.end()
-    const timeout = setTimeout(() => this.child.kill(), 1250)
+    const timeout = setTimeout(() => this.child.kill('SIGKILL'), 1250)
     try { await this.closed } finally { clearTimeout(timeout) }
   }
 }

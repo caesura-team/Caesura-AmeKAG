@@ -98,6 +98,16 @@ function run(executable, args, cwd, { showWindow = false, env = process.env, inp
   return { child, closed, getLogs: () => logs }
 }
 
+async function stopGame(running) {
+  const escalation = setTimeout(() => running.child.kill('SIGKILL'), 2500)
+  try {
+    running.child.kill()
+    await running.closed.catch(() => {})
+  } finally {
+    clearTimeout(escalation)
+  }
+}
+
 class StudioGameTasks {
   constructor(engineRoot, python, cache, node, engineBinary) {
     this.engineRoot = engineRoot
@@ -432,8 +442,7 @@ class StudioGameTasks {
       await pause(50)
     }
     if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
-    if (!preview.exited) running.child.kill()
-    await running.closed.catch(() => {})
+    if (!preview.exited) await stopGame(running)
     throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview did not start a story.')
   }
 
@@ -442,7 +451,7 @@ class StudioGameTasks {
     if (!preview) return
     preview.stopped = true
     if (preview.running) {
-      preview.running.child.kill()
+      await stopGame(preview.running)
       await preview.finished.catch(() => {})
     } else {
       await preview.prepared.catch(() => {})
