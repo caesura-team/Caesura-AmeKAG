@@ -105,7 +105,9 @@ async function withStudio(name, action) {
       const screenshot = await call('Page.captureScreenshot', { format: 'png' })
       await writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(screenshot.data, 'base64'))
     }
-    await evaluate('setTimeout(() => window.close(), 0); true')
+    // Closing the last window can destroy its CDP target before it replies.
+    // The owned Electron exit below is the success signal for this action.
+    socket.send(JSON.stringify({ id: ++next, method: 'Runtime.evaluate', params: { expression: 'window.close()' } }))
     const outcome = await Promise.race([exited, pause(7000).then(() => 'timeout')])
     assert.equal(outcome, 0, 'Studio exited cleanly')
   } finally {
