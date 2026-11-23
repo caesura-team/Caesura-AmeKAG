@@ -360,24 +360,26 @@ class StudioGameTasks {
       })
       const dimensions = /^(\d+)x(\d+)$/u.exec(geometry)
       if (!dimensions) throw studioError('PREVIEW_FAILED', 'The engine did not report the preview resolution.')
-      const snapshotCode = "local runner = require('kag_runner'); local ctx = runner.get_ctx(); " +
-        "local layers = require('studio_preview_layers').snapshot(ctx); " +
+      const sceneContext = "local runner = require('kag_runner'); local ctx = runner.get_ctx(); " +
+        "local paused = require('kag_debug').is_paused(); " +
+        "local function revealed() return not ctx or ctx._choiceMode == true or not ctx.reveal or " +
+        "require('kag.text_scene').get_state(ctx).reveal_chars >= ctx.reveal.total end; "
+      const snapshotCode = "local layers = require('studio_preview_layers').snapshot(ctx); " +
         "return assert(require('capability_json').encode({scene=ctx and ctx.current_scene or '', " +
         "tokenIndex=ctx and ctx.token_index or 0, waiting=ctx and ctx.waiting_input == true or false, " +
-        "pausedAt=ctx and require('kag_debug').is_paused() and ctx._executing_index or 0, anchors=layers}))"
-      const revealCode = "local runner = require('kag_runner'); local ctx = runner.get_ctx(); " +
-        "if ctx and ctx.reveal and require('kag.text_scene').get_state(ctx).reveal_chars < ctx.reveal.total then runner.on_click() end; " +
-        "return 'ready'"
+        "pausedAt=ctx and paused and ctx._executing_index or 0, revealed=revealed(), anchors=layers}))"
+      const revealCode = "if not paused and not revealed() then runner.on_click() end; "
       let frame, state, matched
       for (let attempt = 0; attempt < 4; attempt++) {
-        await runtime.request('eval', { code: revealCode })
-        const before = await runtime.request('eval', { code: snapshotCode })
+        // The scene can reach a text wait between requests. Read the reveal
+        // state in the same request that finishes it before capturing.
+        const before = await runtime.request('eval', { code: sceneContext + revealCode + snapshotCode })
         const captured = await runtime.request('getFrame', { w: 1280, h: 720 })
         frame = captured.frame
-        const after = await runtime.request('eval', { code: snapshotCode })
+        const after = await runtime.request('eval', { code: sceneContext + snapshotCode })
         state = JSON.parse(before.result)
         matched = before.result === after.result
-        if (matched && (state.waiting || state.pausedAt > 0)) break
+        if (matched && ((state.waiting && state.revealed) || state.pausedAt > 0)) break
       }
       if (!state.scene) throw studioError('PREVIEW_FAILED', 'The preview did not load a story.')
       const png = typeof frame === 'string' ? Buffer.from(frame, 'base64') : Buffer.alloc(0)
@@ -386,7 +388,7 @@ class StudioGameTasks {
       }
       const current = snapshot && (reusable ? snapshot : await this.#staticPreview(project))
       if (current?.revision === revision && current.dependencies === snapshot.dependencies &&
-          state.scene === buildInfo.entry_scene && state.waiting && !this.disposing) {
+          state.scene === buildInfo.entry_scene && matched && state.revealed && state.waiting && !this.disposing) {
         const parked = { projectRoot: project.root, sessionId: project.sessionId, attempt, entry, runtime,
           signature: snapshot.signature, dependencies: snapshot.dependencies, expiry: null }
         parked.expiry = setTimeout(() => {

@@ -69,7 +69,7 @@ try {
     await writeFile(path.join(evidence, 'native-preview.png'), Buffer.from(frame.png, 'base64'))
     assert.deepEqual(await waitForSave(), initialSave, 'The canvas snapshot preserves the visible preview save')
 
-    const branching = '*start\n[select]\n[sel target=*forest text="走向森林"]\n[sel target=*city text="进城"]\n[endselect]\n[end]\n' +
+    const branching = '*start\n[pt speed=10000]\n[select]\n[sel target=*forest text="走向森林"]\n[sel target=*city text="进城"]\n[endselect]\n[end]\n' +
       '*forest\n[ch text="森林里的结局"]\n[p]\n[end]\n*city\n[ch text="城市的结局"]\n[p]\n[end]\n'
     await writeFile(path.join(root, 'story.ks'), branching)
     const choice = await tasks.capturePreview(project)
@@ -79,6 +79,7 @@ try {
     assert.ok(first.tokenIndex > choice.tokenIndex && second.tokenIndex > first.tokenIndex)
     await writeFile(path.join(evidence, 'forest.png'), Buffer.from(first.png, 'base64'))
     await writeFile(path.join(evidence, 'city.png'), Buffer.from(second.png, 'base64'))
+    assert.ok(first.png !== second.png, 'The different endings must render different dialogue frames')
     const paused = await tasks.capturePreview(project, { frameId: second.frameId, stopAt: second.tokenIndex })
     assert.equal(paused.pausedAt, second.tokenIndex, 'Replay really stops before the requested KAG token')
     await writeFile(path.join(root, 'story.ks'), branching.replace('城市的结局', '修改过的结局'))
