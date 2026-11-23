@@ -74,5 +74,13 @@ node scripts/studio_game_tasks_smoke.mjs "$resources/engine" \
     "$resources/toolchain/python/bin/python3" "$work/native-smoke" --frame
 mkdir -p "$result/native"
 cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$work/native-smoke/city.png" "$result/native/"
+"$resources/toolchain/python/bin/python3" -I -B -X utf8 "$resources/engine/scripts/caesura.py" duplicate \
+    "$work/native-smoke/短篇工程" --out "$work/交接副本"
+cmp "$work/native-smoke/短篇工程/story.ks" "$work/交接副本/story.ks"
 printf 'desktop_and_native=PASS\n' >> "$result/inputs.txt"
+echo "::endgroup::"
+
+echo "::group::Web synthetic throughput on the Apple Silicon worker"
+(cd web && node node_modules/vitest/vitest.mjs run --no-file-parallelism perf-baseline.test.js \
+    -t 'synthetic 1000-line scene: frame throughput') | tee "$result/web-synthetic.txt"
 echo "::endgroup::"
