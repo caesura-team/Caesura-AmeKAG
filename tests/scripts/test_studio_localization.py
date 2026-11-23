@@ -74,6 +74,7 @@ assert(i.strings.greeting == '友達')
 assert(i.strings.items.one == '{n}個' and i.strings.items.other == '{n}個')
 assert(i.lines['old.ks:00000000'] == '以前')
 assert(i.localize('Hi {greeting}', 'projects/译者 作品/scenes/开场.ks') == 'ようこそ 友達')
+assert(i.localize('Hi {greeting}', 'projects/交接后的新目录/scenes/开场.ks') == 'ようこそ 友達')
 assert(i.localize('Hi {greeting}', '开场.ks') == 'ようこそ 友達')
 assert(i.localize('Branch A', '开场.ks') == '選択肢 A')
 """

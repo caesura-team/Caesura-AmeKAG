@@ -135,6 +135,38 @@ def remove_stage(stage, output, identity):
         print("[studio] Export scratch retained at %s: %s" % (stage, error), file=sys.stderr)
 
 
+def duplicate_project(source, requested):
+    project = resolve_project(str(source))
+    requested = Path(os.path.abspath(requested))
+    destination = prepare_output(requested.parent, project) / requested.name
+    _no_output_links(destination)
+    destination.mkdir()  # Claim a new directory. Existing files and folders are protected.
+    reservation = destination.stat()
+    try:
+        with tempfile.TemporaryDirectory(prefix=".caesura-studio-copy-", dir=destination.parent) as scratch:
+            inputs = {"project": _output_tree(project, ignore_junk=True),
+                      "project_assets": _output_state(project / "assets")}
+            candidate = freeze_project(project, Path(scratch), inputs)
+            if (_output_tree(project, ignore_junk=True) != inputs["project"]
+                    or _output_state(project / "assets") != inputs["project_assets"]):
+                raise BuildError("The source project changed while making its copy.")
+            _no_output_links(destination)
+            observed = destination.stat()
+            if (observed.st_dev, observed.st_ino) != (reservation.st_dev, reservation.st_ino):
+                raise BuildError("The new project folder changed while preparing the copy.")
+            _publish_outputs([(candidate, destination, {"files": {}, "directories": []})])
+    except BaseException:
+        try:
+            _no_output_links(destination)
+            observed = destination.stat()
+            if (observed.st_dev, observed.st_ino) == (reservation.st_dev, reservation.st_ino):
+                destination.rmdir()
+        except (OSError, BuildError):
+            pass
+        raise
+    return destination
+
+
 def destination_state(directory, archive, kind):
     folder = _prepare_out(directory, kind=kind)
     digest, receipt = _prepare_zip(archive)

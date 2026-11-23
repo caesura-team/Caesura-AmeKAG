@@ -53,6 +53,20 @@ class AssetReferences(unittest.TestCase):
         expected = expected.replace("storage='assets/bg/原样.png'", "storage='assets/bg/新场景.png'")
         self.assertEqual(self.scene.read_bytes(), expected.encode("utf-8"))
 
+    def test_copy_to_a_new_author_folder_protects_existing_data(self):
+        target = self.project.with_name("第二作者的 工程")
+        command = [sys.executable, "-B", str(ROOT / "scripts/caesura.py"), "duplicate",
+                   str(self.project), "--out", str(target)]
+        copied = subprocess.run(command, capture_output=True, timeout=45)
+        self.assertEqual(copied.returncode, 0, copied.stderr)
+        self.assertEqual((target / self.scene.name).read_bytes(), self.scene.read_bytes())
+        self.assertEqual((target / self.asset).read_bytes(), self.old.read_bytes())
+        marker = target / "合作者笔记.txt"
+        marker.write_bytes(b"keep")
+        rejected = subprocess.run(command, capture_output=True, timeout=45)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(marker.read_bytes(), b"keep")
+
     def test_unproven_paths_and_author_lua_keep_the_original_alias(self):
         computed = self.text + '[bg storage="${dynamic.path}"]\r\n'
         self.scene.write_bytes(computed.encode("utf-8"))

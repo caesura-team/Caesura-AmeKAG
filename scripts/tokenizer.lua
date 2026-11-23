@@ -27,11 +27,10 @@ local qval    = dquote * C((dq_esc + (1 - dquote))^0) * dquote
 -- Named long values use [=[...]=] with one or more equal signs. Unlike the
 -- short quotes, their contents can contain either quote, backslashes, and
 -- bracket commands without the tokenizer stripping or adding any bytes.
-local longval = P(function(subject, position)
-    if subject:byte(position) ~= 91 or subject:byte(position + 1) ~= 61 then return nil end
-    local equals, start = subject:match("^%[(=+)%[()", position)
+local longval = P("[=") * P(function(subject, position)
+    local equals, start = subject:match("^(=*)%[()", position)
     if not equals then return nil end
-    local close, last = subject:find("]" .. equals .. "]", start, true)
+    local close, last = subject:find("]=" .. equals .. "]", start, true)
     if close then return { last + 1, subject:sub(start, close - 1) } end
 end)
 local uval    = C((1 - S(" \t\r\n]"))^1)

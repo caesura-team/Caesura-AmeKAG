@@ -176,6 +176,18 @@ function registerProjectIpc() {
       return projects.open(target.filePath)
     },
     'studio:preview-start': id => gameTaskService().startPreview(projects.require(id).workspace),
+    'studio:duplicate-project': async id => {
+      const { workspace } = projects.require(id)
+      const target = await dialog.showSaveDialog(mainWindow, {
+        title: '复制已保存工程',
+        defaultPath: path.join(path.dirname(workspace.root), path.basename(workspace.root) + ' 副本'),
+      })
+      if (target.canceled || !target.filePath) return null
+      projects.require(id)
+      await gameTaskService().duplicateProject(workspace, target.filePath)
+      projects.require(id)
+      return projects.open(target.filePath)
+    },
     'studio:preview-frame': async (id, input) => {
       const { workspace } = projects.require(id)
       const frame = await gameTaskService().capturePreview(workspace, input)

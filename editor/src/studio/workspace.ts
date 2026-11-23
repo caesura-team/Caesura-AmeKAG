@@ -10,7 +10,7 @@ interface OpenDocument {
   conflict?: StudioDocument
 }
 
-type ProjectAction = 'open' | 'close' | 'window-close' | StudioRecentProject | { template: StudioTemplate }
+type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate' | StudioRecentProject | { template: StudioTemplate }
 
 interface Workbench {
   project: StudioWorkspace | null
@@ -304,6 +304,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       }
       const result = await request(() => {
         if (action === 'open') return bridge.openProject()
+        if (action === 'duplicate' && project) return bridge.duplicateProject!(project.sessionId)
+        if (action === 'duplicate') return Promise.resolve({ ok: true as const, value: null })
         if ('projectId' in action) return bridge.reopenProject(action.projectId)
         return bridge.createProject!(action.template)
       })

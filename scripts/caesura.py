@@ -158,6 +158,16 @@ def cmd_create(args):
     print(f"     (template from: {template_src})")
     return 0
 
+def cmd_duplicate(args):
+    from studio_export import ExportError, duplicate_project
+    try:
+        print(duplicate_project(Path(args.project), Path(args.out)))
+        return 0
+    except (OSError, ExportError, caesura_build.BuildError) as error:
+        print("caesura duplicate: " + str(error), file=sys.stderr)
+        return 1
+
+
 def cmd_flow(args):
     lua = find_lua()
     cmd = [lua, "scripts/kag_semantic.lua", "flow", args.path, "--format", args.format]
@@ -291,6 +301,11 @@ def main():
     p_create.add_argument("--description", default=None,
                          help="Optional project description stored in caesura.project.json")
     p_create.set_defaults(func=cmd_create)
+
+    p_duplicate = subparsers.add_parser("duplicate", help="Copy a saved project to a new folder")
+    p_duplicate.add_argument("project", help="Saved project directory")
+    p_duplicate.add_argument("--out", required=True, help="New project directory")
+    p_duplicate.set_defaults(func=cmd_duplicate)
     
     # flow
     p_flow = subparsers.add_parser("flow", help="Generate story flow graph & diagnostics")

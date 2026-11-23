@@ -107,6 +107,24 @@ describe('桌面工程编辑', () => {
     expect((editor as HTMLTextAreaElement).value).toBe('未保存的草稿')
   })
 
+  it('copies the saved project while retaining an unsaved draft in the original session', async () => {
+    const copied = { ...project, sessionId: 'copy-session', root: 'E:/交接副本', name: '交接副本' }
+    const duplicateProject = vi.fn(async () => ok(copied))
+    const desktop = bridge({ duplicateProject })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '留在原稿的草稿' } })
+    fireEvent.click(screen.getByRole('button', { name: '复制工程' }))
+    expect(duplicateProject).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '保留草稿' }))
+    await screen.findByText('交接副本')
+    expect(duplicateProject).toHaveBeenCalledWith(project.sessionId)
+    expect(desktop.storeDraft).toHaveBeenCalledWith(project.sessionId, {
+      path: 'story.ks', text: '\uFEFF留在原稿的草稿', baseRevision: 'original',
+    })
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
   it('shows both versions on conflict and saves against the displayed disk revision only after choosing', async () => {
     const readDocument = vi.fn<StudioBridge['readDocument']>()
       .mockResolvedValueOnce(ok({ path: 'story.ks', text: '原始行', revision: 'r1' }))

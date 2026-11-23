@@ -246,9 +246,13 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
             elif proposed:
                 translation = proposed
                 expansion = dictionary.setdefault("__studio_expand_lines", {})
-                if not isinstance(expansion, dict):
+                portable = dictionary.setdefault("__studio_portable_lines", {})
+                if not isinstance(expansion, dict) or not isinstance(portable, dict):
                     issue("error", "LANGUAGE_FORMAT_UNSUPPORTED", "The Studio placeholder metadata must be a table.")
                     continue
+                if portable.get(key) != 1:
+                    portable[key] = 1
+                    changed = True
                 for alias in row["aliases"]:
                     if lines.get(alias) != proposed:
                         lines[alias] = proposed

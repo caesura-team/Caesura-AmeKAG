@@ -153,6 +153,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               onClick={() => void workspace.runProject('export-web')}>导出 Web 游戏</button>
           )}
           {project && <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('close')}>关闭工程</button>}
+          {project && bridge.duplicateProject &&
+            <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('duplicate')}>复制工程</button>}
           {project && <button type="button" disabled={busy || !hasDirty} onClick={() => void saveAll()} title="Ctrl / ⌘ + Shift + S">保存全部</button>}
           {project && (
             <button

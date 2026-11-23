@@ -163,6 +163,7 @@ export interface StudioBridge {
   sceneBoundaries?(sessionId: string, input: { path: string; text: string }): Promise<StudioResult<StudioSceneOutline>>
   openGuide?(): Promise<StudioResult<unknown>>
   createProject?(template: StudioTemplate): Promise<StudioResult<StudioWorkspace | null>>
+  duplicateProject?(sessionId: string): Promise<StudioResult<StudioWorkspace | null>>
   previewStart?(sessionId: string): Promise<StudioResult<{ running: boolean }>>
   exportWindows?(sessionId: string): Promise<StudioResult<{ output: string; log: string } | null>>
   exportWeb?(sessionId: string): Promise<StudioResult<{ output: string; log: string } | null>>

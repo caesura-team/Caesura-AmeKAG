@@ -131,6 +131,10 @@ class StudioGameTasks {
     return this.#cli(['create', path.basename(destination), '--template', template, '--out', destination])
   }
 
+  async duplicateProject(project, destination) {
+    return this.#cli(['duplicate', project.root, '--out', destination])
+  }
+
   startExport(session, project, target, output) {
     if (!project.entry || !project.entry.toLowerCase().endsWith('.ks')) {
       throw studioError('INVALID_PROJECT', 'Select an entry scene before exporting.')

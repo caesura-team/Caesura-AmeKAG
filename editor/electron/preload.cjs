@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   storeDraft: (sessionId, draft) => ipcRenderer.invoke('studio:store-draft', sessionId, draft),
   clearDraft: (sessionId, path, text) => ipcRenderer.invoke('studio:clear-draft', sessionId, path, text),
   createProject: template => ipcRenderer.invoke('studio:create-project', template),
+  duplicateProject: sessionId => ipcRenderer.invoke('studio:duplicate-project', sessionId),
   previewStart: sessionId => ipcRenderer.invoke('studio:preview-start', sessionId),
   previewFrame: (sessionId, input) => ipcRenderer.invoke('studio:preview-frame', sessionId, input),
   checkProject: (sessionId, target) => ipcRenderer.invoke('studio:check-project', sessionId, target),
