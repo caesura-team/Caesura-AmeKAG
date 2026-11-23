@@ -48,8 +48,10 @@ export interface StudioSceneOutline {
     label: string | null
     offset: number
     name: string
+    tokenIndex?: number
     x?: Omit<PositionedEdit, 'text'> & { value: number }
     y?: Omit<PositionedEdit, 'text'> & { value: number }
+    z?: Omit<PositionedEdit, 'text'> & { value: number }
   }[]
 }
 
@@ -60,10 +62,101 @@ export interface StudioFrame {
   width: number
   height: number
   png: string
+  source?: string
+  revision?: string
+  logicalWidth?: number
+  logicalHeight?: number
+  anchors?: { tokenIndex: number; x: number; y: number; z: number }[]
+  pausedAt?: number
+  requestedStop?: number
+}
+
+export type StudioCheckTarget = 'native' | 'web'
+
+export interface StudioDiagnostic {
+  path?: string
+  line?: number
+  column?: number
+  endLine?: number
+  endColumn?: number
+  target?: string
+  severity: 'error' | 'warning' | 'info'
+  code: string
+  message: string
+}
+
+export interface StudioCheckReport {
+  schema: 1
+  target: StudioCheckTarget
+  diagnostics: StudioDiagnostic[]
+  passed: boolean
+}
+
+export type StudioExportTarget = 'native' | 'windows' | 'web'
+
+export interface StudioExportJob {
+  jobId: string
+  target: StudioExportTarget
+  phase: 'checking' | 'building' | 'verifying' | 'publishing' | 'cancelling' | 'succeeded' | 'failed' | 'cancelled'
+  cancellable: boolean
+  output: string
+  log: string
+  error?: { code: string; message: string }
+  artifacts?: { name: string; sha256: string; size: number }[]
+}
+
+export function exportFinished(job: StudioExportJob): boolean {
+  return job.phase === 'succeeded' || job.phase === 'failed' || job.phase === 'cancelled'
+}
+
+export interface StudioTranslationEntry {
+  key: string
+  scene: string
+  source: string
+  translation: string
+  previous?: string
+  status: 'translated' | 'missing' | 'unproven'
+}
+
+export interface StudioTranslationReport {
+  schema: 1
+  language: string
+  targetPath: string
+  revision: string
+  passed: boolean
+  applied: boolean
+  entries: StudioTranslationEntry[]
+  issues: { severity: StudioDiagnostic['severity']; code: string; message: string; key?: string; scene?: string }[]
+}
+
+export interface StudioAssetReferenceReport {
+  schema: 1
+  oldPath: string
+  newPath: string | null
+  revision: string
+  passed: boolean
+  applied: boolean
+  retainsOriginal: boolean
+  references: { path: string; line: number; column: number; command: string; kind: 'rewrite' | 'retained'; before?: string; after?: string }[]
+  unproven: { path: string; line?: number; command?: string; reason: string }[]
+  issues: { severity: StudioDiagnostic['severity']; code: string; message: string }[]
 }
 
 export interface StudioBridge {
-  previewFrame?(sessionId: string): Promise<StudioResult<StudioFrame>>
+  assetReferences?(sessionId: string, asset: string, newLeaf?: string): Promise<StudioResult<StudioAssetReferenceReport>>
+  assetRename?(sessionId: string, asset: string, newLeaf: string, revision: string): Promise<StudioResult<StudioAssetReferenceReport>>
+  authorPlatform?: string
+  localizeLint?(sessionId: string, language: string): Promise<StudioResult<StudioTranslationReport>>
+  localizeExport?(sessionId: string, language: string): Promise<StudioResult<{ output: string } | null>>
+  localizePreview?(sessionId: string, language: string): Promise<StudioResult<StudioTranslationReport | null>>
+  localizeApply?(sessionId: string, language: string, revision: string): Promise<StudioResult<StudioTranslationReport>>
+  checkProject?(sessionId: string, target: StudioCheckTarget): Promise<StudioResult<StudioCheckReport>>
+  startExport?(sessionId: string, target: StudioExportTarget): Promise<StudioResult<StudioExportJob | null>>
+  exportStatus?(sessionId: string, jobId: string): Promise<StudioResult<StudioExportJob>>
+  cancelExport?(sessionId: string, jobId: string): Promise<StudioResult<StudioExportJob>>
+  showExport?(sessionId: string, jobId: string): Promise<StudioResult<unknown>>
+  previewFrame?(sessionId: string, input?: { frameId: string; x: number; y: number } |
+    { frameId: string; stopAt: number }): Promise<StudioResult<StudioFrame>>
   listAssets?(sessionId: string): Promise<StudioResult<{ assets: StudioAsset[] }>>
   importAsset?(sessionId: string, kind: StudioAssetKind): Promise<StudioResult<StudioAsset | null>>
   assetPreviewUrl?(sessionId: string, path: string): Promise<StudioResult<string>>

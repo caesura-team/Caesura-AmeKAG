@@ -336,5 +336,71 @@ class AuthorCapabilityEntrypoints(unittest.TestCase):
         self.assertEqual(report["profile"]["binary_sha256"], profile["binary_sha256"])
 
 
+class StudioDiagnostics(unittest.TestCase):
+    def diagnose(self, root, *, target="web"):
+        result = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "scripts/caesura.py"), "diagnose", str(root),
+             "--target", target],
+            cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["schema"], 1)
+        self.assertEqual(report["target"], target)
+        self.assertEqual(report["passed"], not any(row["severity"] == "error" for row in report["diagnostics"]))
+        self.assertNotIn(str(root), result.stdout)
+        return report
+
+    def test_one_report_contains_runtime_contract_flow_media_and_capability_rows(self):
+        with tempfile.TemporaryDirectory(prefix="studio-diagnostics-") as scratch:
+            root = Path(scratch) / "作者 空格"
+            subdir = root / "章节"
+            subdir.mkdir(parents=True)
+            (root / "caesura.project.json").write_text("{}", encoding="utf-8")
+            (subdir / "第二章.ks").write_bytes(("\ufeff*start\r\n"
+                '[mispelled]\r\n[bg storage="assets/bg/missing.png"]\r\n'
+                '[video file="assets/video/intro.mp4"]\r\n'
+                '[select]\r\n[sel target=*missing text="中文 🪷"]\r\n[endselect]\r\n').encode())
+            (root / "entry.lua").write_text("error('author Lua must never execute')", encoding="utf-8")
+            report = self.diagnose(root)
+        self.assertFalse(report["passed"])
+        rows = {(r["code"], r.get("line")): r for r in report["diagnostics"]}
+        for code, line, level in (
+            ("KAG_UNKNOWN_COMMAND", 2, "error"), ("MEDIA_NOT_FOUND", 3, "error"),
+            ("TARGET_UNSUPPORTED", 4, "error"), ("BROKEN_CHOICE_TARGET", 6, "error"),
+        ):
+            result = rows[code, line]
+            self.assertEqual(result["path"], "章节/第二章.ks")
+            self.assertEqual(result["severity"], level)
+            self.assertEqual(result["column"], 1)
+        self.assertIn("entry.lua", [r.get("path") for r in report["diagnostics"] if r["severity"] == "info"])
+
+    def test_optional_unavailable_media_does_not_become_a_missing_error_and_native_profile_matches(self):
+        with tempfile.TemporaryDirectory(prefix="studio-optional-media-") as scratch:
+            root = Path(scratch)
+            (root / "caesura.project.json").write_text(
+                json.dumps({"capabilities": {"optional": ["video.play", "video.ffmpeg"]}}),
+                encoding="utf-8")
+            (root / "story.ks").write_text(
+                '[video file="assets/video/unused.mp4"]\n[end]\n', encoding="utf-8")
+            result = self.diagnose(root)
+            self.assertTrue(result["passed"])
+            self.assertIn("TARGET_OPTIONAL_SKIPPED", [r["code"] for r in result["diagnostics"]])
+            # Native sees the actual selected binary, independently of the
+            # installed build's optional feature inventory.
+            (root / "story.ks").write_text('[ch text="中文"]\n[end]\n', encoding="utf-8")
+            self.assertTrue(self.diagnose(root, target="native")["passed"])
+
+    def test_unparseable_scene_keeps_sibling_diagnostics_and_empty_workspace_is_actionable(self):
+        with tempfile.TemporaryDirectory(prefix="studio-malformed-scene-") as scratch:
+            root = Path(scratch)
+            self.assertIn("NO_SCENES", [r["code"] for r in self.diagnose(root)["diagnostics"]])
+            (root / "bad.ks").write_text('[ch text="unterminated', encoding="utf-8")
+            (root / "story.ks").write_text('[bg storage="assets/bg/missing.png"]\n', encoding="utf-8")
+            rows = {(r["code"], r.get("path")) for r in self.diagnose(root)["diagnostics"]}
+            self.assertIn(("KAG_PARSE_FAILED", "bad.ks"), rows)
+            self.assertIn(("MEDIA_NOT_FOUND", "story.ks"), rows)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

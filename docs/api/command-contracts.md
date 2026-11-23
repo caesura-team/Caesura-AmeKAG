@@ -193,6 +193,7 @@ _Category: layer · Blocking: no (fire-and-forget) · KAG3-compatible csp comman
 | `storage` | file | - | - | - | - |
 | `x` | number | 0 | - | - | - |
 | `y` | number | 0 | - | - | - |
+| `z` | number | - | -1024..1024 | - | - |
 
 ### `[dec]`
 

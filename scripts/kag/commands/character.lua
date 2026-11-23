@@ -38,6 +38,7 @@ schema.define("csp", {
     layer   = { type = "string", default = "0" },
     x       = { type = "number", default = 0 },
     y       = { type = "number", default = 0 },
+    z       = { type = "number", min = -1024, max = 1024 },
     storage = { type = "file" },   -- optional image-style path override
     file    = { type = "file" },
     path    = { type = "string" },
@@ -156,6 +157,9 @@ function CharacterCommands.csp(ctx, params)
     layers.set_layer_image(node, tex, nil, nil, nil, nil)
     layers.set_layer_visible(node, true)
     layers.move_layer(node, params.x or 0, params.y or 0)
+    if params.z ~= nil then layers.set_z(node, params.z) end
+    local studio_preview = package.loaded.studio_preview_layers
+    if studio_preview then studio_preview.place(ctx, node, tex) end
 
     ctx.layers = ctx.layers or {}
     ctx.layers[layerName] = file

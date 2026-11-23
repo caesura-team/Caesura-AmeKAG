@@ -52,13 +52,23 @@ local issues = 0
 -- marker but do NOT increment `issues`, so valid scenes keep exit code 0
 -- (warnings are a lint layer, not a CI gate -- see structuralWarnings).
 local warnings = 0
+local studio_report
 
-local function report(scene, line, msg)
+local function studio_issue(scene, line, msg, severity, code)
+    if not studio_report then return end
+    local entry = { scene=scene, severity=severity, code=code, message=msg }
+    if line > 0 then entry.line = line; entry.column = 1 end
+    studio_report.diagnostics[#studio_report.diagnostics + 1] = entry
+end
+
+local function report(scene, line, msg, code)
+    studio_issue(scene, line, msg, "error", code or "KAG_CONTRACT")
     issues = issues + 1
     print(string.format("%s:%d: %s", scene, line, msg))
 end
 
-local function warn_scene(scene, line, msg)
+local function warn_scene(scene, line, msg, code)
+    studio_issue(scene, line, msg, "warning", code or "KAG_STRUCTURE")
     warnings = warnings + 1
     print(string.format("[WARN] %s:%d: %s", scene, line, msg))
 end
@@ -153,10 +163,46 @@ local function rawParams(tok)
     return params
 end
 
+local function collect_studio_scene(path, text, tokens, lineOf)
+    if not studio_report then return end
+
+    local media = require("kag.asset_dependencies").collect(tokens, path)
+    for _, field in ipairs({"media", "dynamic", "invalid"}) do
+        for _, item in ipairs(media[field]) do
+            item.group = field
+            item.line = lineOf(tokens[item.token].offset)
+            studio_report.media[#studio_report.media + 1] = item
+        end
+    end
+
+    local ok, graph = pcall(require("kag.semantic").parse, text, path)
+    if not ok then
+        -- Auxiliary flow analysis can encounter unsupported syntax while the
+        -- runtime contract analyzer still provides exact actionable errors.
+        studio_issue(path, 0, "Some flow references require runtime verification.",
+            "info", "KAG_FLOW_UNPROVEN")
+        return
+    end
+    local literal = {}
+    for _, node in ipairs(graph.nodes) do
+        local params = node.params or {}
+        local target = params.target or params.label or params.jump or params[1]
+        if not params.storage and type(target) == "string"
+            and target:match("^%*[^$%%&]+$") then
+            literal[node.line .. ":" .. node.col] = true
+        end
+    end
+    for _, diagnostic in ipairs(graph.diagnostics) do
+        if diagnostic.code == "BROKEN_CHOICE_TARGET" and literal[diagnostic.line .. ":" .. diagnostic.col] then
+            studio_issue(path, diagnostic.line, diagnostic.message, "error", diagnostic.code)
+        end
+    end
+end
+
 local function checkScene(path, capabilitySession)
     local f = io.open(path, "r")
     if not f then
-        report(path, 0, "cannot open file")
+        report(path, 0, "cannot open file", "KAG_FILE_UNREADABLE")
         return
     end
     local text = f:read("*a")
@@ -169,12 +215,20 @@ local function checkScene(path, capabilitySession)
     if text:sub(1, 3) == "\239\187\191" then
         text = text:sub(4)
     end
+    if studio_report then
+        local valid, parse_error = pcall(tokenizer.parse, text)
+        if not valid then
+            local line = tonumber(tostring(parse_error):match("near line (%d+)")) or 1
+            report(path, line, "The scene does not match KAG syntax.", "KAG_PARSE_FAILED")
+            return
+        end
+    end
     -- Neo-Genesis: tokenizer.parse_with_offsets yields exact byte offsets
     -- (pure-Lua LPeg Cp capture), so line numbers are source-accurate --
     -- no find-hack, no sequential scanning.
     local tokens = tokenizer.parse_with_offsets(text)
     if not tokens then
-        report(path, 0, "tokenize failed")
+        report(path, 0, "tokenize failed", "KAG_PARSE_FAILED")
         return
     end
     local LF = string.char(10)
@@ -204,7 +258,7 @@ local function checkScene(path, capabilitySession)
         local tail = strip_tail(text, consumed)
         local first = tail:find("%S")
         if first then
-            report(path, lineOf(consumed + first), "parse stream stopped before end of input")
+            report(path, lineOf(consumed + first), "parse stream stopped before end of input", "KAG_PARSE_FAILED")
             return
         end
     end
@@ -266,7 +320,7 @@ local function checkScene(path, capabilitySession)
                     and not local_macros[cmd] then
                     report(path, lineOf(tok.offset or 1),
                         "unknown KAG command '" .. cmd
-                            .. "' (will render as text at runtime)")
+                            .. "' (will render as text at runtime)", "KAG_UNKNOWN_COMMAND")
                 end
             end
             -- Expression pre-check (covers BOTH migrated commands and flow
@@ -306,7 +360,7 @@ local function checkScene(path, capabilitySession)
                     if not fn then
                         report(path, lineOf(tok.offset or 1),
                             "expression in [" .. cmd .. "] does not compile: "
-                                .. exp)
+                                .. exp, "KAG_INVALID_EXPRESSION")
                     end
                 end
             end
@@ -319,7 +373,7 @@ local function checkScene(path, capabilitySession)
                     schema.validate_static(cmd, params, { current_scene = path, token_index = line })
                 end)
                 if not ok then
-                    report(path, line, tostring(err2))
+                    report(path, line, tostring(err2), "KAG_INVALID_PARAMETER")
                 end
             end
         end
@@ -327,7 +381,8 @@ local function checkScene(path, capabilitySession)
     -- Structural warnings (informational lint): run after contract checks.
     -- They print with a [WARN] marker and never increment `issues`, so valid
     -- scenes keep exit code 0 regardless of how many lint hints surface.
-    structuralWarnings(path, tokens, lineOf)
+    structuralWarnings(path, tokens, lineOf, capabilitySession and capabilitySession.sceneRegistry)
+    collect_studio_scene(path, text, tokens, lineOf)
 end
 
 -- ── Structural warnings (informational lint, NOT a CI gate) ──────────
@@ -619,7 +674,7 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
                 if name ~= "" and not labels[name] then
                     warn_scene(path, lineOf(tok.offset or 1),
                         "[" .. cmd .. "] target '*" .. name
-                            .. "' not defined in this scene (label missing?)")
+                            .. "' not defined in this scene (label missing?)", "KAG_MISSING_LABEL")
                 end
             elseif type(target) == "string" then
                 -- (b) empty / whitespace-only navigation target: the scheduler
@@ -638,7 +693,7 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
                         and not registry[tbase] then
                         warn_scene(path, lineOf(tok.offset or 1),
                             "[" .. cmd .. "] cross-scene target scene '" .. tbase
-                                .. "' not found in scene directory")
+                                .. "' not found in scene directory", "KAG_MISSING_SCENE")
                     end
                 end
             end
@@ -829,7 +884,7 @@ if is_script then
     local options, paths = {}, {}
     local option_names = {
         ["--target"]="target", ["--profile"]="profile",
-        ["--project"]="project", ["--json-output"]="output",
+        ["--project"]="project", ["--json-output"]="output", ["--studio-inventory"]="studio_inventory",
     }
     local index = 1
     while index <= #arg do
@@ -851,9 +906,9 @@ if is_script then
         else paths[#paths+1] = value end
         index = index + 1
     end
-    if #paths == 0 then io.stderr:write("ks_check: at least one scene is required\n"); os.exit(2) end
+    if #paths == 0 and not options.studio_inventory then io.stderr:write("ks_check: at least one scene is required\n"); os.exit(2) end
     if not options.target then
-        if options.profile or options.project or options.output or options.capabilities_only then
+        if options.profile or options.project or options.output or options.capabilities_only or options.studio_inventory then
             io.stderr:write("ks_check: capability options require --target\n"); os.exit(2)
         end
         for _, path in ipairs(paths) do checkScene(path) end
@@ -877,6 +932,22 @@ if is_script then
         file:close()
         return json.decode(content)
     end
+    local sceneRegistry
+    if options.studio_inventory then
+        local inventory = read_json(options.studio_inventory)
+        if #paths ~= 0 or not options.output or not json.is_array(inventory) or #inventory == 0 then
+            io.stderr:write("ks_check: invalid complete Studio scene inventory\n"); os.exit(2)
+        end
+        sceneRegistry = {}
+        for _, path in ipairs(inventory) do
+            if type(path) ~= "string" or not base_name(path) then
+                io.stderr:write("ks_check: invalid scene in Studio inventory\n"); os.exit(2)
+            end
+            sceneRegistry[base_name(path)] = true
+        end
+        paths = inventory
+        studio_report = {diagnostics=json.array(), media=json.array()}
+    end
     local function failure_report(reason, path)
         return {passed=false, target=options.target, catalog_sha256=capabilities.catalog_sha256,
             analysis_scope="declared_and_catalogued_static_calls",
@@ -889,20 +960,30 @@ if is_script then
     if project ~= nil then policy, policy_error = capabilities.validate_project(project) end
     local profile_ok, profile_reason
     if profile ~= nil then profile_ok, profile_reason = capabilities.validate_profile(profile) end
-    local result
+    local result, checked_scenes
+    local function check_scenes()
+        local session = {module=capabilities, calls={}, unproven={}, capabilities_only=options.capabilities_only,
+            sceneRegistry=sceneRegistry}
+        for _, path in ipairs(paths) do checkScene(path, session) end
+        checked_scenes = true
+        return session
+    end
     if project == nil then result = failure_report(project_error, options.project)
     elseif not policy then result = failure_report(policy_error, options.project)
     elseif profile == nil then result = failure_report(profile_error, options.profile)
     elseif not profile_ok then result = failure_report(profile_reason, options.profile)
     elseif profile.target ~= options.target then result = failure_report("target_profile_mismatch", options.profile)
     else
-        local session = {module=capabilities, calls={}, unproven={}, capabilities_only=options.capabilities_only}
-        for _, path in ipairs(paths) do checkScene(path, session) end
+        local session = check_scenes()
         result = capabilities.check(policy, profile, session.calls, session.unproven)
         if issues > 0 then
             result.passed = false
             result.errors[#result.errors+1] = {reason="scene_contract_violations", count=issues}
         end
+    end
+    if studio_report then
+        if not checked_scenes then check_scenes() end
+        result.studio = studio_report
     end
     if options.output then
         local encoded, reason = json.encode(result)

@@ -208,6 +208,45 @@ def cmd_check(args):
         print("caesura check: " + str(error), file=sys.stderr)
         return 1
 
+def cmd_diagnose(args):
+    from studio_diagnostics import diagnose
+    try:
+        project = caesura_build.resolve_project(args.project)
+        selected_engine = caesura_build.find_engine(args.engine) if args.target == "native" else None
+        report = diagnose(project, args.target, engine=selected_engine)
+    except (caesura_build.BuildError, OSError, ValueError) as error:
+        print("caesura diagnose: " + str(error), file=sys.stderr)
+        return 2
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+def cmd_localize(args):
+    from studio_localization import localize
+    try:
+        project = caesura_build.resolve_project(args.project)
+        report = localize(project, args.language, export=args.export_csv, import_csv=args.import_csv,
+                          apply=args.apply, expected=args.expected_revision)
+    except (caesura_build.BuildError, OSError, ValueError) as error:
+        print("caesura localize: " + str(error), file=sys.stderr)
+        return 2
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+def cmd_asset_references(args):
+    from studio_asset_references import asset_references
+    try:
+        project = caesura_build.resolve_project(args.project)
+        report = asset_references(project, args.asset, rename=args.rename, apply=args.apply,
+                                  expected=args.expected_revision)
+    except (caesura_build.BuildError, OSError, ValueError) as error:
+        print("caesura asset-references: " + str(error), file=sys.stderr)
+        return 2
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
 def cmd_patch(args):
     raw_args = args.patch_args
     if not raw_args:
@@ -278,6 +317,31 @@ def main():
     p_check.add_argument("--json-output", help="Write the capability report to this file")
     p_check.set_defaults(func=cmd_check)
     
+    # diagnose — one machine-readable Studio and CI contract
+    p_diagnose = subparsers.add_parser("diagnose", help="Return project diagnostics as JSON")
+    p_diagnose.add_argument("project", help="Saved project directory")
+    p_diagnose.add_argument("--target", choices=["native", "web"], required=True)
+    p_diagnose.add_argument("--engine", help="Engine binary or directory for the native capability profile")
+    p_diagnose.set_defaults(func=cmd_diagnose)
+
+    p_localize = subparsers.add_parser("localize", help="Inspect, export, preview or apply Studio locale CSV")
+    p_localize.add_argument("project", help="Saved project directory")
+    p_localize.add_argument("--language", required=True)
+    locale_action = p_localize.add_mutually_exclusive_group()
+    locale_action.add_argument("--export-csv")
+    locale_action.add_argument("--import-csv")
+    p_localize.add_argument("--apply", action="store_true")
+    p_localize.add_argument("--expected-revision")
+    p_localize.set_defaults(func=cmd_localize)
+
+    p_asset_refs = subparsers.add_parser("asset-references", help="Review or apply a project asset rename")
+    p_asset_refs.add_argument("project", help="Saved project directory")
+    p_asset_refs.add_argument("asset", help="Project-relative path under assets")
+    p_asset_refs.add_argument("--rename", help="New sibling asset filename")
+    p_asset_refs.add_argument("--apply", action="store_true")
+    p_asset_refs.add_argument("--expected-revision")
+    p_asset_refs.set_defaults(func=cmd_asset_references)
+
     # patch
     p_patch = subparsers.add_parser("patch", help="Differential CARC patch creation, application, and verification")
     p_patch.add_argument("patch_args", nargs="*", help="Arguments: <base.carc> <target.carc> <delta.carc> or create|apply|verify ...")
@@ -305,7 +369,7 @@ def main():
     p_pkg = subparsers.add_parser(
         "package", help="Package a project into distributable archives (desktop ZIP / web bundle)")
     p_pkg.add_argument("project", help="Project directory or name")
-    p_pkg.add_argument("--target", choices=["windows", "web", "both", "auto"], default="windows",
+    p_pkg.add_argument("--target", choices=["native", "windows", "web", "both", "auto"], default="windows",
                        help="windows = game-only desktop ZIP, web = static site via package_game.mjs")
     p_pkg.add_argument("-o", "--out", help="Output directory (default dist/)")
     p_pkg.add_argument("--offline", action="store_true",

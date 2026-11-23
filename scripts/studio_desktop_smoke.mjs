@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
 
-const [app, evidence, mode] = process.argv.slice(2)
-if (!app || !evidence || (mode && mode !== '--visual')) {
-  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual]')
+const [app, evidence, ...modes] = process.argv.slice(2)
+if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets'].includes(mode))) {
+  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets]')
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
@@ -89,9 +89,18 @@ async function withStudio(name, action) {
       if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails))
       return result.result.value
     }
-    await until(() => evaluate('Boolean(document.querySelector(".monaco-editor .view-line"))'), 'the Monaco input')
     try {
+      await call('Page.bringToFront')
+      await call('Emulation.setFocusEmulationEnabled', { enabled: true })
+      // An unpainted hidden renderer can have a Monaco model without any
+      // viewport spans. Request a compositor image while boot is settling.
+      await call('Page.captureScreenshot', { format: 'png' })
+      await until(() => evaluate('Boolean(document.querySelector(".monaco-editor .view-line"))'), 'the Monaco input')
       await action({ call, evaluate })
+    } catch (error) {
+      const pageText = await evaluate('document.body?.innerText').catch(() => null)
+      await writeFile(path.join(evidenceDirectory, name + '-failure.txt'), pageText || '(empty document)')
+      throw error
     } finally {
       const screenshot = await call('Page.captureScreenshot', { format: 'png' })
       await writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(screenshot.data, 'base64'))
@@ -136,7 +145,7 @@ await withStudio('reopen', async ({ evaluate }) => {
 })
 console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
 
-if (mode === '--visual') {
+if (modes.includes('--visual')) {
   await writeFile(filename, '*start\n[end]\n')
   await withStudio('visual', async ({ evaluate }) => {
     const panel = 'document.querySelector(".studio-composer")'
@@ -196,4 +205,81 @@ if (mode === '--visual') {
   const media = await prepareMediaFixture(project)
   await withStudio('media', context => verifyMediaFixture(context, media, until))
   console.log('Studio package displayed its project image and streamed its project audio.')
+}
+
+if (modes.includes('--canvas')) {
+  const source = '*start\n[csp name="Aina" x=210 y=170 storage="assets/fg/girl_uniform.png"]\n[ch text="画布定位"]\n[p]\n[end]\n'
+  await writeFile(filename, source)
+  await withStudio('canvas', async ({ call, evaluate }) => {
+    await call('Page.bringToFront')
+    await call('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+    await evaluate(`(${button('查看引擎画面')}).click()`)
+    const point = await until(() => evaluate(`(() => {
+      const marker = document.querySelector('[aria-label="移动 Aina"]')
+      if (!marker) return null
+      const rect = marker.getBoundingClientRect()
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    })()`), 'the engine-linked sprite anchor')
+    await call('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1 })
+    const destination = { x: point.x + 72, y: point.y + 36 }
+    await call('Input.dispatchMouseEvent', { ...destination, type: 'mouseMoved', button: 'left', buttons: 1 })
+    await call('Input.dispatchMouseEvent', { ...destination, type: 'mouseReleased', button: 'left', clickCount: 1 })
+    await until(() => evaluate(`!(${button('保存')}).disabled`), 'two unsaved coordinate edits')
+    await evaluate(`(${button('保存')}).click()`)
+    const changed = await until(async () => {
+      const content = await readFile(filename, 'utf8')
+      return content !== source && content
+    }, 'the moved sprite coordinates on disk')
+    assert.equal(changed.replace(/x=\d+ y=\d+/u, 'x=210 y=170'), source)
+    const [, x, y] = changed.match(/x=(\d+) y=(\d+)/u)
+    assert.ok(Number(x) > 210 && Number(y) > 170, 'the sprite moved down and right')
+  })
+  console.log('Studio package dragged a live engine layer and saved both coordinates in one edit.')
+}
+
+if (modes.includes('--assets')) {
+  const media = await prepareMediaFixture(project)
+  const originalText = `*start\n[bg storage="${media.image}"]\n[ch text="背景测试"]\n[p]\n[end]\n`
+  await writeFile(filename, originalText)
+  await withStudio('rename', async ({ evaluate }) => {
+    const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+    const press = async label => {
+      const expression = button(label)
+      await until(() => evaluate(`Boolean((${expression}) && !(${expression}).disabled)`), label)
+      await evaluate(`(${expression}).click()`)
+    }
+    await evaluate(`(() => {
+      const action = document.querySelector(".studio-composer > label select")
+      action.value = "bg"
+      action.dispatchEvent(new Event("change", { bubbles: true }))
+    })()`)
+    await until(() => evaluate(`(() => {
+      const select = document.querySelector(".studio-composer select[name=asset]")
+      if (!select || !Array.from(select.options).some(option => option.value === ${JSON.stringify(media.image)})) return false
+      select.value = ${JSON.stringify(media.image)}
+      select.dispatchEvent(new Event("change", { bubbles: true }))
+      return true
+    })()`), 'the original asset selector')
+    await press('素材引用')
+    await until(() => evaluate('document.querySelector("[role=dialog]")?.innerText.includes("1 条静态引用")'), 'the exact source reference')
+    await evaluate(`(() => {
+      const field = document.querySelector("[role=dialog] input")
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "新背景.png")
+      field.dispatchEvent(new Event("input", { bubbles: true }))
+    })()`)
+    await press('预览重命名')
+    await press('应用已审阅重命名')
+    await until(async () => (await readFile(filename, 'utf8')) === originalText.replace(media.image, 'assets/bg/新背景.png'),
+      'the exact script rewrite')
+    await access(path.join(project, 'assets/bg/新背景.png'))
+    await assert.rejects(access(path.join(project, media.image)), { code: 'ENOENT' })
+  })
+  await writeFile(filename, originalText.replace(media.image, 'assets/bg/缺失背景.png'))
+  await withStudio('diagnostics', async ({ evaluate }) => {
+    await evaluate('Array.from(document.querySelectorAll("button")).find(b => b.textContent.trim() === "问题检查").click()')
+    await until(() => evaluate('document.querySelector("[role=dialog]")?.innerText.includes("缺失背景.png")'),
+      'missing asset surfaced in the actual problems panel')
+  })
+  console.log('Studio package reviewed and applied asset rename and diagnosed a missing project asset.')
 }

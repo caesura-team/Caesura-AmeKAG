@@ -105,6 +105,8 @@ function flow.load_scene(path, prepare_only)
 
     local scene = {tokens = tokens, labels = labels, path = resolved,
                    base_path = path}
+    local studio_preview = package.loaded.studio_preview_layers
+    if studio_preview then studio_preview.remember(resolved, tokens) end
     if not prepare_only then
         local payload = template_data or remember_template(compiler, tokens)
         scene_templates[scene] = payload and { data = payload, hash = srcHash } or nil

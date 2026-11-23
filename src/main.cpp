@@ -1605,6 +1605,11 @@ extern "C" int main(int argc, char* argv[]) {
     std::string scriptDir = Caesura::discoverStartupScriptDir();
     lua_State* L = engine.lua().state();
     Caesura::configureStartupLuaPath(L, scriptDir);
+    if (studioPreviewStdio &&
+        !engine.lua().loadScript((scriptDir + "studio_preview_layers.lua").c_str())) {
+        engine.shutdown();
+        return 1;
+    }
 
     // Load config first (backend selection happens here)
     engine.lua().loadScript((scriptDir + "config.lua").c_str());

@@ -1,21 +1,140 @@
 #!/usr/bin/env python3
-"""Package Studio with its native engine and pinned offline author tools."""
+"""Package Studio on its target host with the native engine and offline author tools."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import platform
 import shutil
+import struct
 import subprocess
+import sys
 import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+@dataclass(frozen=True)
+class Target:
+    name: str
+    builder: str
+    arch: str
+    engine: str
+    python: str
+    node: str
+    lua: str
+    sdl_pattern: str
+    resources: tuple[str, ...]
+    artifact: str
+
+
+TARGETS = {
+    ("win32", "x86_64"): Target(
+        "windows-x64", "--win", "--x64", "CaesuraAmeKAG.exe", "python.exe", "node.exe",
+        "external/lua/lua.exe", "SDL3.dll", ("win-unpacked/resources",), "Windows-x64.exe",
+    ),
+    ("linux", "x86_64"): Target(
+        "linux-x64", "--linux", "--x64", "CaesuraAmeKAG", "bin/python3", "bin/node",
+        "external/lua/lua", "libSDL3.so.*", ("linux-unpacked/resources",), "Linux-x86_64.AppImage",
+    ),
+    ("darwin", "arm64"): Target(
+        "macos-arm64", "--mac", "--arm64", "CaesuraAmeKAG", "bin/python3", "bin/node",
+        "external/lua/lua", "libSDL3*.dylib",
+        ("mac-arm64/Caesura Studio.app/Contents/Resources", "mac/Caesura Studio.app/Contents/Resources"),
+        "macOS-arm64.dmg",
+    ),
+}
+
+
+def host_target(system, machine):
+    normalized = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine.lower(), machine.lower())
+    try:
+        return TARGETS[system, normalized]
+    except KeyError as error:
+        raise ValueError(f"Unsupported Studio host {system}/{machine}.") from error
+
+
 def sha256(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _mach_arm64(stream, header):
+    magic = header[:4]
+    if magic in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf"):
+        order = "<" if magic[0] == 0xCF else ">"
+        return struct.unpack_from(order + "I", header, 4)[0] == 0x0100000C
+    fat = {
+        b"\xca\xfe\xba\xbe": (">", 20), b"\xbe\xba\xfe\xca": ("<", 20),
+        b"\xca\xfe\xba\xbf": (">", 32), b"\xbf\xba\xfe\xca": ("<", 32),
+    }.get(magic)
+    if fat is None:
+        return False
+    order, entry_size = fat
+    count = struct.unpack_from(order + "I", header, 4)[0]
+    if not 1 <= count <= 32:
+        return False
+    stream.seek(8)
+    entries = stream.read(count * entry_size)
+    return len(entries) == count * entry_size and any(
+        struct.unpack_from(order + "I", entries, offset)[0] == 0x0100000C
+        for offset in range(0, len(entries), entry_size)
+    )
+
+
+def matches_target(executable, target):
+    with executable.open("rb") as stream:
+        header = stream.read(64)
+        if len(header) < 64:
+            return False
+        if target.name == "windows-x64":
+            if header[:2] != b"MZ":
+                return False
+            stream.seek(struct.unpack_from("<I", header, 60)[0])
+            return stream.read(6) == b"PE\0\0\x64\x86"
+        if target.name == "linux-x64":
+            return header[:6] == b"\x7fELF\x02\x01" and struct.unpack_from("<H", header, 18)[0] == 62
+        return _mach_arm64(stream, header)
+
+
+def require_file(path):
+    if not path.is_file():
+        raise ValueError(f"Missing packaging input {path}.")
+    return path
+
+
+def require_executable(path, target):
+    require_file(path)
+    if not matches_target(path, target):
+        raise ValueError(f"Packaged binary does not match {target.name}: {path}")
+    if os.name != "nt" and not os.access(path, os.X_OK):
+        raise ValueError(f"Packaged binary is not executable: {path}")
+    return path
+
+
+def license_file(distribution, *names):
+    for name in names:
+        candidate = distribution / name
+        if candidate.is_file() and candidate.stat().st_size:
+            return candidate
+    raise ValueError(f"Missing redistributable license in {distribution}.")
+
+
+def copy_distribution(source, destination):
+    # Standalone Python uses relative links, notably bin/python3 on Unix.
+    # Keep those links while preventing dependency resolution into the host.
+    for entry in source.rglob("*"):
+        if entry.is_symlink():
+            link = entry.readlink()
+            if link.is_absolute() or not entry.resolve(strict=True).is_relative_to(source):
+                raise ValueError(f"Distribution link leaves its input tree: {entry}")
+        elif getattr(entry.lstat(), "st_file_attributes", 0) & 0x400:
+            raise ValueError(f"Distribution contains a junction: {entry}")
+    shutil.copytree(source, destination, symlinks=True)
 
 
 def add_web_player(player, staged):
@@ -25,6 +144,8 @@ def add_web_player(player, staged):
     if not isinstance(files, dict) or not files:
         raise ValueError("The Web player is missing its build source inventory.")
     for name, digest in files.items():
+        if not isinstance(name, str) or not isinstance(digest, str) or len(digest) != 64:
+            raise ValueError("Invalid entry in the Web build source inventory.")
         relative = PurePosixPath(name)
         if relative.is_absolute() or not relative.parts or relative.as_posix() != name or (
             ".." in relative.parts or "\\" in name or ":" in name
@@ -36,99 +157,181 @@ def add_web_player(player, staged):
             "package.json", "package-lock.json", "npm-shrinkwrap.json",
         }:
             output.parent.mkdir(parents=True, exist_ok=True)
+            if not source.resolve(strict=True).is_relative_to(ROOT):
+                raise ValueError(f"Web input leaves the source tree: {name}.")
             shutil.copy2(source, output)
         elif relative.parts[0] != "scripts":
             raise ValueError(f"Unexpected Web build input {name}.")
         if not output.is_file() or sha256(output) != digest:
             raise ValueError(f"Build a matching Web player before packaging Studio. Mismatch in {name}.")
-    shutil.copytree(player, staged / "web/dist")
+    copy_distribution(player, staged / "web/dist")
     return sha256(profile_file)
+
+
+def verify_web_player(engine, node):
+    # Exercise the same byte inventory and runtime catalog check that the
+    # shipped offline Web export invokes.
+    verifier = """
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+const [engine] = process.argv.slice(1)
+const helper = pathToFileURL(join(engine, 'scripts', 'web_capability_profile.mjs')).href
+const { verifyWebCapabilityProfile } = await import(helper)
+const root = join(engine, 'web', 'dist')
+const profile = JSON.parse(readFileSync(join(root, 'capabilities-build.json'), 'utf8'))
+verifyWebCapabilityProfile(root, profile, { sourceRoot: engine })
+"""
+    env = {key: value for key, value in os.environ.items() if key not in {"NODE_OPTIONS", "NODE_PATH"}}
+    subprocess.run(
+        [str(node), "--input-type=module", "-e", verifier, str(engine)],
+        cwd=engine, env=env, timeout=60, check=True,
+    )
 
 
 def tool_info(executable):
     return {
-        "version": subprocess.check_output([str(executable), "--version"], text=True).strip(),
+        "version": subprocess.check_output([str(executable), "--version"], text=True, timeout=20).strip(),
         "sha256": sha256(executable),
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", type=Path, required=True, help="CMake install directory")
-    parser.add_argument("--python", type=Path, required=True, help="Portable CPython distribution")
-    parser.add_argument("--node", type=Path, help="Portable Node distribution with node.exe and LICENSE")
-    parser.add_argument("--web-dist", type=Path, help="Precompiled Web player from this source tree")
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--electron-dist", type=Path)
-    parser.add_argument("--unpacked", action="store_true", help="Package the launchable folder")
-    parser.add_argument("--unsigned", action="store_true", help="Create an unsigned test package")
-    args = parser.parse_args()
-    editor = ROOT / "editor"
-    engine = args.engine.resolve()
-    python = args.python.resolve()
-    if bool(args.node) != bool(args.web_dist):
-        parser.error("--node and --web-dist must be provided together.")
-    if os.name != "nt":
-        parser.error("This packaging entry point currently builds Windows x64.")
-    required = (
-        engine / "CaesuraAmeKAG.exe", engine / "SDL3.dll",
-        engine / "scripts/caesura.py", engine / "external/lua/lua.exe",
-        engine / "tools/project_templates/manifest.json", python / "python.exe",
-        python / "LICENSE.txt",
-    )
-    for member in required:
-        if not member.is_file():
-            parser.error("Missing packaging input " + str(member))
+def check_inputs(engine, python, node, target):
+    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json"):
+        require_file(engine / reading)
+    license_file(engine, "LICENSE", "LICENSE.txt")
+    if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):
+        raise ValueError(f"Missing native runtime library {target.sdl_pattern}.")
+    require_executable(engine / target.engine, target)
+    require_executable(engine / target.lua, target)
+    require_executable(python / target.python, target)
+    license_file(python, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
+    if node:
+        require_executable(node / target.node, target)
+        license_file(node, "LICENSE")
 
-    npm = "npm.cmd"
-    command = [npm, "exec", "--no", "--", "electron-builder", "--win", "--x64",
-               "--config", str(editor / "electron-builder.cjs"),
-               "--config.directories.output=" + str(args.out.resolve())]
+
+def builder_command(args, target, editor):
+    command = ["npm.cmd" if os.name == "nt" else "npm", "exec", "--no", "--", "electron-builder",
+               target.builder, target.arch, "--publish", "never", "--config", str(editor / "electron-builder.cjs"),
+               "--config.directories.output=" + str(args.out)]
     if args.unpacked:
         command.append("--dir")
     if args.electron_dist:
         command.append("--config.electronDist=" + str(args.electron_dist.resolve()))
-    if args.unsigned:
-        command.append("--config.win.signAndEditExecutable=false")
+    return command
+
+
+def verify_payload(output, target, expected, unsigned):
+    resources = next((output / item for item in target.resources if (output / item / "app.asar").is_file()), None)
+    if resources is None:
+        raise ValueError(f"Studio unpacked resources are missing in {output}.")
+    engine = resources / "engine"
+    python = resources / "toolchain/python"
+    node = resources / "toolchain/node" if "node" in expected else None
+    check_inputs(engine, python, node, target)
+    embedded = json.loads(require_file(engine / "STUDIO-TOOLCHAIN.json").read_text(encoding="utf-8"))
+    if embedded != expected:
+        raise ValueError("Packaged Studio toolchain manifest changed.")
+    measured = {
+        "engineSha256": sha256(engine / target.engine),
+        "pythonSha256": sha256(python / target.python),
+    }
+    pinned = {"engineSha256": expected["engineSha256"], "pythonSha256": expected["python"]["sha256"]}
+    if node:
+        measured["nodeSha256"] = sha256(node / target.node)
+        pinned["nodeSha256"] = expected["node"]["sha256"]
+        if sha256(engine / "web/dist/capabilities-build.json") != expected["webProfileSha256"]:
+            raise ValueError("Packaged Studio Web capability profile changed.")
+        verify_web_player(engine, node / target.node)
+    # macOS signing can rewrite nested Mach-O executables. Accept changed
+    # bytes only after verifying the enclosing bundle and its nested code.
+    if measured != pinned:
+        if target.name != "macos-arm64" or unsigned:
+            raise ValueError("A packaged Studio tool differs from its verified input.")
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", str(resources.parent.parent)], check=True)
+
+
+def verify_archive(output, target, editor):
+    version = json.loads((editor / "package.json").read_text(encoding="utf-8"))["version"]
+    artifact = require_file(output / f"Caesura-Studio-{version}-{target.artifact}")
+    if target.name == "linux-x64":
+        with artifact.open("rb") as stream:
+            header = stream.read(11)
+        if header[:4] != b"\x7fELF" or header[8:11] != b"AI\x02" or not os.access(artifact, os.X_OK):
+            raise ValueError(f"AppImage is missing its executable Type 2 runtime: {artifact}")
+    if not artifact.stat().st_size:
+        raise ValueError(f"Studio artifact is empty: {artifact}")
+    return artifact
+
+
+def package(args, target):
+    editor = ROOT / "editor"
+    check_inputs(args.engine, args.python, args.node, target)
+    command = builder_command(args, target, editor)
     (ROOT / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="studio-payload-", dir=ROOT / "build") as temporary:
         payload = Path(temporary)
         staged = payload / "engine"
-        shutil.copytree(engine, staged)
+        python_stage = payload / "python"
+        copy_distribution(args.engine, staged)
+        copy_distribution(args.python, python_stage)
+        python_license = license_file(python_stage, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
+        if python_license.parent != python_stage:
+            shutil.copy2(python_license, python_stage / "LICENSE.txt")
         shutil.copy2(ROOT / "docs/guides/studio-getting-started.md", staged / "Studio-Guide.txt")
         toolchain = {
-            "python": tool_info(python / "python.exe"),
-            "engineSha256": sha256(staged / "CaesuraAmeKAG.exe"),
-            "platform": "windows-x64",
+            "python": tool_info(python_stage / target.python),
+            "engineSha256": sha256(staged / target.engine),
+            "platform": target.name,
         }
         env = os.environ.copy()
         env.pop("CAESURA_STUDIO_NODE_ROOT", None)
         if args.node:
-            node_root = args.node.resolve()
             node_stage = payload / "node"
-            node_stage.mkdir()
-            for name in ("node.exe", "LICENSE"):
-                shutil.copy2(node_root / name, node_stage / name)
-            toolchain["node"] = tool_info(node_stage / "node.exe")
-            toolchain["webProfileSha256"] = add_web_player(args.web_dist.resolve(), staged)
+            (node_stage / target.node).parent.mkdir(parents=True)
+            shutil.copy2(args.node / target.node, node_stage / target.node)
+            shutil.copy2(args.node / "LICENSE", node_stage / "LICENSE")
+            toolchain["node"] = tool_info(node_stage / target.node)
+            toolchain["webProfileSha256"] = add_web_player(args.web_dist, staged)
+            verify_web_player(staged, node_stage / target.node)
             env["CAESURA_STUDIO_NODE_ROOT"] = os.path.relpath(node_stage, editor)
         (staged / "STUDIO-TOOLCHAIN.json").write_text(
             json.dumps(toolchain, indent=2) + "\n", encoding="utf-8",
         )
         env["CAESURA_STUDIO_ENGINE_ROOT"] = os.path.relpath(staged, editor)
-        env["CAESURA_STUDIO_PYTHON_ROOT"] = os.path.relpath(python, editor)
+        env["CAESURA_STUDIO_PYTHON_ROOT"] = os.path.relpath(python_stage, editor)
+        env["CAESURA_STUDIO_UNSIGNED"] = "1" if args.unsigned else "0"
         if args.unsigned:
             env["CSC_IDENTITY_AUTO_DISCOVERY"] = "false"
-        subprocess.run([npm, "run", "build"], cwd=editor, check=True)
+        subprocess.run([command[0], "run", "build"], cwd=editor, check=True)
         subprocess.run(command, cwd=editor, env=env, check=True)
-    output = args.out.resolve() / "win-unpacked" / "resources"
-    expected = [output / "app.asar", output / "engine/CaesuraAmeKAG.exe",
-                output / "toolchain/python/python.exe", output / "engine/STUDIO-TOOLCHAIN.json"]
-    if args.node:
-        expected += [output / "toolchain/node/node.exe", output / "engine/web/dist/capabilities-build.json"]
-    for member in expected:
-        if not member.is_file():
-            raise SystemExit("Missing Studio payload " + str(member))
+    verify_payload(args.out, target, toolchain, args.unsigned)
+    artifact = args.out if args.unpacked else verify_archive(args.out, target, editor)
+    print(f"Verified {target.name} Studio package at {artifact}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path, required=True, help="Flat native CMake installation")
+    parser.add_argument("--python", type=Path, required=True, help="Portable CPython distribution")
+    parser.add_argument("--node", type=Path, help="Portable Node distribution with its LICENSE")
+    parser.add_argument("--web-dist", type=Path, help="Precompiled Web player from this source tree")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--electron-dist", type=Path)
+    parser.add_argument("--unpacked", action="store_true", help="Package the launchable folder")
+    parser.add_argument("--unsigned", action="store_true", help="Disable code signing for a test package")
+    args = parser.parse_args()
+    if bool(args.node) != bool(args.web_dist):
+        parser.error("--node and --web-dist must be provided together.")
+    for name in ("engine", "python", "node", "web_dist", "out"):
+        value = getattr(args, name)
+        if value:
+            setattr(args, name, value.resolve())
+    try:
+        package(args, host_target(sys.platform, platform.machine()))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise SystemExit(f"Studio packaging failed: {error}") from error
 
 
 if __name__ == "__main__":

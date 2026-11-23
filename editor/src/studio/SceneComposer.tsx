@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { request, type StudioAsset, type StudioAssetKind, type StudioBridge, type StudioSceneOutline } from './bridge'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { request, type StudioAsset, type StudioAssetKind, type StudioAssetReferenceReport, type StudioBridge, type StudioResult, type StudioSceneOutline } from './bridge'
 import { AuthorTimeline } from './AuthorTimeline'
+import { AssetReferencesView } from './AssetReferencesView'
 import type { PositionedEdit } from './positionedEdits'
 import { actionNames, assetActions, composeAction, type SceneAction } from './sceneActions'
 
@@ -10,6 +11,10 @@ interface Props {
   path: string
   source: string
   disabled: boolean
+  projectDocuments?: readonly string[]
+  savedForAssetChange?: boolean
+  onNavigateReference?: (path: string, line: number, column?: number) => void
+  renameAsset?: (asset: string, leaf: string, revision: string) => Promise<StudioResult<StudioAssetReferenceReport>>
   onNavigate?: (path: string, source: string, offset: number) => void
   onChangeSource?: (path: string, source: string, edits: readonly PositionedEdit[]) => void
   onInsert: (path: string, source: string, byteOffset: number, statement: string) => void
@@ -19,10 +24,11 @@ function isAssetAction(action: SceneAction): action is StudioAssetKind {
   return Object.hasOwn(assetActions, action)
 }
 
-export function SceneComposer({ bridge, sessionId, path, source, disabled, onInsert, onChangeSource, onNavigate }: Props) {
+export function SceneComposer({ bridge, sessionId, path, source, disabled, onInsert, onChangeSource, onNavigate, projectDocuments, savedForAssetChange, onNavigateReference, renameAsset }: Props) {
   const [choice, setChoice] = useState<SceneAction>('dialogue')
   const [scene, setScene] = useState<string>()
   const [assetPath, setAssetPath] = useState('')
+  const [referenceAsset, setReferenceAsset] = useState<StudioAsset>()
   const [assets, setAssets] = useState<StudioAsset[]>([])
   const [assetError, setAssetError] = useState<string>()
   const [assetMedia, setAssetMedia] = useState<{ asset: StudioAsset; result: Awaited<ReturnType<NonNullable<StudioBridge['assetPreviewUrl']>>> }>()
@@ -31,24 +37,25 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
   const [editError, setEditError] = useState<string>()
   const assetEpoch = useRef(0)
 
-  useEffect(() => {
+  const refreshAssets = useCallback(async () => {
     if (!bridge.listAssets) return
-    const refresh = async () => {
-      const epoch = ++assetEpoch.current
-      const result = await request(() => bridge.listAssets!(sessionId))
-      if (epoch !== assetEpoch.current) return
-      if (result.ok) {
-        setAssets(result.value.assets)
-        setAssetError(undefined)
-      } else setAssetError(result.error.message)
-    }
-    void refresh()
-    window.addEventListener('focus', refresh)
+    const epoch = ++assetEpoch.current
+    const result = await request(() => bridge.listAssets!(sessionId))
+    if (epoch !== assetEpoch.current) return
+    if (result.ok) {
+      setAssets(result.value.assets)
+      setAssetError(undefined)
+    } else setAssetError(result.error.message)
+  }, [bridge, sessionId])
+
+  useEffect(() => {
+    void refreshAssets()
+    window.addEventListener('focus', refreshAssets)
     return () => {
       assetEpoch.current++
-      window.removeEventListener('focus', refresh)
+      window.removeEventListener('focus', refreshAssets)
     }
-  }, [bridge, sessionId])
+  }, [refreshAssets])
 
   useEffect(() => {
     if (!bridge.sceneBoundaries) return
@@ -164,6 +171,11 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
             {bridge.importAsset && (
               <button type="button" disabled={disabled || importing} onClick={() => void importAsset()}>导入{assetActions[kind]}</button>
             )}
+            {selectedAsset && bridge.assetReferences && (
+              <button type="button" disabled={disabled || !savedForAssetChange}
+                title={!savedForAssetChange ? '先保存工程修改' : undefined}
+                onClick={() => setReferenceAsset(selectedAsset)}>素材引用</button>
+            )}
             {assetError && <p className="studio-error" role="alert">{assetError}</p>}
             {mediaResult && !mediaResult.ok && <p className="studio-error" role="status">{mediaResult.error.message}</p>}
             {preview && (kind === 'bg' || kind === 'fg'
@@ -175,9 +187,11 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
         {choice === 'fg' && (
           <>
             <label>角色名称<input name="name" required /></label>
+            <label>图层名称<input name="layer" placeholder="例如 主角" /></label>
             <div className="studio-position">
               <label>横向位置<input name="x" type="number" defaultValue={0} required /></label>
               <label>纵向位置<input name="y" type="number" defaultValue={0} required /></label>
+              <label>层级<input name="z" type="number" min={-1024} max={1024} defaultValue={1} /></label>
             </div>
           </>
         )}
@@ -208,13 +222,19 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
         </button>
       </form>
       {onChangeSource && outline?.properties?.filter((item) => (item.label ?? '') === sceneKey).map((item) => (
-        <PositionFields key={item.offset + ':' + item.x?.expected + ':' + item.y?.expected}
+        <PositionFields key={item.offset + ':' + item.x?.expected + ':' + item.y?.expected + ':' + item.z?.expected}
           item={item} disabled={disabled} onChange={(edits) => onChangeSource(path, source, edits)} />
       ))}
       {onChangeSource && onNavigate && timeline.length > 0 && (
         <AuthorTimeline cues={timeline} disabled={disabled || !outline}
           apply={(edits) => onChangeSource(path, source, edits)}
           navigate={(offset) => onNavigate(path, source, offset)} />
+      )}
+      {referenceAsset && bridge.assetReferences && (
+        <AssetReferencesView bridge={bridge} sessionId={sessionId} asset={referenceAsset}
+          documents={projectDocuments ?? []} disabled={!savedForAssetChange || disabled}
+          onClose={() => setReferenceAsset(undefined)} onNavigate={onNavigateReference} renameAsset={renameAsset}
+          onApplied={(path) => { setAssetPath(path); void refreshAssets() }} />
       )}
     </aside>
   )
@@ -245,7 +265,7 @@ function PositionFields({ item, disabled, onChange }: {
         try {
           const fields = new FormData(event.currentTarget)
           const edits: PositionedEdit[] = []
-          for (const axis of ['x', 'y'] as const) {
+          for (const axis of ['x', 'y', 'z'] as const) {
             const original = item[axis]
             if (!original) continue
             const raw = fields.get(axis)
@@ -264,6 +284,7 @@ function PositionFields({ item, disabled, onChange }: {
         <div className="studio-position">
           {item.x && <label>横向坐标<input name="x" type="number" step="any" defaultValue={item.x.value} required /></label>}
           {item.y && <label>纵向坐标<input name="y" type="number" step="any" defaultValue={item.y.value} required /></label>}
+          {item.z && <label>层级<input name="z" type="number" min={-1024} max={1024} step="any" defaultValue={item.z.value} required /></label>}
         </div>
         {error && <p className="studio-error" role="alert">{error}</p>}
         <button type="submit" disabled={disabled}>应用坐标</button>

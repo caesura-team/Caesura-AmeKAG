@@ -37,7 +37,7 @@ try {
   const initialSave = await waitForSave()
   assert.ok(initialSave.byteLength > 0, 'Opening scene creates a real save')
   await tasks.stopPreview()
-  await writeFile(path.join(root, 'story.ks'), '*start\n[ch name="旁白" text="预览重启"]\n[p]\n[end]\n')
+  await writeFile(path.join(root, 'story.ks'), '*start\n[csp name="Aina" x=210 y=170 z=7 storage="assets/fg/girl_uniform.png"]\n[ch name="旁白" text="预览重启"]\n[p]\n[end]\n')
   await tasks.startPreview(project)
   assert.deepEqual(await waitForSave(), initialSave, 'A fresh preview build retains the previous native save')
   await tasks.stopPreview()
@@ -50,8 +50,25 @@ try {
     assert.equal(frame.revision, createHash('sha256').update(await readFile(path.join(root, 'story.ks'))).digest('hex'))
     assert.ok(Number.isInteger(frame.logicalWidth) && frame.logicalWidth > 0)
     assert.ok(Number.isInteger(frame.logicalHeight) && frame.logicalHeight > 0)
+    assert.deepEqual(frame.anchors, [{ tokenIndex: 2, x: 210, y: 170, z: 7 }])
     await writeFile(path.join(evidence, 'native-preview.png'), Buffer.from(frame.png, 'base64'))
     assert.deepEqual(await waitForSave(), initialSave, 'The canvas snapshot preserves the visible preview save')
+
+    const branching = '*start\n[select]\n[sel target=*forest text="走向森林"]\n[sel target=*city text="进城"]\n[endselect]\n[end]\n' +
+      '*forest\n[ch text="森林里的结局"]\n[p]\n[end]\n*city\n[ch text="城市的结局"]\n[p]\n[end]\n'
+    await writeFile(path.join(root, 'story.ks'), branching)
+    const choice = await tasks.capturePreview(project)
+    const first = await tasks.capturePreview(project, { frameId: choice.frameId, x: 75, y: 455 })
+    const restart = await tasks.capturePreview(project)
+    const second = await tasks.capturePreview(project, { frameId: restart.frameId, x: 75, y: 500 })
+    assert.ok(first.tokenIndex > choice.tokenIndex && second.tokenIndex > first.tokenIndex)
+    await writeFile(path.join(evidence, 'forest.png'), Buffer.from(first.png, 'base64'))
+    await writeFile(path.join(evidence, 'city.png'), Buffer.from(second.png, 'base64'))
+    const paused = await tasks.capturePreview(project, { frameId: second.frameId, stopAt: second.tokenIndex })
+    assert.equal(paused.pausedAt, second.tokenIndex, 'Replay really stops before the requested KAG token')
+    await writeFile(path.join(root, 'story.ks'), branching.replace('城市的结局', '修改过的结局'))
+    await assert.rejects(tasks.capturePreview(project, { frameId: paused.frameId, x: 120, y: 500 }),
+      { code: 'PREVIEW_INPUT_STALE' })
   }
   const exported = await tasks.exportWindows(project, path.join(evidence, '导出'))
   assert.ok((await readdir(exported.output)).some(file => file.endsWith('-win64.zip')))

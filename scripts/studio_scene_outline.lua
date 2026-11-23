@@ -81,7 +81,7 @@ local function outline(source)
         end
     end
 
-    for _, token in ipairs(tokenizer.parse_with_offsets(source, true)) do
+    for token_index, token in ipairs(tokenizer.parse_with_offsets(source, true)) do
         if token.type == "label" and #stack == 0 and not buttons then
             finish(token.offset - 1)
             local next_label = "*" .. token.name
@@ -156,12 +156,13 @@ local function outline(source)
                     graph.links[#graph.links + 1] = link
                 end
                 if #stack == 0 and cmd == "csp" then
-                    local x, y = numeric(token, "x"), numeric(token, "y")
+                    local x, y, z = numeric(token, "x"), numeric(token, "y"), numeric(token, "z")
                     local name = parameter_index(token, { "name", "1" })
-                    if x or y then
+                    if x or y or z then
                         properties[#properties + 1] = {
                             label = label or json.null, offset = token.offset - 1,
                             name = name and token.params[name][2] or "csp", x = x, y = y,
+                            tokenIndex = token_index, z = z,
                         }
                     end
                 end

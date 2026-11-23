@@ -10,7 +10,8 @@ export function useSourceEditor(
   openDocument: (path: string) => Promise<void>,
 ) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
-  const navigation = useRef<{ modelPath: string; source: string; offset: number }>()
+  const navigation = useRef<{ modelPath: string } &
+    ({ source: string; offset: number } | { line: number; column: number })>()
 
   function navigateWhenReady() {
     const editor = editorRef.current
@@ -18,8 +19,10 @@ export function useSourceEditor(
     const pending = navigation.current
     if (!pending || !editor || !model || model.uri.path !== pending.modelPath) return
     navigation.current = undefined
-    if (model.getValue() !== pending.source) return
-    const position = model.getPositionAt(sceneInsertion(pending.source, pending.offset, '').position)
+    if ('source' in pending && model.getValue() !== pending.source) return
+    const position = 'source' in pending
+      ? model.getPositionAt(sceneInsertion(pending.source, pending.offset, '').position)
+      : model.validatePosition({ lineNumber: pending.line, column: pending.column })
     editor.setPosition(position)
     editor.revealPositionInCenterIfOutsideViewport(position)
     editor.focus()
@@ -66,6 +69,12 @@ export function useSourceEditor(
     navigate: async (path: string, source: string, offset: number) => {
       if (!sessionId) return
       navigation.current = { modelPath: '/' + sessionId + '/' + path, source, offset }
+      await openDocument(path)
+      navigateWhenReady()
+    },
+    navigateLine: async (path: string, line: number, column = 1) => {
+      if (!sessionId) return
+      navigation.current = { modelPath: '/' + sessionId + '/' + path, line, column }
       await openDocument(path)
       navigateWhenReady()
     },

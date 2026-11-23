@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { request, type StudioBridge, type StudioDocument, type StudioDraft, type StudioRecentProject, type StudioTemplate, type StudioWorkspace } from './bridge'
+import { exportFinished, request, type StudioAssetReferenceReport, type StudioBridge, type StudioDocument, type StudioDraft, type StudioExportJob, type StudioRecentProject, type StudioResult, type StudioTemplate, type StudioWorkspace } from './bridge'
 import { applySourceChanges, displaySource, type SourceChange } from './sourceText'
 
 interface OpenDocument {
@@ -25,6 +25,10 @@ interface Workbench {
   draftError?: string
   projectOperation?: 'preview' | 'export-windows' | 'export-web'
   projectResult?: { message: string; log?: string }
+  exportJob?: StudioExportJob
+  exportStatusError?: string
+  exportActionError?: string
+  exportCancelPending?: boolean
 }
 
 const empty: Workbench = { project: null, recent: [], files: [], active: null, busy: false }
@@ -35,11 +39,63 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   const live = useRef(state)
   const draftsOnDisk = useRef(new Map<string, StudioDraft>())
   const pendingDrafts = useRef(new Map<string, Promise<boolean>>())
+  const exportObservation = useRef(0)
 
   const update = useCallback((transform: (previous: Workbench) => Workbench) => {
     live.current = transform(live.current)
     setState(live.current)
   }, [])
+
+  const applyExportSnapshot = useCallback((job: StudioExportJob) => {
+    const finished = exportFinished(job)
+    update((current) => ({
+      ...current,
+      busy: !finished,
+      projectOperation: finished ? undefined : current.projectOperation,
+      exportJob: job,
+      exportStatusError: undefined,
+      exportActionError: finished ? undefined : current.exportActionError,
+    }))
+  }, [update])
+
+  const exportSession = state.project?.sessionId
+  const exportId = state.exportJob?.jobId
+  const exportActive = !!state.exportJob && !exportFinished(state.exportJob)
+  const observing = exportActive && !state.exportCancelPending
+  useEffect(() => {
+    const status = bridge.exportStatus
+    if (!exportSession || !exportId || !observing || !status) return
+
+    let stopped = false
+    let timer = 0
+    const observation = exportObservation.current
+    const latest = () => !stopped && exportObservation.current === observation
+      && live.current.project?.sessionId === exportSession
+      && live.current.exportJob?.jobId === exportId
+      && !live.current.exportCancelPending
+
+    async function poll() {
+      if (!latest()) return
+      const reply = await request(() => status!(exportSession!, exportId!))
+      if (!latest()) return
+      if (reply.ok && reply.value.jobId === exportId) {
+        applyExportSnapshot(reply.value)
+        if (!exportFinished(reply.value)) timer = window.setTimeout(poll, 250)
+      } else {
+        update((current) => ({
+          ...current,
+          exportStatusError: reply.ok ? '导出任务身份已改变。' : reply.error.message,
+        }))
+        timer = window.setTimeout(poll, 500)
+      }
+    }
+
+    timer = window.setTimeout(poll, 250)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [bridge, exportSession, exportId, observing, applyExportSnapshot, update])
 
   function updateFile(path: string, transform: (file: OpenDocument) => OpenDocument) {
     update((current) => ({
@@ -303,8 +359,14 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   async function runProject(operation: 'preview' | 'export-windows' | 'export-web') {
     const { project, busy, files } = live.current
-    if (!project || busy || files.some((file) => dirty(file) || file.saving || file.draft)) return
-    update((current) => ({ ...current, busy: true, projectOperation: operation, error: undefined, projectResult: undefined }))
+    if (!project || busy || live.current.switchRequest || files.some((file) => dirty(file) || file.saving || file.draft || file.conflict)) return
+    const target = operation === 'export-windows'
+      ? bridge.authorPlatform && bridge.authorPlatform !== 'win32' ? 'native' : 'windows'
+      : operation === 'export-web' ? 'web' : null
+    update((current) => ({
+      ...current, busy: true, projectOperation: operation, error: undefined, projectResult: undefined,
+      ...(target && { exportJob: undefined, exportStatusError: undefined, exportActionError: undefined }),
+    }))
     try {
       if (operation === 'preview' && bridge.previewStart) {
         const result = await request(() => bridge.previewStart!(project.sessionId))
@@ -312,7 +374,14 @@ export function useStudioWorkspace(bridge: StudioBridge) {
           ? { ...current, projectResult: { message: result.value.running ? '预览已启动' : '预览未启动' } }
           : { ...current, error: result.error.message })
       }
-      const exporter = operation === 'export-windows' ? bridge.exportWindows : operation === 'export-web' ? bridge.exportWeb : undefined
+      if (target && bridge.startExport && bridge.exportStatus) {
+        const result = await request(() => bridge.startExport!(project.sessionId, target))
+        if (live.current.project?.sessionId !== project.sessionId) return
+        if (result.ok && result.value) applyExportSnapshot(result.value)
+        if (!result.ok) update((current) => ({ ...current, error: result.error.message }))
+        return
+      }
+      const exporter = target === 'windows' ? bridge.exportWindows : target === 'web' ? bridge.exportWeb : undefined
       if (exporter) {
         const result = await request(() => exporter(project.sessionId))
         if (result.ok && result.value === null) return
@@ -321,14 +390,91 @@ export function useStudioWorkspace(bridge: StudioBridge) {
           : { ...current, error: result.error.message })
       }
     } finally {
-      update((current) => ({ ...current, busy: false, projectOperation: undefined }))
+      update((current) => {
+        if (target && current.exportJob && !exportFinished(current.exportJob)) return current
+        return { ...current, busy: false, projectOperation: undefined }
+      })
+    }
+  }
+
+  async function cancelExport() {
+    const { project, exportJob, exportCancelPending } = live.current
+    if (!project || !exportJob || !exportJob.cancellable || exportCancelPending || !bridge.cancelExport) return
+    ++exportObservation.current // an outstanding status response precedes cancellation
+    update((current) => ({ ...current, exportCancelPending: true, exportActionError: undefined }))
+    const result = await request(() => bridge.cancelExport!(project.sessionId, exportJob.jobId))
+    if (live.current.project?.sessionId !== project.sessionId || live.current.exportJob?.jobId !== exportJob.jobId) return
+    if (result.ok && result.value.jobId === exportJob.jobId) {
+      applyExportSnapshot(result.value)
+    } else {
+      update((current) => ({
+        ...current,
+        exportActionError: result.ok ? '导出任务身份已改变。' : result.error.message,
+        exportJob: !result.ok && result.error.code === 'EXPORT_COMMITTING'
+          ? { ...exportJob, cancellable: false } : current.exportJob,
+      }))
+    }
+    update((current) => ({ ...current, exportCancelPending: false }))
+  }
+
+  async function showExport() {
+    const { project, exportJob } = live.current
+    const reveal = bridge.showExport
+    if (!project || exportJob?.phase !== 'succeeded' || !reveal) return
+    const result = await request(() => reveal(project.sessionId, exportJob.jobId))
+    if (live.current.project?.sessionId !== project.sessionId || live.current.exportJob?.jobId !== exportJob.jobId) return
+    update((current) => ({ ...current, exportActionError: result.ok ? undefined : result.error.message }))
+  }
+
+  async function renameAsset(asset: string, leaf: string, revision: string): Promise<StudioResult<StudioAssetReferenceReport>> {
+    const rename = bridge.assetRename
+    const { project, busy, reading, files, switchRequest } = live.current
+    if (!project || !rename || busy || reading || switchRequest || files.some((file) => dirty(file) || file.saving || file.draft || file.conflict)) {
+      return { ok: false, error: { code: 'SOURCE_NOT_READY', message: '请先保存工程修改，再应用重命名。' } }
+    }
+
+    update((current) => ({ ...current, busy: true, error: undefined }))
+    try {
+      // A leftover backup can exactly match the old saved disk bytes.
+      // Flush it before updating either files or their disk baselines.
+      const flushed = await Promise.all(files.map((file) => queueDraft(project, file.saved.path)))
+      if (flushed.some((success) => !success)) {
+        return { ok: false, error: { code: 'DRAFT_SYNC_FAILED', message: '草稿同步失败，素材仍可重新预览。' } }
+      }
+      const result = await request(() => rename(project.sessionId, asset, leaf, revision))
+      if (!result.ok || !result.value.applied || live.current.project?.sessionId !== project.sessionId) return result
+      const changed = new Set(result.value.references.filter((item) => item.kind === 'rewrite').map((item) => item.path))
+      const observed = await Promise.all(files.filter((file) => changed.has(file.saved.path)).map(async ({ saved }) => ({
+        saved, result: await request(() => bridge.readDocument(project.sessionId, saved.path)),
+      })))
+      if (live.current.project?.sessionId !== project.sessionId) return result
+      const byPath = new Map(observed.map((item) => [item.saved.path, item]))
+      update((current) => {
+        let readError = current.readError
+        const refreshed = current.files.flatMap((file) => {
+          const updateForFile = byPath.get(file.saved.path)
+          if (!updateForFile || updateForFile.saved.revision !== file.saved.revision || dirty(file)) return [file]
+          const reread = updateForFile.result
+          if (reread.ok) return [{ ...file, saved: reread.value, text: reread.value.text }]
+          // The old clean buffer no longer represents disk. Close it and
+          // let the existing read-error action retry the rewritten file.
+          readError = { path: file.saved.path, message: '素材已重命名，刷新剧本时遇到错误。' + reread.error.message }
+          return []
+        })
+        const active = refreshed.some((file) => file.saved.path === current.active)
+          ? current.active : refreshed.at(-1)?.saved.path ?? null
+        return { ...current, files: refreshed, active, readError }
+      })
+      return result
+    } finally {
+      if (live.current.project?.sessionId === project.sessionId) update((current) => ({ ...current, busy: false }))
     }
   }
 
   return {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
     openDocument, closeDocument, edit, save, saveAll, resolveDraft, compareDisk, resolveConflict,
-    askProjectAction, runProject,
+    askProjectAction, runProject, cancelExport, showExport, renameAsset,
     openGuide: async () => {
       if (!bridge.openGuide) return
       const result = await request(bridge.openGuide)

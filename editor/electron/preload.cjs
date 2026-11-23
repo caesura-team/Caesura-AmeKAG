@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('caesuraStudio', {
+  authorPlatform: process.platform,
   openGuide: () => ipcRenderer.invoke('studio:open-guide'),
   initialProject: () => ipcRenderer.invoke('studio:initial-project'),
   openProject: () => ipcRenderer.invoke('studio:open-project'),
@@ -24,8 +25,19 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   clearDraft: (sessionId, path, text) => ipcRenderer.invoke('studio:clear-draft', sessionId, path, text),
   createProject: template => ipcRenderer.invoke('studio:create-project', template),
   previewStart: sessionId => ipcRenderer.invoke('studio:preview-start', sessionId),
-  previewFrame: sessionId => ipcRenderer.invoke('studio:preview-frame', sessionId),
+  previewFrame: (sessionId, input) => ipcRenderer.invoke('studio:preview-frame', sessionId, input),
+  checkProject: (sessionId, target) => ipcRenderer.invoke('studio:check-project', sessionId, target),
+  localizeLint: (sessionId, language) => ipcRenderer.invoke('studio:localize-lint', sessionId, language),
+  localizeExport: (sessionId, language) => ipcRenderer.invoke('studio:localize-export', sessionId, language),
+  localizePreview: (sessionId, language) => ipcRenderer.invoke('studio:localize-preview', sessionId, language),
+  localizeApply: (sessionId, language, revision) => ipcRenderer.invoke('studio:localize-apply', sessionId, language, revision),
+  assetReferences: (sessionId, asset, newLeaf) => ipcRenderer.invoke('studio:asset-references', sessionId, asset, newLeaf),
+  assetRename: (sessionId, asset, newLeaf, revision) => ipcRenderer.invoke('studio:asset-rename', sessionId, asset, newLeaf, revision),
   sceneBoundaries: (sessionId, request) => ipcRenderer.invoke('studio:scene-boundaries', sessionId, request),
+  startExport: (sessionId, target) => ipcRenderer.invoke('studio:start-export', sessionId, target),
+  exportStatus: (sessionId, jobId) => ipcRenderer.invoke('studio:export-status', sessionId, jobId),
+  cancelExport: (sessionId, jobId) => ipcRenderer.invoke('studio:cancel-export', sessionId, jobId),
+  showExport: (sessionId, jobId) => ipcRenderer.invoke('studio:show-export', sessionId, jobId),
   exportWindows: sessionId => ipcRenderer.invoke('studio:export-windows', sessionId),
   exportWeb: sessionId => ipcRenderer.invoke('studio:export-web', sessionId),
 })

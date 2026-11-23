@@ -5,6 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
 const { WorkspaceWorker, studioError } = require('./workspace.cjs')
+const { StudioExportJobs } = require('./export-jobs.cjs')
 
 const attemptName = /^caesura-preview-[A-Za-z0-9]{6}$/u
 
@@ -98,14 +99,17 @@ function run(executable, args, cwd, { showWindow = false, env = process.env, inp
 }
 
 class StudioGameTasks {
-  constructor(engineRoot, python, cache, node) {
+  constructor(engineRoot, python, cache, node, engineBinary) {
     this.engineRoot = engineRoot
     this.python = python
     this.cache = cache
     this.node = node
+    this.engineBinary = engineBinary
+    this.exportJobs = new StudioExportJobs((project, target, output) => this.#launchExport(project, target, output))
     this.active = null
     this.commands = new Set()
     this.captures = new Set()
+    this.previewHistory = null
     this.disposing = false
   }
 
@@ -116,31 +120,54 @@ class StudioGameTasks {
     return this.#cli(['create', path.basename(destination), '--template', template, '--out', destination])
   }
 
-  async exportWindows(project, output) {
-    if (os.platform() !== 'win32') {
+  startExport(session, project, target, output) {
+    if (!project.entry || !project.entry.toLowerCase().endsWith('.ks')) {
+      throw studioError('INVALID_PROJECT', 'Select an entry scene before exporting.')
+    }
+    if (target === 'windows' && os.platform() !== 'win32') {
       throw studioError('TARGET_UNSUPPORTED', 'Windows export requires the Windows author package.')
     }
-    const result = await this.#cli([
-      'package', project.root, '--target', 'windows', '--entry', project.entry,
-      '--out', output, '--engine', this.#engine(),
-    ])
-    return { output, log: result.logs }
+    return this.exportJobs.start(session, project, target, output)
+  }
+
+  exportStatus(session, id) {
+    return this.exportJobs.status(session, id)
+  }
+
+  cancelExport(session, id) {
+    return this.exportJobs.cancel(session, id)
+  }
+
+  async exportWindows(project, output) {
+    return this.#waitLegacyExport(project, 'windows', output)
   }
 
   async exportWeb(project, output) {
-    try {
-      await Promise.all([
-        fs.access(this.node),
-        fs.access(path.join(this.engineRoot, 'web', 'dist', 'capabilities-build.json')),
-      ])
-    } catch {
-      throw studioError('TOOLS_NOT_FOUND', 'This Studio installation is missing the offline Web player or author tools.')
+    return this.#waitLegacyExport(project, 'web', output)
+  }
+
+  async #waitLegacyExport(project, target, output) {
+    const session = project.sessionId || 'internal'
+    const started = this.startExport(session, project, target, output)
+    const result = await this.exportJobs.wait(session, started.jobId)
+    if (result.phase !== 'succeeded') {
+      throw studioError(result.error?.code || 'CANCELLED',
+        [result.error?.message || 'Export cancelled.', result.log.trim()].filter(Boolean).join('\n'))
     }
-    const result = await this.#cli([
-      'package', project.root, '--target', 'web', '--entry', project.entry,
-      '--offline', '--output-root', output,
-    ], { CAESURA_NODE: this.node })
-    return { output, log: result.logs }
+    return { output: result.output, log: result.log, artifacts: result.artifacts }
+  }
+
+  #launchExport(project, target, output) {
+    const script = path.join(this.engineRoot, 'scripts', 'studio_export.py')
+    const env = { ...process.env, CAESURA_LUA: this.#lua(), CAESURA_NODE: this.node || '' }
+    for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'LUA_INIT', 'LUA_INIT_5_4', 'LUA_PATH', 'LUA_PATH_5_4',
+      'LUA_CPATH', 'LUA_CPATH_5_4', 'CAESURA_RESOURCE_ROOT']) {
+      delete env[name]
+    }
+    const args = ['-I', '-B', '-u', '-X', 'utf8', script,
+      '--project', project.root, '--entry', project.entry, '--target', target, '--output', output]
+    if (target !== 'web') args.push('--engine', this.#engine())
+    return spawn(this.python, args, { cwd: this.engineRoot, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
   }
 
   async sceneBoundaries(text) {
@@ -163,6 +190,58 @@ class StudioGameTasks {
     }
   }
 
+  async checkProject(project, target) {
+    if (target !== 'native' && target !== 'web') {
+      throw studioError('TARGET_UNSUPPORTED', 'Choose a Native or Web diagnostic target.')
+    }
+    const args = ['diagnose', project.root, '--target', target]
+    if (target === 'native') args.push('--engine', this.#engine())
+    const { stdout } = await this.#cli(args, {}, true)
+    try {
+      const report = JSON.parse(stdout)
+      if (report.schema !== 1 || report.target !== target || !Array.isArray(report.diagnostics)) throw new Error()
+      return report
+    } catch {
+      throw studioError('INVALID_DIAGNOSTICS', 'The author tool did not return a valid diagnostics report.')
+    }
+  }
+
+  async localize(project, language, options = []) {
+    if (typeof language !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,31}$/u.test(language) ||
+        /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/iu.test(language)) {
+      throw studioError('INVALID_LANGUAGE', '请输入有效的语言代码，例如 ja 或 fr-CA。')
+    }
+    const { stdout } = await this.#cli(['localize', project.root, '--language', language, ...options], {}, true)
+    try {
+      const report = JSON.parse(stdout)
+      if (report.schema !== 1 || report.language !== language || !Array.isArray(report.entries) ||
+          !Array.isArray(report.issues) || typeof report.revision !== 'string') throw new Error()
+      return report
+    } catch {
+      throw studioError('INVALID_TRANSLATIONS', 'The author tool did not return a valid translation report.')
+    }
+  }
+
+  async assetReferences(project, asset, name, revision) {
+    if (typeof asset !== 'string' || !asset.startsWith('assets/') ||
+        (name !== undefined && typeof name !== 'string') ||
+        (revision !== undefined && !/^[a-f0-9]{64}$/u.test(revision))) {
+      throw studioError('INVALID_ASSET', '请选择工程内的素材。')
+    }
+    const args = ['asset-references', project.root, asset]
+    if (name !== undefined) args.push('--rename=' + name)
+    if (revision !== undefined) args.push('--apply', '--expected-revision', revision)
+    const { stdout } = await this.#cli(args, {}, true)
+    try {
+      const report = JSON.parse(stdout)
+      if (report.schema !== 1 || !Array.isArray(report.references) ||
+          !Array.isArray(report.unproven) || !Array.isArray(report.issues)) throw new Error()
+      return report
+    } catch {
+      throw studioError('INVALID_REFERENCES', '素材工具返回的引用报告无效。')
+    }
+  }
+
   async startPreview(project) {
     if (this.active) throw studioError('PREVIEW_RUNNING', 'Close the current game before running another preview.')
     if (!/^[a-f0-9]{64}$/u.test(project.projectId)) throw studioError('INVALID_PROJECT', 'Preview requires an open Studio project.')
@@ -173,16 +252,37 @@ class StudioGameTasks {
     return preview.prepared
   }
 
-  async capturePreview(project) {
+  async capturePreview(project, input) {
     if (this.disposing || this.captures.size) {
       throw studioError('PREVIEW_BUSY', 'Wait for the current frame capture to finish.')
     }
-    const capture = this.#capturePreview(project)
+    let replay
+    if (input) {
+      const last = this.previewHistory
+      if (!last || last.sessionId !== project.sessionId || last.projectId !== project.projectId || input.frameId !== last.frameId) {
+        throw studioError('PREVIEW_INPUT_STALE', '请重新采集画面，再继续预览。')
+      }
+      if (Number.isInteger(input.stopAt) && input.stopAt > 0 && input.stopAt <= 65535) {
+        replay = { fingerprint: last.fingerprint, clicks: last.clicks, stopAt: input.stopAt }
+      } else {
+        if (!Number.isInteger(input.x) || input.x < 0 || input.x >= last.logicalWidth ||
+            !Number.isInteger(input.y) || input.y < 0 || input.y >= last.logicalHeight ||
+            last.clicks.length >= 32) throw studioError('PREVIEW_INPUT_INVALID', '请选择画面内的位置，或从头预览。')
+        replay = { fingerprint: last.fingerprint, clicks: [...last.clicks, { x: input.x, y: input.y }] }
+      }
+    }
+    const capture = this.#capturePreview(project, replay).then(frame => {
+      this.previewHistory = { frameId: frame.frameId, sessionId: project.sessionId, projectId: project.projectId,
+        logicalWidth: frame.logicalWidth, logicalHeight: frame.logicalHeight,
+        fingerprint: frame.fingerprint, clicks: replay?.clicks ?? [] }
+      delete frame.fingerprint
+      return frame
+    })
     this.captures.add(capture)
     return capture.finally(() => this.captures.delete(capture))
   }
 
-  async #capturePreview(project) {
+  async #capturePreview(project, replay) {
     await fs.mkdir(this.cache, { recursive: true })
     const attempt = await fs.mkdtemp(path.join(this.cache, 'caesura-preview-'))
     let runtime
@@ -197,36 +297,86 @@ class StudioGameTasks {
         throw studioError('PREVIEW_FAILED', 'The preview build has an invalid entry scene.')
       }
       const revision = createHash('sha256').update(await fs.readFile(entry)).digest('hex')
+      const inventory = JSON.parse(await fs.readFile(path.join(game, '.caesura-output.json'), 'utf8'))
+      const fingerprint = createHash('sha256').update(JSON.stringify(
+        Object.entries(inventory.files).filter(([name]) => /^(projects|assets|scripts)\//u.test(name)),
+      )).digest('hex')
+      if (replay && replay.fingerprint !== fingerprint) {
+        throw studioError('PREVIEW_INPUT_STALE', '工程文件已改变，请从头预览。')
+      }
       const env = { ...process.env }
       delete env.CAESURA_RESOURCE_ROOT
+      delete env.CAESURA_STUDIO_BREAK_TOKEN
+      if (replay?.stopAt) env.CAESURA_STUDIO_BREAK_TOKEN = String(replay.stopAt)
       const child = spawn(this.#engine(game), ['--studio-preview-stdio', '--resolution', '1280x720'], {
         cwd: game, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
       })
       runtime = new WorkspaceWorker(child, { runtime: true })
       await runtime.request('ping')
-      const { state } = await runtime.request('getState')
-      if (!state?.scene) throw studioError('PREVIEW_FAILED', 'The preview did not load a story.')
-      const { result: geometry } = await runtime.request('eval', { code: [
-        "local k = require('kag_runner'); local ctx = k.get_ctx()",
-        "if ctx and ctx.reveal and require('kag.text_scene').get_state(ctx).reveal_chars < ctx.reveal.total then k.on_click() end",
-        "local w, h = require('viewport').wh(); return tostring(w) .. 'x' .. tostring(h)",
-      ].join('\n') })
+      for (const click of replay?.clicks ?? []) {
+        if (!await this.#replayClick(runtime, click)) break
+      }
+      const { result: geometry } = await runtime.request('eval', {
+        code: "local w, h = require('viewport').wh(); return tostring(w) .. 'x' .. tostring(h)",
+      })
       const dimensions = /^(\d+)x(\d+)$/u.exec(geometry)
       if (!dimensions) throw studioError('PREVIEW_FAILED', 'The engine did not report the preview resolution.')
-      const { frame } = await runtime.request('getFrame', { w: 1280, h: 720 })
+      const snapshotCode = "local runner = require('kag_runner'); local ctx = runner.get_ctx(); " +
+        "local layers = require('studio_preview_layers').snapshot(ctx); " +
+        "return assert(require('capability_json').encode({scene=ctx and ctx.current_scene or '', " +
+        "tokenIndex=ctx and ctx.token_index or 0, waiting=ctx and ctx.waiting_input == true or false, " +
+        "pausedAt=ctx and require('kag_debug').is_paused() and ctx._executing_index or 0, anchors=layers}))"
+      const revealCode = "local runner = require('kag_runner'); local ctx = runner.get_ctx(); " +
+        "if ctx and ctx.reveal and require('kag.text_scene').get_state(ctx).reveal_chars < ctx.reveal.total then runner.on_click() end; " +
+        "return 'ready'"
+      let frame, state, matched
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await runtime.request('eval', { code: revealCode })
+        const before = await runtime.request('eval', { code: snapshotCode })
+        const captured = await runtime.request('getFrame', { w: 1280, h: 720 })
+        frame = captured.frame
+        const after = await runtime.request('eval', { code: snapshotCode })
+        state = JSON.parse(before.result)
+        matched = before.result === after.result
+        if (matched && (state.waiting || state.pausedAt > 0)) break
+      }
+      if (!state.scene) throw studioError('PREVIEW_FAILED', 'The preview did not load a story.')
       const png = typeof frame === 'string' ? Buffer.from(frame, 'base64') : Buffer.alloc(0)
       if (png.length < 24 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
         throw studioError('PREVIEW_FAILED', 'The engine did not return a preview image.')
       }
       return {
-        frameId: randomUUID(), scene: state.scene, tokenIndex: state.token_index,
-        source: project.entry, revision, logicalWidth: Number(dimensions[1]), logicalHeight: Number(dimensions[2]),
+        frameId: randomUUID(), scene: state.scene, tokenIndex: state.tokenIndex,
+        pausedAt: state.pausedAt, requestedStop: replay?.stopAt,
+        source: project.entry, revision, fingerprint, logicalWidth: Number(dimensions[1]), logicalHeight: Number(dimensions[2]),
+        anchors: matched && state.scene === buildInfo.entry_scene ? state.anchors : [],
         width: png.readUInt32BE(16), height: png.readUInt32BE(20), png: frame,
       }
     } finally {
       await runtime?.close()
       await removeAttempt(this.cache, attempt)
     }
+  }
+
+  async #replayClick(runtime, { x, y }) {
+    const clickCode = [
+      "local runner = require('kag_runner'); local ctx = runner.get_ctx()",
+      "if require('kag_debug').is_paused() then return 'paused' end",
+      "if not ctx or not ctx.waiting_input then return 'waiting' end",
+      "if ctx.reveal and require('kag.text_scene').get_state(ctx).reveal_chars < ctx.reveal.total then runner.on_click() end",
+      `_G._GAME_MOUSE_X = ${x}; _G._GAME_MOUSE_Y = ${y}`,
+      "local click = _G._KAG_onClick",
+      "if type(click) == 'function' then click() else runner.on_click() end",
+      "return 'clicked'",
+    ].join('\n')
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const { result } = await runtime.request('eval', { code: clickCode })
+      if (result === 'clicked') return true
+      if (result === 'paused') return false
+      await pause(35)
+    }
+    throw studioError('PREVIEW_REPLAY_FAILED', '预览在等待点之前停下。请检查前置剧情。')
   }
 
   #buildPreview(project, game) {
@@ -297,18 +447,19 @@ class StudioGameTasks {
 
   async dispose() {
     this.disposing = true
-    await Promise.allSettled([this.stopPreview(), ...this.commands, ...this.captures])
+    await Promise.allSettled([this.stopPreview(), this.exportJobs.dispose(), ...this.commands, ...this.captures])
   }
 
-  #engine(directory = this.engineRoot) {
-    return path.join(directory, process.platform === 'win32' ? 'CaesuraAmeKAG.exe' : 'CaesuraAmeKAG')
+  #engine(directory) {
+    if (!directory && this.engineBinary) return this.engineBinary
+    return path.join(directory ?? this.engineRoot, process.platform === 'win32' ? 'CaesuraAmeKAG.exe' : 'CaesuraAmeKAG')
   }
 
   #lua() {
     return path.join(this.engineRoot, 'external', 'lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
   }
 
-  async #cli(args, tools = {}) {
+  async #cli(args, tools = {}, structuredOutput = false) {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const cli = path.join(this.engineRoot, 'scripts', 'caesura.py')
     const lua = this.#lua()
@@ -320,6 +471,7 @@ class StudioGameTasks {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const command = run(this.python, ['-I', '-B', '-X', 'utf8', cli, ...args], this.engineRoot, {
       env: { ...process.env, ...tools, CAESURA_LUA: lua, PYTHONUTF8: '1' },
+      input: structuredOutput ? '' : undefined,
     }).closed
     this.commands.add(command)
     const result = await command.finally(() => this.commands.delete(command))

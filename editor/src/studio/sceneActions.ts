@@ -75,7 +75,9 @@ export function composeAction(
       const name = quoted(required('name', '请输入角色名称。'))
       const x = boundedInteger('x', -32768, 32767)
       const y = boundedInteger('y', -32768, 32767)
-      return `[csp name=${name} storage=${storage()} x=${x} y=${y}]`
+      const layer = fields.layer?.trim() ? ' layer=' + quoted(fields.layer.trim()) : ''
+      const z = fields.z?.trim() ? ' z=' + boundedInteger('z', -1024, 1024) : ''
+      return `[csp name=${name} storage=${storage()} x=${x} y=${y}${layer}${z}]`
     }
     case 'bgm': return '[playbgm storage=' + storage() + ']'
     case 'se': return '[playse storage=' + storage() + ']'

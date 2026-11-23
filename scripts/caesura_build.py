@@ -262,7 +262,7 @@ def _prepare_zip(path: Path):
     return state, receipt_state
 
 
-def _publish_outputs(items) -> None:
+def _publish_outputs(items, *, no_clobber_files=False) -> None:
     """Promote only complete candidates; restore earlier names on ordinary I/O failure.
 
     Filesystem renames cannot make several names power-loss atomic. Old copies
@@ -270,7 +270,7 @@ def _publish_outputs(items) -> None:
     An interrupted promotion therefore retains recoverable previous bytes.
     """
     backups, promoted = [], []
-    new_states = [_output_state(source) for source, _, _ in items]
+    new_states = [_output_state(source) if source is not None else None for source, _, _ in items]
     try:
         for _, destination, expected in items:
             if _output_state(destination) != expected:
@@ -290,16 +290,26 @@ def _publish_outputs(items) -> None:
                     raise BuildError("Output changed while acquiring replacement: %s" % destination)
             elif os.path.lexists(destination):
                 raise BuildError("Output appeared during packaging: %s" % destination)
-            source.rename(destination)
-            promoted.append((index, source, destination))
+            if source is None:
+                # The old name is already in our rollback backup.
+                continue
+            linked = no_clobber_files and expected is None and os.name != "nt" and source.is_file()
+            if linked:
+                os.link(source, destination)
+            else:
+                source.rename(destination)
+            promoted.append((index, source, destination, linked))
         for index, (_, destination, _) in enumerate(items):
             if _output_state(destination) != new_states[index]:
                 raise BuildError("Published output changed before completion: %s" % destination)
     except BaseException:
-        for index, source, destination in reversed(promoted):
+        for index, source, destination, linked in reversed(promoted):
             try:
                 if _output_state(destination) == new_states[index]:
-                    destination.rename(source)
+                    if linked:
+                        destination.unlink()
+                    else:
+                        destination.rename(source)
             except (OSError, BuildError):
                 pass  # Preserve the public and backup names for recovery.
         for destination, backup, _ in reversed(backups):
@@ -654,14 +664,14 @@ def _require_capability_inputs(report, project):
 
 
 def run_capability_check(project: Path, scenes, target: str, *, engine=None,
-                         skip_syntax=False, output=None) -> dict:
+                         skip_syntax=False, output=None, studio_diagnostics=False) -> dict:
     """One real Lua checker owns declarations and statically identifiable calls."""
     # Reject an invalid authoritative interpreter before starting the selected
     # engine or any other external process, including when lint is skipped.
     lua = find_lua()
     project = project.resolve()
     scenes = list(scenes)
-    inputs = _capability_inputs(project, scenes)
+    inputs = None if studio_diagnostics else _capability_inputs(project, scenes)
     expected_digest = capability_catalog_sha256()
     if target == "native":
         profile = native_capability_profile(engine or find_engine())
@@ -685,7 +695,12 @@ def run_capability_check(project: Path, scenes, target: str, *, engine=None,
                    "--target", target, "--profile", str(profile_path),
                    "--project", str(metadata), "--json-output", str(report_path)]
         if skip_syntax: command.append("--capabilities-only")
-        command.extend(str(scene.resolve()) for scene in scenes)
+        if studio_diagnostics:
+            inventory = scratch / "scenes.json"
+            inventory.write_text(json.dumps([str(scene) for scene in scenes], ensure_ascii=False), encoding="utf-8")
+            command.extend(["--studio-inventory", str(inventory)])
+        else:
+            command.extend(str(scene.resolve()) for scene in scenes)
         try:
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", timeout=120)
@@ -695,6 +710,10 @@ def run_capability_check(project: Path, scenes, target: str, *, engine=None,
         if not report_path.is_file():
             raise BuildError("Capability checker did not produce a report:\n" + text[-12000:])
         report = json.loads(report_path.read_text(encoding="utf-8"))
+        if studio_diagnostics:
+            if result.returncode not in (0, 1) or not isinstance(report.get("studio"), dict):
+                raise BuildError("The Studio capability checker did not return a complete report.")
+            return report
         if _capability_inputs(project, scenes) != inputs:
             raise BuildError("Project or runtime inputs changed during capability validation.")
         report["profile"] = profile
@@ -1415,6 +1434,8 @@ def _package_both(args, project: Path, out_dir: Path, output_root: Path | None) 
 
 def cmd_package(args) -> int:
     targets = ["windows", "web"] if args.target == "both" else [args.target]
+    if args.target == "native":
+        targets = ["windows"]
     if args.target == "auto":
         targets = ["windows"] if os.name == "nt" else ["web"]
     produced = []

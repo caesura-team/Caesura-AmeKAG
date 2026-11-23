@@ -677,6 +677,31 @@ if(Python3_EXECUTABLE)
         TIMEOUT 240
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    add_test(
+        NAME CaesuraStudioLocalization
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_localization.py
+    )
+    set_tests_properties(CaesuraStudioLocalization PROPERTIES
+        LABELS "qa;cli;studio"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(
+        NAME CaesuraStudioAssets
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_assets.py
+    )
+    set_tests_properties(CaesuraStudioAssets PROPERTIES
+        LABELS "qa;cli;studio"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+
     # Filesystem/protocol contract tests are separate from final package
     # runtime acceptance. Host Lua and generator are explicitly this build's.
     foreach(_package_contract release_package_contract native_package_contract

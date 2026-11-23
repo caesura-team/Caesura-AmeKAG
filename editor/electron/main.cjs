@@ -15,6 +15,8 @@ const rendererRoot = path.join(editorRoot, 'dist')
 let mainWindow = null
 let projects
 let gameTasks
+let reviewedTranslation
+let reviewedAsset
 let launchProject
 let quitting = false
 let closeApproved = false
@@ -47,12 +49,13 @@ function workspaceFor(root) {
 }
 
 function gameTaskService() {
-  const engineRoot = path.dirname(engineExecutable())
+  const executable = engineExecutable()
+  const engineRoot = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.dirname(executable)
   const python = (!app.isPackaged && process.env.CAESURA_STUDIO_PYTHON) ||
     path.join(process.resourcesPath, 'toolchain', 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
   const node = (!app.isPackaged && process.env.CAESURA_NODE) ||
     path.join(process.resourcesPath, 'toolchain', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
-  return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'), node)
+  return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'), node, executable)
 }
 
 function resourcePath(address) {
@@ -92,15 +95,26 @@ async function selectProject() {
   return reply.canceled ? null : projects.open(reply.filePaths[0])
 }
 
-async function exportProject(sessionId, target) {
+async function translationReport(sessionId, language, args = []) {
+  const { workspace } = projects.require(sessionId)
+  const report = await gameTaskService().localize(workspace, language, args)
+  projects.require(sessionId)
+  return report
+}
+
+async function exportProject(sessionId, target, background = false) {
+  if (target !== 'web' && target !== 'windows' && target !== 'native') {
+    throw studioError('INVALID_TARGET', 'Choose a supported export target.')
+  }
   projects.require(sessionId)
   const selected = await dialog.showOpenDialog(mainWindow, {
     title: target === 'web' ? '选择 Web 导出目录' : '选择游戏导出目录',
     properties: ['openDirectory', 'createDirectory'],
   })
-  if (selected.canceled) return null
-  const { workspace } = projects.require(sessionId)
   const output = selected.filePaths[0]
+  if (selected.canceled || !output) return null
+  const { workspace } = projects.require(sessionId)
+  if (background) return gameTaskService().startExport(sessionId, workspace, target, output)
   return target === 'web' ? gameTaskService().exportWeb(workspace, output)
     : gameTaskService().exportWindows(workspace, output)
 }
@@ -161,9 +175,9 @@ function registerProjectIpc() {
       return projects.open(target.filePath)
     },
     'studio:preview-start': id => gameTaskService().startPreview(projects.require(id).workspace),
-    'studio:preview-frame': async id => {
+    'studio:preview-frame': async (id, input) => {
       const { workspace } = projects.require(id)
-      const frame = await gameTaskService().capturePreview(workspace)
+      const frame = await gameTaskService().capturePreview(workspace, input)
       projects.require(id)
       return frame
     },
@@ -175,6 +189,79 @@ function registerProjectIpc() {
         throw studioError('INVALID_DOCUMENT', 'Select a KAG document in this project.')
       }
       return gameTaskService().sceneBoundaries(request.text)
+    },
+    'studio:check-project': async (id, target) => {
+      const { workspace } = projects.require(id)
+      const report = await gameTaskService().checkProject(workspace, target)
+      projects.require(id)
+      return report
+    },
+    'studio:localize-lint': (id, language) => translationReport(id, language),
+    'studio:localize-export': async (id, language) => {
+      projects.require(id)
+      const output = await dialog.showSaveDialog(mainWindow, {
+        title: '导出翻译表', defaultPath: 'translation.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      })
+      if (output.canceled) return null
+      const report = await translationReport(id, language, ['--export-csv', output.filePath])
+      if (!report.exported) throw studioError('TRANSLATION_EXPORT_FAILED',
+        report.issues.find(issue => issue.severity === 'error')?.message || '工具未确认已导出翻译表。')
+      return { output: output.filePath }
+    },
+    'studio:localize-preview': async (id, language) => {
+      projects.require(id)
+      const input = await dialog.showOpenDialog(mainWindow, {
+        title: '打开翻译表', properties: ['openFile'],
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      })
+      if (input.canceled) return null
+      const filename = input.filePaths[0]
+      const report = await translationReport(id, language, ['--import-csv', filename])
+      reviewedTranslation = { id, language, filename, revision: report.revision }
+      return report
+    },
+    'studio:localize-apply': async (id, language, revision) => {
+      if (!reviewedTranslation || reviewedTranslation.id !== id ||
+          reviewedTranslation.language !== language || reviewedTranslation.revision !== revision) {
+        throw studioError('TRANSLATIONS_STALE', '请重新检查翻译表，再应用修改。')
+      }
+      const { filename } = reviewedTranslation
+      reviewedTranslation = undefined
+      return translationReport(id, language, ['--import-csv', filename, '--apply', '--expected-revision', revision])
+    },
+    'studio:asset-references': async (id, asset, newLeaf) => {
+      const { workspace } = projects.require(id)
+      const report = await gameTaskService().assetReferences(workspace, asset, newLeaf)
+      projects.require(id)
+      if (newLeaf !== undefined) reviewedAsset = { id, asset, newLeaf, revision: report.revision }
+      return report
+    },
+    'studio:asset-rename': async (id, asset, newLeaf, revision) => {
+      const { workspace } = projects.require(id)
+      if (!reviewedAsset || reviewedAsset.id !== id || reviewedAsset.asset !== asset ||
+          reviewedAsset.newLeaf !== newLeaf || reviewedAsset.revision !== revision) {
+        throw studioError('ASSET_REVIEW_STALE', '请重新预览素材更名，再应用修改。')
+      }
+      reviewedAsset = undefined
+      const report = await gameTaskService().assetReferences(workspace, asset, newLeaf, revision)
+      projects.require(id)
+      return report
+    },
+    'studio:start-export': (id, target) => exportProject(id, target, true),
+    'studio:export-status': (id, jobId) => {
+      projects.require(id)
+      return gameTaskService().exportStatus(id, jobId)
+    },
+    'studio:cancel-export': (id, jobId) => {
+      projects.require(id)
+      return gameTaskService().cancelExport(id, jobId)
+    },
+    'studio:show-export': (id, jobId) => {
+      projects.require(id)
+      const job = gameTaskService().exportStatus(id, jobId)
+      if (job.phase !== 'succeeded') throw studioError('EXPORT_PENDING', 'The game package is not ready.')
+      shell.showItemInFolder(path.join(job.output, job.artifacts[0].name))
     },
     'studio:export-windows': id => exportProject(id, 'windows'),
     'studio:export-web': id => exportProject(id, 'web'),

@@ -5,6 +5,9 @@ import { registerKagLanguage } from '../ide/kagLanguage'
 import type { StudioBridge, StudioTemplate } from './bridge'
 import { displaySource } from './sourceText'
 import { EngineFrameView } from './EngineFrameView'
+import { ExportProgress } from './ExportProgress'
+import { ProblemsView } from './ProblemsView'
+import { TranslationView } from './TranslationView'
 import { SceneComposer } from './SceneComposer'
 import { StoryGraphView } from './StoryGraphView'
 import { useSourceEditor } from './sourceEditor'
@@ -66,6 +69,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const [creating, setCreating] = useState(false)
   const [showGraph, setShowGraph] = useState(false)
   const [showFrame, setShowFrame] = useState(false)
+  const [showProblems, setShowProblems] = useState(false)
+  const [showTranslation, setShowTranslation] = useState(false)
   const [template, setTemplate] = useState<StudioTemplate>('basic')
   const saving = state.files.some((file) => file.saving)
 
@@ -99,7 +104,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const buffers = useMemo(() => new Map(state.files.map((file) => [
     file.saved.path, displaySource(file.text),
   ])), [state.files])
-  const canRun = !busy && !hasDirty && !state.files.some((file) => file.draft)
+  const canRun = !busy && !hasDirty && !state.files.some((file) => file.draft || file.conflict)
+  const managedExport = !!bridge.startExport && !!bridge.exportStatus
   const switchRequest = state.switchRequest
   const closingTab = typeof switchRequest === 'object' && 'documentPath' in switchRequest
     ? state.files.find((file) => file.saved.path === switchRequest.documentPath) : undefined
@@ -122,6 +128,14 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           {bridge.createProject && (
             <button type="button" disabled={busy} onClick={() => setCreating(true)}>新建工程</button>
           )}
+          {project && bridge.checkProject && (
+            <button type="button" disabled={!canRun} onClick={() => setShowProblems(true)}
+              title={!canRun ? '先保存工程修改' : undefined}>问题检查</button>
+          )}
+          {project && bridge.localizeLint && (
+            <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
+              onClick={() => setShowTranslation(true)}>翻译</button>
+          )}
           {project && bridge.previewStart && (
             <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
               onClick={() => void workspace.runProject('preview')}>运行预览</button>
@@ -130,11 +144,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
               onClick={() => setShowFrame(true)}>查看引擎画面</button>
           )}
-          {project && bridge.exportWindows && (
+          {project && (managedExport || bridge.exportWindows) && (
             <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
-              onClick={() => void workspace.runProject('export-windows')}>导出 Windows 游戏</button>
+              onClick={() => void workspace.runProject('export-windows')}>导出 {bridge.authorPlatform === 'linux' ? 'Linux' : bridge.authorPlatform === 'darwin' ? 'macOS' : 'Windows'} 游戏</button>
           )}
-          {project && bridge.exportWeb && (
+          {project && (managedExport || bridge.exportWeb) && (
             <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
               onClick={() => void workspace.runProject('export-web')}>导出 Web 游戏</button>
           )}
@@ -152,10 +166,15 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
       </header>
 
-      {state.projectOperation && (
+      {state.projectOperation && (state.projectOperation === 'preview' || !state.exportJob) && (
         <div className="studio-message" role="status">
-          {state.projectOperation === 'preview' ? '正在启动预览…' : state.projectOperation === 'export-web' ? '正在导出 Web 游戏…' : '正在导出 Windows 游戏…'}
+          {state.projectOperation === 'preview' ? '正在启动预览…' : state.projectOperation === 'export-web' ? '正在导出 Web 游戏…' : '正在导出桌面游戏…'}
         </div>
+      )}
+      {state.exportJob && (
+        <ExportProgress job={state.exportJob} statusError={state.exportStatusError} actionError={state.exportActionError}
+          cancelling={!!state.exportCancelPending} onCancel={bridge.cancelExport ? () => void workspace.cancelExport() : undefined}
+          onShow={bridge.showExport ? () => void workspace.showExport() : undefined} />
       )}
       {state.projectResult && (
         <div className="studio-message studio-project-result" role="status">
@@ -251,7 +270,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             <SceneComposer key={project.sessionId + '/' + documentPath} bridge={bridge}
               sessionId={project.sessionId} path={documentPath} source={displaySource(active.text)}
               disabled={busy || !!active.draft || !!active.conflict}
-              onInsert={sourceEditor.insert} onChangeSource={sourceEditor.change} onNavigate={sourceEditor.navigate} />
+              onInsert={sourceEditor.insert} onChangeSource={sourceEditor.change} onNavigate={sourceEditor.navigate}
+              projectDocuments={project.documents} savedForAssetChange={canRun}
+              onNavigateReference={sourceEditor.navigateLine} renameAsset={bridge.assetRename ? workspace.renameAsset : undefined} />
           )}
         </div>
       ) : (
@@ -274,8 +295,29 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </section>
       )}
 
+      {showTranslation && project && bridge.localizeLint && (
+        <TranslationView key={project.sessionId} bridge={bridge} sessionId={project.sessionId}
+          onClose={() => setShowTranslation(false)} />
+      )}
+      {showProblems && project && bridge.checkProject && (
+        <ProblemsView key={project.sessionId} bridge={bridge} project={project}
+          onClose={() => setShowProblems(false)} onNavigate={(path, line, column) => {
+            setShowProblems(false)
+            void sourceEditor.navigateLine(path, line, column)
+          }} />
+      )}
       {showFrame && project && bridge.previewFrame && (
         <EngineFrameView key={project.sessionId} bridge={bridge} sessionId={project.sessionId}
+          source={active && !dirty(active) ? {
+            path: active.saved.path, revision: active.saved.revision, text: displaySource(active.text),
+          } : undefined}
+          onChangeSource={(source, edits) => {
+            if (busy || !active || dirty(active) || active.saved.revision !== source.revision) {
+              throw new Error('剧本内容已变化，请重新采集引擎画面。')
+            }
+            sourceEditor.change(source.path, source.text, edits)
+            setShowFrame(false)
+          }}
           onClose={() => setShowFrame(false)} />
       )}
       {showGraph && project && bridge.sceneBoundaries && (

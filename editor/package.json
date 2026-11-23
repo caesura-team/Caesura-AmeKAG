@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run --no-file-parallelism",
-    "test:electron": "node --test electron/workspace.node-tests.cjs electron/asset-preview.node-tests.cjs",
+    "test:electron": "node --test electron/workspace.node-tests.cjs electron/asset-preview.node-tests.cjs electron/export-jobs.node-tests.cjs",
     "electron": "electron .",
     "electron:dev": "npm run build && electron ."
   },
