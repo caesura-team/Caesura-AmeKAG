@@ -68,5 +68,11 @@ trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
 hdiutil attach "${dmg[0]}" -readonly -nobrowse -mountpoint "$mount"
 exe="$mount/Caesura Studio.app/Contents/MacOS/Caesura Studio"
 file "$exe" > "$result/studio-binary.txt"
-node scripts/studio_desktop_smoke.mjs "$exe" "$result/desktop"
+node scripts/studio_desktop_smoke.mjs "$exe" "$result/desktop" --visual --canvas --assets
+resources="$mount/Caesura Studio.app/Contents/Resources"
+node scripts/studio_game_tasks_smoke.mjs "$resources/engine" \
+    "$resources/toolchain/python/bin/python3" "$work/native-smoke" --frame
+mkdir -p "$result/native"
+cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$work/native-smoke/city.png" "$result/native/"
+printf 'desktop_and_native=PASS\n' >> "$result/inputs.txt"
 echo "::endgroup::"
