@@ -234,6 +234,7 @@ class ValidationProcessTests(unittest.TestCase):
 
         def test_cleanup_refuses_actual_new_descendants_after_membership_seal(self):
             attempted = self.root / "attempted.json"
+            pending_attempt = attempted.with_suffix(".tmp")
             unexpected = self.root / "new-child-ran"
             child = f"from pathlib import Path; Path({str(unexpected)!r}).write_text('escaped')"
             parent = (
@@ -245,7 +246,10 @@ class ValidationProcessTests(unittest.TestCase):
                 "    value={'spawned':True,'pid':spawned.pid}\n"
                 "except OSError as error:\n"
                 "    value={'spawned':False,'winerror':error.winerror}\n"
-                f"Path({str(attempted)!r}).write_text(json.dumps(value))\n"
+                # Existence of the result is the reader's readiness signal.
+                f"pending=Path({str(pending_attempt)!r})\n"
+                "pending.write_text(json.dumps(value))\n"
+                f"pending.replace({str(attempted)!r})\n"
                 "time.sleep(60)\n"
             )
             original_seal = validation_process._WindowsJob._stop_new_processes
