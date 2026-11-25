@@ -215,6 +215,45 @@ describe('bounded preparation failures', () => {
     expect([...result]).toEqual([1, 2, 3, 2])
   })
 
+  it('uses the streamed size when Content-Length is absent or inaccurate', async () => {
+    const input = Uint8Array.of(1, 2, 3, 4, 5)
+    for (const length of [undefined, '2', '7']) {
+      const headers = length === undefined ? {} : { 'content-length': length }
+      const body = response(input.subarray(0, 2), headers)
+      body.reader.read.mockResolvedValueOnce({ value: input.subarray(2), done: false })
+      const bytes = await readAssetBytes('font.ttf', { fetchImpl: async () => body, maxBytes: 8 })
+      expect(bytes).toEqual(input)
+      expect(bytes.buffer.byteLength).toBe(input.byteLength)
+    }
+  })
+
+  it('reuses retained bytes only when the complete newly read stream matches', async () => {
+    const retained = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9)
+    const read = async input => {
+      const body = response(input.subarray(0, 3))
+      body.reader.read.mockResolvedValueOnce({ value: input.subarray(3), done: false })
+      return readAssetBytes('font.ttf', { fetchImpl: async () => body, reuseBytes: retained })
+    }
+    expect(await read(retained.slice())).toBe(retained)
+
+    const changed = retained.slice()
+    changed[8] = 42
+    const different = await read(changed)
+    expect(different).not.toBe(retained)
+    expect(different).toEqual(changed)
+    changed[8] = 0
+    expect(different[8]).toBe(42)
+
+    const shorter = await read(retained.slice(0, 8))
+    expect(shorter).not.toBe(retained)
+    expect(shorter).toEqual(retained.subarray(0, 8))
+    expect(shorter.buffer.byteLength).toBe(8)
+
+    const longer = await read(Uint8Array.of(...retained, 10))
+    expect(longer).not.toBe(retained)
+    expect(longer).toEqual(Uint8Array.of(...retained, 10))
+  })
+
   it('disposes pending tickets but leaves materialized textures under core ownership', async () => {
     const { api, core, resources } = harness()
     const pending = await api.prepare_image('pending.png')

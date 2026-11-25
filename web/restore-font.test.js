@@ -152,6 +152,24 @@ it('same-path changed or missing bytes cannot hide behind a loaded face',async()
   expect(core.font).toBe(selected);expect([...fonts]).toEqual([second])
 })
 
+it('checks both complete words and trailing bytes before reusing a face',async()=>{
+  const {api,fonts,faces,setBytes}=resourceSetup()
+  const bytes=[42,2,3,4,5,6,7,8,9]
+  setBytes(bytes)
+  api.apply_font(await api.prepare_font(font))
+  api.apply_font(await api.prepare_font(font))
+  expect(faces).toHaveLength(1)
+  bytes[4]=42
+  setBytes(bytes)
+  api.apply_font(await api.prepare_font(font))
+  expect(faces).toHaveLength(2)
+  bytes[8]=23
+  setBytes(bytes)
+  api.apply_font(await api.prepare_font(font))
+  expect(faces).toHaveLength(3)
+  expect([...fonts]).toEqual([faces[2]])
+})
+
 it('concurrent tickets retain their exact decoded resource across later font publication',async()=>{
   const {api,fonts,faces,setBytes}=resourceSetup()
   api.apply_font(await api.prepare_font(font))
