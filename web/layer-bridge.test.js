@@ -97,6 +97,36 @@ describe('live Lua Layers facade (real Wasmoon)', () => {
     await capture()
   })
 
+  it('observes a child removed in place without shrinking the JS array', async () => {
+    const child = core.ensureLayer('actor', {x:17})
+    expect(await lua.doString("return layers.capture_restore_tree({'x'}).children[1].id")).toBe(child.id)
+    const children = core.getRoot().children
+    delete children[0]
+    expect(children).toHaveLength(1)
+    expect(await lua.doString("return #layers.capture_restore_tree({'x'}).children")).toBe(0)
+  })
+
+  it('observes a sibling removed while the live tree is being read', async () => {
+    const first = core.ensureLayer('first', {x:17})
+    core.ensureLayer('second', {x:18})
+    const children = core.getRoot().children
+    const capture = () => lua.doString("return #layers.capture_restore_tree({'x'}).children")
+    expect(await capture()).toBe(2)
+    Object.defineProperty(first, 'x', { get() { children.length = 1; return 17 } })
+    expect(await capture()).toBe(1)
+  })
+
+  it('keeps the matching encoding when a field getter makes a nested capture', () => {
+    const actor = core.ensureLayer('actor', {x:17,y:20})
+    const captureX = () => lua.doStringSync("return layers.capture_restore_tree({'x'}).children[1].x")
+    expect(captureX()).toBe(17)
+    Object.defineProperty(actor, 'x', { get() {
+      expect(lua.doStringSync("return layers.capture_restore_tree({'y'}).children[1].y")).toBe(20)
+      return 17
+    } })
+    expect(captureX()).toBe(17)
+  })
+
 
   it('bulk capture preserves the complete restore tree and matches the shared scalar validator', async () => {
     await loadLayerState()
