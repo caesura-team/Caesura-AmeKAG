@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -196,19 +197,94 @@ def tool_info(executable):
     }
 
 
+def pe_imports(path):
+    """Read the normal and delay-load DLL names from a PE32+ image."""
+    data = path.read_bytes()
+    try:
+        coff = struct.unpack_from("<I", data, 60)[0] + 4
+        optional = coff + 20
+        section_count = struct.unpack_from("<H", data, coff + 2)[0]
+        optional_size = struct.unpack_from("<H", data, coff + 16)[0]
+        section_table = optional + optional_size
+        if optional_size < 112 or struct.unpack_from("<H", data, optional)[0] != 0x20B:
+            raise ValueError
+        directory_count = struct.unpack_from("<I", data, optional + 108)[0]
+        if directory_count > (optional_size - 112) // 8 or section_table + section_count * 40 > len(data):
+            raise ValueError
+        sections = [
+            struct.unpack_from("<III", data, section_table + index * 40 + 12)
+            for index in range(section_count)
+        ]
+
+        def mapped_range(rva):
+            for section_rva, raw_size, raw_start in sections:
+                if section_rva <= rva < section_rva + raw_size and raw_start + raw_size <= len(data):
+                    return raw_start + (rva - section_rva), raw_start + raw_size
+            raise ValueError
+
+        names = set()
+        for directory, stride, name_field in ((1, 20, 12), (13, 32, 4)):
+            if directory >= directory_count:
+                continue
+            rva, size = struct.unpack_from("<II", data, optional + 112 + directory * 8)
+            if not rva and not size:
+                continue
+            start, end = mapped_range(rva)
+            if start + size > end:
+                raise ValueError
+            for entry in range(start, start + size - stride + 1, stride):
+                descriptor = data[entry:entry + stride]
+                if not any(descriptor):
+                    break
+                if directory == 13 and struct.unpack_from("<I", descriptor)[0] != 1:
+                    raise ValueError
+                name_start, name_end = mapped_range(struct.unpack_from("<I", descriptor, name_field)[0])
+                terminator = data.index(0, name_start, min(name_end, name_start + 260))
+                names.add(data[name_start:terminator].decode("ascii").lower())
+            else:
+                raise ValueError
+        return names
+    except (ValueError, struct.error) as error:
+        raise ValueError(f"Could not read Windows import table: {path}") from error
+
+
+def check_windows_crt(executable, target):
+    pending = [executable]
+    checked = {executable}
+    for binary in pending:
+        for name in sorted(pe_imports(binary)):
+            if re.fullmatch(r"(?:msvc[pr]|vcruntime|concrt|vccorlib)140(?:d(?:_\w+)?|_\d+d)\.dll|ucrtbased\.dll", name):
+                raise ValueError(f"{binary} imports the Debug CRT {name}. Build a Release Studio engine.")
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_.+-]*\.dll", name):
+                continue
+            library = binary.with_name(name)
+            if library in checked:
+                continue
+            if re.fullmatch(r"(?:msvcp|vcruntime|concrt|vccorlib)140(?:_[a-z0-9_]+)?\.dll", name):
+                require_file(library)
+            elif not library.is_file():
+                continue
+            if not matches_target(library, target):
+                raise ValueError(f"Packaged dependency does not match {target.name}: {library}")
+            checked.add(library)
+            pending.append(library)
+
+
 def check_inputs(engine, python, node, target):
     for reading in ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json"):
         require_file(engine / reading)
     license_file(engine, "LICENSE", "LICENSE.txt")
     if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):
         raise ValueError(f"Missing native runtime library {target.sdl_pattern}.")
-    require_executable(engine / target.engine, target)
-    require_executable(engine / target.lua, target)
-    require_executable(python / target.python, target)
+    executables = [engine / target.engine, engine / target.lua, python / target.python]
     license_file(python, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
     if node:
-        require_executable(node / target.node, target)
+        executables.append(node / target.node)
         license_file(node, "LICENSE")
+    for executable in executables:
+        require_executable(executable, target)
+        if target.name == "windows-x64":
+            check_windows_crt(executable, target)
 
 
 def builder_command(args, target, editor):

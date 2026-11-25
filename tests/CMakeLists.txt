@@ -704,7 +704,7 @@ if(Python3_EXECUTABLE)
 
     # Filesystem/protocol contract tests are separate from final package
     # runtime acceptance. Host Lua and generator are explicitly this build's.
-    foreach(_package_contract release_package_contract native_package_contract
+    foreach(_package_contract release_package_contract native_package_contract studio_packaging_driver
                               package_runtime web_package_contract package_build_metadata
                               package_validation_runner native_package_runtime
                               web_package_runtime package_containers appimage_build_contract ci_package_lane

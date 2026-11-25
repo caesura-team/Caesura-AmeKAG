@@ -723,10 +723,17 @@ if(CAESURA_FFMPEG_FOUND AND WIN32)
 endif()
 
 if(WIN32 AND MSVC)
+    # Ninja uses the toolset from vcvars even when CMake cannot discover the
+    # matching Visual Studio installation itself.
+    if(NOT MSVC_REDIST_DIR AND IS_DIRECTORY "$ENV{VCToolsRedistDir}")
+        cmake_path(CONVERT "$ENV{VCToolsRedistDir}" TO_CMAKE_PATH_LIST MSVC_REDIST_DIR NORMALIZE)
+    endif()
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
     include(InstallRequiredSystemLibraries)
     if(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
         install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION .
+                CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
+        install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION external/lua
                 CONFIGURATIONS Release RelWithDebInfo MinSizeRel)
     endif()
 endif()

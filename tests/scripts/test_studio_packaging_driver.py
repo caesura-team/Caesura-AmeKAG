@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-from package_studio import builder_command, copy_distribution, host_target, matches_target  # noqa: E402
+from package_studio import builder_command, check_inputs, copy_distribution, host_target, matches_target  # noqa: E402
 
 
 def executable_header(target):
@@ -25,6 +25,30 @@ def executable_header(target):
         header[:4] = b"\xcf\xfa\xed\xfe"
         struct.pack_into("<I", header, 4, 0x0100000C)
     return header
+
+
+def windows_image(*imports, delayed=()):
+    image = executable_header("windows-x64") + bytearray(896)
+    optional = 88
+    struct.pack_into("<H", image, 70, 1)
+    struct.pack_into("<H", image, 84, 240)
+    struct.pack_into("<H", image, optional, 0x20B)
+    struct.pack_into("<I", image, optional + 108, 16)
+    struct.pack_into("<III", image, optional + 240 + 12, 0x1000, 512, 512)
+    name_start = 768
+    for dlls, directory, start, stride, name_field in ((imports, 1, 512, 20, 12), (delayed, 13, 640, 32, 4)):
+        if not dlls:
+            continue
+        struct.pack_into("<II", image, optional + 112 + directory * 8,
+                         0x1000 + start - 512, stride * (len(dlls) + 1))
+        for index, name in enumerate(dlls):
+            entry = start + index * stride
+            struct.pack_into("<I", image, entry, 1)
+            struct.pack_into("<I", image, entry + name_field, 0x1000 + name_start - 512)
+            encoded = name.encode("ascii") + b"\0"
+            image[name_start:name_start + len(encoded)] = encoded
+            name_start += len(encoded)
+    return image
 
 
 class StudioPackagingDriverTests(unittest.TestCase):
@@ -71,6 +95,54 @@ class StudioPackagingDriverTests(unittest.TestCase):
             struct.pack_into(">I", header, 8, 0x01000007)
             fat.write_bytes(header)
             self.assertFalse(matches_target(fat, target))
+
+    def test_windows_engine_and_lua_require_redistributables_beside_the_executables(self):
+        target = host_target("win32", "AMD64")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            engine, python = root / "engine", root / "python"
+            for folder, files in (
+                (engine, ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json",
+                          "LICENSE", "SDL3.dll", target.engine, target.lua)),
+                (python, ("LICENSE.txt", target.python)),
+            ):
+                for file in files:
+                    path = folder / file
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(windows_image("KERNEL32.dll"))
+                    if path.suffix == ".exe":
+                        path.chmod(0o700)
+            check_inputs(engine, python, None, target)
+
+            (engine / target.engine).write_bytes(windows_image("KERNEL32.dll", "MSVCP140.dll"))
+            (engine / target.lua).write_bytes(windows_image(delayed=("MSVCP140.dll",)))
+            with self.assertRaisesRegex(ValueError, "msvcp140.dll"):
+                check_inputs(engine, python, None, target)
+
+            (engine / "msvcp140.dll").write_bytes(windows_image("VCRUNTIME140_1.dll"))
+            with self.assertRaisesRegex(ValueError, "vcruntime140_1.dll"):
+                check_inputs(engine, python, None, target)
+            (engine / "vcruntime140_1.dll").write_bytes(windows_image())
+            with self.assertRaisesRegex(ValueError, "msvcp140.dll"):
+                check_inputs(engine, python, None, target)
+
+            lua_dir = (engine / target.lua).parent
+            (lua_dir / "msvcp140.dll").write_bytes(windows_image("VCRUNTIME140_1.dll"))
+            (lua_dir / "vcruntime140_1.dll").write_bytes(executable_header("linux-x64"))
+            with self.assertRaisesRegex(ValueError, "vcruntime140_1.dll"):
+                check_inputs(engine, python, None, target)
+            (lua_dir / "vcruntime140_1.dll").write_bytes(windows_image())
+            check_inputs(engine, python, None, target)
+
+            (engine / target.lua).write_bytes(windows_image("MSVCP140D.dll"))
+            with self.assertRaisesRegex(ValueError, "Debug CRT msvcp140d.dll"):
+                check_inputs(engine, python, None, target)
+
+            (engine / target.lua).write_bytes(windows_image())
+            (engine / target.engine).write_bytes(windows_image("extra-media.dll"))
+            (engine / "extra-media.dll").write_bytes(windows_image("MSVCP140D.dll"))
+            with self.assertRaisesRegex(ValueError, "extra-media.dll imports the Debug CRT"):
+                check_inputs(engine, python, None, target)
 
     @unittest.skipIf(os.name == "nt", "Unix standalone Python uses relative interpreter links")
     def test_distribution_copy_preserves_links_and_refuses_host_targets(self):
