@@ -20,4 +20,60 @@
 
 工程交接提交 `68303a04` 提供“复制工程”。复制以存盘内容为准，旧会话的草稿保留，已有目标拒绝覆盖。新目录打开的 Studio 译文按已验证的相对场景键定位。复制事务、翻译和界面回归均已通过。
 
+## RPC 修复后的候选
+
+生产源码为 `f0da017d`。之后的 `806ad712` 更新了测试端的协议就绪判断。前一个 Windows 全量运行在 `ad6398c2` 捕获到工作线程日志和 JSON-RPC 应答混写，导致 `CaesuraFixedStepCli` 失败。定向脚本在旧二进制上通过 18/23 项。修复把 stdio 输出分流移到启动引擎工作线程之前，新二进制通过 23/23 项，Debug 的 7 项 RPC、工作区及固定步长 CTest 定向检查全部通过。
+
+| 平台 | 候选及已验收范围 |
+|---|---|
+| Windows x64 | Release NSIS 安装器 SHA-256 为 `0e0503bac01f043ba84a2a81dcf8602133e3a421555edc08ce44ea604b9ff78c`。从安装器解出的应用和引擎与构建输出摘要一致，引擎未链接 Debug CRT。实际载荷验证通过保存重开、两个图形结局、图片与音频流、原生画布拖动、素材重命名与缺失诊断，以及原生预览、ZIP 导出、存档与冷启动加载。独立干净 Windows 主机上的安装与试玩仍待验收。 |
+| Linux x86_64 | AppImage SHA-256 为 `55246cb9d77fd6d2edcbd193579eb2f725af76a4cc1cdc3dfbfa40827d2b6c0a`。在 Ubuntu WSL 的 Xvfb 会话以非管理员身份启动实际 AppImage，通过同一套桌面创作与原生导出、冷启动复验。 |
+| macOS arm64 | 未签名 DMG SHA-256 为 `0278aa66dcf791044c86f98c04e3ce99f24f5f1b96a96f82bfac990acbb92cda`。Expo 校验并只读挂载这个版本，实际桌面和原生导出测试通过。Apple Silicon 定向运行也通过千行合成脚本吞吐门槛。下载并核对本地 DMG 与 worker 摘要一致。[Expo 运行](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a208fa-1fcc-77d2-ad31-e31032d99aba) |
+
+## 图形预览修复及复验
+
+复查图像时发现 Windows 原生预览在两个不同的结局停点返回了相同的空画面。用慢速逐字显示扩大复现窗口并要求两张截图不同，旧代码触发回归。生产提交 `5b52b0b8` 在同一次状态请求中读取并完成台词显示，检查截图前后的剧情位置和显示状态，只缓存已稳定的画面。使用同一台 Windows 和同一份 Release 引擎复验，脚本通过，并人工确认两张图分别显示完整的「森林里的结局」和「城市的结局」。
+
+| 平台 | 最新候选包 SHA-256 | 复验范围 |
+|---|---|---|
+| Windows x64 | `7f910d25b58f4fae99ca02f3049de38f9604a821f20197465f4d7418723b801b` | 未签名 NSIS 的实际载荷通过桌面作者操作、相邻候选交替重开同一工程、原生双结局截图、导出与冷启动读档。安装器中的预览模块与源码一致，原生 Release 二进制与 RPC 修复的候选一致。 |
+| Linux x86_64 | `c50673a5e8cfe8e4599698c86a5ebd423f16e2b5d4b9f81cebc4111e109da9bc` | 以非管理员在 WSL/Xvfb 中从实际 AppImage 启动，完成桌面编辑、导出、冷启动读档及两张不同的原生结局截图。 |
+| macOS arm64 | `c50968dc08638eb9655bbf5ed8bba56b8361d1c322e1c6ec27bccb247fe72e22` | 只读挂载未签名 DMG，通过桌面编辑、原生双结局截图、导出和读档。已将下载件与 worker 摘要比对，独立运行的 Web 千行吞吐门槛也通过。[Expo 运行](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a2090c-aaf0-7ad5-a580-da021d599400) |
+
+使用 Windows 最新候选包内的工具重跑 `scripts/studio_preview_benchmark.mjs`。固定工程连续修改 30 次台词，复用 30 次，生成 30 张不同的原生截图，P95 为 683.90 毫秒。修改背景引用时走完整构建。
+
+用候选包内的 Python 校验 Windows 导出 ZIP 的 CRC，再解压到新的玩家目录并启动解压出的引擎。首轮走到森林路线并写入存档，退出后冷启动读档，实际跑到城市路线。ZIP 摘要为 `9ee3f4fd20e011f2be1a8e40c042e979f75af14ba03c21585afe3454c122bdf5`。试验运行在本机，独立干净 Windows 电脑的安装、声音和交付验收仍待完成。
+
+Windows Debug `806ad712` 全量构建及 C++ 1,634 项通过，Lua 主套件 154 项与独立套件 60 项全部通过。单独的 Windows Job 验证过程测试出现并发夹具读到空 JSON 的错误，`7102180b` 在写完后原子发布夹具数据，所有 15 项 Windows 过程测试通过。CTest 的路径测试仍从旧通道查找 Lua 启动标记。测试提交 `3c6ae258` 改为从 stderr 读取该标记，同一 Debug 二进制下，含空格、补充平面字符和从子目录启动的三个场景全部通过。
+
+同一生产源码的 Apple Silicon 前端验证通过 675 项。首轮 Web 全套有 785 项通过，两项缺少真实 Lua 或测试所需的 Python。首轮 Electron 的两项失败来自断言未对齐 macOS 的临时目录别名。测试提交 `f35d7c95` 仍以原路径打开工程，断言改为比较引擎实际使用的规范路径，Linux 别名夹具下 Electron 12 项全过。[首轮 Web 与编辑器验证](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a20905-6572-7d21-8571-ef30d9108626)
+
+补齐 Python、原生 Lua 与经过签名核验的 Chrome 之后，`3c6ae258` 在 Apple Silicon 通过编辑器 675 项及 Electron 12 项。Web 通过 786/787 项。真实 Chrome 完整跑完 `story.ks` 的固定路线，三次均报告 5,846 个脚本帧和 171 个渲染帧，中位吞吐 0.526 帧/毫秒，低于 0.8 的既有门槛。原门槛与失败日志保留。[完整 Web 与编辑器复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a210e9-f584-73e8-b868-ae3d93b10b98)
+
+Ubuntu WSL 使用发布工作流的 Chrome 153.0.8010.52 与 Node 22.23.2，保留 Chrome 沙箱。全套通过 785/787 项，`story.ks` 为 0.0646 token/毫秒，门槛 0.08，合成千行场景为 1.983 帧/毫秒，门槛 2。相同宿主的定向对照中，v1.1.0 与候选均低于两项门槛。v1.1.0 分别为 0.0689 和 1.721，候选分别为 0.0602 和 1.422。该对照与原生打包并行，候选差值的原因仍需隔离测量。
+
+## Windows 离线依赖
+
+旧 Windows 试用包中的引擎和包内 Lua 均依赖本机已安装的 VC++ 运行库。实际导入表列出 `msvcp140.dll`、`vcruntime140.dll`、`vcruntime140_1.dll`，旧包缺少应用同目录副本。`bef67530` 从 Visual Studio 工具链定位可再分发运行库，Release 安装把库放在引擎和 Lua 各自的目录。运行库跟随引擎进入 Windows 游戏 ZIP。打包验证读取 PE 导入表，覆盖普通导入、延迟导入和随包动态库的传递依赖，拒绝缺失运行库、错误架构及 Debug CRT。Windows 和 Linux 的打包驱动测试均已通过。 [Microsoft 的应用本地部署说明](https://learn.microsoft.com/en-us/cpp/windows/determining-which-dlls-to-redistribute?view=msvc-170)
+
+`bef67530` 的实物包 SHA-256 为 `0acfc67407b5885b917829d0406b7478f418b9a85e127cfed46e5860fccf58a5`，从安装器解出的桌面作者操作与原生导出通过。只保留 Windows 系统目录作为 PATH 时，进程模块枚举确认引擎、Lua、以及从导出 ZIP 解压的玩家引擎均实际加载可执行文件旁的三项 VC++ 运行库。
+
+## RPC 启动诊断
+
+`3c6ae258` 的运行时拒绝了错误签名，工作线程的启停输出与拒绝诊断混写，打碎了 Unicode 路径和诊断文本。保留旧二进制真实失败 40/41。把工作线程输出移到 stderr 后仍会与主线程在另一个 C 运行库流上的输出竞争。`9f6fc317` 保留主线程输出的线程池启停摘要和工作异常诊断，取消每条线程的启停输出。完整 Debug 构建完成后，归档 CLI 41/41 及包含它的 6 项定向 CTest 全部通过。测试端固定 UTF-8，便于保留异常时的路径。
+
+## 2026-11-25 试用候选
+
+三个候选均基于 `9f6fc317`。当前一轮在实际应用载荷中验证了编辑保存重开、分支制作、素材、原生预览、同宿主游戏 ZIP 导出和冷启动读档。Windows 另核对了导出 ZIP 的三个 VC++ DLL 与包内对应 DLL 字节完全一致。
+
+| 平台 | SHA-256 | 实测入口 |
+|---|---|---|
+| Windows x64 | `7bcf4c51d92178d10287fb45206ca6d6052ae25a9f6a9f5801c8484eae3609cf` | 未签名 NSIS 的实际载荷，验证时 PATH 仅含 Windows 系统目录 |
+| Linux x86_64 | `8a20ede5b317088ea0f830d347e09bda0987230c7ad9c60a3bdb6457a8175941` | 非管理员的 Ubuntu WSL/Xvfb，从实际 AppImage 启动 |
+| macOS arm64 | `3dc3a4ac9b00af5bd502bd562f776dde20aab1a670f66d6c2953df10d84499e4` | Expo 只读挂载未签名 DMG，下载件摘要与 worker 相同。[完整包实测](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a210fb-d34f-7291-917c-b70ff9b5417f) |
+
+`9f6fc317` 的 Windows 完整门禁已排队，复用构建目录前等待上一份验证的实际进程退出。
+
+当前没有可用的 macOS Developer ID Application 签名和 Apple 公证环境，也没有五位未参与开发的作者试用数据。正式作者版的签名安装和首次创作验收保持待完成。
+
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
