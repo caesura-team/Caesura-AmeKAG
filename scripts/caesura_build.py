@@ -107,9 +107,29 @@ def _ignore_junk(_dir, names):
             if n in PRUNE_DIR_NAMES or os.path.splitext(n)[1] in PRUNE_SUFFIXES]
 
 
+def _set_staged_owner_access(path: Path, access: int) -> None:
+    observed = path.stat(follow_symlinks=False).st_mode
+    mode = stat.S_IMODE(observed)
+    if not stat.S_ISLNK(observed) and mode & access != access:
+        path.chmod(mode | access)
+
+
+def _copy_staged_file(src, dst):
+    copied = shutil.copy2(src, dst)
+    _set_staged_owner_access(Path(copied), stat.S_IRUSR | stat.S_IWUSR)
+    return copied
+
+
 def _copy_tree(src: Path, dst: Path) -> None:
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_junk)
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_junk,
+                    copy_function=_copy_staged_file)
+    # copytree applies the source directory modes after visiting the children.
+    # The owned copy still needs pruning, boot generation, and asset overlays.
+    _set_staged_owner_access(dst, stat.S_IRWXU)
+    for directory, children, _ in os.walk(dst):
+        for child in children:
+            _set_staged_owner_access(Path(directory) / child, stat.S_IRWXU)
 
 
 def _copied_files(directory):
@@ -937,7 +957,7 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
         for src in (project / ref, ROOT / ref):
             if src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
+                _copy_staged_file(src, dst)
                 copied.append(ref)
                 break
         else:
@@ -1129,12 +1149,12 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
 
     # 1. engine binary + every runtime lib beside it (no manual DLL copying
     #    is ever asked of the player — that is the whole point of game-only).
-    shutil.copy2(engine, out / engine.name)
+    _copy_staged_file(engine, out / engine.name)
     if capabilities is not None and _file_sha256(out / engine.name) != capabilities["profile"]["binary_sha256"]:
         raise BuildError("Packaged engine differs from the capability-checked binary.")
     libs = runtime_libs(engine)
     for lib in libs:
-        shutil.copy2(lib, out / lib.name)
+        _copy_staged_file(lib, out / lib.name)
     say("[build] engine: %s (+%d runtime lib%s)"
         % (engine.name, len(libs), "" if len(libs) == 1 else "s"))
 
@@ -1147,7 +1167,7 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
         for shader in shaders:
             destination = out / shader
             destination.parent.mkdir(exist_ok=True)
-            shutil.copy2(engine.parent / shader, destination)
+            _copy_staged_file(engine.parent / shader, destination)
         if shaders:
             say("[build] Live2D: copied %d shader files from the selected engine" % len(shaders))
 

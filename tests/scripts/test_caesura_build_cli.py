@@ -36,6 +36,7 @@ import filecmp
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -343,6 +344,38 @@ class TestCreateCommand(unittest.TestCase):
 @unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
 class TestPrecompileEvidence(unittest.TestCase):
     """Real CLI, packaged Lua compiler, and disk artifacts with I/O faults."""
+
+    def test_build_from_read_only_install_keeps_staging_writable(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            install = root / "installed"
+            shutil.copytree(ROOT / "scripts", install / "scripts")
+            for group in caesura_build.ENGINE_REQUIRED_ASSETS:
+                shutil.copytree(ROOT / "assets" / group, install / "assets" / group)
+            project = root / "draft"
+            project.mkdir()
+            (project / "story.ks").write_text("*start\n[ch text=\"A draft\"]\n[p]\n[end]\n", encoding="utf-8")
+            config = install / "scripts/config.lua"
+            original = config.read_bytes()
+            source_modes = {path: stat.S_IMODE(path.stat().st_mode)
+                            for path in (install, *install.rglob("*"))}
+            try:
+                for path, mode in source_modes.items():
+                    path.chmod(mode & ~stat.S_IWUSR)
+                output = root / "game"
+                result = subprocess.run(
+                    [sys.executable, "-I", "-B", str(install / "scripts/caesura.py"),
+                     "build", str(project), "--engine", str(ENGINE), "--out", str(output)],
+                    cwd=install, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(config.read_bytes(), original)
+                self.assertFalse(config.stat().st_mode & stat.S_IWUSR)
+                self.assertFalse((output / "scripts/caesura_build.py").exists())
+                self.assertIn("../projects/draft/caesura-boot.lua",
+                              (output / "scripts/config.lua").read_text(encoding="utf-8"))
+            finally:
+                for path, mode in source_modes.items():
+                    path.chmod(mode)
 
     def _build_with_lua_prefix(self, root, prefix, project="basic"):
         out = root / "game"

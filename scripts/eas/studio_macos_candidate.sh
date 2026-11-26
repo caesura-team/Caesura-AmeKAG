@@ -78,6 +78,20 @@ cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$wor
     "$work/native-smoke/短篇工程" --out "$work/交接副本"
 cmp "$work/native-smoke/短篇工程/story.ks" "$work/交接副本/story.ks"
 printf 'desktop_and_native=PASS\n' >> "$result/inputs.txt"
+
+packaged_python="$resources/toolchain/python/bin/python3"
+packaged_node="$resources/toolchain/node/bin/node"
+"$packaged_node" scripts/studio_translation_smoke.mjs "$resources/engine" "$packaged_python" "$packaged_node" \
+    "$work/translation-smoke" | tee "$result/web-translation-export.txt"
+web_zip=("$work/translation-smoke/Web 导出/"*-web.zip)
+[[ ${#web_zip[@]} == 1 && -f "${web_zip[0]}" ]]
+"$packaged_python" -I -B -m zipfile -t "${web_zip[0]}"
+"$packaged_python" -I -B -m zipfile -e "${web_zip[0]}" "$work/translated-web"
+web_player=("$work/translated-web/"*-web)
+[[ ${#web_player[@]} == 1 && -d "${web_player[0]}" ]]
+"$packaged_python" -B scripts/verify_web_package.py --package-root "${web_player[0]}" \
+    --lua "$resources/engine/external/lua/lua" --report "$result/web-translation-static.json"
+printf 'web_export_from_readonly_install=PASS\n' >> "$result/inputs.txt"
 echo "::endgroup::"
 
 echo "::group::Web synthetic throughput on the Apple Silicon worker"
