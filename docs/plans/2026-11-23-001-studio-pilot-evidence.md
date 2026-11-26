@@ -72,7 +72,29 @@ Ubuntu WSL 使用发布工作流的 Chrome 153.0.8010.52 与 Node 22.23.2，保�
 | Linux x86_64 | `8a20ede5b317088ea0f830d347e09bda0987230c7ad9c60a3bdb6457a8175941` | 非管理员的 Ubuntu WSL/Xvfb，从实际 AppImage 启动 |
 | macOS arm64 | `3dc3a4ac9b00af5bd502bd562f776dde20aab1a670f66d6c2953df10d84499e4` | Expo 只读挂载未签名 DMG，下载件摘要与 worker 相同。[完整包实测](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a210fb-d34f-7291-917c-b70ff9b5417f) |
 
-`9f6fc317` 的 Windows 完整门禁已排队，复用构建目录前等待上一份验证的实际进程退出。
+`9f6fc317` 的 Windows 完整门禁已由收据收集器核验通过。C++ 1,634 项全部通过，Lua 主套件 154 项和独立套件 60 项全部通过。CTest 发现 80 项，79 项通过，`CaesuraHeadlessAiSmoke` 按配置跳过。后续的 Web、暂存权限及测试改动没有修改引擎 C++ 源文件。
+
+## 2026-11-26 Web 性能与只读安装验收
+
+`e2d9885d` 合并实时图层验证和快照比较，每次依然检查树结构、值及拒绝条件。使用真实 Wasmoon 验证删除节点、遍历时缩短子节点数组，以及读取属性时重入捕获。Windows 和 WSL 上的千行场景保留 64 个回滚记录和相同的已读标记。初版优化的同机配对测试中位耗时分别为 1,797.9 和 1,632.3 毫秒。
+
+`af85f82c` 读取完整字体流并逐字节比对。只有全部字节及长度匹配才复用原缓冲区，内容变化时重新分配并解码。用项目内 16,437,364 字节的字体顺序交错测量 30 次，原读取并比较的中位耗时为 31.1 毫秒，流式匹配为 6.7 毫秒。真实 Chromium 测试仍保留原剧情、渲染帧与吞吐门槛。
+
+- Windows 串行验证时，`af85f82c` 通过 Web 58 个文件中的 793 项。Chrome 主路线中位耗时 1,770.8 毫秒、0.1914 token/毫秒，千行场景中位耗时 1,663.9 毫秒、2.404 帧/毫秒。与原生验证并行的一轮保留了千行场景低于限制的原始失败。
+- Expo 的 Apple Silicon 托管 Web 测试通过 792/793 项，桌面编辑器 675 项及 Electron 12 项全部通过。Chrome 主路线完整跑完并报告 171 个渲染帧，中位耗时 7,671.5 毫秒，吞吐仍低于既有门槛。合成千行场景通过。 [Expo 完整 Web 测试](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21804-121a-758b-aea3-a53b67159f8d)
+- `54c86270` 的 WSL Linux 完整 Web 套件通过 792/793 项。千行场景中位耗时 1,886.7 毫秒并通过。真实 Chrome 主路线正确到达终点，中位 4,410.2 毫秒、0.0769 token/毫秒，低于 0.08 门槛。已提交相同源码和固定 Chrome 153.0.8010.52 的独立 Linux worker 验证。[Expo Linux 复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21818-7320-75bc-ae16-ca98e8151db4)
+
+Linux 实物包用已撤销写权限的目录复现了预览故障。旧的构建助手复制了目录的只读权限，临时脚本无法删除或重写。`bc6b3ce1` 在暂存副本补齐所有者访问位，保留原安装目录和执行位。Windows 和 Linux 构建 CLI 套件各跑过 41 项，最后一次权限调整后的定向回归也通过。额外用非管理员验证了从只能以组权限读取的目录复制，原文件保持原样，暂存文件可读写。
+
+| 平台 | 候选包 SHA-256 | 实际验证 |
+|---|---|---|
+| Windows x64 | `5bce94a107766ac98506bb9276160a4c191c88ebe69de07dd018cac5e8d857ec` | 从实际 NSIS 载荷完成编辑、预览、冷启动读档。以 ACL 锁定安装根并验证写入确实被拒后，离线导出 Windows 与 Web，复验取消、源变化和输出变化。解压带静音 WAV 的游戏 ZIP，实际设备模式下观察到 BGM 启动、停止。 |
+| Linux x86_64 | `f80fc9b8af314469bb50b621e42f0e50f2a25cfe24be4efe2090b7ddf02748c0` | 以非管理员从实际 AppImage 完成图形编辑、原生导出、冷启动读档。撤销安装树写权限后完成译文原生预览、Web ZIP 导出、CRC 校验、静态检查及真实 Chrome 根路径、子路径和离线重载。 |
+| macOS arm64 | `e019040f62eadf61c468f075a11b06519bf68d3be97c91ea91750c02e4836869` | 只读挂载未签名 DMG，完成编辑、原生导出、冷启动读档与翻译 Web ZIP 导出。从 ZIP 解压找到 Unicode 目录下的能力表，CRC 和静态验证均通过。 [Expo 实物验证](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21815-9e9a-7c72-9cdb-134850ba3a53) |
+
+Windows 和 Linux 包使用生产提交 `bc6b3ce1`。Mac 包使用 `54c86270`，它将 ZIP 验证的定位依据改为解压后的能力表，保留前一轮 Mac 实际导出成功及测试目录定位失败的日志。`54c86270` 的 Windows 完整门禁已开始运行。
+
+Windows 上一候选 `af85f82c` 已从只读目录生成译文 ZIP，解压后在真实 Chrome 确认根路径与子路径中的译文和离线重载。Windows 实际 WinMM 生产设备探针观察到 80 毫秒静音语音的一次自然完成。静音测试与托管环境记录均未覆盖在另一台干净电脑上实际试听的要求。
 
 当前没有可用的 macOS Developer ID Application 签名和 Apple 公证环境，也没有五位未参与开发的作者试用数据。正式作者版的签名安装和首次创作验收保持待完成。
 
