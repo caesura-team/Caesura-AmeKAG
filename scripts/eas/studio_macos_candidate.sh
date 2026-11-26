@@ -83,14 +83,28 @@ packaged_python="$resources/toolchain/python/bin/python3"
 packaged_node="$resources/toolchain/node/bin/node"
 "$packaged_node" scripts/studio_translation_smoke.mjs "$resources/engine" "$packaged_python" "$packaged_node" \
     "$work/translation-smoke" | tee "$result/web-translation-export.txt"
-web_zip=("$work/translation-smoke/Web 导出/"*-web.zip)
-[[ ${#web_zip[@]} == 1 && -f "${web_zip[0]}" ]]
-"$packaged_python" -I -B -m zipfile -t "${web_zip[0]}"
-"$packaged_python" -I -B -m zipfile -e "${web_zip[0]}" "$work/translated-web"
-web_player=("$work/translated-web/"*-web)
-[[ ${#web_player[@]} == 1 && -d "${web_player[0]}" ]]
-"$packaged_python" -B scripts/verify_web_package.py --package-root "${web_player[0]}" \
-    --lua "$resources/engine/external/lua/lua" --report "$result/web-translation-static.json"
+"$packaged_python" -I -B -X utf8 - "$work/translation-smoke/Web 导出" "$work/translated-web" \
+    "$resources/engine/external/lua/lua" "$result/web-translation-static.json" <<'PY'
+import subprocess
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+export, unpacked, lua, report = map(Path, sys.argv[1:])
+archives = [path for path in export.iterdir() if path.is_file() and path.name.endswith("-web.zip")]
+if len(archives) != 1:
+    raise SystemExit("Expected one translated Web ZIP")
+with ZipFile(archives[0]) as archive:
+    if archive.testzip() is not None:
+        raise SystemExit("Translated Web ZIP failed CRC validation")
+    archive.extractall(unpacked)
+players = [path.parent for path in unpacked.rglob("capabilities-build.json")
+           if (path.parent / "index.html").is_file()]
+if len(players) != 1:
+    raise SystemExit("Expected one Web player in the translated ZIP")
+subprocess.run([sys.executable, "-B", "-X", "utf8", "scripts/verify_web_package.py",
+                "--package-root", players[0], "--lua", lua, "--report", report], check=True)
+PY
 printf 'web_export_from_readonly_install=PASS\n' >> "$result/inputs.txt"
 echo "::endgroup::"
 
