@@ -82,7 +82,7 @@ Ubuntu WSL 使用发布工作流的 Chrome 153.0.8010.52 与 Node 22.23.2，保�
 
 - Windows 串行验证时，`af85f82c` 通过 Web 58 个文件中的 793 项。Chrome 主路线中位耗时 1,770.8 毫秒、0.1914 token/毫秒，千行场景中位耗时 1,663.9 毫秒、2.404 帧/毫秒。与原生验证并行的一轮保留了千行场景低于限制的原始失败。
 - Expo 的 Apple Silicon 托管 Web 测试通过 792/793 项，桌面编辑器 675 项及 Electron 12 项全部通过。Chrome 主路线完整跑完并报告 171 个渲染帧，中位耗时 7,671.5 毫秒，吞吐仍低于既有门槛。合成千行场景通过。 [Expo 完整 Web 测试](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21804-121a-758b-aea3-a53b67159f8d)
-- `54c86270` 的 WSL Linux 完整 Web 套件通过 792/793 项。千行场景中位耗时 1,886.7 毫秒并通过。真实 Chrome 主路线正确到达终点，中位 4,410.2 毫秒、0.0769 token/毫秒，低于 0.08 门槛。已提交相同源码和固定 Chrome 153.0.8010.52 的独立 Linux worker 验证。[Expo Linux 复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21818-7320-75bc-ae16-ca98e8151db4)
+- `54c86270` 的 WSL Linux 完整 Web 套件通过 792/793 项。千行场景中位耗时 1,886.7 毫秒并通过。真实 Chrome 主路线正确到达终点，中位 4,410.2 毫秒、0.0769 token/毫秒，低于 0.08 门槛。独立 Linux worker 首轮在工具准备时缺少 CMake 与 Python venv，随后换用仓库 Linux Web 工作流采用的系统 Lua 5.4。源码、Chrome 153.0.8010.52 和测试门槛一致。[Expo Linux 复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a2181e-380a-7c57-9491-6763f1ecea01)
 
 Linux 实物包用已撤销写权限的目录复现了预览故障。旧的构建助手复制了目录的只读权限，临时脚本无法删除或重写。`bc6b3ce1` 在暂存副本补齐所有者访问位，保留原安装目录和执行位。Windows 和 Linux 构建 CLI 套件各跑过 41 项，最后一次权限调整后的定向回归也通过。额外用非管理员验证了从只能以组权限读取的目录复制，原文件保持原样，暂存文件可读写。
 
