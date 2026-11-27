@@ -146,6 +146,24 @@ scenario("absent historical style clears a future style",function()
         and Layers.get("_textbox")==nil)
 end)
 
+scenario("docked textbox survives rollback and reflows on clear",function()
+    local c=ctx()
+    local viewport=require("viewport")
+    local original_wh=viewport.wh
+    viewport.wh=function() return 1280,720 end
+    Commands.textbox(c,{x=0,y=520,w=1280,h=200,color="20,24,32",opacity=210,
+        visible=true,dock_bottom=true})
+    local saved=Snapshot.capture(c)
+    Commands.textbox(c,{x=200,y=400,w=700,h=120,color="90,80,70",opacity=90,visible=true})
+    Snapshot.restore(c,saved)
+    viewport.wh=function() return 1920,1080 end
+    LayerCommands.cl(c,{layer="message"})
+    viewport.wh=original_wh
+    local node=Layers.get("_textbox")
+    check("restored dock recalculates geometry on the current viewport",
+        c.textbox_style.dock_bottom and node.x==0 and node.y==880 and node.w==1920 and node.h==200)
+end)
+
 scenario("textbox preparation isolates values and rejects invalid styles",function()
     local c=ctx()
     Commands.textbox(c,{x=17,y=500,w=1100,h=180,color="12,34,56",opacity=170,visible=true})

@@ -255,9 +255,10 @@ local function prepare_textbox_style(style)
     local value=deep_copy(style)
     for key,spec in pairs(schema.specs("textbox")) do
         local field=value[key]
-        if type(field)~=spec.type or (spec.type=="number" and (field~=field
-            or math.abs(field)==math.huge or (spec.min and field<spec.min)
-            or (spec.max and field>spec.max))) then
+        if (key~="dock_bottom" or field~=nil)
+            and (type(field)~=spec.type or (spec.type=="number" and (field~=field
+                or math.abs(field)==math.huge or (spec.min and field<spec.min)
+                or (spec.max and field>spec.max)))) then
             error("Invalid rollback textbox style."..key,0)
         end
     end

@@ -153,6 +153,23 @@ check("re-save backlog src stays nil for legacy entry", st2.backlog and st2.back
 check("re-save keeps f/sf/token",
       st2.f and st2.f.hero == 1 and st2.sf.sys_bgm == true and st2.token_index == 9)
 
+local SaveState = require("kag.save_state")
+local legacy_box = SaveState.copy(v1_envelope.data)
+legacy_box.textbox_style = { x = 120, y = 480, w = 1040, h = 200,
+                             color = "20,24,32", opacity = 210, visible = true }
+load_with(legacy_box)
+local loaded_legacy_box = Save.load(ctx, { slot = 9 })
+check("legacy textbox position survives loading without a dock flag",
+      loaded_legacy_box and ctx.textbox_style.x == 120 and ctx.textbox_style.y == 480
+      and ctx.textbox_style.dock_bottom == nil)
+ctx.textbox_style.dock_bottom = true
+local resaved_box = Save.capture_state(ctx)
+load_with(resaved_box)
+local loaded_docked_box = Save.load(ctx, { slot = 9 })
+check("the new dock flag survives the actual save and load path",
+      loaded_docked_box and ctx.textbox_style.dock_bottom == true)
+_G.KAG = kag_backup
+
 -- v1 引擎版本字段不产生错误结果（SaveManager.cpp L483-486：版本不匹配仅提示不阻断）
 check("v1 engine_version tolerated (no throw)", okLoad)
 

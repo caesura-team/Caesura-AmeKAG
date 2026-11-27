@@ -365,6 +365,56 @@ check("nameplate: ch sets current speaker", ctxNR.current_speaker == "Kai")
 check("nameplate: plate re-rendered for new speaker",
       layers.get("_nameplate") ~= nil and layers.get("_nameplate").visible)
 
+local viewport = require("viewport")
+local original_wh = viewport.wh
+for _, size in ipairs({ {1280, 720}, {1920, 1080} }) do
+    local width, height = size[1], size[2]
+    viewport.wh = function() return width, height end
+    local ctx = { backlog = {}, current_scene = "frame.ks", token_index = 1 }
+    TextCommands.textbox(ctx, Schema.coerce("textbox", { dock_bottom = true, h = 200 }, ctx))
+    local box = layers.get("_textbox")
+    local function contains(text)
+        for _, draw in ipairs(TextScene.get_state(ctx).draws) do
+            if draw.text == text then
+                return draw.x >= box.x and draw.x < box.x + box.w
+                    and draw.y >= box.y and draw.y < box.y + box.h
+            end
+        end
+        return false
+    end
+    TextCommands.ch(ctx, { name = "Author", text = "First line" })
+    check("docked textbox follows the viewport " .. width,
+          box.x == 0 and box.w == width and box.y == height - 200 and box.h == 200)
+    check("docked speaker and dialogue stay inside the box " .. width,
+          contains("[Author]") and contains("First line"))
+    TextCommands.text(ctx, { text = "Narration" })
+    check("docked narration stays inside the box " .. width, contains("Narration"))
+end
+local resized = { backlog = {}, current_scene = "frame.ks", token_index = 1 }
+viewport.wh = function() return 1280, 720 end
+TextCommands.textbox(resized, Schema.coerce("textbox", { dock_bottom = true, h = 32 }, resized))
+TextCommands.ch(resized, { name = "Author", text = "Small box", pos = "left" })
+local small_box = layers.get("_textbox")
+local speaker_draw, caption_draw
+for _, draw in ipairs(TextScene.get_state(resized).draws) do
+    if draw.text == "[Author]" then speaker_draw = draw end
+    if draw.text == "Small box" then caption_draw = draw end
+end
+check("short dock fits both named rows without overlap",
+      speaker_draw and caption_draw and speaker_draw.x == caption_draw.x
+      and speaker_draw.y >= small_box.y and speaker_draw.y + 24 <= caption_draw.y
+      and caption_draw.y + 24 <= small_box.y + small_box.h)
+viewport.wh = function() return 1920, 1080 end
+TextCommands.text(resized, { text = "After resize" })
+local reflowed = layers.get("_textbox")
+check("next dialogue reflows the existing dock without clearing",
+      reflowed.w == 1920 and reflowed.y == 1048 and reflowed.h == 32)
+local narration = TextScene.get_state(resized).draws[1]
+check("short dock reserves a full unnamed line",
+      narration.text == "After resize" and narration.y >= reflowed.y
+      and narration.y + 24 <= reflowed.y + reflowed.h)
+viewport.wh = original_wh
+
 -- ---------------------------------------------------------------------------
 -- 7. [font] mid-stream base size — "多段文字不同字体" (phase D): [font size=N]
 --    sets the base font size that subsequent [ch]/[text] measurement uses,
