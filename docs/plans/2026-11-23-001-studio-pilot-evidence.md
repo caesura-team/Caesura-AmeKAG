@@ -105,6 +105,34 @@ Windows 上一候选 `af85f82c` 已从只读目录生成译文 ZIP，解压后�
 - [入门指南](../guides/studio-getting-started.md)补充了平台打开方式、时间线与剧情图操作。已归档的候选仍包含生成时的帮助内容。
 - Windows 实物包从空白配置打开了实际系统选址窗口，选定仓外中文路径并生成入门短篇、`entry.lua` 和 `story.ks`。通过图形表单写入并保存首句，再从 Studio 启动原生预览。首次运行的默认 1920×1080 画面暴露旧模板的固定 1280×720 对白框错位，英语台词落在框之外。该自动化路径没有计入五位独立作者试用。
 
-当前没有可用的 macOS Developer ID Application 签名和 Apple 公证环境，也没有五位未参与开发的作者试用数据。正式作者版的签名安装和首次创作验收保持待完成。
+## 2026-11-27 入门短篇对白框与试用包刷新
+
+`7c591896` 为入门模板启用 `[textbox dock_bottom=true]`。对白框随逻辑视口对齐底部，为说话人和正文保留各自的行高。屏幕尺寸变化后的下一次对白会重新布局。测试覆盖 1280×720 与 1920×1080、短对白框、保持已有文字、回滚、旧固定坐标稿件与新旧存档读回。Windows Lua 主套件 154 项和独立套件 60 项全部通过，两端正式构建路径均成功重建 Web 玩家。
+
+| 平台 | 试用包 SHA-256 | 实际验证 |
+|---|---|---|
+| Windows x64 | `7121a994e334d585eb2c4589c031fb07f3d0da79f8b8dd98ef993efae10eb87f` | 从未签名 NSIS 实际载荷核对默认模板、同配置升级和降回旧版、真实 Monaco 保存重开、时间线与剧情图。实际游戏 ZIP 解压后跑完两个结局并冷启动读档。 |
+| Linux x86_64 | `ab7fd94f88514dba4b36f27fb0cb6b8ac3660f08e05a86672c18f6dd2bf21472` | 在 Ubuntu WSL/Xvfb 以非管理员运行实际 AppImage，复验默认模板、升级和降回、编辑重开、时间线与剧情图。实际游戏 ZIP 保留执行位，跑完两个结局并冷启动读档。 |
+
+两个试用包的原生玩家均在仓外中文路径打开未修改的入门模板，完整显示首句。实际 1920×1080 画面中对白框为 `[0,880,1920,200]`，姓名和完整台词都在框内。存档快照保留底部对齐设置。macOS 当前仍使用上一节的 `54c86270` 未签名试用 DMG。新改动将在 Expo 额度恢复后复验。
+
+两个实物包也通过了图形编剧的双结局、图片加载和项目音频流、真实渲染图层拖动与坐标保存，以及素材重命名和缺失诊断。试用资料 ZIP 已同步最新版入门指南与任务说明。练习素材、来源说明和空白记录表的字节与上一份一致。资料 ZIP 校验摘要为 `96eb2536713f251ba55c89e1a7b2f459d60a9c6f674c308aab5eea3aee15f857`。
+
+Windows 实物包用包内工具离线导出未改写的入门短篇 Web ZIP，SHA-256 为 `7cfac5cc27a65f99fda03d52e4523ed0ba6815d6197a5af184eaa9cd06f2b94a`。解压件通过 CRC 和静态验证，实际 Chrome 在根路径和部署子路径均显示模板首句且通过离线重载。
+
+Linux 实物包用包内工具导入译文并生成 Web ZIP，SHA-256 为 `8fa5df8447428d44ae60aecf7f934e4718a093e6fd7bfec607eedbfc4ea469f6`。解压件通过 CRC 和静态验证，实际 Chrome 在站点根路径和部署子路径均显示日文台词且通过离线重载。初次浏览器执行从 root 启动，被 Chrome 拒绝。使用非管理员重跑后两条路径均通过，保留两次执行记录。
+
+`7c591896` 的 Windows Web 首轮通过 792/793 项。Vite 将测试配置的端口 0 回退至 5173，Windows 已保留该端口。测试提交 `72f9d9d8` 让 Vite 中间件使用系统分配的端口，继续通过真实 HTTP 校验资源响应。复验中保留了一次漏配 Lua 工具路径的失败。显式使用 Node 22.23.2、随包 Lua 5.4.7 和 Chrome 158 串行复验后，58 个文件的 793 项全部通过。真实 Chrome 主路线中位耗时 1,729.9 毫秒，千行场景中位耗时 1,799.2 毫秒，使用原性能门槛。
+
+`54c86270` 的 Linux Debug 完整门禁也已由收据收集器核验。C++ 1,609 项以及 Lua 154＋60 项全过。CTest 发现 80 项，79 项通过，AI 探针按配置跳过。收据运行 ID 为 `bdf1a0cd-831b-4ec5-ab09-51179db6c7ff`，清单 SHA-256 为 `f9fbc4a6752fafca0fb6ff64cc7e6c864967d546a9fad7a1d4f331b39553a422`。
+
+`72f9d9d8` 包含新版存档逻辑和测试端口修复。Windows 与 Linux 的完整 Debug 门禁均由收据收集器核验。两端 Lua 各通过 154＋60 项，CTest 各通过 79 项，唯一跳过项为配置中的可选 AI 探针。Linux 初次运行缺少 Node，导致两项打包测试失败、另外两项相关测试跳过。固定 Node 路径后重新执行完整门禁，四项均通过，保留初次运行的原始收据。
+
+| 平台 | C++ | 收据运行 ID | 清单 SHA-256 |
+|---|---|---|---|
+| Windows Debug | 1,634 项全过 | `9a4c23f7-217c-4762-a1c6-6eacde030efe` | `e8780d77d226256aa2a212e986ea39d20e38d56cea71f0399f61225e3617b525` |
+| Linux Debug | 1,609 项全过 | `b386e91e-2988-42cb-8a82-0492d1169c9f` | `b25881f8507cad81b31282f36a9a8a4ef36e2b2c535e9059f6b49b9433e8f6d8` |
+
+正式作者版仍需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档。当前缺少 macOS Developer ID Application 签名与 Apple 公证环境，以及五位未参与开发的作者的试用数据。Linux 与 macOS 的 Web 主路线仍需通过原吞吐门槛。
 
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
