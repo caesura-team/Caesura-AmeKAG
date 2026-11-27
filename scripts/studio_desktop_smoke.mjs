@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
@@ -10,8 +10,8 @@ const [app, evidence, ...modes] = process.argv.slice(2)
 const upgradeIndex = modes.indexOf('--upgrade-from')
 const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undefined
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
-if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets'].includes(mode))) {
-  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--upgrade-from <older Studio.exe>]')
+if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets', '--timeline', '--graph'].includes(mode))) {
+  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--timeline] [--graph] [--upgrade-from <older Studio.exe>]')
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
@@ -34,7 +34,34 @@ async function until(operation, description) {
   throw new Error('Timed out waiting for ' + description)
 }
 
+function atEditorLine(evaluate, expected) {
+  return evaluate(`(() => {
+    const editor = document.querySelector(".monaco-editor")
+    const cursor = editor?.querySelector(".cursors-layer .cursor")
+    if (!editor?.matches(":focus-within") || !cursor) return false
+    const top = cursor.getBoundingClientRect().top
+    return Array.from(editor.querySelectorAll(".view-line")).some(line => {
+      const bounds = line.getBoundingClientRect()
+      return Math.abs(bounds.top - top) < 2 &&
+        line.textContent.replaceAll(String.fromCharCode(160), " ").includes(${JSON.stringify(expected)})
+    })
+  })()`)
+}
+
 async function withStudio(name, action, binary = executable) {
+  try {
+    await runStudio(name, action, binary)
+  } catch (error) {
+    if (error.code !== 'STUDIO_CDP_BLOCKED_PORT') throw error
+    // Chromium and fetch apply different rules to ephemeral ports. Retry
+    // only when fetch explicitly refused the port, before any UI action.
+    await copyFile(path.join(evidenceDirectory, name + '.log'),
+      path.join(evidenceDirectory, name + '-blocked-cdp-port.log'))
+    await runStudio(name, action, binary)
+  }
+}
+
+async function runStudio(name, action, binary) {
   const studio = spawn(binary, [
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--user-data-dir=' + path.join(evidenceDirectory, 'profile'), '--project', project,
@@ -57,7 +84,13 @@ async function withStudio(name, action, binary = executable) {
           signal: AbortSignal.timeout(1200),
         }).then(response => response.json())
         return list.find(item => item.type === 'page' && item.url === 'caesura://studio/index.html')
-      } catch { return null }
+      } catch (error) {
+        if (error.cause?.message === 'bad port') {
+          throw Object.assign(new Error(`The temporary Studio DevTools port ${port} was blocked.`),
+            { code: 'STUDIO_CDP_BLOCKED_PORT' })
+        }
+        return null
+      }
     }, 'the packaged render target')
     socket = new WebSocket(page.webSocketDebuggerUrl)
     const pending = new Map()
@@ -295,4 +328,136 @@ if (modes.includes('--assets')) {
       'missing asset surfaced in the actual problems panel')
   })
   console.log('Studio package reviewed and applied asset rename and diagnosed a missing project asset.')
+}
+
+if (modes.includes('--timeline')) {
+  const backgrounds = [
+    { file: 'assets/bg/红.png', color: '#c04030' },
+    { file: 'assets/bg/蓝.png', color: '#20a0c0' },
+  ]
+  const first = `[bg storage="${backgrounds[0].file}"]`
+  const second = `[bg storage="${backgrounds[1].file}"]`
+  const scene = (before, after) => [
+    '\uFEFF*start', '; 保留注释 🌙', before, '  ' + after,
+    '[ch text="检查演出顺序"]', '[p]', '[end]', '',
+  ].join('\r\n')
+  const initial = scene(first, second)
+  const reordered = scene(second, first)
+  const timeline = 'document.querySelector(".studio-timeline")'
+  const cueFiles = `Array.from(${timeline}?.querySelectorAll("li .studio-cue-location span") ?? [])
+    .slice(0, 2).map(element => element.textContent)`
+  const save = 'Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === "保存")'
+  const preview = 'Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === "查看引擎画面")'
+  const inOrder = (evaluate, expected) => until(async () => {
+    const shown = await evaluate(cueFiles)
+    return shown.length === 2 && shown.every((file, index) => file === expected[index].file)
+  }, 'the two ordered background cues')
+  const readPixel = async (evaluate) => {
+    await evaluate(`(${preview}).click()`)
+    return until(() => evaluate(`(() => {
+      const image = document.querySelector(".studio-frame-stage img")
+      if (!image?.complete || !image.naturalWidth) return null
+      const canvas = document.createElement("canvas")
+      canvas.width = canvas.height = 1
+      const context = canvas.getContext("2d")
+      context.drawImage(image, Math.floor(image.naturalWidth / 2), Math.floor(image.naturalHeight / 4),
+        1, 1, 0, 0, 1, 1)
+      return Array.from(context.getImageData(0, 0, 1, 1).data)
+    })()`), 'a pixel from the rendered native frame')
+  }
+
+  await writeFile(filename, initial)
+  await mkdir(path.join(project, 'assets/bg'), { recursive: true })
+  await withStudio('timeline', async ({ call, evaluate }) => {
+    for (const background of backgrounds) {
+      const png = await evaluate(`(() => {
+        const canvas = document.createElement("canvas")
+        canvas.width = 128
+        canvas.height = 72
+        const context = canvas.getContext("2d")
+        context.fillStyle = ${JSON.stringify(background.color)}
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        return canvas.toDataURL().split(",")[1]
+      })()`)
+      await writeFile(path.join(project, background.file), Buffer.from(png, 'base64'))
+    }
+    await inOrder(evaluate, backgrounds)
+    const originalPixel = await readPixel(evaluate)
+    assert.ok(originalPixel[2] > originalPixel[0] + 30, 'the initial final background is blue')
+    await evaluate('Array.from(document.querySelectorAll(".studio-frame button")).find(button => button.textContent.trim() === "返回编辑器").click()')
+    await evaluate(`${timeline}.open = true`)
+    const moveDown = index => `${timeline}.querySelectorAll("li")[${index}].querySelector('[aria-label="下移 背景"]')`
+    assert.equal(await evaluate(`${moveDown(1)}.disabled`), true, 'a background cannot move past the dialogue')
+    const swap = async () => {
+      await until(() => evaluate(`!${moveDown(0)}.disabled`), 'the adjacent background move')
+      await evaluate(`${moveDown(0)}.click()`)
+      await inOrder(evaluate, [...backgrounds].reverse())
+    }
+    await swap()
+    assert.equal(await readFile(filename, 'utf8'), initial, 'reordering does not write before Save')
+    assert.equal(await evaluate(`(${preview}).disabled`), true, 'preview requires a saved document')
+    await evaluate(`${timeline}.querySelector(".studio-cue-location").click()`)
+    await until(() => atEditorLine(evaluate, second), 'timeline navigation to the moved blue background')
+    const undo = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: process.platform === 'darwin' ? 4 : 2 }
+    await call('Input.dispatchKeyEvent', { ...undo, type: 'rawKeyDown' })
+    await call('Input.dispatchKeyEvent', { ...undo, type: 'keyUp' })
+    await inOrder(evaluate, backgrounds)
+    assert.equal(await evaluate(`(${save}).disabled`), true, 'one undo restores both tags')
+    await swap()
+    await evaluate(`(${save}).click()`)
+    await until(async () => (await readFile(filename, 'utf8')) === reordered, 'the reordered source with unchanged BOM, CRLF and comment')
+    await until(() => evaluate(`!(${preview}).disabled`), 'the saved frame action')
+    const savedPixel = await readPixel(evaluate)
+    assert.ok(savedPixel[0] > savedPixel[2] + 30, 'the saved final background is red')
+    await writeFile(path.join(evidenceDirectory, 'timeline-pixels.json'), JSON.stringify({ originalPixel, savedPixel }))
+  })
+  await withStudio('timeline-reopen', async ({ evaluate }) => {
+    await inOrder(evaluate, [...backgrounds].reverse())
+    assert.equal(await readFile(filename, 'utf8'), reordered)
+    const pixel = await readPixel(evaluate)
+    assert.ok(pixel[0] > pixel[2] + 30, 'the reopened project renders the saved red background')
+  })
+  console.log('Studio reordered adjacent cues, undid the single edit, and rendered the saved order after reopening.')
+}
+
+if (modes.includes('--graph')) {
+  const initial = [
+    '*start', '[jump target="*left"]', '*left', '[ch text="旧路线"]', '[end]',
+    '*right', '[ch text="新路线"]', '[end]', '*dynamic', '[jump target="$f.route"]', '[end]', '',
+  ].join('\n')
+  await writeFile(filename, initial)
+  await withStudio('graph', async ({ evaluate }) => {
+    const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+    await evaluate(`(${button('剧情图')}).click()`)
+    const node = label => `Array.from(document.querySelectorAll(".studio-graph-board button")).find(
+      candidate => candidate.querySelector("strong")?.textContent === ${JSON.stringify(label)})`
+    const selectNode = async (label) => {
+      await until(() => evaluate(`Boolean(${node(label)})`), 'the graph scene ' + label)
+      await evaluate(`(${node(label)}).click()`)
+    }
+    const link = target => `Array.from(document.querySelectorAll(".studio-graph-link")).find(
+      candidate => candidate.textContent.includes(${JSON.stringify(target)}))`
+    await selectNode('*dynamic')
+    await until(() => evaluate(`(${link('$f.route')})?.textContent.includes("运行时确定")`),
+      'the runtime-dependent target')
+    assert.equal(await evaluate(`Boolean((${link('$f.route')}).querySelector("form"))`), false)
+    await selectNode('*start')
+    const literal = link('跳转 → *left')
+    await until(() => evaluate(`Boolean((${literal})?.querySelector("form button[type=submit]:enabled"))`),
+      'the editable graph connection')
+    await evaluate(`(() => {
+      const form = (${literal}).querySelector("form")
+      form.querySelector("select").value = "*right"
+      form.querySelector("button[type=submit]:enabled").click()
+    })()`)
+    const changed = link('跳转 → *right')
+    await until(() => evaluate(`Boolean(${changed})`), 'the updated graph connection')
+    assert.equal(await readFile(filename, 'utf8'), initial, 'graph changes wait for Save')
+    await evaluate(`(${changed}).querySelector("button").click()`)
+    await until(() => atEditorLine(evaluate, '[jump target="*right"]'), 'graph navigation to the updated jump')
+    await evaluate(`(${button('保存')}).click()`)
+    await until(async () => (await readFile(filename, 'utf8')) === initial.replace('target="*left"', 'target="*right"'),
+      'only the literal target changed on disk')
+  })
+  console.log('Studio flagged a dynamic graph target and saved a literal retarget through its exact source range.')
 }

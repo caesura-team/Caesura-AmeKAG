@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { StudioGameTasks } from '../editor/electron/game-tasks.cjs'
 import { WorkspaceWorker } from '../editor/electron/workspace.cjs'
 
@@ -36,15 +37,44 @@ async function waitForSave() {
 
 async function coldBoot(game, test) {
   const binary = path.join(game, process.platform === 'win32' ? 'CaesuraAmeKAG.exe' : 'CaesuraAmeKAG')
-  const worker = new WorkspaceWorker(spawn(binary, ['--studio-preview-stdio'], {
+  const child = spawn(binary, ['--studio-preview-stdio', '--resource-root', game], {
     cwd: game, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
-  }), { runtime: true })
+  })
+  const worker = new WorkspaceWorker(child, { runtime: true })
   try {
     await worker.request('ping')
     await test(worker)
   } finally {
     await worker.close()
   }
+  assert.equal(child.exitCode, 0, 'the extracted player shut down cleanly')
+}
+
+async function unpackPlayer(archive) {
+  const unpacked = path.join(evidence, '独立玩家')
+  await mkdir(unpacked)
+  await promisify(execFile)(python, ['-I', '-B', '-X', 'utf8', '-c', `
+from pathlib import Path
+import os
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    bad_member = archive.testzip()
+    if bad_member is not None:
+        raise ValueError("Player ZIP member failed CRC: " + bad_member)
+    for member in archive.infolist():
+        extracted = Path(archive.extract(member, sys.argv[2]))
+        # Python's ZIP extractor leaves Unix execute bits to the caller.
+        if os.name != "nt" and not member.is_dir():
+            executable = (member.external_attr >> 16) & 0o111
+            if executable:
+                extracted.chmod(extracted.stat().st_mode | executable)
+`, archive, unpacked], { windowsHide: true, timeout: 30000 })
+  const entries = await readdir(unpacked, { withFileTypes: true })
+  assert.equal(entries.length, 1, 'the exported ZIP contains one player directory')
+  assert.ok(entries[0].isDirectory(), 'the ZIP root is a directory')
+  return path.join(unpacked, entries[0].name)
 }
 
 try {
@@ -91,11 +121,15 @@ try {
     '*forest\n[ch text="森林里的结局"]\n[p]\n[end]\n*city\n[ch text="城市的结局"]\n[p]\n[end]\n')
   const exported = await tasks.exportNative(project, path.join(evidence, '导出'))
   const suffix = process.platform === 'win32' ? '-win64.zip' : `-${process.platform}.zip`
-  assert.ok((await readdir(exported.output)).some(file => file.endsWith(suffix)))
+  const delivery = exported.artifacts.find(artifact => artifact.name.endsWith(suffix))
+  assert.ok(delivery)
+  const archive = path.join(exported.output, delivery.name)
+  assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), delivery.sha256)
   if (mode === '--frame') {
-    const game = path.join(evidence, '独立玩家')
-    await cp(path.join(exported.output, path.basename(root) + '-game'), game, { recursive: true })
-    for (const [expectedLoad, choiceY] of [['error', 455], ['ok', 500]]) {
+    const game = await unpackPlayer(archive)
+    for (const [expectedLoad, choiceY, ending] of [
+      ['error', 455, '森林里的结局'], ['ok', 500, '城市的结局'],
+    ]) {
       await coldBoot(game, async worker => {
         const deadline = Date.now() + 8000
         let observed = ''
@@ -111,15 +145,24 @@ try {
         }
         assert.equal(observed, expectedLoad)
         await worker.request('eval', { code: `_G._GAME_MOUSE_X = 75; _G._GAME_MOUSE_Y = ${choiceY}; _G._KAG_onClick(); return true` })
-        let state
+        let shown
         while (Date.now() < deadline) {
-          ;({ state } = await worker.request('getState'))
-          if (state.token_index > (choiceY === 500 ? 13 : 7)) break
+          ;({ result: shown } = await worker.request('eval', { code: [
+            "local ctx = require('kag_runner').get_ctx()",
+            "if not ctx or ctx._choiceMode or not ctx.waiting_input then return 'waiting' end",
+            "local text = {}",
+            "for _, draw in ipairs(require('kag.text_scene').get_state(ctx).draws) do",
+            "  if draw.text then text[#text + 1] = draw.text end",
+            "end",
+            "return table.concat(text)",
+          ].join('\n') }))
+          if (shown && shown !== 'waiting') break
           await pause(60)
         }
-        assert.ok(state.token_index > (choiceY === 500 ? 13 : 7), 'the requested native ending actually ran')
+        assert.equal(shown, ending, 'the extracted player displays the exact requested ending')
       })
     }
+    console.log('The player extracted from the exported ZIP ran both endings and loaded its save after restart.')
   }
   assert.deepEqual(await readdir(root), ['caesura.project.json', 'story.ks'], 'Preview kept saves outside the author project')
   console.log('Native preview, isolated save persistence and desktop export verified in', evidence)

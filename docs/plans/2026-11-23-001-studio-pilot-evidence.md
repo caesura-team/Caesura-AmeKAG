@@ -82,7 +82,7 @@ Ubuntu WSL 使用发布工作流的 Chrome 153.0.8010.52 与 Node 22.23.2，保�
 
 - Windows 串行验证时，`af85f82c` 通过 Web 58 个文件中的 793 项。Chrome 主路线中位耗时 1,770.8 毫秒、0.1914 token/毫秒，千行场景中位耗时 1,663.9 毫秒、2.404 帧/毫秒。与原生验证并行的一轮保留了千行场景低于限制的原始失败。
 - Expo 的 Apple Silicon 托管 Web 测试通过 792/793 项，桌面编辑器 675 项及 Electron 12 项全部通过。Chrome 主路线完整跑完并报告 171 个渲染帧，中位耗时 7,671.5 毫秒，吞吐仍低于既有门槛。合成千行场景通过。 [Expo 完整 Web 测试](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21804-121a-758b-aea3-a53b67159f8d)
-- `54c86270` 的 WSL Linux 完整 Web 套件通过 792/793 项。千行场景中位耗时 1,886.7 毫秒并通过。真实 Chrome 主路线正确到达终点，中位 4,410.2 毫秒、0.0769 token/毫秒，低于 0.08 门槛。独立 Linux worker 首轮在工具准备时缺少 CMake 与 Python venv，随后换用仓库 Linux Web 工作流采用的系统 Lua 5.4。源码、Chrome 153.0.8010.52 和测试门槛一致。[Expo Linux 复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a2181e-380a-7c57-9491-6763f1ecea01)
+- `54c86270` 的 WSL Linux 完整 Web 套件通过 792/793 项。千行场景中位耗时 1,886.7 毫秒并通过。真实 Chrome 主路线正确到达终点，中位 4,410.2 毫秒、0.0769 token/毫秒，低于 0.08 门槛。独立 Linux worker 首轮缺少 CMake 与 Python venv。换用仓库工作流采用的系统 Lua 5.4 后，Expo 在启动前报告免费额度已用完，重置时间为 2026-12-01 00:00 UTC。该复验没有进程日志或测试结果。[Expo Linux 复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a2181e-380a-7c57-9491-6763f1ecea01)
 
 Linux 实物包用已撤销写权限的目录复现了预览故障。旧的构建助手复制了目录的只读权限，临时脚本无法删除或重写。`bc6b3ce1` 在暂存副本补齐所有者访问位，保留原安装目录和执行位。Windows 和 Linux 构建 CLI 套件各跑过 41 项，最后一次权限调整后的定向回归也通过。额外用非管理员验证了从只能以组权限读取的目录复制，原文件保持原样，暂存文件可读写。
 
@@ -92,10 +92,19 @@ Linux 实物包用已撤销写权限的目录复现了预览故障。旧的构�
 | Linux x86_64 | `f80fc9b8af314469bb50b621e42f0e50f2a25cfe24be4efe2090b7ddf02748c0` | 以非管理员从实际 AppImage 完成图形编辑、原生导出、冷启动读档。撤销安装树写权限后完成译文原生预览、Web ZIP 导出、CRC 校验、静态检查及真实 Chrome 根路径、子路径和离线重载。 |
 | macOS arm64 | `e019040f62eadf61c468f075a11b06519bf68d3be97c91ea91750c02e4836869` | 只读挂载未签名 DMG，完成编辑、原生导出、冷启动读档与翻译 Web ZIP 导出。从 ZIP 解压找到 Unicode 目录下的能力表，CRC 和静态验证均通过。 [Expo 实物验证](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a21815-9e9a-7c72-9cdb-134850ba3a53) |
 
-Windows 和 Linux 包使用生产提交 `bc6b3ce1`。Mac 包使用 `54c86270`，它将 ZIP 验证的定位依据改为解压后的能力表，保留前一轮 Mac 实际导出成功及测试目录定位失败的日志。`54c86270` 的 Windows 完整门禁已开始运行。
+Windows 和 Linux 包使用生产提交 `bc6b3ce1`。Mac 包使用 `54c86270`，它将 ZIP 验证的定位依据改为解压后的能力表，保留前一轮 Mac 实际导出成功及测试目录定位失败的日志。`54c86270` 的 Windows Debug 完整门禁由收据收集器核验通过。C++ 1,634 项、Lua 主套件 154 项和独立套件 60 项均通过。CTest 发现 80 项，79 项通过，AI 探针按配置跳过。
 
 Windows 上一候选 `af85f82c` 已从只读目录生成译文 ZIP，解压后在真实 Chrome 确认根路径与子路径中的译文和离线重载。Windows 实际 WinMM 生产设备探针观察到 80 毫秒静音语音的一次自然完成。静音测试与托管环境记录均未覆盖在另一台干净电脑上实际试听的要求。
 
+## 2026-11-27 剧情图、时间线与交付 ZIP
+
+- 在 Windows NSIS 实际载荷与 Linux AppImage 中，用 `9f6fc317` 保存工程，由 `bc6b3ce1` 重开，再换回前一候选复验。真实 Monaco 界面与磁盘内容一致，保留中文和补充字符。Windows 首次组合检查遇到了 DevTools 随机分配到 6665 端口，Node fetch 明确拒绝该端口。测试仅在该启动错误发生时重新启动一次，保留原日志，用注入相同启动错误后执行真实实物包操作来验证恢复。
+- 两端均在实际时间线交换连续的两个背景动作，确认台词边界阻止越界移动。点击时间线回到编辑器并撤销一次即可还原两条动作。再次交换并保存后，BOM、CRLF、缩进和 Unicode 注释保持一致。引擎实际画面采样从蓝色 `[32,160,192,255]` 变为红色 `[192,64,48,255]`，重开工程仍渲染红色。
+- 两端均从剧情图定位源码并修改静态跳转目标。在实际界面中核对动态目标显示「运行时确定」。保存后逐字核对，只有选中的静态目标发生变化。
+- Windows 和 Linux 均使用随包 Python 校验实际导出的游戏 ZIP，再解压到独立玩家目录。在 Linux 按 ZIP 记录保留执行位。首轮启动运行森林结局并写入存档，重启从同一个槽位读档后运行城市结局。Mac 后续复验脚本已纳入这两条作者界面用例和 ZIP 解压启动。
+- [入门指南](../guides/studio-getting-started.md)补充了平台打开方式、时间线与剧情图操作。已归档的候选仍包含生成时的帮助内容。
+- Windows 实物包从空白配置打开了实际系统选址窗口，选定仓外中文路径并生成入门短篇、`entry.lua` 和 `story.ks`。通过图形表单写入并保存首句，再从 Studio 启动原生预览。首次运行的默认 1920×1080 画面暴露旧模板的固定 1280×720 对白框错位，英语台词落在框之外。该自动化路径没有计入五位独立作者试用。
+
 当前没有可用的 macOS Developer ID Application 签名和 Apple 公证环境，也没有五位未参与开发的作者试用数据。正式作者版的签名安装和首次创作验收保持待完成。
 
-复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
+复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
