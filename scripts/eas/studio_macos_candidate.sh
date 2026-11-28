@@ -81,34 +81,79 @@ printf 'desktop_and_native=PASS\n' >> "$result/inputs.txt"
 
 packaged_python="$resources/toolchain/python/bin/python3"
 packaged_node="$resources/toolchain/node/bin/node"
+translation="$work/translation-smoke"
 "$packaged_node" scripts/studio_translation_smoke.mjs "$resources/engine" "$packaged_python" "$packaged_node" \
-    "$work/translation-smoke" | tee "$result/web-translation-export.txt"
-"$packaged_python" -I -B -X utf8 - "$work/translation-smoke/Web 导出" "$work/translated-web" \
-    "$resources/engine/external/lua/lua" "$result/web-translation-static.json" <<'PY'
+    "$translation" | tee "$result/web-translation-export.txt"
+
+chrome_app="/Applications/Google Chrome.app"
+if [[ ! -x "$chrome_app/Contents/MacOS/Google Chrome" ]]; then
+    curl --fail --location --retry 3 -o "$work/tools/chrome.dmg" \
+        https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg
+    hdiutil verify "$work/tools/chrome.dmg"
+    chrome_app="$work/tools/Google Chrome.app"
+    (
+        chrome_volume="$work/tools/google-chrome"
+        mkdir "$chrome_volume"
+        hdiutil attach "$work/tools/chrome.dmg" -readonly -nobrowse -mountpoint "$chrome_volume"
+        trap 'hdiutil detach "$chrome_volume"' EXIT
+        ditto --norsrc --noextattr "$chrome_volume/Google Chrome.app" "$chrome_app"
+    )
+fi
+codesign --verify --deep --strict "$chrome_app"
+codesign --verify --strict -R '=anchor apple generic and identifier "com.google.Chrome" and certificate leaf[subject.OU] = "EQHXZ8M8AV"' \
+    "$chrome_app"
+codesign -d --verbose=4 "$chrome_app" 2>&1 | grep -Fx 'TeamIdentifier=EQHXZ8M8AV' > "$result/chrome-signature.txt"
+chrome="$chrome_app/Contents/MacOS/Google Chrome"
+"$chrome" --version >> "$result/inputs.txt"
+
+attempt="$work/translated-web"
+status=0
+mkdir -p "$result/web-translation"
+CI=1 "$packaged_python" -I -B -X utf8 - "$result/web-translation-export.txt" "$attempt" \
+    "$packaged_node" "$resources/engine/external/lua/lua" "$chrome" \
+    "$result/web-translation/browser-actions.json" <<'PY' || status=$?
+import json
+import os
 import subprocess
 import sys
 from pathlib import Path
-from zipfile import ZipFile
+from shutil import copyfile
 
-export, unpacked, lua, report = map(Path, sys.argv[1:])
-archives = [path for path in export.iterdir() if path.is_file() and path.name.endswith("-web.zip")]
-if len(archives) != 1:
-    raise SystemExit("Expected one translated Web ZIP")
-with ZipFile(archives[0]) as archive:
-    if archive.testzip() is not None:
-        raise SystemExit("Translated Web ZIP failed CRC validation")
-    archive.extractall(unpacked)
-players = [path.parent for path in unpacked.rglob("capabilities-build.json")
-           if (path.parent / "index.html").is_file()]
-if len(players) != 1:
-    raise SystemExit("Expected one Web player in the translated ZIP")
-subprocess.run([sys.executable, "-B", "-X", "utf8", "scripts/verify_web_package.py",
-                "--package-root", players[0], "--lua", lua, "--report", report], check=True)
+report, attempt, node, lua, chrome, actions_evidence = sys.argv[1:]
+export = json.loads(Path(report).read_text(encoding="utf-8"))
+copyfile(export["actions"], actions_evidence)
+raise SystemExit(subprocess.call([
+    sys.executable, "-B", "-X", "utf8", "scripts/run_package_validation.py",
+    "--input", export["archive"], "--sha256", export["archiveSha256"],
+    "--actions", actions_evidence, "--actions-sha256", export["actionsSha256"],
+    "--attempt", attempt, "--platform", "web", "--configuration", "Release",
+    "--source-sha", os.environ["CAESURA_STUDIO_SOURCE"],
+    "--node", node, "--lua", lua, "--browser", chrome,
+]))
 PY
+for receipt in package-run.json static.json runtime.json prepared/preparation.json; do
+    if [[ -f "$attempt/$receipt" ]]; then
+        target="$result/web-translation/$receipt"
+        mkdir -p "$(dirname "$target")"
+        cp "$attempt/$receipt" "$target"
+    fi
+done
+if [[ -d "$attempt/runtime" ]]; then
+    find "$attempt/runtime" \
+        \( -type d \( -name profile -o -name home -o -name temp \) -prune \) -o \
+        \( -type f \( -name '*.json' -o -name '*.jsonl' -o -name '*.log' -o -name '*.png' \) -print0 \) |
+        while IFS= read -r -d '' receipt; do
+            relative="${receipt#"$attempt"/}"
+            target="$result/web-translation/$relative"
+            mkdir -p "$(dirname "$target")"
+            cp "$receipt" "$target"
+        done
+fi
+test "$status" -eq 0
 printf 'web_export_from_readonly_install=PASS\n' >> "$result/inputs.txt"
 echo "::endgroup::"
 
-echo "::group::Web synthetic throughput on the Apple Silicon worker"
-(cd web && node node_modules/vitest/vitest.mjs run --no-file-parallelism perf-baseline.test.js \
-    -t 'synthetic 1000-line scene: frame throughput') | tee "$result/web-synthetic.txt"
+echo "::group::Full Web verification on the Apple Silicon worker"
+CI=1 PYTHON="$packaged_python" CAESURA_LUA_BIN="$resources/engine/external/lua/lua" \
+    CAESURA_TEST_BROWSER="$chrome" npm --prefix web test 2>&1 | tee "$result/web-tests.log"
 echo "::endgroup::"

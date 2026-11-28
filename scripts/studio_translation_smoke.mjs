@@ -40,9 +40,18 @@ try {
   const native = await tasks.capturePreview(project)
   await writeFile(path.join(evidence, 'translated-native.png'), Buffer.from(native.png, 'base64'))
   const web = await tasks.exportWeb(project, path.join(evidence, 'Web 导出'))
-  const actions = { schema: 1, steps: [{ wait: { selector: '.caesura-message', text: 'ようこそ 友達' } }] }
-  await writeFile(path.join(evidence, 'browser-actions.json'), JSON.stringify(actions))
-  console.log(JSON.stringify({ web: web.output, expectedText: actions.steps[0].wait.text, evidence }))
+  const archives = web.artifacts.filter(artifact => artifact.name.endsWith('-web.zip'))
+  assert.equal(archives.length, 1, 'the export published one Web ZIP')
+  const [archive] = archives
+  const expectedText = 'ようこそ 友達'
+  const actions = path.join(evidence, 'browser-actions.json')
+  const actionBytes = JSON.stringify({ schema: 1, steps: [{ wait: { selector: '.caesura-message', text: expectedText } }] })
+  await writeFile(actions, actionBytes)
+  console.log(JSON.stringify({
+    web: web.output, expectedText, evidence,
+    archive: path.join(web.output, archive.name), archiveSha256: archive.sha256,
+    actions, actionsSha256: createHash('sha256').update(actionBytes).digest('hex'),
+  }))
 } finally {
   await tasks.dispose()
 }

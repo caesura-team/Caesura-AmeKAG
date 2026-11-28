@@ -133,6 +133,16 @@ Linux 实物包用包内工具导入译文并生成 Web ZIP，SHA-256 为 `8fa5d
 | Windows Debug | 1,634 项全过 | `9a4c23f7-217c-4762-a1c6-6eacde030efe` | `e8780d77d226256aa2a212e986ea39d20e38d56cea71f0399f61225e3617b525` |
 | Linux Debug | 1,609 项全过 | `b386e91e-2988-42cb-8a82-0492d1169c9f` | `b25881f8507cad81b31282f36a9a8a4ef36e2b2c535e9059f6b49b9433e8f6d8` |
 
-正式作者版仍需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档。当前缺少 macOS Developer ID Application 签名与 Apple 公证环境，以及五位未参与开发的作者的试用数据。Linux 与 macOS 的 Web 主路线仍需通过原吞吐门槛。
+## 2026-11-28 Linux Web 全量复验
+
+在隔离的 WSL Linux 副本从 `aa2a553e` 重烘焙 24 个场景，并构建 Web 生产包。使用 Node 22.23.2、Lua 5.4.7 与真实 Chrome 153.0.8010.52 串行运行 Web 全量，58 个文件中的 793 项均通过。主路线三次均到达 `DONE:339:193`，每次 5,846 个调度帧和 171 个实际呈现帧。中位耗时 3,997.7 毫秒，0.0848 token/毫秒，超过原 0.08 门槛。千行场景中位耗时为 1,604.7 毫秒。保留上一轮 4,410.2 毫秒的失败证据。
+
+浏览器报告 SHA-256 为 `a15ad56d3fc36877d57a6a9f631915e61b388fffac3c92af2f28d5d7648ebf75`，全量输出 SHA-256 为 `18b70368d1750533458ee51e9aad727f25042b8d4fa46121cd0dfbfe7d12e9e8`。另在独立副本加入只用于诊断的采样。中位样本 4,031.9 毫秒，其中 171 次等待真实呈现合计 2,918.4 毫秒，DOM 同步更新合计 27.0 毫秒。采样属于 Linux 宿主，Apple Silicon 仍需实际测量。
+
+macOS 候选脚本现在将翻译用例发布的 ZIP 摘要和浏览器操作摘要传给现有交付验证器。使用签名核验后的 Chrome 验收根路径、部署子路径、译文和断开 HTTP 服务后的离线重载，随后串行执行原 Web 全量门禁。用同一入口验证 Linux 实物包重新导出的译文 ZIP，归档 SHA-256 为 `411f79274f77969d9eb64308646212e5c014344b08d36bf593f95c178e28fe6c`，静态、根路径、子路径与离线均通过。保留同一归档、更换预期译文后，静态仍通过，实际浏览器在指定译文断言处失败。macOS worker 尚未执行这段新流程。
+
+候选执行记录保留浏览器操作文件、准备和运行收据、截图及子进程日志。成功和失败两份 Linux 收据均复核了保存文件的路径和摘要。macOS 脚本为 Chrome 检查应用标识、发行团队和 Apple 发证链。[Apple 代码签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+
+正式作者版仍需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档。当前缺少 macOS Developer ID Application 签名与 Apple 公证环境，以及五位未参与开发的作者的试用数据。macOS 的 Web 主路线仍需通过原吞吐门槛。
 
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
