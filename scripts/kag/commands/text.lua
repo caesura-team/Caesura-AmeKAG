@@ -1550,8 +1550,10 @@ function TextCommands.endbutton(ctx, params)
         local buttons = ctx._choiceButtonsActive
         if not buttons then return end
         local vw, _ = require("viewport").wh()
-        for _, choice in ipairs(buttons) do
+        for index, choice in ipairs(buttons) do
+            local next_choice = buttons[index + 1]
             if y >= (choice.y - 6) and y <= (choice.y + choice.h + 10)
+               and (not next_choice or y < next_choice.y)
                and x >= 0 and x <= (vw or 1920) then
                 ctx._selectedChoice = choice
                 ctx._choiceMode = false
