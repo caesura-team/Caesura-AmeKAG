@@ -156,6 +156,22 @@ macOS 候选脚本现在将翻译用例发布的 ZIP 摘要和浏览器操作摘
 
 原生运行记录 SHA-256 为 `860c66a7a393f0850b6a81a10c01ecc290fd9ae87c89997d6ab99ae9f22cc36f`。Web 包验证收据 SHA-256 为 `1550baea60e846045f3412a00e8f9030d9c3eb72188fa6636e2a25e99fd57830`。这次实测在同一 Windows 宿主以独立 Studio 配置模拟接手。
 
+## 2026-11-29 分支点击边界和 Windows 主机验收样例
+
+在准备带声验收短篇时，点击第二行选项的实际绘制顶边进入了第一条路线。原逻辑允许第一行下方的命中余量覆盖第二行文字顶部。定向 Lua 测试在修复前失效，从 `7c591896` 安装器实际载荷导出的玩家 ZIP 也在同一边界走错分支。`73152495` 让每行从自己绘制的顶边开始接收点击。行间留白仍可点中上一行，视口横向命中范围与最后一行的底部余量继续沿用。新导出实物测试从玩家读取实际绘制坐标，直接点选顶边，再核对结局台词与冷启动读档。
+
+| 试用交付物 | SHA-256 | 实物验证 |
+|---|---|---|
+| Windows x64 Studio 安装包 | `3074762b55fd9571b8a3cc9d6269bc4736bd8b11cfc1c08a00407f156c32a69a` | 实际 NSIS 载荷完成保存重开和剧情图改写。解压其真实导出游戏 ZIP 后，两行顶边均进入正确结局，冷启动读档成功。 |
+| Linux x86_64 Studio AppImage | `cae6900a48571338d80bccf4be8f75841beb956771b673d938a04e3c07172d85` | 从实际 AppImage 验证保存重开、剧情图和导出。在非管理员 WSL/Xvfb 会话对解压的游戏验证了同样的两行顶边、结局和冷启动。 |
+| 独立 Windows 主机验收包 | `178ecb239ad141c587b045738a0f00739008122f5589c1bc1f5aaffdfd9d8cbe` | 内含实际导出游戏 ZIP 和两轮试玩记录说明。首次启动显示写入槽 2，第二次明确显示恢复槽 2。两轮分别完成森林与庭院，存档摘要一致。 |
+
+带声游戏 ZIP 的内部摘要为 `fc20fe471cbff9ed4ad2fc72b182a18066529bfb62a90c9e7223f9f93ed5c427`。本机只读取验证玩家进程的 Windows 音频会话峰值。播放时两轮峰值分别为 0.03868321 和 0.03867968，进入对应结局后均为 0。该结果证明本机设备链路出现实际信号，另一台干净电脑上的试听留待实测。运行记录 SHA-256 为 `8a8c37c18c327279ef9c975741d7895b07ebdc2bdd39b9fee4e0259d856699ee`。[Microsoft Core Audio 峰值计量](https://learn.microsoft.com/en-us/windows/win32/coreaudio/peak-meters)
+
+另从验收包重新解压两层 ZIP。仅用 `--frames 60` 限定测试退出时间，两次均走普通游戏入口，以 Direct3D 11 启动并正常退出。普通入口第一次写入的槽 2 在第二次运行后摘要一致。
+
+`b608314b` 的 WSL Linux Web 全量通过 793 项。Windows 首轮 792 项通过，千行场景中位 2,143.5 毫秒，低于原吞吐限制。新旧源码的同机隔离配对按旧／新／新／旧顺序全部过线，中位分别为 1,822.5、1,782.5、1,806.6 和 1,834.6 毫秒。Windows 隔离复验的两个吞吐用例也过线。该次复验漏建生产 `web/dist`，4 个产物检查跳过。补建后资源套件 7 项全过，保留两次原始报告。macOS Expo 候选输入已更新到 `b608314b`，用独立 Git 仓库从 v1.1.0 基线验过恢复与摘要。
+
 正式作者版仍需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档。当前缺少 macOS Developer ID Application 签名与 Apple 公证环境，以及五位未参与开发的作者的试用数据。macOS 的 Web 主路线仍需通过原吞吐门槛。
 
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
