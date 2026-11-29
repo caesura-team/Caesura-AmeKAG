@@ -143,6 +143,19 @@ macOS 候选脚本现在将翻译用例发布的 ZIP 摘要和浏览器操作摘
 
 候选执行记录保留浏览器操作文件、准备和运行收据、截图及子进程日志。成功和失败两份 Linux 收据均复核了保存文件的路径和摘要。macOS 脚本为 Chrome 检查应用标识、发行团队和 Apple 发证链。[Apple 代码签名要求](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
 
+## 2026-11-29 Windows 实物包工程交接
+
+11 月 28 日用 `7c591896` 的实际 Windows 安装器载荷打开「星夜车站」，在 Studio 的系统对话框将工程复制到另一个含中文和空格的目录。复制完成时两份剧本逐字一致。退出第一个配置后，用第二份独立 Studio 配置打开副本，通过实际素材对话框导入庭院背景，在 Monaco 修改开场台词、背景引用和第二条路线。保存后，原稿及原背景的 SHA-256 与操作前一致，导入图片的字节与选定源文件一致。
+
+从副本的 Studio 导出 Windows 和 Web ZIP。Windows ZIP 通过 CRC 校验，归档中的剧本与已保存副本逐字一致。解压后首次实际运行显示新开场和庭院背景，经过森林结局并保留槽 2 存档。冷启动读回槽 2 后走到新庭院结局，两个结局均保存实际引擎帧。Web ZIP 通过现有包验证器的静态检查及真实 Chrome 根路径、子路径和离线重载，浏览器验收了新开场台词。首轮 Web 启动也显示了新台词，短篇自己的自动存档与验收器同时占用槽 1，故保留首轮失败报告，并用独立槽 2 重新导出。
+
+| 归档 | SHA-256 |
+|---|---|
+| Windows 双结局样例 | `f28eae3aaa26ded6fdcbc21fa9f8c66d1b4f5dd74e30f9f1571b85bb661311b4` |
+| Web 交接样例 | `c3b5d482a68027408a293fbe85ff98d269f0cc748a3cecc2507d433199a3ba98` |
+
+原生运行记录 SHA-256 为 `860c66a7a393f0850b6a81a10c01ecc290fd9ae87c89997d6ab99ae9f22cc36f`。Web 包验证收据 SHA-256 为 `1550baea60e846045f3412a00e8f9030d9c3eb72188fa6636e2a25e99fd57830`。这次实测在同一 Windows 宿主以独立 Studio 配置模拟接手。
+
 正式作者版仍需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档。当前缺少 macOS Developer ID Application 签名与 Apple 公证环境，以及五位未参与开发的作者的试用数据。macOS 的 Web 主路线仍需通过原吞吐门槛。
 
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
