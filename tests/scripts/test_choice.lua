@@ -61,10 +61,10 @@ local ctx2 = {
     _choiceButtons = { { text = "Only", target = "*only" } },
 }
 local choiceCo2 = start_choice(ctx2)
-_G._GAME_MOUSE_X = 700   -- right of the 600 hit-box
-_G._GAME_MOUSE_Y = 500
+_G._GAME_MOUSE_X = -1
+_G._GAME_MOUSE_Y = ctx2._choiceButtonsActive[1].y + 5
 local h2 = _G._KAG_onClick
-pcall(h2)
+assert(pcall(h2))
 check("out-of-box click not selected", ctx2._selectedChoice == nil)
 assert(coroutine.close(choiceCo2))
 

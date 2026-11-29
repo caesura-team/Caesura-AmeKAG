@@ -127,24 +127,30 @@ try {
   assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'), delivery.sha256)
   if (mode === '--frame') {
     const game = await unpackPlayer(archive)
-    for (const [expectedLoad, choiceY, ending] of [
-      ['error', 455, '森林里的结局'], ['ok', 500, '城市的结局'],
+    for (const [expectedLoad, choiceIndex, ending] of [
+      ['error', 1, '森林里的结局'], ['ok', 2, '城市的结局'],
     ]) {
       await coldBoot(game, async worker => {
         const deadline = Date.now() + 8000
-        let observed = ''
+        let choice
         while (Date.now() < deadline) {
           const { result } = await worker.request('eval', { code: [
             "local ctx = require('kag_runner').get_ctx()",
-            "if ctx and ctx._choiceMode then return tostring(ctx.tf.load_result) end",
+            `local button = ctx and ctx._choiceButtonsActive and ctx._choiceButtonsActive[${choiceIndex}]`,
+            "if ctx and ctx._choiceMode and button then",
+            "  return require('capability_json').encode({load=tostring(ctx.tf.load_result), y=button.y})",
+            "end",
             "return 'waiting'",
           ].join('\n') })
-          observed = result
-          if (observed !== 'waiting') break
+          if (result !== 'waiting') {
+            choice = JSON.parse(result)
+            break
+          }
           await pause(60)
         }
-        assert.equal(observed, expectedLoad)
-        await worker.request('eval', { code: `_G._GAME_MOUSE_X = 75; _G._GAME_MOUSE_Y = ${choiceY}; _G._KAG_onClick(); return true` })
+        assert.equal(choice?.load, expectedLoad)
+        assert.ok(Number.isFinite(choice.y), 'the rendered choice supplies its upper edge')
+        await worker.request('eval', { code: `_G._GAME_MOUSE_X = 75; _G._GAME_MOUSE_Y = ${choice.y}; _G._KAG_onClick(); return true` })
         let shown
         while (Date.now() < deadline) {
           ;({ result: shown } = await worker.request('eval', { code: [
