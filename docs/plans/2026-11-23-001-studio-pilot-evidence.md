@@ -198,6 +198,8 @@ macOS 候选脚本现在将翻译用例发布的 ZIP 摘要和浏览器操作摘
 
 Expo CLI 23.2.0 的本地归档预检只包含三份项目配置、源码 bundle 和旧 DMG。两份归档输入均与暂存摘要一致，源档可从 v1.1.0 基线复原到 `dc381231`。源码 bundle 的 SHA-256 为 `e21616208c762e3e97fec32f2bad765c97afa88d8f46ad1cf053c279e25b2d7f`，旧 DMG 的 SHA-256 为 `e019040f62eadf61c468f075a11b06519bf68d3be97c91ea91750c02e4836869`。工作流 YAML 由 CLI 单独读取。[Expo Workflows 的本地提交方式](https://docs.expo.dev/eas/workflows/manage-workflow-runs/)
 
+Expo 服务端已接受暂存的工作流 YAML，文件 SHA-256 为 `5a4cc84d8de571ae936a044d07beca5009f59d8c0e51354294f032805d10ed92`。CLI 23.2.0 的独立 `workflow:validate` 在本地解析动态 schema 时出现同一 `const` 错误，旧版已成功运行的工作流也能复现。复验直接调用了 `workflow:run` 用的同一服务端校验，并保留校验输出。查询最近运行时尚无新候选任务。
+
 Web 全量继续使用原吞吐限制。候选任务会保留 Chrome 原始报告、进程收据和错误日志。在 Windows 上实测保留入口，原剧情三次均走完同一路线，每次 171 个呈现帧，中位耗时 1,855.8 毫秒。另用不存在的浏览器复现启动失败，原始失败报告及进程清理收据均保留。定向的浏览器报告测试 62 项通过。
 
 macOS 仍需在 Apple Silicon 上验收最新作者包、升级和原 Web 吞吐门槛。正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。Expo 上次回执给出的免费额度重置时间是香港时间 2026 年 12 月 1 日 08:00。
