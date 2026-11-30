@@ -172,6 +172,28 @@ macOS 候选脚本现在将翻译用例发布的 ZIP 摘要和浏览器操作摘
 
 `b608314b` 的 WSL Linux Web 全量通过 793 项。Windows 首轮 792 项通过，千行场景中位 2,143.5 毫秒，低于原吞吐限制。新旧源码的同机隔离配对按旧／新／新／旧顺序全部过线，中位分别为 1,822.5、1,782.5、1,806.6 和 1,834.6 毫秒。Windows 隔离复验的两个吞吐用例也过线。该次复验漏建生产 `web/dist`，4 个产物检查跳过。补建后资源套件 7 项全过，保留两次原始报告。macOS Expo 候选输入已更新到 `b608314b`，用独立 Git 仓库从 v1.1.0 基线验过恢复与摘要。
 
-正式作者版仍需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档。当前缺少 macOS Developer ID Application 签名与 Apple 公证环境，以及五位未参与开发的作者的试用数据。macOS 的 Web 主路线仍需通过原吞吐门槛。
+## 2026-11-30 最新候选的本地复验
+
+`b608314b` 的 Windows 与 WSL Linux Debug 收据均已核验。Windows C++ 1,634 项，Linux C++ 1,609 项，两端 Lua 各 214 项全部通过。两端 CTest 各发现 80 项，其中 79 项通过，可选 AI 探针按配置跳过。
+
+在隔离的 Windows 源码目录补齐生产 `web/dist` 后，串行完整 Web 复验通过 58 个文件中的 793 项，包含此前跳过的 4 个产物检查。真实 Chrome 原剧情中位耗时 1,778.9 毫秒，千行合成场景中位耗时 1,684.1 毫秒，均达到原吞吐门槛。WSL Linux 对同一提交也通过 793 项，两个场景的中位耗时分别为 4,202.5 和 1,799.8 毫秒。
+
+编辑器 675 项与 Electron 12 项在当前 Windows 工作树全部通过。使用最新 Windows 安装包内引擎和工具，对固定工程做 30 次保存后热预览，复用原生进程 30 次，产生 30 张不同的原生画面。P95 为 349.27 毫秒，低于两秒目标。更改背景路径触发完整构建。预览报告 SHA-256 为 `22b54c642c73205dd45d79f005b77289264b691c70eaca05afabca83fc0dc1ed`。Windows 完整 Web 日志 SHA-256 为 `c0984ec352e4a12de3175377438cb96a679bfe6c7a17b7e794e56cb74aa70837`。
+
+| 平台 | 原生验证运行 ID | 已核验清单 SHA-256 |
+|---|---|---|
+| Windows | `9ba215db-36b1-4f1d-999d-6f4347aa2853` | `1b490d2145a719adbc47a3c5f1de182402df5eca80039239031b4fd3f52d4f4e` |
+| WSL Linux | `11eb517a-59b5-4050-90f9-ccb69fcb4732` | `1f1f5a07ac5a9539a0de853dfaca2fc09aed5f14dd57c0f2d596b4cfdc00ef16` |
+
+使用两份更新后的 Studio 实物包及包内工具生成译文 Web ZIP。Windows NSIS 载荷和 WSL Linux AppImage 载荷均验证了实际 Chrome 根路径、部署子路径及离线重载，并断言显示译文。两条实物包验证均通过静态和运行阶段。
+
+| 实物 ZIP 来源 | 归档 SHA-256 | 验证收据 SHA-256 |
+|---|---|---|
+| Windows NSIS 载荷 | `1ed6e002e89b9182313bbfcaaeda57246ce05f6825ea72d7215f224ae61acbca` | `00bed7d79a4ce57dc608dabe0d1c21f289c50862e47f9f4d5ec4fbae85b24a74` |
+| WSL Linux AppImage 载荷 | `696dec481f54cf5f706e9ddda02b572942264b13033ee98c6d7650306ce1e696` | `df0f51a78030bb00c91f650a7fc3b84bb1523ebeb890b651f119e52f2d2638b6` |
+
+macOS 仍需在 Apple Silicon 上验收 `b608314b` 作者包和原 Web 吞吐门槛。正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。Expo 上次回执给出的免费额度重置时间是香港时间 2026 年 12 月 1 日 08:00。`b608314b` 的候选源档已完成本地摘要与基线复原核验。
+
+正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
 
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
