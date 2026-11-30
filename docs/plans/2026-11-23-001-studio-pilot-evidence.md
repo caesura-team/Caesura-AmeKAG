@@ -192,7 +192,15 @@ macOS 候选脚本现在将翻译用例发布的 ZIP 摘要和浏览器操作摘
 | Windows NSIS 载荷 | `1ed6e002e89b9182313bbfcaaeda57246ce05f6825ea72d7215f224ae61acbca` | `00bed7d79a4ce57dc608dabe0d1c21f289c50862e47f9f4d5ec4fbae85b24a74` |
 | WSL Linux AppImage 载荷 | `696dec481f54cf5f706e9ddda02b572942264b13033ee98c6d7650306ce1e696` | `df0f51a78030bb00c91f650a7fc3b84bb1523ebeb890b651f119e52f2d2638b6` |
 
-macOS 仍需在 Apple Silicon 上验收 `b608314b` 作者包和原 Web 吞吐门槛。正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。Expo 上次回执给出的免费额度重置时间是香港时间 2026 年 12 月 1 日 08:00。`b608314b` 的候选源档已完成本地摘要与基线复原核验。
+## 2026-11-30 Apple Silicon 升级与性能证据准备
+
+`dc381231` 将已在 Apple Silicon 上核验过的 `54c86270` 旧 DMG 加为 macOS 候选验收输入。流程先检查旧包摘要，再只读挂载两份 DMG，由旧包保存中文路径工程、新包使用同一配置重开，最后用旧包再次验读。旧包步骤结束后卸载其挂载卷。本地核对了实际旧 DMG 的摘要，也用模拟设备观察验证了正常退出、挂载失败、挂载已建立后报错和应用验收失败时的清理路径。Apple Silicon 的实际升级与挂载结果由下一次 Expo 运行提供。
+
+Expo CLI 23.2.0 的本地归档预检只包含三份项目配置、源码 bundle 和旧 DMG。两份归档输入均与暂存摘要一致，源档可从 v1.1.0 基线复原到 `dc381231`。源码 bundle 的 SHA-256 为 `e21616208c762e3e97fec32f2bad765c97afa88d8f46ad1cf053c279e25b2d7f`，旧 DMG 的 SHA-256 为 `e019040f62eadf61c468f075a11b06519bf68d3be97c91ea91750c02e4836869`。工作流 YAML 由 CLI 单独读取。[Expo Workflows 的本地提交方式](https://docs.expo.dev/eas/workflows/manage-workflow-runs/)
+
+Web 全量继续使用原吞吐限制。候选任务会保留 Chrome 原始报告、进程收据和错误日志。在 Windows 上实测保留入口，原剧情三次均走完同一路线，每次 171 个呈现帧，中位耗时 1,855.8 毫秒。另用不存在的浏览器复现启动失败，原始失败报告及进程清理收据均保留。定向的浏览器报告测试 62 项通过。
+
+macOS 仍需在 Apple Silicon 上验收最新作者包、升级和原 Web 吞吐门槛。正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。Expo 上次回执给出的免费额度重置时间是香港时间 2026 年 12 月 1 日 08:00。
 
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
 
