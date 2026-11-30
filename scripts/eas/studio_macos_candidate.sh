@@ -4,14 +4,19 @@ set -Eeuo pipefail
 
 source="${1:?Pass the candidate checkout}"
 result="${2:?Pass the evidence output directory}"
+baseline_dmg="${3:?Pass the previously verified Studio DMG}"
 mkdir -p "$result"
 work="$(mktemp -d)/studio-macos"
 mkdir -p "$work/tools"
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]]
 [[ "${CAESURA_STUDIO_SOURCE:?}" =~ ^[a-f0-9]{40}$ ]]
 [[ "${CAESURA_STUDIO_ARCHIVE:?}" =~ ^[a-f0-9]{64}$ ]]
+[[ "${CAESURA_STUDIO_BASELINE_ARCHIVE:?}" =~ ^[a-f0-9]{64}$ ]]
 test "$(git -C "$source" rev-parse HEAD)" = "$CAESURA_STUDIO_SOURCE"
-printf 'source %s\nbundle %s\n' "$CAESURA_STUDIO_SOURCE" "$CAESURA_STUDIO_ARCHIVE" > "$result/inputs.txt"
+printf 'source %s\nbundle %s\nupgrade_baseline_dmg %s\n' \
+    "$CAESURA_STUDIO_SOURCE" "$CAESURA_STUDIO_ARCHIVE" "$CAESURA_STUDIO_BASELINE_ARCHIVE" > "$result/inputs.txt"
+printf '%s  %s\n' "$CAESURA_STUDIO_BASELINE_ARCHIVE" "$baseline_dmg" | shasum -a 256 -c - > "$result/baseline-sha256.txt"
+hdiutil verify "$baseline_dmg" > "$result/baseline-dmg-verify.txt"
 
 echo "::group::Prepare arm64 author tools"
 if ! command -v cmake >/dev/null || ! brew --prefix openssl@3 >/dev/null 2>&1; then
@@ -63,12 +68,54 @@ hdiutil verify "${dmg[0]}" > "$result/dmg-verify.txt"
 cp "${dmg[0]}" "$result/"
 (cd "$result" && shasum -a 256 ./*.dmg > SHA256SUMS.txt)
 mount="$work/mount"
-mkdir "$mount"
-trap 'hdiutil detach "$mount" >/dev/null 2>&1 || true' EXIT
+baseline_mount="$work/baseline"
+mkdir "$mount" "$baseline_mount"
+candidate_mount_state=idle
+baseline_mount_state=idle
+detach_studio_mount() {
+    local target="$1" state="$2" source_image="$3" observed
+    if [[ "$state" == idle ]]; then return 0; fi
+    if [[ "$state" == attaching ]]; then
+        # An attach may create its mount before returning an error. Check
+        # only the unique mountpoint allocated by this job.
+        observed=$(hdiutil info -plist | "$python" -I -B -X utf8 -c '
+import os, plistlib, sys
+target = os.path.realpath(sys.argv[1])
+expected = os.path.realpath(sys.argv[2])
+images = plistlib.loads(sys.stdin.buffer.read())["images"]
+sources = [os.path.realpath(image["image-path"]) for image in images
+           for entity in image["system-entities"] if "mount-point" in entity
+           and os.path.realpath(entity["mount-point"]) == target]
+if sources and sources != [expected]:
+    raise ValueError("Unexpected image at the requested mountpoint")
+print(bool(sources))
+' "$target" "$source_image") || return 1
+        if [[ "$observed" == False ]]; then return 0; fi
+        [[ "$observed" == True ]] || return 1
+    fi
+    hdiutil detach "$target" >> "$result/dmg-detach.log" 2>&1
+}
+detach_studio_mounts() {
+    local status=$?
+    detach_studio_mount "$baseline_mount" "$baseline_mount_state" "$baseline_dmg" || status=1
+    detach_studio_mount "$mount" "$candidate_mount_state" "${dmg[0]}" || status=1
+    exit "$status"
+}
+trap detach_studio_mounts EXIT
+candidate_mount_state=attaching
 hdiutil attach "${dmg[0]}" -readonly -nobrowse -mountpoint "$mount"
+candidate_mount_state=mounted
+baseline_mount_state=attaching
+hdiutil attach "$baseline_dmg" -readonly -nobrowse -mountpoint "$baseline_mount"
+baseline_mount_state=mounted
 exe="$mount/Caesura Studio.app/Contents/MacOS/Caesura Studio"
+baseline_exe="$baseline_mount/Caesura Studio.app/Contents/MacOS/Caesura Studio"
 file "$exe" > "$result/studio-binary.txt"
-node scripts/studio_desktop_smoke.mjs "$exe" "$result/desktop" --visual --canvas --assets --timeline --graph
+file "$baseline_exe" > "$result/studio-baseline-binary.txt"
+node scripts/studio_desktop_smoke.mjs "$exe" "$result/desktop" --visual --canvas --assets --timeline --graph \
+    --upgrade-from "$baseline_exe" 2>&1 | tee "$result/desktop-smoke.log"
+hdiutil detach "$baseline_mount" >> "$result/dmg-detach.log" 2>&1
+baseline_mount_state=idle
 resources="$mount/Caesura Studio.app/Contents/Resources"
 node scripts/studio_game_tasks_smoke.mjs "$resources/engine" \
     "$resources/toolchain/python/bin/python3" "$work/native-smoke" --frame
@@ -154,6 +201,8 @@ printf 'web_export_from_readonly_install=PASS\n' >> "$result/inputs.txt"
 echo "::endgroup::"
 
 echo "::group::Full Web verification on the Apple Silicon worker"
+mkdir "$result/web-story"
 CI=1 PYTHON="$packaged_python" CAESURA_LUA_BIN="$resources/engine/external/lua/lua" \
+    CAESURA_STORY_BENCHMARK_EVIDENCE="$result/web-story" \
     CAESURA_TEST_BROWSER="$chrome" npm --prefix web test 2>&1 | tee "$result/web-tests.log"
 echo "::endgroup::"

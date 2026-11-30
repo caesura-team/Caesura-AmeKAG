@@ -15,6 +15,10 @@ on:
         type: string
         required: true
         description: SHA-256 of the uploaded source bundle based on v1.1.0
+      baseline_sha256:
+        type: string
+        required: true
+        description: SHA-256 of the previously verified Studio DMG used for the upgrade
 
 jobs:
   candidate:
@@ -24,6 +28,7 @@ jobs:
     env:
       CAESURA_STUDIO_SOURCE: ${{ inputs.source_sha }}
       CAESURA_STUDIO_ARCHIVE: ${{ inputs.archive_sha256 }}
+      CAESURA_STUDIO_BASELINE_ARCHIVE: ${{ inputs.baseline_sha256 }}
     steps:
       - uses: eas/checkout
       - name: Package and exercise the author app
@@ -42,7 +47,7 @@ jobs:
           git -C "$source" fetch "$root/studio-source.bundle" refs/heads/codex/studio-foundation
           test "$(git -C "$source" rev-parse FETCH_HEAD)" = "$CAESURA_STUDIO_SOURCE"
           git -C "$source" checkout --detach FETCH_HEAD
-          bash "$source/scripts/eas/studio_macos_candidate.sh" "$source" "$evidence"
+          bash "$source/scripts/eas/studio_macos_candidate.sh" "$source" "$evidence" "$root/studio-baseline.dmg"
       - uses: eas/upload_artifact
         if: ${{ always() }}
         with:

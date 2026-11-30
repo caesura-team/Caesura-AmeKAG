@@ -367,7 +367,13 @@ async function run() {
       sourceManifestSha256:sourceBefore?hash(JSON.stringify(sourceBefore)):null,
       browserPid:browserPid??null,endpointClosed,browserExited,launcherExit:child?.exitCode??null}
     report.passed=report.passed&&sourceStable&&endpointClosed&&browserExited&&child?.exitCode===0&&!report.cleanupFallback
-    writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'})
+    const serialized = JSON.stringify(report, null, 2) + '\n'
+    writeFileSync(join(out, 'report.json'), serialized, {flag:'wx'})
+    const retained = process.env.CAESURA_STORY_BROWSER_REPORT
+    if (retained) {
+      ensure(isAbsolute(retained), 'The retained browser report path must be absolute')
+      writeFileSync(retained, serialized, {flag:'wx'})
+    }
   }
   if(!report.passed){
     console.error('BROWSER_BENCHMARK_FAILURE '+JSON.stringify(browserFailureSummary(report)))

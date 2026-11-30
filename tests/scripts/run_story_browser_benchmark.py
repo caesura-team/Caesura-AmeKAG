@@ -23,14 +23,23 @@ def main():
     if len(sys.argv) != 2 or not Path(sys.argv[1]).is_absolute():
         raise ValueError('An explicit absolute Node executable is required')
     signal.signal(signal.SIGTERM, interrupted)
-    output = Path(tempfile.mkdtemp(prefix='caesura-story-owner-'))
+    evidence = os.environ.get('CAESURA_STORY_BENCHMARK_EVIDENCE') or None
+    if evidence and not Path(evidence).is_absolute():
+        raise ValueError('Browser benchmark evidence directory must be absolute')
+    # Retain only this owner's stdout, stderr and receipts on hosted runs.
+    # The browser's profile remains in its ordinary scratch directory.
+    output = Path(tempfile.mkdtemp(prefix='caesura-story-owner-', dir=evidence))
+    env = dict(os.environ)
+    env.pop('CAESURA_STORY_BROWSER_REPORT', None)
+    if evidence:
+        env['CAESURA_STORY_BROWSER_REPORT'] = str(output / 'browser-report.json')
     receipt = dict(actualExit=None, cleanupComplete=False, timedOut=False,
                    python=sys.executable, output=str(output))
     try:
         with (output / 'stdout.json').open('xb') as stdout, (output / 'stderr.log').open('xb') as stderr:
             code = run_owned_command(
                 [sys.argv[1], str(ROOT / 'web/test-support/run-story-browser-benchmark.mjs')],
-                cwd=ROOT, stdout=stdout, stderr=stderr, timeout=80, env=dict(os.environ))
+                cwd=ROOT, stdout=stdout, stderr=stderr, timeout=80, env=env)
         # This call returns only after the owned Windows job / POSIX group is
         # retired. A terminal notification by itself cannot authorize success.
         receipt.update(actualExit=code, cleanupComplete=True)
