@@ -230,6 +230,18 @@ Chrome 跟踪将长等待定位到 Viz 定时器发帧。诊断的第一个计�
 
 Windows 的历史 NSIS 文件在原位置已不存在。以 `b608314b` 重新生成未签名试用安装器，复用此前摘出的原生、Node、Python 和 Web 产物。四项实际包内摘要与此前载荷一致，新的 Electron 可执行文件与安装器拥有各自的新摘要。新 NSIS 的 SHA-256 为 `424cf9cd0ffe658a249b4702d260df75a1dafe2d703f09964eb31de1d0f81641`。从实际 NSIS 解包后，通过可视化编辑、保存重开、素材、画布、时间线和剧情图，以及实际导出玩家的双结局和冷启动读档。用实际包内工具生成的译文 Web ZIP 也通过根路径、部署子路径和离线重载。首次验证控制器的 PATH 缺了 Git，补齐控制器的 Git 命令后用同一个归档成功复验。Linux AppImage 的原摘要仍然匹配。
 
+### 续验 `f7b8a3d6` 候选
+
+Apple Silicon 重新构建并只读挂载新旧 DMG。桌面创作、旧包保存、新包重开、旧包回读、Metal 原生试玩、冷启动读档、两个挂载卷卸载均通过。随包工具导出的译文 Web ZIP 在启用沙箱的 Chrome 中通过根路径、子路径和离线重载。初次加载的页面操作确认显示译文，两项情景的进程和临时目录清理均通过。
+
+同一候选的 Web 58 个文件中 797 项全部通过。剧情用真实有窗口 Chrome，保留 171 个呈现帧及 5,846 个调度帧。中位耗时 3,181.5 毫秒，1.8375 调度帧/毫秒和 0.1066 token/毫秒，原门槛分别是 0.8 和 0.08。千行合成场景中位耗时 784.8 毫秒。候选 DMG SHA-256 为 `1bc5e76ddf5d8545b9dc9d93d2d19b75a25014c466cf8aae8ff507e86399bdc5`。整个验收归档 SHA-256 为 `7b19b0795ac4a1700748c5162fc395d94ce9b482c8ad8e3d63487f31e7aee062`。[有窗口完整候选作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b76-16c4-72a8-9a66-097eab1a89d3)
+
+Windows 从同一源码用默认无窗口 Chrome 通过 Web 全部 797 项，主路线中位 1,891.8 毫秒，千行合成场景中位 1,872.3 毫秒。完整日志 SHA-256 为 `ddda5cab813855892b54de328d88c51b234555a85bc3a6d2708c95a194ab7079`。WSL Linux 的同源码全量为 795/797 项，主路线中位 4,370.4 毫秒和 0.0776 token/毫秒，千行场景中位 2,336.8 毫秒和 1.7118 调度帧/毫秒，均低于原门槛。
+
+独立 Linux worker 使用同一源码、同一 Chrome 二进制及原默认无窗口门槛。托管镜像提供 Node 22.23.5，首次作业在版本核对处退出。第二次校验下载的 Node 22.23.2 和 Chrome 摘要通过，随后发现镜像缺少 CMake。第三次补齐 CMake 和编译器，用签入源码构建 Lua 5.4.7，继续完整 Web 验收。[Node 版本检查](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b7f-fba7-7c38-80cc-d8c8d1040807) · [CMake 检查](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b82-caf5-7be0-b76d-2aea88f90516) · [独立 Linux 复验](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b85-d542-74c5-a48b-4d1b6a602cb7)
+
+独立 Ubuntu 26.04.1 worker 的 58 个文件、797 项 Web 测试全过。原主路线中位 3,679.3 毫秒，1.5889 调度帧/毫秒和 0.0921 token/毫秒，仍包含 171 个呈现帧。千行合成场景中位 1,476.4 毫秒。已核对默认无窗口模式、浏览器二进制、源码稳定及进程回收。验收归档 SHA-256 为 `ab808a126053d5fde238034e7d50116056b1ef7702c58da8e829f041d7c1d98e`。同源码在 WSL 的两项性能失败仍保留。
+
 正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。
 
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
