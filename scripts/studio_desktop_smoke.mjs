@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
@@ -10,8 +10,8 @@ const [app, evidence, ...modes] = process.argv.slice(2)
 const upgradeIndex = modes.indexOf('--upgrade-from')
 const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undefined
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
-if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets', '--timeline', '--graph'].includes(mode))) {
-  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--timeline] [--graph] [--upgrade-from <older Studio.exe>]')
+if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets', '--timeline', '--graph', '--recovery'].includes(mode))) {
+  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--timeline] [--graph] [--recovery] [--upgrade-from <older Studio.exe>]')
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
@@ -48,20 +48,20 @@ function atEditorLine(evaluate, expected) {
   })()`)
 }
 
-async function withStudio(name, action, binary = executable) {
+async function withStudio(name, action, binary = executable, forceExit = false) {
   try {
-    await runStudio(name, action, binary)
+    await runStudio(name, action, binary, forceExit)
   } catch (error) {
     if (error.code !== 'STUDIO_CDP_BLOCKED_PORT') throw error
     // Chromium and fetch apply different rules to ephemeral ports. Retry
     // only when fetch explicitly refused the port, before any UI action.
     await copyFile(path.join(evidenceDirectory, name + '.log'),
       path.join(evidenceDirectory, name + '-blocked-cdp-port.log'))
-    await runStudio(name, action, binary)
+    await runStudio(name, action, binary, forceExit)
   }
 }
 
-async function runStudio(name, action, binary) {
+async function runStudio(name, action, binary, forceExit) {
   const studio = spawn(binary, [
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--user-data-dir=' + path.join(evidenceDirectory, 'profile'), '--project', project,
@@ -141,20 +141,36 @@ async function runStudio(name, action, binary) {
       const screenshot = await call('Page.captureScreenshot', { format: 'png' })
       await writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(screenshot.data, 'base64'))
     }
-    // Closing the last window can destroy its CDP target before it replies.
-    // The owned Electron exit below is the success signal for this action.
-    socket.send(JSON.stringify({ id: ++next, method: 'Runtime.evaluate', params: { expression: 'window.close()' } }))
-    const outcome = await Promise.race([exited, pause(7000).then(() => 'timeout')])
-    assert.equal(outcome, 0, 'Studio exited cleanly')
+    if (forceExit) {
+      assert.equal(studio.kill('SIGKILL'), true, 'Abruptly terminate the owned Studio process')
+    } else {
+      // Closing the last window can destroy the CDP target before it replies.
+      socket.send(JSON.stringify({ id: ++next, method: 'Runtime.evaluate', params: { expression: 'window.close()' } }))
+    }
+    const outcome = await Promise.race([exited, pause(7000, 'timeout', { ref: false })])
+    if (forceExit) {
+      assert.equal(outcome, null, 'Studio must exit by signal')
+      assert.equal(studio.signalCode, 'SIGKILL')
+    } else {
+      assert.equal(outcome, 0, 'Studio exited cleanly')
+    }
   } finally {
     socket?.close()
     if (studio.exitCode === null && studio.signalCode === null) studio.kill()
-    await exited.catch(() => {})
-    await writeFile(path.join(evidenceDirectory, name + '.log'), logs)
+    try {
+      const closed = await Promise.race([exited.then(() => true, () => true), pause(7000, false, { ref: false })])
+      if (!closed) {
+        studio.stdout.destroy()
+        studio.stderr.destroy()
+        throw new Error('Studio output pipes did not close after termination')
+      }
+    } finally {
+      await writeFile(path.join(evidenceDirectory, name + '.log'), logs)
+    }
   }
 }
 
-await withStudio('save', async ({ call, evaluate }) => {
+async function appendSource({ call, evaluate }, text) {
   await call('Page.bringToFront')
   await call('Emulation.setFocusEmulationEnabled', { enabled: true })
   const point = await evaluate(`(() => {
@@ -168,28 +184,121 @@ await withStudio('save', async ({ call, evaluate }) => {
     : { key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 }
   await call('Input.dispatchKeyEvent', { type: 'keyDown', ...end })
   await call('Input.dispatchKeyEvent', { type: 'keyUp', ...end })
-  await call('Input.insertText', { text: inserted.replace('\r\n', '\n') })
-  const save = 'Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === "保存")'
-  await until(() => evaluate('!(' + save + ').disabled'), 'the file to become dirty')
-  await evaluate('(' + save + ').click()')
-  await until(async () => (await readFile(filename, 'utf8')) === original + inserted, 'the updated raw file on disk')
-}, upgradeFrom && path.resolve(upgradeFrom))
+  await call('Input.insertText', { text: text.replaceAll('\r\n', '\n') })
+}
 
-async function verifySavedDialogue({ evaluate }) {
-  await until(async () => {
-    const content = await evaluate(
-      'Array.from(document.querySelectorAll(".monaco-editor .view-line")).map(line => line.textContent).join("\\n")',
-    )
-    return content.replaceAll('\u00a0', ' ').includes('从 Studio 保存后的台词 🌙')
-  }, 'the saved dialogue in the reopened editor')
-  assert.equal(await readFile(filename, 'utf8'), original + inserted)
+const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+const save = button('保存')
+const checkRecovery = modes.includes('--recovery')
+
+async function saveDocument(evaluate, text) {
+  await evaluate(`(${save}).click()`)
+  await until(() => evaluate(`(${save}).disabled && document.querySelector('.studio-status').textContent.includes('已保存')`),
+    'the save to complete')
+  assert.equal(await readFile(filename, 'utf8'), text)
 }
-await withStudio('reopen', verifySavedDialogue)
-if (upgradeFrom) {
-  await withStudio('rollback', verifySavedDialogue, path.resolve(upgradeFrom))
-  console.log('The prior and new installed payloads both reopened the same unchanged project and profile.')
+
+if (!checkRecovery || upgradeFrom) {
+  await withStudio('save', async (context) => {
+    await appendSource(context, inserted)
+    const { evaluate } = context
+    await until(() => evaluate('!(' + save + ').disabled'), 'the file to become dirty')
+    await saveDocument(evaluate, original + inserted)
+  }, upgradeFrom && path.resolve(upgradeFrom))
+
+  async function verifySavedDialogue({ evaluate }) {
+    await until(async () => {
+      const content = await evaluate(
+        'Array.from(document.querySelectorAll(".monaco-editor .view-line")).map(line => line.textContent).join("\\n")',
+      )
+      return content.replaceAll('\u00a0', ' ').includes('从 Studio 保存后的台词 🌙')
+    }, 'the saved dialogue in the reopened editor')
+    assert.equal(await readFile(filename, 'utf8'), original + inserted)
+  }
+  await withStudio('reopen', verifySavedDialogue)
+  if (upgradeFrom) {
+    await withStudio('rollback', verifySavedDialogue, path.resolve(upgradeFrom))
+    console.log('The prior and new installed payloads both reopened the same unchanged project and profile.')
+  }
+  console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
 }
-console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
+
+if (checkRecovery) {
+  const before = await readFile(filename, 'utf8')
+  const draftLine = '[ch name="旁白" text="突然退出前的草稿 🌾"]\r\n'
+  const externalBeforeReopen = before + '[ch name="旁白" text="退出后由外部编辑器保存"]\r\n'
+  const externalBeforeSave = before + '[ch name="旁白" text="重新打开后的外部修改"]\r\n'
+  const draftText = before + draftLine
+  const drafts = path.join(evidenceDirectory, 'profile', 'drafts')
+  let draftFile
+  await withStudio('recovery-abrupt-exit', async (context) => {
+    await appendSource(context, draftLine)
+    await until(async () => {
+      try {
+        const [projectId] = await readdir(drafts)
+        if (!projectId) return false
+        const projectDrafts = path.join(drafts, projectId)
+        const journal = (await readdir(projectDrafts)).find(name => name.endsWith('.json'))
+        if (!journal) return false
+        draftFile = path.join(projectDrafts, journal)
+        const { path: relative, text } = JSON.parse(await readFile(draftFile, 'utf8'))
+        return relative === 'story.ks' && text === draftText
+      } catch (error) {
+        if (error.code === 'ENOENT') return false
+        throw error
+      }
+    }, 'the durable Monaco draft')
+    assert.equal(await readFile(filename, 'utf8'), before)
+    await copyFile(draftFile, path.join(evidenceDirectory, 'journal-before-crash.json'))
+    const mode = (await stat(filename)).mode & 0o777
+    await chmod(filename, mode & ~0o222)
+    try {
+      await context.evaluate(`(${save}).click()`)
+      await until(() => context.evaluate('document.body.innerText.includes("The file is read-only.")'),
+        'the read-only save rejection')
+      assert.equal(await readFile(filename, 'utf8'), before)
+      assert.equal(JSON.parse(await readFile(draftFile, 'utf8')).text, draftText)
+    } finally {
+      await chmod(filename, mode)
+    }
+  }, executable, true)
+  await writeFile(filename, externalBeforeReopen)
+  await withStudio('recovery-conflict', async ({ evaluate, call }) => {
+    await until(() => evaluate(`Boolean(${button('恢复草稿')})`), 'the recovery prompt')
+    const compare = async (disk, local) => {
+      await until(() => evaluate(`(() => {
+        const versions = document.querySelectorAll('.studio-review pre')
+        return versions.length === 2 && versions[0].textContent.includes(${JSON.stringify(disk)})
+          && versions[1].textContent.includes(${JSON.stringify(local)})
+      })()`), 'the two distinct versions')
+    }
+    await compare('退出后由外部编辑器保存', '突然退出前的草稿')
+    await evaluate(`(${button('恢复草稿')}).click()`)
+    await until(() => evaluate(`!(${save}).disabled`), 'the recovered dirty document')
+    assert.equal(await readFile(filename, 'utf8'), externalBeforeReopen)
+    await writeFile(filename, externalBeforeSave)
+    await evaluate(`(${save}).click()`)
+    await compare('重新打开后的外部修改', '突然退出前的草稿')
+    const screenshot = await call('Page.captureScreenshot', { format: 'png' })
+    await writeFile(path.join(evidenceDirectory, 'recovery-versions.png'), Buffer.from(screenshot.data, 'base64'))
+    assert.equal(await readFile(filename, 'utf8'), externalBeforeSave)
+    await evaluate(`(${button('保留我的内容')}).click()`)
+    await until(() => evaluate(`!(${save}).disabled`), 'an explicit decision on the conflict')
+    assert.equal(await readFile(filename, 'utf8'), externalBeforeSave)
+    await saveDocument(evaluate, draftText)
+    await until(async () => {
+      try { await access(draftFile); return false }
+      catch (error) { if (error.code === 'ENOENT') return true; throw error }
+    }, 'the saved draft journal to clear')
+  })
+  await withStudio('recovery-cold-reopen', async ({ evaluate }) => {
+    await until(() => evaluate('document.querySelector(".monaco-editor").textContent.includes("突然退出前的草稿")'),
+      'the saved draft in the newly started editor')
+    assert.equal(await evaluate(`Boolean(${button('恢复草稿')})`), false)
+    assert.equal(await readFile(filename, 'utf8'), draftText)
+  })
+  console.log('Studio package recovered an abrupt exit, protected an external edit, and reopened the explicitly saved draft.')
+}
 
 if (modes.includes('--visual')) {
   await writeFile(filename, '*start\n[end]\n')

@@ -262,4 +262,12 @@ Windows 从同一源码用默认无窗口 Chrome 通过 Web 全部 797 项，主
 
 独立 Windows 玩家验收包已随同交接，保持此前记录的原始归档摘要。首页已更新为作者试用候选，并指向当前创作指南和验收记录。
 
-复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
+### Windows 安装包载荷的草稿恢复
+
+从 SHA-256 为 `424cf9cd0ffe658a249b4702d260df75a1dafe2d703f09964eb31de1d0f81641` 的实际 NSIS 解包，使用包内 Node 22.23.2 分别执行默认桌面冒烟和 `--recovery`，两项退出码均为零。试验在仓库外的新中文路径工程和独立配置中运行。
+
+Monaco 输入的草稿写入日志后，验收器将原稿设为只读。Studio 显示保存失败，原稿和草稿字节均保持一致。恢复文件权限并强制终止本次启动的 Studio 主进程。验收器模拟外部编辑器改稿后重启，界面同时展示外部版本和崩溃前草稿。恢复草稿后再模拟一次外部保存，首次保存触发冲突，继续保留磁盘版本。显式选择保留我的内容并再次保存后，原稿字节与崩溃前草稿一致，清除了草稿日志。再次冷启动，保存的台词、UTF-8 BOM 和 CRLF 均复核通过。用测试目录限定进程查询，未发现残留的 Studio 进程。
+
+首次预检的普通保存曾报告无法替换文件，保留的原稿字节完整。后续验收在界面确认保存完成后再读取磁盘。常规保存、重开和恢复复验通过，首次替换失败的具体原因尚未确定。最终冲突截图 SHA-256 为 `342b622335eac7deda50913e71b547511c0e153324a2179d6ca18a4d44e16bab`，冷启动后的剧本 SHA-256 为 `4342b6e4435d229ba503b911569191347cca127b9f423acab54c3b9ec7bdee26`。
+
+复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
