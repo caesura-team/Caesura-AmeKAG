@@ -272,4 +272,17 @@ Monaco 输入的草稿写入日志后，验收器将原稿设为只读。Studio 
 
 同一安装包载荷另通过受控的 Windows 文件占用复验。测试进程持有允许读写但拒绝删除共享的句柄，实际点击「保存」后，Studio 报告无法替换文件。外部版本与草稿仍可逐字核对，保存按钮保持可用。测试进程确认关闭句柄后，第二次点击保存成功，重新启动载荷后仍显示保存的草稿。结束后未发现残留的草稿日志、暂存文件或匹配本次验收的测试进程。受控失败截图 SHA-256 为 `876da197f10da1de6890b241bac63b03a77695d2a7041729e4ff40efbd44c0d7`。这为文件被占用时的失败与恢复提供了可重复证据，首次预检的具体触发条件仍未确定。
 
+### 独立网络环境下的 Linux 离线导出
+
+在 WSL Linux 以独立的网络和挂载命名空间复验 `b608314b` AppImage。测试命名空间只有回环接口，外部 IPv4 连接返回 `ENETUNREACH`，安装载荷通过只读绑定挂载，普通用户写入被系统拒绝。两个命名空间的身份和拒绝日志均保留。桌面程序从该 AppRun 启动并通过 Monaco 保存重开。原生及译文 Web 导出通过 Studio 的任务入口和同一只读安装中的 Node、Python、Lua 与引擎，在空 `PATH` 下完成。核对了 ASAR 中的入口、preload、工作区与导出模块，和执行源码的差异仅为 CRLF 换行。
+
+导出的 Linux 玩家 ZIP 通过 CRC 检查。解压后的实际玩家完成两个结局并在冷启动后读回存档。译文 Web ZIP 通过 CRC 和包静态检查。Chrome 保持沙箱，在同一个独立网络命名空间完成根路径与部署子路径的译文显示和停止服务后的离线重载，两项均保存了浏览器和服务进程清理结果。
+
+| 证据 | SHA-256 |
+|---|---|
+| `短篇工程-linux.zip` | `8f26a695c2ae833826503df5d8268e1f6e6e379f90f7f9e4ca1cba1742dbd006` |
+| `翻译协作 作品-web.zip` | `188eec4a1d1e27a858595a0404ee1ff07004af3242e3db2c1422b57f2f1ecd78` |
+| 网络与安装挂载检查 | `4bb2e63172b5c6008486d828f25d8f57024a531d1a107dd7c0bf06cace37ab3f` |
+| Web 包验收收据 | `c1f617a6496513d5f8d2dcefbb9556fabcb12a04dfa52eb3d828940f6a29badf` |
+
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
