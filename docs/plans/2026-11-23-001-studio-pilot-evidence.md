@@ -202,7 +202,17 @@ Expo 服务端已接受暂存的工作流 YAML，文件 SHA-256 为 `5a4cc84d8de
 
 Web 全量继续使用原吞吐限制。候选任务会保留 Chrome 原始报告、进程收据和错误日志。在 Windows 上实测保留入口，原剧情三次均走完同一路线，每次 171 个呈现帧，中位耗时 1,855.8 毫秒。另用不存在的浏览器复现启动失败，原始失败报告及进程清理收据均保留。定向的浏览器报告测试 62 项通过。
 
-macOS 仍需在 Apple Silicon 上验收最新作者包、升级和原 Web 吞吐门槛。正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。Expo 上次回执给出的免费额度重置时间是香港时间 2026 年 12 月 1 日 08:00。
+## 2026-12-03 Apple Silicon 双源码候选运行
+
+12 月 1 日的本地提交流程在发送大归档时中断。复核远端没有创建该作业，已成功的 `54c86270` 运行当前也不再列出其可下载制品。`641157e1` 改用同一 Apple Silicon worker 从 `54c86270` 的精确源码重建旧包，并从独立 checkout 构建新包。两份 checkout 和引擎安装目录分开，均使用作业内固定的 SDL、Node 和 Python。源码 bundle 从 v1.1.0 基线复原时确认两份提交均可达。
+
+托管 Apple Silicon 流程从重建旧包保存中文路径工程，再由新包以同一配置重开，最后由旧包回读。两份 DMG 均只读挂载并正常卸载。新包通过 Monaco 保存重开、可视化双结局、场景坐标修改、素材改名和缺失诊断、时间线重排与撤销、剧情图跳转修正，以及 Metal 原生预览、独立存档与桌面导出。旧包的重建摘要为 `b516fc782033a05612c6ca0f8f638650c026a5e5b657dc49089eec592cb7a8bb`。新包的本地 SHA-256 为 `1184eec62c6fc2273b2245b526de2d3c9c02f85d2b2b7330e4ad316823965d1f`，与作业内清单一致。[Apple Silicon 候选作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239da-532a-7f14-a07a-258efb611ee0)
+
+只读安装生成的译文 ZIP 通过静态检查。Chrome 158.0.8127.108 启动并确认 CDP 进程身份，根路径首次加载只留下 Document 请求，未收到响应，`Page.navigate` 在 12 秒后超时。服务、浏览器和临时目录的清理均通过。子路径、离线重载和完整 Web 吞吐测试未执行。原作业以失败结束，失败原始证据已取回，归档 SHA-256 为 `fbe0e4be447f726481bad898315b310da0ee8faecc92b9d9d3394e56f459dfe2`。
+
+同一源码另提交 Web 诊断。诊断比较启用 Chrome 沙箱时独立 HOME 与 worker HOME 的静态回环页面加载，并独立运行完整 Web 测试和原吞吐门槛。该作业保留浏览器网络、直接 HTTP、所有权清理与性能原始报告。[Apple Silicon Web 诊断作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239e6-9479-7fea-bcf7-fd88854ff14f)
+
+正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。
 
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
 
