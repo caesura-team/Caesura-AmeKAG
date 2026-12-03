@@ -4,19 +4,21 @@ set -Eeuo pipefail
 
 source="${1:?Pass the candidate checkout}"
 result="${2:?Pass the evidence output directory}"
-baseline_dmg="${3:?Pass the previously verified Studio DMG}"
 mkdir -p "$result"
 work="$(mktemp -d)/studio-macos"
 mkdir -p "$work/tools"
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]]
 [[ "${CAESURA_STUDIO_SOURCE:?}" =~ ^[a-f0-9]{40}$ ]]
 [[ "${CAESURA_STUDIO_ARCHIVE:?}" =~ ^[a-f0-9]{64}$ ]]
-[[ "${CAESURA_STUDIO_BASELINE_ARCHIVE:?}" =~ ^[a-f0-9]{64}$ ]]
+[[ "${CAESURA_STUDIO_BASELINE_SOURCE:?}" =~ ^[a-f0-9]{40}$ ]]
 test "$(git -C "$source" rev-parse HEAD)" = "$CAESURA_STUDIO_SOURCE"
-printf 'source %s\nbundle %s\nupgrade_baseline_dmg %s\n' \
-    "$CAESURA_STUDIO_SOURCE" "$CAESURA_STUDIO_ARCHIVE" "$CAESURA_STUDIO_BASELINE_ARCHIVE" > "$result/inputs.txt"
-printf '%s  %s\n' "$CAESURA_STUDIO_BASELINE_ARCHIVE" "$baseline_dmg" | shasum -a 256 -c - > "$result/baseline-sha256.txt"
-hdiutil verify "$baseline_dmg" > "$result/baseline-dmg-verify.txt"
+test "$CAESURA_STUDIO_BASELINE_SOURCE" != "$CAESURA_STUDIO_SOURCE"
+git -C "$source" merge-base --is-ancestor "$CAESURA_STUDIO_BASELINE_SOURCE" "$CAESURA_STUDIO_SOURCE"
+baseline_source="$work/baseline-source"
+git -C "$source" worktree add --detach "$baseline_source" "$CAESURA_STUDIO_BASELINE_SOURCE"
+test "$(git -C "$baseline_source" rev-parse HEAD)" = "$CAESURA_STUDIO_BASELINE_SOURCE"
+printf 'source %s\nbundle %s\nupgrade_baseline_source %s\n' \
+    "$CAESURA_STUDIO_SOURCE" "$CAESURA_STUDIO_ARCHIVE" "$CAESURA_STUDIO_BASELINE_SOURCE" > "$result/inputs.txt"
 
 echo "::group::Prepare arm64 author tools"
 if ! command -v cmake >/dev/null || ! brew --prefix openssl@3 >/dev/null 2>&1; then
@@ -46,22 +48,41 @@ cmake -S "$work/tools/SDL3-3.2.0" -B "$work/sdl-build" -DCMAKE_BUILD_TYPE=Releas
     -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$work/sdl"
 cmake --build "$work/sdl-build" --parallel "$(sysctl -n hw.logicalcpu)"
 cmake --install "$work/sdl-build"
-cd "$source"
-cmake -S . -B build/macos-studio -DCMAKE_BUILD_TYPE=Release -DCAESURA_ENABLE_FFMPEG=OFF \
-    -DSDL3_DIR="$work/sdl/lib/cmake/SDL3" -DCMAKE_PREFIX_PATH="$(brew --prefix openssl@3)" \
-    -DPython3_EXECUTABLE="$python"
-cmake --build build/macos-studio --target CaesuraAmeKAG lua_cli --parallel "$(sysctl -n hw.logicalcpu)"
-cmake --install build/macos-studio --prefix "$work/engine"
+build_engine() {
+    local checkout="$1" engine="$2"
+    local build="$checkout/build/macos-studio"
+    cmake -S "$checkout" -B "$build" -DCMAKE_BUILD_TYPE=Release -DCAESURA_ENABLE_FFMPEG=OFF \
+        -DSDL3_DIR="$work/sdl/lib/cmake/SDL3" -DCMAKE_PREFIX_PATH="$(brew --prefix openssl@3)" \
+        -DPython3_EXECUTABLE="$python"
+    cmake --build "$build" --target CaesuraAmeKAG lua_cli --parallel "$(sysctl -n hw.logicalcpu)"
+    cmake --install "$build" --prefix "$engine"
+}
+build_engine "$source" "$work/engine"
 otool -L "$work/engine/CaesuraAmeKAG" > "$result/native-loader.txt"
+build_engine "$baseline_source" "$work/baseline-engine"
+otool -L "$work/baseline-engine/CaesuraAmeKAG" > "$result/baseline-native-loader.txt"
 echo "::endgroup::"
 
 echo "::group::Assemble the offline DMG"
-npm --prefix web ci --no-audit --no-fund
-"$work/engine/external/lua/lua" scripts/ks_bake.lua --dir demo --web cache/story
-npm --prefix web run build
-npm --prefix editor ci --no-audit --no-fund
-"$python" scripts/package_studio.py --engine "$work/engine" --python "$python_root" --node "$node_root" \
-    --web-dist web/dist --out "$work/delivery" --unsigned
+assemble_studio() (
+    local checkout="$1" engine="$2" delivery="$3"
+    cd "$checkout"
+    npm --prefix web ci --no-audit --no-fund
+    "$engine/external/lua/lua" scripts/ks_bake.lua --dir demo --web cache/story
+    npm --prefix web run build
+    npm --prefix editor ci --no-audit --no-fund
+    "$python" scripts/package_studio.py --engine "$engine" --python "$python_root" --node "$node_root" \
+        --web-dist web/dist --out "$delivery" --unsigned
+)
+assemble_studio "$baseline_source" "$work/baseline-engine" "$work/baseline-delivery"
+baseline_images=("$work"/baseline-delivery/*.dmg)
+[[ ${#baseline_images[@]} == 1 && -f "${baseline_images[0]}" ]]
+baseline_dmg="${baseline_images[0]}"
+hdiutil verify "$baseline_dmg" > "$result/baseline-dmg-verify.txt"
+baseline_hash="$(shasum -a 256 "$baseline_dmg")"
+printf 'upgrade_baseline_dmg %s\n' "${baseline_hash%% *}" >> "$result/inputs.txt"
+assemble_studio "$source" "$work/engine" "$work/delivery"
+cd "$source"
 dmg=("$work"/delivery/*.dmg)
 [[ ${#dmg[@]} == 1 && -f "${dmg[0]}" ]]
 hdiutil verify "${dmg[0]}" > "$result/dmg-verify.txt"
