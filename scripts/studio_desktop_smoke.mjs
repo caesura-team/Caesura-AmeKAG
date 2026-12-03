@@ -198,6 +198,53 @@ async function saveDocument(evaluate, text) {
   assert.equal(await readFile(filename, 'utf8'), text)
 }
 
+async function withWindowsFileInUse(action) {
+  const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const hold = `
+    $ErrorActionPreference = 'Stop'
+    $stream = [IO.File]::Open($env:CAESURA_STUDIO_SMOKE_FILE, 'Open', 'Read', 'ReadWrite')
+    try {
+      [Console]::WriteLine('locked')
+      [void][Console]::ReadLine()
+    } finally { $stream.Dispose() }
+  `
+  const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', hold], {
+    env: { ...process.env, CAESURA_STUDIO_SMOKE_FILE: filename },
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  let pipeError
+  child.stdin.on('error', error => { pipeError = error })
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+  const closed = new Promise((resolve, reject) => {
+    child.once('close', resolve)
+    child.once('error', reject)
+  })
+  const ready = new Promise(resolve => {
+    let stdout = ''
+    child.stdout.setEncoding('utf8').on('data', chunk => {
+      stdout += chunk
+      if (stdout.includes('\n')) resolve(stdout.trim())
+    })
+  })
+  try {
+    assert.equal(await Promise.race([ready, closed, pause(5000, 'timeout', { ref: false })]),
+      'locked', 'The test file handle must deny replacement before saving')
+    await action()
+  } finally {
+    child.stdin.end()
+    const outcome = await Promise.race([closed, pause(5000, 'timeout', { ref: false })])
+    if (outcome === 'timeout') {
+      child.kill()
+      const killed = await Promise.race([closed, pause(5000, 'timeout', { ref: false })])
+      assert.notEqual(killed, 'timeout', 'The owned file handle helper did not exit after termination')
+    }
+    assert.equal(outcome, 0, 'The file handle must close before the save retry. ' + stderr)
+    if (pipeError) throw pipeError
+  }
+}
+
 if (!checkRecovery || upgradeFrom) {
   await withStudio('save', async (context) => {
     await appendSource(context, inserted)
@@ -285,6 +332,18 @@ if (checkRecovery) {
     await evaluate(`(${button('保留我的内容')}).click()`)
     await until(() => evaluate(`!(${save}).disabled`), 'an explicit decision on the conflict')
     assert.equal(await readFile(filename, 'utf8'), externalBeforeSave)
+    if (process.platform === 'win32') {
+      await withWindowsFileInUse(async () => {
+        await evaluate(`(${save}).click()`)
+        await until(() => evaluate('document.body.innerText.includes("The document could not be replaced.")'),
+          'the Windows sharing-mode replacement failure')
+        assert.equal(await readFile(filename, 'utf8'), externalBeforeSave)
+        assert.equal(JSON.parse(await readFile(draftFile, 'utf8')).text, draftText)
+        assert.equal(await evaluate(`!(${save}).disabled`), true)
+        const failure = await call('Page.captureScreenshot', { format: 'png' })
+        await writeFile(path.join(evidenceDirectory, 'recovery-write-failure.png'), Buffer.from(failure.data, 'base64'))
+      })
+    }
     await saveDocument(evaluate, draftText)
     await until(async () => {
       try { await access(draftFile); return false }

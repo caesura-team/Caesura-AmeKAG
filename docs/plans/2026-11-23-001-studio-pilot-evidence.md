@@ -270,4 +270,6 @@ Monaco 输入的草稿写入日志后，验收器将原稿设为只读。Studio 
 
 首次预检的普通保存曾报告无法替换文件，保留的原稿字节完整。后续验收在界面确认保存完成后再读取磁盘。常规保存、重开和恢复复验通过，首次替换失败的具体原因尚未确定。最终冲突截图 SHA-256 为 `342b622335eac7deda50913e71b547511c0e153324a2179d6ca18a4d44e16bab`，冷启动后的剧本 SHA-256 为 `4342b6e4435d229ba503b911569191347cca127b9f423acab54c3b9ec7bdee26`。
 
+同一安装包载荷另通过受控的 Windows 文件占用复验。测试进程持有允许读写但拒绝删除共享的句柄，实际点击「保存」后，Studio 报告无法替换文件。外部版本与草稿仍可逐字核对，保存按钮保持可用。测试进程确认关闭句柄后，第二次点击保存成功，重新启动载荷后仍显示保存的草稿。结束后未发现残留的草稿日志、暂存文件或匹配本次验收的测试进程。受控失败截图 SHA-256 为 `876da197f10da1de6890b241bac63b03a77695d2a7041729e4ff40efbd44c0d7`。这为文件被占用时的失败与恢复提供了可重复证据，首次预检的具体触发条件仍未确定。
+
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
