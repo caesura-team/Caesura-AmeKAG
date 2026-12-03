@@ -75,10 +75,23 @@ class ContainerTests(unittest.TestCase):
                     for entry in row["system-entities"]:
                         entry["volume-kind"] = "test-host-description"
             stdout.write(plistlib.dumps({"images": observed}))
+        elif Path(argv[0]).name in {"codesign", "spctl", "xcrun"}:
+            tool = Path(argv[0]).name
+            if tool == "codesign" and "--display" in argv:
+                flags = b"flags=0x10000(runtime)" if self.behavior != "unhardened" else b"flags=0x0(none)"
+                stderr.write(b"CodeDirectory v=20500 " + flags + b" hashes=17\n")
+            elif tool == "codesign" and self.behavior == "unsigned":
+                receipt["actual_exit_code"] = 1
+            elif tool == "xcrun" and self.behavior == "missing-ticket":
+                receipt["actual_exit_code"] = 1
+            elif tool == "spctl" and self.behavior != "assessment-without-notarization":
+                stderr.write(b"source=Notarized Developer ID\n")
         elif argv[1] == "attach":
             source, mount = Path(argv[-1]), Path(argv[argv.index("-mountpoint") + 1])
             (mount / "CaesuraAmeKAG").write_bytes(b"fixture engine")
             (mount / "unrelated").mkdir()
+            (mount / "Caesura Studio.app").mkdir()
+            (mount / "Caesura Studio.app/fixture").write_bytes(b"fixture app bundle")
             self.images.append(self.image(source, mount))
             if self.behavior == "foreign-source":
                 self.images[-1]["image-path"] = str(self.root / "other.dmg")
@@ -142,6 +155,54 @@ class ContainerTests(unittest.TestCase):
         self.digest = "0" * 64
         self.assert_failure(self.prepare())
         self.assertEqual(self.calls, [])
+
+    def studio_distribution(self):
+        import verify_studio_macos_distribution as verifier
+
+        with patch.object(containers, "_host_platform", return_value="macos"), \
+                patch.object(containers, "run_runtime_command", side_effect=self.command), \
+                patch.object(verifier, "HDIUTIL", self.tool), \
+                patch.object(verifier, "_lock_apple_tool", side_effect=lambda report, path: path):
+            return verifier.verify_distribution(self.source, self.attempt, self.digest, "AAAAAAAAAA")
+
+    def test_studio_distribution_checks_final_image_and_mounted_app(self):
+        report = self.studio_distribution()
+        self.assertEqual(report["status"], "CONTAINER_PREPARED", report)
+        self.assertEqual(report["studio_distribution"]["status"], "APPLE_CHECKS_PASSED")
+        self.assertEqual(report["cleanup"]["status"], "DETACHED")
+        dmg_signature, app_signature = [argv for argv in self.calls
+                                        if any(arg.startswith("-R=") for arg in argv)]
+        self.assertEqual(dmg_signature[-1], str(self.attempt / "locked-input.dmg"))
+        self.assertEqual(app_signature[-1], str(self.attempt / "mount/Caesura Studio.app"))
+        self.assertIn(["/usr/bin/codesign", "--verify", "--deep", "--strict", app_signature[-1]], self.calls)
+        self.assertTrue(any('identifier "dev.caesura.studio"' in arg for arg in app_signature))
+        self.assertTrue(any('subject.OU] = "AAAAAAAAAA"' in arg for arg in dmg_signature))
+        self.assertTrue(any(argv[1:3] == ["stapler", "validate"] for argv in self.calls))
+        self.assertEqual([argv[-1] for argv in self.calls if argv[1] == "detach"], ["/dev/disk91s1"])
+        self.assertEqual(containers.verify_container_stable(report)["status"], "STABLE")
+
+    def test_studio_distribution_retains_failure_and_detaches(self):
+        for behavior in ("unsigned", "unhardened", "missing-ticket", "assessment-without-notarization"):
+            with self.subTest(behavior=behavior):
+                self.behavior = behavior
+                self.attempt = self.root / behavior
+                report = self.studio_distribution()
+                self.assert_failure(report)
+                self.assertEqual(report["studio_distribution"]["status"], "APPLE_CHECKS_FAILED")
+                self.assertEqual(report["cleanup"]["status"], "DETACHED")
+                self.assertEqual(self.images, [])
+
+    def test_studio_distribution_pins_host_tool_bytes(self):
+        from verify_studio_macos_distribution import _lock_apple_tool
+
+        verifier = self.root / "host-tool"
+        verifier.write_bytes(b"original tool")
+        report = {"tools": {}}
+        self.assertEqual(_lock_apple_tool(report, str(verifier)), str(verifier))
+        self.assertEqual(report["tools"][str(verifier)], _sha256_file(verifier))
+        verifier.write_bytes(b"changed tool")
+        with self.assertRaisesRegex(ValueError, "tool changed"):
+            _lock_apple_tool(report, str(verifier))
 
     def test_platform_mismatch_records_not_run_without_launch(self):
         with patch.object(containers, "_host_platform", return_value="windows"), \

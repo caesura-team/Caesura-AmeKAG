@@ -681,3 +681,18 @@ gh run list --workflow release.yml --limit 5
 # manual publishing is a separate G3 action (not run by release.yml):
 # gh release create v1.1.0 <verified-final-package> --title "Caesura (AmeKAG) v1.1.0" --notes-file CHANGELOG.md --draft
 ```
+
+## Studio macOS distribution check
+
+Use the release team's Developer ID Application identity and notary credentials on a configured Mac. Sign the Studio app and its nested code before building the DMG. Sign the final DMG, submit that image to Apple, wait for acceptance, and staple its ticket. Record the SHA-256 after stapling. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+Run the validator with the recorded digest and expected Team ID. Supply a fresh evidence directory outside the repository.
+
+```bash
+python3 -I scripts/verify_studio_macos_distribution.py \
+  --dmg "/absolute/path/Caesura-Studio-0.1.0-macOS-arm64.dmg" \
+  --sha256 "$STUDIO_DMG_SHA256" --team-id "$STUDIO_TEAM_ID" \
+  --attempt "/absolute/path/studio-distribution-evidence"
+```
+
+An `APPLE_CHECKS_PASSED` result binds Apple's signature, stapled-ticket and Gatekeeper assessments to the logged DMG and to the Studio app on its read-only mount. Keep the receipt and command logs with the release evidence. Complete the first-launch acceptance separately by downloading the same DMG on a clean Mac, dragging Studio into Applications, and opening it through Finder with Gatekeeper enabled. [Apple Gatekeeper assessment guidance](https://developer.apple.com/library/archive/technotes/tn2206/)
