@@ -767,6 +767,14 @@ def _scenario(package, attempt, name, prefix, tools, mode, actions=None):
         argv.append('about:blank')
         result['browser_argv'], result['browser_mode'] = argv, mode
         browser_env = dict(env)
+        result['browser_home'] = 'private_attempt_home'
+        if sys.platform == 'darwin':
+            import pwd
+            # A synthetic HOME can stall headless Chrome's loopback requests
+            # on macOS. Keep the OS account home for the browser process.
+            # Chrome still has an explicit new profile and owned temporary root.
+            browser_env['HOME'] = pwd.getpwuid(os.geteuid()).pw_dir
+            result['browser_home'] = 'os_account_home'
         if os.name == 'posix':
             chrome_temp = _ChromeTemporaryDirectory()
             result['chrome_temp'] = chrome_temp.record

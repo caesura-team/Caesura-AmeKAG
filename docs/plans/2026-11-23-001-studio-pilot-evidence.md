@@ -210,7 +210,9 @@ Web 全量继续使用原吞吐限制。候选任务会保留 Chrome 原始报�
 
 只读安装生成的译文 ZIP 通过静态检查。Chrome 158.0.8127.108 启动并确认 CDP 进程身份，根路径首次加载只留下 Document 请求，未收到响应，`Page.navigate` 在 12 秒后超时。服务、浏览器和临时目录的清理均通过。子路径、离线重载和完整 Web 吞吐测试未执行。原作业以失败结束，失败原始证据已取回，归档 SHA-256 为 `fbe0e4be447f726481bad898315b310da0ee8faecc92b9d9d3394e56f459dfe2`。
 
-同一源码另提交 Web 诊断。诊断比较启用 Chrome 沙箱时独立 HOME 与 worker HOME 的静态回环页面加载，并独立运行完整 Web 测试和原吞吐门槛。该作业保留浏览器网络、直接 HTTP、所有权清理与性能原始报告。[Apple Silicon Web 诊断作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239e6-9479-7fea-bcf7-fd88854ff14f)
+同一源码在 macOS 26.5.2 上复现。两种 HOME 下直接 HTTP 均返回 200 和同样的 78 字节。启用沙箱的 Chrome 158 使用独立 HOME 时导航超时，使用 worker HOME 时完整收到 200 和响应体。两次均使用独立浏览器配置与临时目录，进程和临时目录清理通过。诊断页面只验证 HTTP 导航。该作业独立完成原 Web 全量，58 个文件中 57 个通过，793 项中 792 项通过。真实浏览器的剧情主路线三次均为 5,846 个调度帧和 171 个呈现帧，中位耗时 6,870.4 毫秒，实测 0.0493 token/毫秒，低于原 0.08 门槛。千行合成场景通过。诊断归档 SHA-256 为 `00b978071f7932b6e780d741c784eea71c1b21c71711910bf38646720e743755`。[Apple Silicon Web 诊断作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239e6-9479-7fea-bcf7-fd88854ff14f)
+
+验收控制器增加 macOS Chrome 启动环境修复。仅该浏览器进程使用系统用户 HOME，并继续使用全新浏览器配置及短路径临时目录。服务和验证探针继续使用原来的独立 HOME。回归在实际子进程中先复现传错 HOME，修复后控制器测试在 WSL Linux 通过 31 项，在 Windows 通过 27 项。macOS 译文 ZIP 仍需在修复后的实际候选上完成两项浏览器情景。
 
 正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。
 

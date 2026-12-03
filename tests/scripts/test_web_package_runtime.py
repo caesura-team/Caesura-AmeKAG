@@ -559,6 +559,12 @@ class WebPackageRuntimeTests(unittest.TestCase):
                         shutil.rmtree(lease.path)
 
         def test_long_attempt_uses_short_owned_chrome_socket_temp(self):
+            self.check_long_attempt_chrome_environment('linux', private_home=True)
+
+        def test_macos_chrome_uses_account_home_with_private_profile_and_temp(self):
+            self.check_long_attempt_chrome_environment('darwin', private_home=False)
+
+        def check_long_attempt_chrome_environment(self, platform, *, private_home):
             # Actual AF_UNIX bind in an owned child; only the Chrome/CDP host
             # boundary is substituted. This never claims browser acceptance.
             attempt = self.root / ('long-attempt-' + 'x' * 100)
@@ -579,13 +585,16 @@ class WebPackageRuntimeTests(unittest.TestCase):
             real_owned = runtime._OwnedCommand
             def launch(argv, cwd, env, directory, **kwargs):
                 if directory.name == 'browser':
+                    self.assertIn('--user-data-dir=' + str(attempt / 'root/profile'), argv)
+                    self.assertNotIn('--no-sandbox', argv)
                     argv = [sys.executable, '-I', '-S', str(child)]
                 return real_owned(argv, cwd, env, directory, **kwargs)
             def socket_observed(*args, **kwargs):
                 if observation.exists():
                     raise RuntimeContractError('Socket fixture finished; no Chrome/CDP acceptance')
                 return None
-            with mock.patch.object(runtime, '_OwnedCommand', side_effect=launch), \
+            with mock.patch.object(runtime, 'sys', mock.Mock(executable=sys.executable, platform=platform)), \
+                    mock.patch.object(runtime, '_OwnedCommand', side_effect=launch), \
                     mock.patch.object(runtime, '_chrome_ready', side_effect=socket_observed):
                 result = runtime._scenario(self.package, attempt, 'root', '/',
                     dict(browser=dict(path=sys.executable), node=dict(path=sys.executable)), 'headless=new')
@@ -595,7 +604,13 @@ class WebPackageRuntimeTests(unittest.TestCase):
             self.assertEqual(result['cleanup']['server']['status'], 'CLEANUP_PASS')
             self.assertEqual(observed['status'], 'BOUND', observed)
             self.assertLess(len(os.fsencode(observed['path'])), 104)
-            self.assertEqual(observed['home'], str(attempt / 'root/home'))
+            if private_home:
+                self.assertEqual(observed['home'], str(attempt / 'root/home'))
+            else:
+                import pwd
+                self.assertEqual(observed['home'], pwd.getpwuid(os.geteuid()).pw_dir)
+            server_request = json.loads((attempt / 'root/server/control/request.json').read_text())
+            self.assertEqual(server_request['env']['HOME'], str(attempt / 'root/home'))
             self.assertFalse(Path(observed['temp']).is_relative_to(attempt))
             self.assertFalse(Path(observed['temp']).exists())
             self.assertEqual(result['cleanup']['chrome_temp']['status'], 'CLEANUP_PASS')
