@@ -214,6 +214,10 @@ Web 全量继续使用原吞吐限制。候选任务会保留 Chrome 原始报�
 
 验收控制器增加 macOS Chrome 启动环境修复。仅该浏览器进程使用系统用户 HOME，并继续使用全新浏览器配置及短路径临时目录。服务和验证探针继续使用原来的独立 HOME。回归在实际子进程中先复现传错 HOME，修复后控制器测试在 WSL Linux 通过 31 项，在 Windows 通过 27 项。macOS 译文 ZIP 仍需在修复后的实际候选上完成两项浏览器情景。
 
+`26046d87` 的两份 DMG 均构建并通过映像摘要校验。旧包首次启动时未返回 DevTools 端口，保存尚未开始，旧卷卸载报告繁忙。已取回失败时的归档，摘要为 `7e14ca9d51e8ee758fa6062c9123ef60be93c3187a2bd5dfbf8f09d4ec37d620`。此轮未执行原生预览和 Web ZIP 验收。后续验收脚本单独记录桌面、旧卷卸载、译文 Web ZIP 和完整 Web 的退出状态，前一项失败时继续运行可达到的后续阶段，最终仍要求全部通过。[修复后候选作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239f0-0089-7ddf-ba70-554a0e45b569)
+
+配对帧诊断首轮因未创建输出目录退出。修正后在同一托管 Apple Silicon worker 顺序完成原版与诊断副本。原版三次中位耗时 6,934.8 毫秒。诊断副本共记录每个样本的 171 次实际呈现，空闲 rAF 间距中位数为 16.7 毫秒。诊断的中位样本耗时 5,477.8 毫秒，其中 4,854.9 毫秒在等待浏览器回调，67.5 毫秒在回调内提交帧，余下 555.4 毫秒。三个诊断样本的帧间隔均出现超过 160 毫秒的间断。等待回调是这次采样最大耗时项，暂未定位浏览器跳过或延后回调的层级。诊断归档 SHA-256 为 `76d2ca5c756cc74a1d1ace22c924d08e7e761d8176f1ef63918a44f207cbc7ab`。[首轮帧诊断](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239f1-4486-73a3-aa90-3016706e13ec) · [修正后帧诊断](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239f7-a6ce-761d-bf03-47d455b50b99)
+
 正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。
 
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。

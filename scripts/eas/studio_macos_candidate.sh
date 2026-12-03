@@ -133,25 +133,40 @@ exe="$mount/Caesura Studio.app/Contents/MacOS/Caesura Studio"
 baseline_exe="$baseline_mount/Caesura Studio.app/Contents/MacOS/Caesura Studio"
 file "$exe" > "$result/studio-binary.txt"
 file "$baseline_exe" > "$result/studio-baseline-binary.txt"
+desktop_status=0
 node scripts/studio_desktop_smoke.mjs "$exe" "$result/desktop" --visual --canvas --assets --timeline --graph \
-    --upgrade-from "$baseline_exe" 2>&1 | tee "$result/desktop-smoke.log"
-hdiutil detach "$baseline_mount" >> "$result/dmg-detach.log" 2>&1
-baseline_mount_state=idle
+    --upgrade-from "$baseline_exe" 2>&1 | tee "$result/desktop-smoke.log" || desktop_status=$?
+baseline_detach_status=0
+if hdiutil detach "$baseline_mount" >> "$result/dmg-detach.log" 2>&1; then
+    baseline_mount_state=idle
+else
+    baseline_detach_status=$?
+fi
+printf 'desktop_exit=%s\nbaseline_detach_exit=%s\n' "$desktop_status" "$baseline_detach_status" >> "$result/inputs.txt"
 resources="$mount/Caesura Studio.app/Contents/Resources"
-node scripts/studio_game_tasks_smoke.mjs "$resources/engine" \
-    "$resources/toolchain/python/bin/python3" "$work/native-smoke" --frame
-mkdir -p "$result/native"
-cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$work/native-smoke/city.png" "$result/native/"
-"$resources/toolchain/python/bin/python3" -I -B -X utf8 "$resources/engine/scripts/caesura.py" duplicate \
-    "$work/native-smoke/短篇工程" --out "$work/交接副本"
-cmp "$work/native-smoke/短篇工程/story.ks" "$work/交接副本/story.ks"
-printf 'desktop_and_native=PASS\n' >> "$result/inputs.txt"
-
 packaged_python="$resources/toolchain/python/bin/python3"
 packaged_node="$resources/toolchain/node/bin/node"
+run_native_checks() {
+    node scripts/studio_game_tasks_smoke.mjs "$resources/engine" \
+        "$packaged_python" "$work/native-smoke" --frame || return
+    mkdir -p "$result/native" || return
+    cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$work/native-smoke/city.png" "$result/native/" || return
+    "$packaged_python" -I -B -X utf8 "$resources/engine/scripts/caesura.py" duplicate \
+        "$work/native-smoke/短篇工程" --out "$work/交接副本" || return
+    cmp "$work/native-smoke/短篇工程/story.ks" "$work/交接副本/story.ks"
+}
+native_status=0
+run_native_checks 2>&1 | tee "$result/native-smoke.log" || native_status=$?
+printf 'native_exit=%s\n' "$native_status" >> "$result/inputs.txt"
+if [[ "$desktop_status:$baseline_detach_status:$native_status" == 0:0:0 ]]; then
+    printf 'desktop_and_native=PASS\n' >> "$result/inputs.txt"
+fi
+
 translation="$work/translation-smoke"
+translation_status=0
 "$packaged_node" scripts/studio_translation_smoke.mjs "$resources/engine" "$packaged_python" "$packaged_node" \
-    "$translation" | tee "$result/web-translation-export.txt"
+    "$translation" | tee "$result/web-translation-export.txt" || translation_status=$?
+printf 'translation_export_exit=%s\n' "$translation_status" >> "$result/inputs.txt"
 
 chrome_app="/Applications/Google Chrome.app"
 if [[ ! -x "$chrome_app/Contents/MacOS/Google Chrome" ]]; then
@@ -175,11 +190,12 @@ chrome="$chrome_app/Contents/MacOS/Google Chrome"
 "$chrome" --version >> "$result/inputs.txt"
 
 attempt="$work/translated-web"
-status=0
+status="$translation_status"
 mkdir -p "$result/web-translation"
-CI=1 "$packaged_python" -I -B -X utf8 - "$result/web-translation-export.txt" "$attempt" \
-    "$packaged_node" "$resources/engine/external/lua/lua" "$chrome" \
-    "$result/web-translation/browser-actions.json" <<'PY' || status=$?
+if [[ "$translation_status" -eq 0 ]]; then
+    CI=1 "$packaged_python" -I -B -X utf8 - "$result/web-translation-export.txt" "$attempt" \
+        "$packaged_node" "$resources/engine/external/lua/lua" "$chrome" \
+        "$result/web-translation/browser-actions.json" <<'PY' || status=$?
 import json
 import os
 import subprocess
@@ -199,6 +215,7 @@ raise SystemExit(subprocess.call([
     "--node", node, "--lua", lua, "--browser", chrome,
 ]))
 PY
+fi
 for receipt in package-run.json static.json runtime.json prepared/preparation.json; do
     if [[ -f "$attempt/$receipt" ]]; then
         target="$result/web-translation/$receipt"
@@ -217,13 +234,18 @@ if [[ -d "$attempt/runtime" ]]; then
             cp "$receipt" "$target"
         done
 fi
-test "$status" -eq 0
-printf 'web_export_from_readonly_install=PASS\n' >> "$result/inputs.txt"
+printf 'web_export_exit=%s\n' "$status" >> "$result/inputs.txt"
+if [[ "$status" -eq 0 ]]; then
+    printf 'web_export_from_readonly_install=PASS\n' >> "$result/inputs.txt"
+fi
 echo "::endgroup::"
 
 echo "::group::Full Web verification on the Apple Silicon worker"
 mkdir "$result/web-story"
+web_tests_status=0
 CI=1 PYTHON="$packaged_python" CAESURA_LUA_BIN="$resources/engine/external/lua/lua" \
     CAESURA_STORY_BENCHMARK_EVIDENCE="$result/web-story" \
-    CAESURA_TEST_BROWSER="$chrome" npm --prefix web test 2>&1 | tee "$result/web-tests.log"
+    CAESURA_TEST_BROWSER="$chrome" npm --prefix web test 2>&1 | tee "$result/web-tests.log" || web_tests_status=$?
+printf 'web_tests_exit=%s\n' "$web_tests_status" >> "$result/inputs.txt"
 echo "::endgroup::"
+test "$desktop_status:$baseline_detach_status:$native_status:$status:$web_tests_status" = 0:0:0:0:0
