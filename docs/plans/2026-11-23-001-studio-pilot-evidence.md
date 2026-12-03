@@ -250,4 +250,16 @@ Windows 从同一源码用默认无窗口 Chrome 通过 Web 全部 797 项，主
 
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
 
+### 0.1.0 作者试用交接包
+
+按平台整理当前实物，每份 ZIP 包含一份安装包、试用任务、入门说明、练习素材、空白记录表和内部校验清单。逐个核对了 ZIP 的成员、CRC 和 SHA-256，内附安装包与此前验收的字节一致。试用记录使用安装包摘要，交接时使用下表的 ZIP 摘要核对传输。
+
+| 试用 ZIP | 安装包来源 | ZIP SHA-256 |
+|---|---|---|
+| `Caesura-Studio-0.1.0-pilot-Windows-x64.zip` | `b608314b` 重建 NSIS | `9c38b2c6d282c216c815d3358c0569a4781089c6afaaf88a3e6eb2b5345e0d6e` |
+| `Caesura-Studio-0.1.0-pilot-Linux-x86_64.zip` | `b608314b` AppImage | `aa09c7f00ed246f5df0256b31b2de544c7ff6037e89075a65591137fe0961501` |
+| `Caesura-Studio-0.1.0-pilot-macOS-arm64.zip` | `f7b8a3d6` 未签名 DMG | `4ea142cc370a57abc1e19b3292a36a214a2281b59d53191ba30479574f3487fa` |
+
+独立 Windows 玩家验收包已随同交接，保持此前记录的原始归档摘要。首页已更新为作者试用候选，并指向当前创作指南和验收记录。
+
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。

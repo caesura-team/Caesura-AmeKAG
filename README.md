@@ -27,7 +27,7 @@ Caesura 是面向程序员与独立团队的开源视觉小说引擎。剧本语
 
 引擎内核为 C++20：bgfx 渲染、SDL3 窗口、SoLoud 音频、Lua 5.4 脚本 VM。模块、接口头和纯虚方法数量由[源码 API 普查](docs/api/api-stats.md)生成；这些统计不表示运行测试或覆盖率。
 
-**当前开发方向：底层优先，Studio 暂停。** 后续工作以运行时正确性、状态恢复、真实后端与交付验证为主，进度和验收范围见[当前计划](docs/plans/README.md)。已有编辑器入口保留供维护，创作入门以引擎和 CLI 为主。
+**Caesura Studio 已备好作者试用候选。** Windows x64、Linux x86_64 和 Apple Silicon 均有桌面候选包。各平台的通过项及正式作者版的剩余验收见[当前计划](docs/plans/README.md)和[试用候选记录](docs/plans/2026-11-23-001-studio-pilot-evidence.md)。
 
 ## 核心特性
 
@@ -35,7 +35,7 @@ Caesura 是面向程序员与独立团队的开源视觉小说引擎。剧本语
 
 - **KAG Neo-Genesis 剧本语言**：声明式契约命令涵盖对白、选择支、存档/回滚/履历、NVL、参数化宏、内联文本标记、i18n 热切换（数量以[自动生成的命令参考](docs/api/command-contracts.md)为准）
 - **KAG + Lua 混合脚本**：`[eval]` / `[iscript]` 在剧本内嵌 Lua，`kag.*` API 反向驱动剧情；也可以纯 Lua 直驱引擎
-- **Caesura Studio（开发暂停）**：仓库保留编辑器与 RPC 实现；现阶段不作为完整创作流程的就绪承诺，底层与 CLI 的开发优先。
+- **Caesura Studio（作者试用）** 提供可视化剧情编辑、素材管理、原生预览、项目诊断及离线游戏导出。[Studio 创作入门](docs/guides/studio-getting-started.md) · [首次作者试用任务](docs/guides/studio-first-project-trial.md)
 - **caesura 命令行**：`doctor` 环境体检、`create` 五模板脚手架、`check` 剧本契约校验、`flow` 分支图与死分支诊断、`i18n` 本地化管线、`build` / `package` 一键出包
 
 **引擎内核**
@@ -54,7 +54,7 @@ Caesura 是面向程序员与独立团队的开源视觉小说引擎。剧本语
 
 > 完整入门（前置依赖、三平台差异、常见问题）：**[docs/guides/getting-started.md](docs/guides/getting-started.md)**
 
-**路径 A —— 发布包**：从 [Releases](https://github.com/caesura-team/Caesura-AmeKAG/releases) 下载解压即用（各版本世代差异见入门指南）。
+**路径 A —— 引擎发布包**：从 [Releases](https://github.com/caesura-team/Caesura-AmeKAG/releases) 下载引擎发行版（各版本世代差异见入门指南）。已收到 Studio 试用安装包的作者可按 [Studio 创作入门](docs/guides/studio-getting-started.md) 开始。
 
 **路径 B —— 源码构建**（下例用 vcpkg 提供 SDL3；Windows 未指定工具链或 SDL3_DIR 时可选用仓库内 SDL3，Linux / macOS 见指南）：
 
