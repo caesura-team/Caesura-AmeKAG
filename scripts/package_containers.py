@@ -366,11 +366,11 @@ def prepare_container(input_path: str | Path, attempt_dir: str | Path, *,
         try:
             if report["input"]["sha256_before"] is not None:
                 report["input"]["sha256_after"] = _sha256_file(Path(report["input"]["path"]))
-                if report["input"]["sha256_after"] != report["expected_sha256"]:
+                if report["input"]["sha256_after"] != report["input"]["sha256_before"]:
                     raise ValueError("Original container changed during preparation")
             if "execution_input" in report:
                 report["execution_input"]["sha256_after"] = _sha256_file(Path(report["execution_input"]["path"]))
-                if report["execution_input"]["sha256_after"] != report["expected_sha256"]:
+                if report["execution_input"]["sha256_after"] != report["execution_input"]["sha256_before"]:
                     raise ValueError("Locked execution copy changed during preparation")
             for tool, digest in report["tools"].items():
                 if _sha256_file(Path(tool)) != digest:

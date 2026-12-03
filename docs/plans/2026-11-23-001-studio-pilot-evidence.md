@@ -244,6 +244,10 @@ Windows 从同一源码用默认无窗口 Chrome 通过 Web 全部 797 项，主
 
 正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。
 
+新增 `scripts/verify_studio_macos_distribution.py` 作为最终 DMG 的自动验收入口。它锁定最终文件摘要与预期 Team ID，在只读挂载中验证磁盘映像和 Studio 应用，保存 Developer ID、stapled ticket、hardened runtime、Gatekeeper 及卸载的检查证据。干净 Mac 上的 Finder 首次打开另行复验。
+
+`d20a98dd` 在实际 Apple Silicon macOS 26.5.2 上完成拒绝测试。Apple `codesign` 拒绝未签名的样本 DMG，控制器确认卸载本次独立挂载。输入摘要不匹配的样本在调用 `hdiutil` 前被拒绝。原摘要不匹配记录同时误报文件变化，随后修正为比较验收前后的实际摘要。签名和公证成功路径仍待使用正式字节在配置妥当的 Mac 上验证。诊断归档 SHA-256 为 `f2f561ff9ec8365b601c4d21139691cab27160cd8d658edaefbcb4124403d14c`。[macOS 系统工具拒绝测试](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23c87-9419-772a-9903-f48f09d70efa)
+
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
 
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。

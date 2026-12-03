@@ -153,8 +153,11 @@ class ContainerTests(unittest.TestCase):
 
     def test_wrong_digest_does_not_launch_any_host_command(self):
         self.digest = "0" * 64
-        self.assert_failure(self.prepare())
+        report = self.prepare()
+        self.assert_failure(report)
         self.assertEqual(self.calls, [])
+        self.assertEqual(report["input"]["sha256_before"], report["input"]["sha256_after"])
+        self.assertEqual(report["errors"], ["ValueError: Original container SHA256 differs from prelocked input"])
 
     def studio_distribution(self):
         import verify_studio_macos_distribution as verifier
