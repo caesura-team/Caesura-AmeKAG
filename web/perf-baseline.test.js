@@ -42,7 +42,7 @@ import { createRepositoryFetch, repositoryAssetUrl } from './test-support/reposi
 import { DomRenderer } from './dom-renderer.js'
 import { execFile, spawnSync } from 'node:child_process'
 import { promisify } from 'node:util'
-import { validateStoryBrowserReport } from './test-support/run-story-browser-benchmark.mjs'
+import { readStoryBrowserMode, validateStoryBrowserReport } from './test-support/run-story-browser-benchmark.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const rootDir = join(here, '..')
@@ -265,10 +265,10 @@ describe('web player performance baseline (round 109)', () => {
       ['-B', '-X', 'utf8', join(rootDir, 'tests/scripts/run_story_browser_benchmark.py'), process.execPath],
       {cwd:rootDir, windowsHide:true, timeout:105000, maxBuffer:16*1024*1024})
     const report = JSON.parse(stdout)
-    const samples = validateStoryBrowserReport(report)
+    const samples = validateStoryBrowserReport(report, readStoryBrowserMode())
     process.stdout.write(`[perf] real browser=${report.browserVersion}; report=${report.output}/report.json\n`)
     process.stdout.write('[perf] browser workload '+JSON.stringify({sourceManifestSha256:report.sourceManifestSha256,
-      audioProfile:report.result.audioProfile,owner:report.owner,
+      browserMode:report.browserMode,audioProfile:report.result.audioProfile,owner:report.owner,
       samples:samples.map(sample=>({out:sample.out,wallMs:sample.wallMs,frames:sample.frames,
         renderedFrames:sample.renderedFrames,tokensPerMs:sample.tokensPerMs,
         audioBefore:sample.audioBefore,audioAfter:sample.audioAfter,audioAvailable:sample.audioAvailable}))})+'\n')

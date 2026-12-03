@@ -245,7 +245,8 @@ mkdir "$result/web-story"
 web_tests_status=0
 CI=1 PYTHON="$packaged_python" CAESURA_LUA_BIN="$resources/engine/external/lua/lua" \
     CAESURA_STORY_BENCHMARK_EVIDENCE="$result/web-story" \
-    CAESURA_TEST_BROWSER="$chrome" npm --prefix web test 2>&1 | tee "$result/web-tests.log" || web_tests_status=$?
+    CAESURA_STORY_BROWSER_MODE=headed CAESURA_TEST_BROWSER="$chrome" \
+    npm --prefix web test 2>&1 | tee "$result/web-tests.log" || web_tests_status=$?
 printf 'web_tests_exit=%s\n' "$web_tests_status" >> "$result/inputs.txt"
 echo "::endgroup::"
 test "$desktop_status:$baseline_detach_status:$native_status:$status:$web_tests_status" = 0:0:0:0:0

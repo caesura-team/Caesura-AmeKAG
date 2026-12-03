@@ -218,6 +218,18 @@ Web 全量继续使用原吞吐限制。候选任务会保留 Chrome 原始报�
 
 配对帧诊断首轮因未创建输出目录退出。修正后在同一托管 Apple Silicon worker 顺序完成原版与诊断副本。原版三次中位耗时 6,934.8 毫秒。诊断副本共记录每个样本的 171 次实际呈现，空闲 rAF 间距中位数为 16.7 毫秒。诊断的中位样本耗时 5,477.8 毫秒，其中 4,854.9 毫秒在等待浏览器回调，67.5 毫秒在回调内提交帧，余下 555.4 毫秒。三个诊断样本的帧间隔均出现超过 160 毫秒的间断。等待回调是这次采样最大耗时项，暂未定位浏览器跳过或延后回调的层级。诊断归档 SHA-256 为 `76d2ca5c756cc74a1d1ace22c924d08e7e761d8176f1ef63918a44f207cbc7ab`。[首轮帧诊断](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239f1-4486-73a3-aa90-3016706e13ec) · [修正后帧诊断](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a239f7-a6ce-761d-bf03-47d455b50b99)
 
+### 续验 `4edaf3e7` 候选
+
+托管 Apple Silicon 实物候选通过桌面创作、共享配置升级与回读、Metal 原生预览、两条路线与冷启动读档。旧包和新包均正常卸载。由只读候选直接导出的译文 Web ZIP 通过静态检查、根路径和部署子路径的真实 Chrome 运行，并在本地服务关闭后重载。两个初次加载情景均断言显示译文。Chrome 使用系统用户 HOME、独立配置目录及短路径临时目录。两个情景均保留正常的浏览器、HTTP 服务和临时目录清理收据。
+
+候选未签名 DMG 的 SHA-256 为 `00b3d2c96c18210bc10d73ca439d15a423e7b840909dc82d5ea58610304a6e5b`。验收归档的 SHA-256 为 `2b946da3b4a37a4779058b8b6731f1acf75980fdedd7ebb3becb163b41b58985`。同一候选的 Web 全量为 792/793 项，唯一失败是主路线性能。实际主路线三次均为 5,846 个调度帧和 171 个呈现帧。中位耗时 10,902.2 毫秒，0.5362 帧/毫秒、0.0311 token/毫秒，原门槛分别为 0.8 和 0.08。千行合成场景通过。Chrome 合成器诊断另外采集，原全量门禁保持失败。[完整候选作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b5f-18c3-71b3-9708-c2ca302ce7dd) · [Chrome 合成器诊断](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b61-b9d7-750b-9e7c-1e48095217df)
+
+Chrome 跟踪将长等待定位到 Viz 定时器发帧。诊断的第一个计时样本耗时 5,652.7 毫秒，其中 171 对请求与回调累计等待 5,112.6 毫秒。最长一次等待 84.3 毫秒，区间内渲染主线程任务累计约 0.53 毫秒，只有一个 Viz 帧信号抵达并推动回调。这个样本的 349 次合成器主帧节流判断均为 false。三个样本的 Viz 发帧均从 `PostNextTickTask` 到达实际剧情页面，空闲样本也出现帧间断。已匹配的一次定时任务请求 16.3 毫秒后执行，实际相邻两次任务间隔 84.7 毫秒。跟踪证明了该 worker 的定时器投递延迟，尚无操作系统或虚拟机层的归因。跟踪本身的 SHA-256 为 `d98e946ba32236baa51d60564e599af5ad6ae97bd524b69545155566e5689517`。[有窗口与无窗口对照](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b6f-04e9-77a9-832b-620385fd58d5) · [Chromium 的 DisplayLink 回退实现](https://chromium.googlesource.com/chromium/src/%2B/4de8d18533d5cb3e3a4512c7eb1e92c3971f6c93/components/viz/service/frame_sinks/external_begin_frame_source_mac.cc)
+
+同一 worker 依次运行无窗口与有窗口 Chrome。两组均实际完成相同路线，各有 171 个呈现帧、5,846 个调度帧，浏览器、源文件和进程回收收据完整。唯一的诊断源码差异是移除 `--headless=new`。无窗口中位耗时 5,908.3 毫秒，有窗口为 3,206.0 毫秒，达到 1.8235 帧/毫秒和 0.1057 token/毫秒。对照归档 SHA-256 为 `656fb2ee217fdc56d08b44ca82cfa6e745e815c693982fc6abe2715d44d7e326`。后续 macOS 候选将以和用户一致的有窗口 Chrome 执行原剧情性能门禁，候选 Web ZIP 仍保留原来的无窗口沙箱运行。全量作业需要复验，历史无窗口测量继续保留。[窗口模式对照作业](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a23b6f-04e9-77a9-832b-620385fd58d5)
+
+Windows 的历史 NSIS 文件在原位置已不存在。以 `b608314b` 重新生成未签名试用安装器，复用此前摘出的原生、Node、Python 和 Web 产物。四项实际包内摘要与此前载荷一致，新的 Electron 可执行文件与安装器拥有各自的新摘要。新 NSIS 的 SHA-256 为 `424cf9cd0ffe658a249b4702d260df75a1dafe2d703f09964eb31de1d0f81641`。从实际 NSIS 解包后，通过可视化编辑、保存重开、素材、画布、时间线和剧情图，以及实际导出玩家的双结局和冷启动读档。用实际包内工具生成的译文 Web ZIP 也通过根路径、部署子路径和离线重载。首次验证控制器的 PATH 缺了 Git，补齐控制器的 Git 命令后用同一个归档成功复验。Linux AppImage 的原摘要仍然匹配。
+
 正式安装还需要 Developer ID Application 签名、公证和 Gatekeeper 验证。
 
 正式作者版还需在独立干净的 Windows 主机验收游戏 ZIP、实际声音和冷启动读档，以及五位未参与开发的作者的首次创作试用。
