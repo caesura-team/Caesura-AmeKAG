@@ -10,8 +10,8 @@ const [app, evidence, ...modes] = process.argv.slice(2)
 const upgradeIndex = modes.indexOf('--upgrade-from')
 const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undefined
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
-if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets', '--timeline', '--graph', '--recovery'].includes(mode))) {
-  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--timeline] [--graph] [--recovery] [--upgrade-from <older Studio.exe>]')
+if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip', '--recovery'].includes(mode))) {
+  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--timeline] [--graph] [--legacy-roundtrip] [--recovery] [--upgrade-from <older Studio.exe>]')
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
@@ -588,14 +588,9 @@ if (modes.includes('--timeline')) {
   console.log('Studio reordered adjacent cues, undid the single edit, and rendered the saved order after reopening.')
 }
 
-if (modes.includes('--graph')) {
-  const initial = [
-    '*start', '[jump target="*left"]', '*left', '[ch text="旧路线"]', '[end]',
-    '*right', '[ch text="新路线"]', '[end]', '*dynamic', '[jump target="$f.route"]', '[end]', '',
-  ].join('\n')
+async function verifyGraphRetarget(name, initial, expected, verifyUndo = false) {
   await writeFile(filename, initial)
-  await withStudio('graph', async ({ evaluate }) => {
-    const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+  await withStudio(name, async ({ evaluate, call }) => {
     await evaluate(`(${button('剧情图')}).click()`)
     const node = label => `Array.from(document.querySelectorAll(".studio-graph-board button")).find(
       candidate => candidate.querySelector("strong")?.textContent === ${JSON.stringify(label)})`
@@ -611,21 +606,75 @@ if (modes.includes('--graph')) {
     assert.equal(await evaluate(`Boolean((${link('$f.route')}).querySelector("form"))`), false)
     await selectNode('*start')
     const literal = link('跳转 → *left')
-    await until(() => evaluate(`Boolean((${literal})?.querySelector("form button[type=submit]:enabled"))`),
-      'the editable graph connection')
-    await evaluate(`(() => {
-      const form = (${literal}).querySelector("form")
-      form.querySelector("select").value = "*right"
-      form.querySelector("button[type=submit]:enabled").click()
-    })()`)
     const changed = link('跳转 → *right')
-    await until(() => evaluate(`Boolean(${changed})`), 'the updated graph connection')
-    assert.equal(await readFile(filename, 'utf8'), initial, 'graph changes wait for Save')
-    await evaluate(`(${changed}).querySelector("button").click()`)
-    await until(() => atEditorLine(evaluate, '[jump target="*right"]'), 'graph navigation to the updated jump')
-    await evaluate(`(${button('保存')}).click()`)
-    await until(async () => (await readFile(filename, 'utf8')) === initial.replace('target="*left"', 'target="*right"'),
-      'only the literal target changed on disk')
+    const retarget = async () => {
+      await until(() => evaluate(`Boolean((${literal})?.querySelector("form button[type=submit]:enabled"))`),
+        'the editable graph connection')
+      await evaluate(`(() => {
+        const form = (${literal}).querySelector("form")
+        form.querySelector("select").value = "*right"
+        form.querySelector("button[type=submit]:enabled").click()
+      })()`)
+      await until(() => evaluate(`Boolean(${changed})`), 'the updated graph connection')
+      assert.equal(await readFile(filename, 'utf8'), initial, 'graph changes wait for Save')
+      await evaluate(`(${changed}).querySelector("button").click()`)
+      await until(() => atEditorLine(evaluate, '[jump target="*right"]'), 'graph navigation to the updated jump')
+    }
+    await retarget()
+    if (verifyUndo) {
+      const undo = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: process.platform === 'darwin' ? 4 : 2 }
+      await call('Input.dispatchKeyEvent', { ...undo, type: 'rawKeyDown' })
+      await call('Input.dispatchKeyEvent', { ...undo, type: 'keyUp' })
+      await until(() => evaluate(`(${save}).disabled && Array.from(document.querySelectorAll(".monaco-editor .view-line"))
+        .some(line => line.textContent.replaceAll(String.fromCharCode(160), " ").trim() === '[jump target="*left"]')`),
+        'one undo restores the saved document in Monaco')
+      assert.deepEqual(await readFile(filename), Buffer.from(initial, 'utf8'))
+      // Navigating to source closes the graph before Monaco receives the shortcut.
+      await evaluate(`(${button('剧情图')}).click()`)
+      await selectNode('*start')
+      await until(() => evaluate(`Boolean(${literal})`), 'the reopened graph reflects the undo')
+      await retarget()
+    }
+    await saveDocument(evaluate, expected)
+    assert.deepEqual(await readFile(filename), Buffer.from(expected, 'utf8'))
   })
+}
+
+if (modes.includes('--graph')) {
+  const initial = [
+    '*start', '[jump target="*left"]', '*left', '[ch text="旧路线"]', '[end]',
+    '*right', '[ch text="新路线"]', '[end]', '*dynamic', '[jump target="$f.route"]', '[end]', '',
+  ].join('\n')
+  await verifyGraphRetarget('graph', initial, initial.replace('target="*left"', 'target="*right"'))
   console.log('Studio flagged a dynamic graph target and saved a literal retarget through its exact source range.')
+}
+
+if (modes.includes('--legacy-roundtrip')) {
+  const prefix = [
+    '\uFEFF; 旧版工程 🌙 手稿注释 [jump target="*left"]',
+    '[macro legacy_line args="name"]',
+    '  [ch text="旧版宏"]',
+    '[endmacro]',
+    '[iscript]',
+    '  local example = \'[jump target="*left"]\' -- Lua 原样保留',
+    '[endscript]',
+    '*start',
+  ]
+  const suffix = [
+    '*left', '[ch text="旧路线"]', '[end]',
+    '*right', '[ch text="新路线"]', '[end]',
+    '*dynamic', '[jump target="$f.route"]', '[end]',
+    '*plugin_example', '[old_plugin_command payload="用户扩展 🌾"]', '[end]', '',
+  ]
+  const manuscript = target => [...prefix, `  [jump target="${target}"]`, ...suffix].join('\r\n')
+  const initial = manuscript('*left')
+  const expected = manuscript('*right')
+  await writeFile(path.join(evidenceDirectory, 'legacy-before.ks'), initial)
+  await verifyGraphRetarget('legacy-graph', initial, expected, true)
+  await withStudio('legacy-cold-reopen', async ({ evaluate }) => {
+    await until(() => evaluate(`Array.from(document.querySelectorAll(".monaco-editor .view-line")).some(
+      line => line.textContent.includes('target="*right"'))`), 'the retargeted jump in the cold editor')
+    assert.deepEqual(await readFile(filename), Buffer.from(expected, 'utf8'))
+  })
+  console.log('Studio retargeted and undid one legacy jump, then saved and cold-reopened without rewriting macro, Lua or unknown command bytes.')
 }

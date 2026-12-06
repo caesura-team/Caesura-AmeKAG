@@ -285,4 +285,15 @@ Monaco 输入的草稿写入日志后，验收器将原稿设为只读。Studio 
 | 网络与安装挂载检查 | `4bb2e63172b5c6008486d828f25d8f57024a531d1a107dd7c0bf06cace37ab3f` |
 | Web 包验收收据 | `c1f617a6496513d5f8d2dcefbb9556fabcb12a04dfa52eb3d828940f6a29badf` |
 
-复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
+### 复杂旧稿的剧情图往返
+
+Windows 实际 NSIS 载荷和 Linux 实际 AppImage 载荷都通过 `--graph --legacy-roundtrip`。旧稿夹具含 UTF-8 BOM、21 个 CRLF、中文与补充字符注释、宏定义、Lua 块、动态跳转和未知扩展命令。被编辑的同形目标也出现在注释和 Lua 字符串中。动态边标为运行时确定，实际静态边只修改了起始场景中指定的一处目标。
+
+从剧情图定位源码后在 Monaco 按一次撤销，确认编辑器重新显示旧目标并恢复到已保存状态。重新打开剧情图复核原连线，随后再次改目标、保存并冷启动。两个平台的最终磁盘字节完全一致，除了指定目标从 `*left` 换成 `*right`，其余字节均与输入一致。首次自动验收等待已关闭的剧情图，超时记录保留，之后修正为先验证 Monaco 撤销再重新打开剧情图。本项只验收旧稿编辑和字节保真，宏、Lua 和用户扩展的运行合同另行验证。
+
+| 旧稿证据 | SHA-256 |
+|---|---|
+| 编辑前剧本 | `c255bc72a87d0d1ad3b5fd0da4d7bb9f63f295b570b174035b7855bf01555d1c` |
+| Windows 与 Linux 冷启动后剧本 | `65bdc1877541575eadad54d78a463c93382ab303550ca8c794dd6feb24786a2e` |
+
+复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的 `--legacy-roundtrip` 与独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
