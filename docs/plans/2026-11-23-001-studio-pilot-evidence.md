@@ -329,6 +329,8 @@ Apple Silicon 从 `5af251a4` 重建未签名 DMG，固定 `54c86270` 旧包作�
 
 正式作者版仍需签名并公证的 macOS 发行件及干净 Mac 首次打开、独立干净 Windows 主机上的真实声音和冷启动读档、五位首次作者的计时试用。
 
+执行手册 E4 还要求第二位作者在不同路径接手工程，修改台词、素材与结局，再导出作品。已有记录覆盖同一宿主的两个独立 Studio 配置，跨作者的实际记录仍待收集。主持人将这项交接验收单独记录，首次作者的 10 分钟和 30 分钟计时按原任务执行。
+
 ### macOS 正式 DMG 的生产入口
 
 `c057069d` 增加 `scripts/finalize_studio_macos_distribution.py`。在配置了 Developer ID 和 Apple notary 钥匙串配置的 Mac 上，入口校验只读挂载中的应用签名、Team ID、嵌套代码和 Hardened Runtime。之后对摘要已验证的 DMG 副本签名，记录 Apple 提交编号，在同一份签名镜像上装订已接受的票据，复用发布核验器后再交付装订后的摘要和收据。命令证据、最终镜像复核或收据写入失败均阻止交付。[发布操作](../guides/release-process.md#studio-macos-distribution-check)
