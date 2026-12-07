@@ -329,4 +329,12 @@ Apple Silicon 从 `5af251a4` 重建未签名 DMG，固定 `54c86270` 旧包作�
 
 正式作者版仍需签名并公证的 macOS 发行件及干净 Mac 首次打开、独立干净 Windows 主机上的真实声音和冷启动读档、五位首次作者的计时试用。
 
+### macOS 正式 DMG 的生产入口
+
+`c057069d` 增加 `scripts/finalize_studio_macos_distribution.py`。在配置了 Developer ID 和 Apple notary 钥匙串配置的 Mac 上，入口校验只读挂载中的应用签名、Team ID、嵌套代码和 Hardened Runtime。之后对摘要已验证的 DMG 副本签名，记录 Apple 提交编号，在同一份签名镜像上装订已接受的票据，复用发布核验器后再交付装订后的摘要和收据。命令证据、最终镜像复核或收据写入失败均阻止交付。[发布操作](../guides/release-process.md#studio-macos-distribution-check)
+
+真实 Apple Silicon macOS 26.5.2 作业创建了一个完整性验证通过的 ad-hoc 签名应用及 DMG。最终器调用 Apple `codesign` 后在 Developer ID 预检处拒绝该应用，独立挂载正常卸载，原始 DMG 摘要未变。未执行外层签名、Apple 提交或交付文件创建。归档 SHA-256 为 `fd997b4ef957e06e82268d662f4d17940815094d517be7deb325238993395b71`。[Apple Silicon 预检对照](https://expo.dev/accounts/ailiasdesus-team/projects/caesura-native-validation/workflows/01a24e27-905e-7911-9c0e-900e91ba0a6e)
+
+本地最终器 6 项、容器协议 23 项、包验收控制器 22 项通过。最终器回归使用 Apple 命令边界替身覆盖接受、拒绝、输入变化及证据失败。真实签名和公证成功路径仍需要配置妥当的 macOS 环境及正式 DMG 字节。
+
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的 `--legacy-roundtrip` 与独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。Linux 文件夹对话框与随包字体在独占 Xvfb 中分别用 `--linux-export-dialog` 和 `--linux-cjk-font` 复验。前者接受 `CAESURA_STUDIO_XDOTOOL` 指定的绝对可执行路径，后者需要不带系统 CJK 字体的试验环境。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
