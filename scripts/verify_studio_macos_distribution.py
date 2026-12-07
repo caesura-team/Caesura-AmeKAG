@@ -26,45 +26,61 @@ def _lock_apple_tool(report, executable):
     return tool
 
 
-def inspect_distribution(report, image, app, environment, timeout, *, team_id):
-    distribution = {"status": "APPLE_CHECKS_FAILED", "team_id": team_id,
-                    "bundle_id": "dev.caesura.studio", "scope": "signed_dmg_and_mounted_app",
-                    "first_launch": "NOT_RUN"}
-    report["studio_distribution"] = distribution
-
-    def run(label, executable, *argv):
+def _apple_command(report, environment, timeout):
+    def run(label, executable, *argv, include_stderr=False, command_timeout=None):
         tool = _lock_apple_tool(report, executable)
-        _, stdout = _run(report, label, [tool, *argv], environment, timeout)
-        return stdout + b"\n" + Path(report["commands"][-1]["stderr_path"]).read_bytes()
+        _, stdout = _run(report, label, [tool, *argv], environment,
+                         timeout if command_timeout is None else command_timeout)
+        if include_stderr:
+            return stdout + b"\n" + Path(report["commands"][-1]["stderr_path"]).read_bytes()
+        return stdout
+    return run
 
-    def assess(label, *argv):
-        output = run(label, SPCTL, "--assess", "--verbose=4", *argv)
-        if b"source=Notarized Developer ID" not in output.splitlines():
-            raise ValueError(f"{label} did not establish Notarized Developer ID")
 
-    developer_id = (
+def _developer_id_requirement(team_id):
+    if not re.fullmatch(r"[A-Z0-9]{10}", team_id):
+        raise ValueError("Use the expected 10-character Apple Developer Team ID")
+    return (
         "anchor apple generic"
         " and certificate 1[field.1.2.840.113635.100.6.2.6] exists"
         " and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
         f' and certificate leaf[subject.OU] = "{team_id}"'
     )
-    run("dmg-developer-id", CODESIGN, "--verify", "--strict", "-R=" + developer_id, str(image))
-    run("dmg-stapled-ticket", XCRUN, "stapler", "validate", str(image))
-    assess("dmg-gatekeeper", "--type", "open", "--context", "context:primary-signature", str(image))
+
+
+def _verify_app_signature(run, app, developer_id):
     run("app-developer-id", CODESIGN, "--verify", "--strict",
         '-R=' + developer_id + ' and identifier "dev.caesura.studio"', str(app))
     run("app-nested-code", CODESIGN, "--verify", "--deep", "--strict", str(app))
-    details = run("app-hardened-runtime", CODESIGN, "--display", "--verbose=4", str(app))
+    details = run("app-hardened-runtime", CODESIGN, "--display", "--verbose=4", str(app), include_stderr=True)
     flags = re.search(rb"^CodeDirectory .*\bflags=0x[0-9a-fA-F]+\(([^)]*)\)", details, re.MULTILINE)
     if not flags or b"runtime" not in flags[1].split(b","):
         raise ValueError("Studio app does not declare hardened runtime")
+
+
+def inspect_distribution(report, image, app, environment, timeout, *, team_id):
+    distribution = {"status": "APPLE_CHECKS_FAILED", "team_id": team_id,
+                    "bundle_id": "dev.caesura.studio", "scope": "signed_dmg_and_mounted_app",
+                    "first_launch": "NOT_RUN"}
+    report["studio_distribution"] = distribution
+    run = _apple_command(report, environment, timeout)
+    developer_id = _developer_id_requirement(team_id)
+
+    def assess(label, *argv):
+        output = run(label, SPCTL, "--assess", "--verbose=4", *argv, include_stderr=True)
+        if b"source=Notarized Developer ID" not in output.splitlines():
+            raise ValueError(f"{label} did not establish Notarized Developer ID")
+
+    run("dmg-developer-id", CODESIGN, "--verify", "--strict", "-R=" + developer_id, str(image))
+    run("dmg-stapled-ticket", XCRUN, "stapler", "validate", str(image))
+    assess("dmg-gatekeeper", "--type", "open", "--context", "context:primary-signature", str(image))
+    _verify_app_signature(run, app, developer_id)
     assess("app-gatekeeper", "--type", "exec", str(app))
     distribution["status"] = "APPLE_CHECKS_PASSED"
 
 
 def verify_distribution(image, attempt, expected_sha256, team_id):
-    if not re.fullmatch(r"[A-Z0-9]{10}", team_id):
-        raise ValueError("Use the expected 10-character Apple Developer Team ID")
+    _developer_id_requirement(team_id)
     return prepare_container(
         image, attempt, container_format="dmg", expected_sha256=expected_sha256,
         payload_relative_path="Caesura Studio.app", hdiutil_executable=HDIUTIL,

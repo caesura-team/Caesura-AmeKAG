@@ -684,9 +684,19 @@ gh run list --workflow release.yml --limit 5
 
 ## Studio macOS distribution check
 
-Use the release team's Developer ID Application identity and notary credentials on a configured Mac. Sign the Studio app and its nested code before building the DMG. Sign the final DMG, submit that image to Apple, wait for acceptance, and staple its ticket. Record the SHA-256 after stapling. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+Use the release team's Developer ID Application identity and notary credentials on a configured Mac. Build a DMG containing the signed Studio app and its nested code. The finalizer checks the app on a read-only mount, signs a private copy of the DMG, submits it to Apple, staples the accepted ticket, and runs the distribution validator. Use a fresh directory outside the repository for the resulting DMG and receipts. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
-Run the validator with the recorded digest and expected Team ID. Supply a fresh evidence directory outside the repository.
+```bash
+python3 -I scripts/finalize_studio_macos_distribution.py \
+  --dmg "/absolute/path/Caesura-Studio-0.1.0-macOS-arm64.dmg" \
+  --sha256 "$STUDIO_INPUT_DMG_SHA256" --team-id "$STUDIO_TEAM_ID" \
+  --identity "$STUDIO_DEVELOPER_ID_SHA1" --keychain-profile "$STUDIO_NOTARY_PROFILE" \
+  --attempt "/absolute/path/studio-distribution-finalization"
+```
+
+Use the path and digest from a `DISTRIBUTION_VERIFIED` receipt for first-launch acceptance. The finalizer leaves the input DMG intact. If the command stops after submission, use the ID and signed image digest in `submission.json` to check the existing submission with `notarytool`, then staple and verify the same staged copy. Keep the notarization log with the release evidence.
+
+For independent verification of an already-stapled DMG, run the validator with the recorded final digest and expected Team ID.
 
 ```bash
 python3 -I scripts/verify_studio_macos_distribution.py \
