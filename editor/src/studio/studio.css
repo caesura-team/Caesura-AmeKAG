@@ -1,4 +1,17 @@
-.studio-app { display: flex; flex-direction: column; height: 100%; }
+@font-face {
+  font-family: 'Caesura Studio CJK';
+  src: url('caesura://studio/bundled-font/NotoSansCJKsc-Regular.otf') format('opentype');
+  font-display: swap;
+  font-weight: 100 900;
+  unicode-range: U+1100-11FF, U+2E80-2FFF, U+3000-33FF, U+3400-4DBF, U+4E00-9FFF,
+    U+A960-A97F, U+AC00-D7FF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-3FFFF;
+}
+.studio-app {
+  display: flex; flex-direction: column; height: 100%;
+  font-family: 'Caesura Studio CJK', 'Segoe UI', system-ui, sans-serif;
+}
+.studio-app :is(input, select, textarea) { font-family: inherit; }
+.studio-app pre { font-family: 'Caesura Studio CJK', Menlo, Consolas, 'Liberation Mono', monospace; }
 .studio-app button {
   border: 1px solid var(--border); border-radius: 4px;
   background: var(--bg-panel); color: var(--fg); cursor: pointer;

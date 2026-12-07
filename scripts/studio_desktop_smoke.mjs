@@ -1,17 +1,31 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { access, chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
 
 const [app, evidence, ...modes] = process.argv.slice(2)
 const upgradeIndex = modes.indexOf('--upgrade-from')
 const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undefined
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
-if (!app || !evidence || modes.some(mode => !['--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip', '--recovery'].includes(mode))) {
-  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio.exe> <new evidence folder> [--visual] [--canvas] [--assets] [--timeline] [--graph] [--legacy-roundtrip] [--recovery] [--upgrade-from <older Studio.exe>]')
+const checks = [
+  '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
+  '--recovery', '--linux-export-dialog', '--linux-cjk-font',
+]
+if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
+  throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
+    checks.map(mode => `[${mode}]`).join(' ') + ' [--upgrade-from <older Studio executable>]')
+}
+const xdotool = process.env.CAESURA_STUDIO_XDOTOOL
+if (modes.includes('--linux-export-dialog') && (process.platform !== 'linux' || !xdotool || !path.isAbsolute(xdotool))) {
+  throw new Error('--linux-export-dialog requires Linux and an absolute CAESURA_STUDIO_XDOTOOL executable path')
+}
+if (modes.includes('--linux-cjk-font') && process.platform !== 'linux') {
+  throw new Error('--linux-cjk-font checks the packaged fallback on Linux without a system CJK font')
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
@@ -677,4 +691,121 @@ if (modes.includes('--legacy-roundtrip')) {
     assert.deepEqual(await readFile(filename), Buffer.from(expected, 'utf8'))
   })
   console.log('Studio retargeted and undid one legacy jump, then saved and cold-reopened without rewriting macro, Lua or unknown command bytes.')
+}
+
+if (modes.includes('--linux-export-dialog')) {
+  const expectedText = '断网后从桌面 Studio 导出的台词。'
+  const fixture = `*start\n[ch name="旁白" text="${expectedText}"]\n[p]\n[end]\n`
+  const actions = path.join(evidenceDirectory, 'browser-actions.json')
+  const actionBytes = JSON.stringify({ schema: 1, steps: [{ wait: { selector: '.caesura-message', text: expectedText } }] })
+  const digest = data => createHash('sha256').update(data).digest('hex')
+  const runX11 = promisify(execFile)
+  const x11 = (...args) => runX11(xdotool, args, { timeout: 5000 })
+  // The driver operates on a private Xvfb display reserved for this test.
+  const findDialog = async title => {
+    try {
+      const { stdout } = await x11('search', '--onlyvisible', '--name', '^' + title + '$')
+      const matches = stdout.trim().split('\n')
+      assert.equal(matches.length, 1, 'Expected one native folder selector')
+      assert.match(matches[0], /^\d+$/u)
+      return matches[0]
+    } catch (error) {
+      if (error.code === 1) return false
+      throw error
+    }
+  }
+  const outputs = {}
+  await writeFile(filename, fixture)
+  await writeFile(actions, actionBytes)
+  await withStudio('linux-export-dialog', async ({ evaluate, call }) => {
+    for (const { kind, title, launch, suffix } of [
+      { kind: 'native', title: '选择游戏导出目录', launch: '导出 Linux 游戏', suffix: '-linux.zip' },
+      { kind: 'web', title: '选择 Web 导出目录', launch: '导出 Web 游戏', suffix: '-web.zip' },
+    ]) {
+      const output = path.join(evidenceDirectory, kind)
+      await mkdir(output)
+      await until(() => evaluate(`(${button(launch)})?.disabled === false`), launch)
+      await evaluate(`(${button(launch)}).click()`)
+      const window = await until(() => findDialog(title), title)
+      await x11('windowfocus', '--sync', window)
+      await x11('key', '--clearmodifiers', 'ctrl+l')
+      await x11('type', '--clearmodifiers', '--', output)
+      await x11('key', '--clearmodifiers', 'Return')
+      const remaining = await findDialog(title)
+      if (remaining) {
+        assert.equal(remaining, window, 'The original folder selector must remain in focus')
+        // GTK can enter the typed directory and keep the dialog open for confirmation.
+        const { stdout } = await x11('getwindowgeometry', '--shell', window)
+        const width = Number(/^WIDTH=(\d+)$/mu.exec(stdout)?.[1])
+        const height = Number(/^HEIGHT=(\d+)$/mu.exec(stdout)?.[1])
+        assert.ok(width > 150 && height > 100, 'Expected GTK folder dialog dimensions')
+        await x11('mousemove', '--window', window, String(width - 49), String(height - 23), 'click', '1')
+      }
+      await until(async () => !(await findDialog(title)), 'the native folder selector to close')
+      await until(() => evaluate(`(() => {
+        const panel = document.querySelector('.studio-export-progress')
+        return panel?.querySelector('strong[role=status]')?.textContent === '导出完成'
+          && panel.querySelector('p')?.textContent.includes(${JSON.stringify(output)})
+      })()`), 'Studio confirms the completed export in the folder chosen through the native dialog')
+      const archives = (await readdir(output)).filter(name => name.endsWith(suffix))
+      assert.equal(archives.length, 1)
+      const archive = path.join(output, archives[0])
+      const archiveSha256 = digest(await readFile(archive))
+      assert.equal(await evaluate(`Array.from(document.querySelectorAll('.studio-export-progress code'))
+        .some(item => item.textContent === ${JSON.stringify(archiveSha256)})`), true)
+      assert.equal(await readFile(filename, 'utf8'), fixture)
+      const image = await call('Page.captureScreenshot', { format: 'png' })
+      await writeFile(path.join(evidenceDirectory, kind + '-export-complete.png'), Buffer.from(image.data, 'base64'))
+      outputs[kind] = { archive, archiveSha256 }
+    }
+  })
+  await writeFile(path.join(evidenceDirectory, 'offline-export.json'),
+    JSON.stringify({ ...outputs.web, native: outputs.native, actions, actionsSha256: digest(actionBytes) }, null, 2))
+  console.log('Studio exported native and Web ZIPs through its Linux desktop and native folder chooser.')
+}
+
+if (modes.includes('--linux-cjk-font')) {
+  await withStudio('linux-cjk-font', async ({ evaluate, call }) => {
+    await evaluate('document.fonts.ready.then(() => true)')
+    await call('DOM.enable')
+    await call('CSS.enable')
+    const { root } = await call('DOM.getDocument')
+    const fonts = {}
+    const samples = {
+      toolbar: button('打开工程'),
+      heading: 'document.querySelector(".studio-files h2")',
+      editor: 'Array.from(document.querySelectorAll(".monaco-editor .view-line span"))' +
+        '.find(node => node.children.length === 0 && /[\\u3400-\\u9fff]/u.test(node.textContent))',
+      latin: 'Array.from(document.querySelectorAll(".monaco-editor .view-line span"))' +
+        '.find(node => node.children.length === 0 && /^\\*?start$/u.test(node.textContent))',
+    }
+    for (const [target, sample] of Object.entries(samples)) {
+      fonts[target] = await until(async () => {
+        // Monaco can replace spans after the fallback font first becomes available.
+        const found = await evaluate(`(() => {
+          const sample = ${sample}
+          if (!sample) return false
+          sample.dataset.smokeCjk = ${JSON.stringify(target)}
+          return true
+        })()`)
+        if (!found) return false
+        const { nodeId } = await call('DOM.querySelector', {
+          nodeId: root.nodeId,
+          selector: `[data-smoke-cjk="${target}"]`,
+        })
+        if (!nodeId) return false
+        const usage = (await call('CSS.getPlatformFontsForNode', { nodeId })).fonts
+        return usage.length ? usage : false
+      }, 'Chinese text in ' + target)
+    }
+    await writeFile(path.join(evidenceDirectory, 'cjk-platform-fonts.json'), JSON.stringify(fonts, null, 2))
+    for (const target of ['toolbar', 'heading', 'editor']) {
+      const values = fonts[target]
+      assert.ok(values.some(font => font.isCustomFont && /Noto Sans CJK/u.test(font.familyName) && font.glyphCount > 0),
+        `Expected bundled CJK glyphs in ${target}. ${JSON.stringify(values)}`)
+    }
+    assert.ok(fonts.latin.every(font => !font.isCustomFont && /Mono|Consolas|Menlo/u.test(font.familyName)),
+      'Latin code must retain its system monospace font. ' + JSON.stringify(fonts.latin))
+  })
+  console.log('Studio rendered toolbar, project heading and Monaco Chinese glyphs using the bundled CJK font.')
 }

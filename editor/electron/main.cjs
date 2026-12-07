@@ -61,6 +61,11 @@ function gameTaskService() {
 function resourcePath(address) {
   const url = new URL(address)
   if (url.protocol !== scheme + ':' || url.host !== 'studio' || url.username || url.password) return null
+  // Reuse the installed engine font. Other engine assets are outside this protocol route.
+  if (url.pathname === '/bundled-font/NotoSansCJKsc-Regular.otf') {
+    const assetRoot = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(editorRoot, '..')
+    return path.join(assetRoot, 'assets', 'fonts', 'NotoSansCJKsc-Regular.otf')
+  }
   const parts = decodeURIComponent(url.pathname.slice(1) || 'index.html').split('/')
   if (parts.some(part => part === '' || part === '.' || part === '..' || /[\\:\u0000-\u001f]/u.test(part))) {
     return null

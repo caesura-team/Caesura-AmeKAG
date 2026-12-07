@@ -103,6 +103,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             engine, python = root / "engine", root / "python"
             for folder, files in (
                 (engine, ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json",
+                          "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt",
                           "LICENSE", "SDL3.dll", target.engine, target.lua)),
                 (python, ("LICENSE.txt", target.python)),
             ):

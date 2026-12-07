@@ -52,6 +52,7 @@ function StudioEditor({ workspace, sessionId, onEditor }: {
       options={{
         ariaLabel: '剧本文本',
         readOnly: state.busy || !!state.switchRequest || !!active.draft || !!active.conflict,
+        fontFamily: "'Caesura Studio CJK', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace",
         fontSize: 15,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,

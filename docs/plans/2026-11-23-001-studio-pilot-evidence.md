@@ -296,4 +296,21 @@ Windows 实际 NSIS 载荷和 Linux 实际 AppImage 载荷都通过 `--graph --l
 | 编辑前剧本 | `c255bc72a87d0d1ad3b5fd0da4d7bb9f63f295b570b174035b7855bf01555d1c` |
 | Windows 与 Linux 冷启动后剧本 | `65bdc1877541575eadad54d78a463c93382ab303550ca8c794dd6feb24786a2e` |
 
-复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的 `--legacy-roundtrip` 与独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
+### 断网图形导出与 Linux 界面字体
+
+实际 AppImage 解包载荷在只有回环接口的独立网络命名空间内只读挂载，外部 IPv4 连接及安装目录写入均被系统拒绝。在独占 Xvfb 显示中，从真实 Studio 界面点击「导出 Linux 游戏」和「导出 Web 游戏」，分别通过原生 GTK 文件夹对话框确认目标目录。两轮界面均显示导出完成，界面列出的 ZIP 摘要与磁盘一致，源稿保持原始字节。早期脚本两次停在已进入目标目录的 GTK 确认框，读取独占显示截图后补齐了确认操作。
+
+同一次验收发现旧 AppImage 在缺少系统 CJK 字体的环境显示中文方框，CDP 记录工具栏字形落到系统 DejaVu Sans。首次修正后按钮和 Monaco 可读，粗体工程标题仍由 DejaVu Sans Bold 渲染。最终实现让 CJK 字符优先选用安装包已有的 Noto Sans CJK SC，协议只映射一个固定随包资源，常用拉丁代码仍使用系统等宽字体。打包检查要求同时携带该字体和 OFL 许可证。
+
+重建的 Linux AppImage 在相同隔离条件下复验。浏览器的实际字形清单确认工具栏、工程标题和 Monaco 中文样例使用自定义 Noto 字体，拉丁标签使用 DejaVu Sans Mono。完整编辑器 675 项和 Electron 12 项均通过。通过图形界面导出的 Linux ZIP 从实际作品入口以 OpenGL 4.3 / SDL3 启动并正常退出。该次播放器为 NullAudio。Web ZIP 在启用沙箱的 Chrome 通过根路径、子路径和离线重载，并校对了导出的台词。
+
+| Linux 字体候选证据 | SHA-256 |
+|---|---|
+| 重建 AppImage | `cd8d471ff4fd42ff43145daf6a3c2ec9f746db0e7cacf38394f2712c42adc412` |
+| 图形界面导出的原生 ZIP | `5fd1e26c69c1f487113214d25a96afaa61a0257b17c3ce07a998ae6f4ee63c00` |
+| 图形界面导出的 Web ZIP | `6bb7d27e9bcb51aa5d0ce862a8360d0b0d6698b40aab42c7a3105fe4809644f5` |
+| Web 包验收收据 | `dd725477abf1fea7cc1098d115b04007d2a1d1e1c7c2b0c3b25005d0bae0620d` |
+
+相同字体改动也重建了 Windows NSIS，安装器 SHA-256 为 `655066c2d58f24f23c49b93221c7e2729f957f32a7ce1c4bfecf8efeb1c6e515`。从该 NSIS 解包后，复验了图形编剧、工程内图片和音频流、画布拖动、素材改名和缺失诊断、时间线撤销、旧稿剧情图以及只读保存、草稿恢复与外部改稿冲突。实际导出的原生玩家 ZIP 通过双结局和冷启动读档。包内引擎、Noto 字体、Node 和 Python 的摘要均与上一候选的实际安装载荷一致。
+
+复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的 `--legacy-roundtrip` 与独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。Linux 文件夹对话框与随包字体在独占 Xvfb 中分别用 `--linux-export-dialog` 和 `--linux-cjk-font` 复验。前者接受 `CAESURA_STUDIO_XDOTOOL` 指定的绝对可执行路径，后者需要不带系统 CJK 字体的试验环境。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。

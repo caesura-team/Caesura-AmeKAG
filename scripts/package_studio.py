@@ -271,7 +271,8 @@ def check_windows_crt(executable, target):
 
 
 def check_inputs(engine, python, node, target):
-    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json"):
+    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json",
+                    "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt"):
         require_file(engine / reading)
     license_file(engine, "LICENSE", "LICENSE.txt")
     if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):
