@@ -16,7 +16,7 @@ class AssetReferences(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="caesura-asset-review-")
         self.addCleanup(temp.cleanup)
-        self.project = Path(temp.name) / "作者 项目"
+        self.project = Path(temp.name).resolve(strict=True) / "作者 项目"
         self.asset = "assets/bg/原样.png"
         self.old = self.project / self.asset
         self.old.parent.mkdir(parents=True)

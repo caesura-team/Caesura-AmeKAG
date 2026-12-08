@@ -149,7 +149,11 @@ class StudioPackagingDriverTests(unittest.TestCase):
     def test_distribution_copy_preserves_links_and_refuses_host_targets(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            source = root / "python"
+            distribution = root / "distribution"
+            distribution.mkdir()
+            alias = root / "distribution-alias"
+            alias.symlink_to(distribution, target_is_directory=True)
+            source = alias / "python"
             (source / "bin").mkdir(parents=True)
             interpreter = source / "bin/python3.12"
             interpreter.write_text("Contents")
@@ -160,7 +164,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             self.assertEqual((output / "bin/python3").readlink(), Path("python3.12"))
             self.assertTrue(os.access(output / "bin/python3", os.X_OK))
 
-            external = root / "host"
+            external = distribution / "host"
             external.write_text("Host-only")
             (source / "bin/external").symlink_to("../../host")
             with self.assertRaisesRegex(ValueError, "leaves its input tree"):

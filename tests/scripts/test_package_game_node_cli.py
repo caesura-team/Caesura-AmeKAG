@@ -620,16 +620,25 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
     def test_copied_player_mutation_cannot_receive_a_success_profile(self):
         injection = self.fixture / "mutate-copy.mjs"
         injection.write_text("""import fs from 'node:fs';
-import {resolve} from 'node:path';
 import {syncBuiltinESMExports} from 'node:module';
 const target=process.env.U19_COPY_TARGET;
+const write=fs.writeFileSync;
+function mutateStagedFile(destination) {
+  if(String(destination).replaceAll('\\\\','/').endsWith('/'+target)) {
+    write(destination,'\\n'+process.env.U19_COPY_COMMENT+' changed final copy\\n',{flag:'a'});
+    console.log('U19_REAL_COPY_MUTATED');
+  }
+}
 const copy=fs.copyFileSync;
 fs.copyFileSync=function(source,destination,...args) {
   const value=copy(source,destination,...args);
-  if(String(destination).replaceAll('\\\\','/').endsWith('/'+target)) {
-    fs.appendFileSync(destination,'\\n'+process.env.U19_COPY_COMMENT+' changed final copy\\n');
-    console.log('U19_REAL_COPY_MUTATED');
-  }
+  mutateStagedFile(destination);
+  return value;
+};
+fs.writeFileSync=function(destination,...args) {
+  const value=write(destination,...args);
+  // The service worker is written into the writable staging tree.
+  if(target==='sw.js') mutateStagedFile(destination);
   return value;
 };
 syncBuiltinESMExports();
@@ -641,7 +650,7 @@ syncBuiltinESMExports();
                     "NODE_OPTIONS": "--import=" + injection.as_uri(),
                     "U19_COPY_TARGET": file, "U19_COPY_COMMENT": comment})
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("U19_REAL_COPY_MUTATED", result.stdout)
+                self.assertIn("U19_REAL_COPY_MUTATED", result.stdout, result.stderr)
                 self.assertIn("Copied Web player changed: " + file, result.stderr)
                 self.assertNotIn("PACKAGE COMPLETE", result.stdout)
                 self.assertFalse((self.out / "CAPABILITIES.json").exists())

@@ -128,6 +128,7 @@ def license_file(distribution, *names):
 def copy_distribution(source, destination):
     # Standalone Python uses relative links, notably bin/python3 on Unix.
     # Keep those links while preventing dependency resolution into the host.
+    source = source.resolve(strict=True)
     for entry in source.rglob("*"):
         if entry.is_symlink():
             link = entry.readlink()
