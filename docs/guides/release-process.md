@@ -684,11 +684,26 @@ gh run list --workflow release.yml --limit 5
 
 ## Studio macOS distribution check
 
-Use the release team's Developer ID Application identity and notary credentials on a configured Mac. Build a DMG containing the signed Studio app and its nested code. The finalizer checks the app on a read-only mount, signs a private copy of the DMG, submits it to Apple, staples the accepted ticket, and runs the distribution validator. Use a fresh directory outside the repository for the resulting DMG and receipts. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+### Build the signed Studio package
+
+On the signing Apple Silicon Mac, prepare the flat Release engine installation and precompiled Web player from the same source checkout. Use portable arm64 CPython 3.12 and Node distributions with their licenses. Set the four input paths and `STUDIO_BUILD_DIR` to absolute paths, with a fresh output directory outside the checkout. Set `STUDIO_DEVELOPER_ID_SHA1` to the fingerprint of the release team's Developer ID Application identity as it appears in `security find-identity -v -p codesigning`. [electron-builder v26 macOS signing](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/)
+
+From the repository root, install the locked editor dependencies and build the DMG in signing mode. The packaging driver verifies the signed app and nested code before reporting the DMG path.
+
+```bash
+npm ci --prefix editor &&
+CSC_NAME="$STUDIO_DEVELOPER_ID_SHA1" python3 -I scripts/package_studio.py \
+  --engine "$STUDIO_ENGINE_ROOT" --python "$STUDIO_PYTHON_ROOT" \
+  --node "$STUDIO_NODE_ROOT" --web-dist "$STUDIO_WEB_DIST" --out "$STUDIO_BUILD_DIR"
+```
+
+### Notarize and verify the DMG
+
+Set `STUDIO_INPUT_DMG` to the path printed by the successful packaging command. Record the input SHA-256 using `shasum -a 256` and set `STUDIO_INPUT_DMG_SHA256` to that digest. The finalizer checks the app on a read-only mount, signs a private DMG copy with the same Developer ID, submits it to Apple, staples the accepted ticket, and runs the distribution validator. Use a fresh directory outside the repository for the resulting DMG and receipts. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
 
 ```bash
 python3 -I scripts/finalize_studio_macos_distribution.py \
-  --dmg "/absolute/path/Caesura-Studio-0.1.0-macOS-arm64.dmg" \
+  --dmg "$STUDIO_INPUT_DMG" \
   --sha256 "$STUDIO_INPUT_DMG_SHA256" --team-id "$STUDIO_TEAM_ID" \
   --identity "$STUDIO_DEVELOPER_ID_SHA1" --keychain-profile "$STUDIO_NOTARY_PROFILE" \
   --attempt "/absolute/path/studio-distribution-finalization"
