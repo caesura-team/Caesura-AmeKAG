@@ -339,4 +339,18 @@ Apple Silicon 从 `5af251a4` 重建未签名 DMG，固定 `54c86270` 旧包作�
 
 本地最终器 6 项、容器协议 23 项、包验收控制器 22 项通过。最终器回归使用 Apple 命令边界替身覆盖接受、拒绝、输入变化及证据失败。真实签名和公证成功路径仍需要配置妥当的 macOS 环境及正式 DMG 字节。
 
+### 2026-12-08 主分支复验与试用指南更新
+
+Studio 源码已由 PR #32 合并到 `master`，合并提交为 `5ff84613f33c125c3c3b9aa0faf83340736b1f1b`。该提交触发的主分支 CI 十二项全部通过。下载的汇总证据与 GitHub 上的 SHA-256 `cab9bb543a42dfc5a7606ef7a4e6173e548a618d3dd8593fdd0112c89fbbf074` 相符。收据绑定同一合并提交和第 1 次运行，核验了 11 份输入，其中包括三平台 Debug／Release 执行证据、四份目标包以及 Web 部署归档。收据状态为 `DRY_RUN_INPUTS_VERIFIED`，正式发布就绪值为 `false`。[合并记录](https://github.com/caesura-team/Caesura-AmeKAG/pull/32) · [主分支 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48048651963) · [汇总证据](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48048651963/artifacts/16168955270)
+
+三份试用 ZIP 更新了首次创作指南。首次创作单独计时，第二位作者在新路径修改台词、素材和结局后导出，并留下实际试玩记录。三个安装包沿用此前试用候选的字节，逐项核对了包内文件和新指南的 SHA-256。独立 Windows 玩家包沿用 `b608314b` 的原验收归档，SHA-256 仍为 `178ecb239ad141c587b045738a0f00739008122f5589c1bc1f5aaffdfd9d8cbe`。[随包试用指南](https://github.com/caesura-team/Caesura-AmeKAG/blob/61c0ebded31621d1c1c2894475ad711d0b40edf2/docs/guides/studio-first-project-trial.md)
+
+| 更新指南后的试用 ZIP | SHA-256 |
+|---|---|
+| `Caesura-Studio-0.1.0-pilot-Windows-x64.zip` | `4273a1c01f2c783085e17a83c0c66c15e3b516a24e012a93d55078c691d492a5` |
+| `Caesura-Studio-0.1.0-pilot-Linux-x86_64.zip` | `0922006bbb58d34e76df9269fb7c693687543546a205fa0d55ba681f542a3fc1` |
+| `Caesura-Studio-0.1.0-pilot-macOS-arm64.zip` | `b5ee46539cb8f2c89c0023a6a20bcedc318a0cc2be8205d73a7ed201fb45de3c` |
+
+正式作者版仍待四项验收。需要 macOS Developer ID 签名和公证后的干净系统首次打开记录、独立干净 Windows 主机上的实际试听和冷启动读档记录、五位首次作者的独立计时结果，以及第二位真实作者的工程接手结果。
+
 复验入口包括 `scripts/studio_desktop_smoke.mjs --visual --canvas --assets --timeline --graph`、同脚本的 `--legacy-roundtrip` 与独立 `--recovery` 模式、`scripts/studio_game_tasks_smoke.mjs --frame`、`scripts/studio_export_smoke.mjs` 和 `scripts/studio_translation_smoke.mjs`。Linux 文件夹对话框与随包字体在独占 Xvfb 中分别用 `--linux-export-dialog` 和 `--linux-cjk-font` 复验。前者接受 `CAESURA_STUDIO_XDOTOOL` 指定的绝对可执行路径，后者需要不带系统 CJK 字体的试验环境。作者可从[试用任务](../guides/studio-first-project-trial.md)开始。
