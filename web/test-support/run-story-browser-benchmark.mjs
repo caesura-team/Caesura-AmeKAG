@@ -48,7 +48,13 @@ export function allowFreshViteDependency(path, cacheRoot) {
   }catch{return false}
 }
 
-export function validateStoryBrowserReport(report) {
+export function readStoryBrowserMode(value = process.env.CAESURA_STORY_BROWSER_MODE) {
+  const mode = value ?? 'headless'
+  ensure(mode === 'headless' || mode === 'headed', 'Expected headless or headed browser mode')
+  return mode
+}
+
+export function validateStoryBrowserReport(report, expectedMode = 'headless') {
   ensure(report?.passed === true && !report.error, 'Browser benchmark failed')
   ensure(report.sourceStable === true && report.browserExited === true && report.endpointClosed === true,
     'Browser benchmark source or process ownership incomplete')
@@ -61,6 +67,14 @@ export function validateStoryBrowserReport(report) {
     && /^[0-9a-f]{64}$/.test(report.browserSha256 || '')
     && Number.isSafeInteger(report.browserPid) && report.browserPid > 0
     && /^v\d+\./.test(report.node || ''), 'Browser identity is incomplete')
+  ensure(report.browserMode === readStoryBrowserMode(expectedMode)
+    && Array.isArray(report.browserArguments)
+    && report.browserArguments.every(argument => typeof argument === 'string'),
+    'Browser mode receipt differs from the requested mode')
+  const headlessSwitches = report.browserArguments.filter(argument => /^--headless(?:=|$)/.test(argument))
+  ensure(report.browserMode === 'headless'
+    ? headlessSwitches.length === 1 && headlessSwitches[0] === '--headless=new'
+    : headlessSwitches.length === 0, 'Browser mode differs from the launch arguments')
   for(const manifest of [report.sourceBefore, report.sourceAfter]) {
     ensure(manifest && typeof manifest === 'object' && !Array.isArray(manifest)
       && Object.keys(manifest).length >= requiredSources.length, 'Source manifest is empty')
@@ -266,6 +280,8 @@ async function run() {
   let bootstrapFailure
   const get = url => fetch(url,{signal:AbortSignal.timeout(1000)})
   try {
+    const browserMode=readStoryBrowserMode()
+    report.browserMode=browserMode
     sourceBefore=sourceManifest()
     let browser
     const choices=process.env.CAESURA_TEST_BROWSER?[process.env.CAESURA_TEST_BROWSER]:process.platform==='win32'?['chrome','edge']:['chrome']
@@ -303,9 +319,12 @@ async function run() {
     server.httpServer.listen(0, '127.0.0.1')
     await listening
     const address=server.httpServer.address();ensure(address&&typeof address!=='string','Missing Vite listener')
-    const browserArgs=['--headless=new','--no-first-run','--no-default-browser-check','--disable-extensions','--mute-audio','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size=1280,720']
+    const browserArgs=['--no-first-run','--no-default-browser-check','--disable-extensions','--mute-audio','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'--window-size=1280,720']
+    if(browserMode==='headless')browserArgs.unshift('--headless=new')
     if(process.env.CI)browserArgs.push('--no-sandbox','--disable-dev-shm-usage')
-    child=spawn(browser,[...browserArgs,'about:blank'],{windowsHide:true,stdio:'ignore'})
+    browserArgs.push('about:blank')
+    report.browserArguments=browserArgs
+    child=spawn(browser,browserArgs,{windowsHide:true,stdio:'ignore'})
     child.on('error',error=>{launchError=error})
     const deadline=Date.now()+60000, portFile=join(profile,'DevToolsActivePort')
     const getChildState=()=>({exited:child.exitCode!==null||child.signalCode!==null,launchError})
@@ -338,7 +357,7 @@ async function run() {
       if(!result?.disposed)await sleep(50)
     }while(!result?.disposed)
     ensure(!result.error,result.error)
-    report={...report,passed:true,browser,browserPid,browserVersion:version.Browser,browserArguments:browserArgs,
+    report={...report,passed:true,browser,browserPid,browserVersion:version.Browser,
       browserSha256:hash(readFileSync(browser)),node:process.version,result}
   }catch(error){report={...report,passed:false,error:String(error.stack||error)}}
   finally {
@@ -367,7 +386,13 @@ async function run() {
       sourceManifestSha256:sourceBefore?hash(JSON.stringify(sourceBefore)):null,
       browserPid:browserPid??null,endpointClosed,browserExited,launcherExit:child?.exitCode??null}
     report.passed=report.passed&&sourceStable&&endpointClosed&&browserExited&&child?.exitCode===0&&!report.cleanupFallback
-    writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'})
+    const serialized = JSON.stringify(report, null, 2) + '\n'
+    writeFileSync(join(out, 'report.json'), serialized, {flag:'wx'})
+    const retained = process.env.CAESURA_STORY_BROWSER_REPORT
+    if (retained) {
+      ensure(isAbsolute(retained), 'The retained browser report path must be absolute')
+      writeFileSync(retained, serialized, {flag:'wx'})
+    }
   }
   if(!report.passed){
     console.error('BROWSER_BENCHMARK_FAILURE '+JSON.stringify(browserFailureSummary(report)))

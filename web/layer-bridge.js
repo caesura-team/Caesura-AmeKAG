@@ -3,27 +3,6 @@
 import {luaLiteralValue} from './lua-value.js'
 const SNAPSHOT_FIELDS=['id','x','y','w','h','visible','opacity','alpha','blend_mode',
   'z','scaleX','scaleY','rotation','clipX','clipY','clipW','clipH','layer_type','tag']
-// Compare only detached records constructed by the validated live walk below.
-// No live reference, revision, getter or JSON/toJSON signature establishes equality.
-function sameRestoreTree(left, right) {
-  if (left === right) return true
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
-    for (let index = 0; index < left.length; index++) {
-      if (!sameRestoreTree(left[index], right[index])) return false
-    }
-    return true
-  }
-  let count = 0
-  for (const key in left) {
-    if (!Object.hasOwn(left, key)) continue
-    count++
-    if (!Object.hasOwn(right, key) || !sameRestoreTree(left[key], right[key])) return false
-  }
-  for (const key in right) if (Object.hasOwn(right, key)) count--
-  return count === 0
-}
 
 export async function installLayerBridge(lua, core) {
   let restoreFieldsArgument, restoreFields
@@ -82,13 +61,20 @@ export async function installLayerBridge(lua, core) {
         restoreFieldsArgument = scalarFields
       }
       const fields = restoreFields
+      const previous = scalarFields === restoreTreeArgument ? restoreTree : undefined
+      const previousSource = restoreSource
+      let unchanged = previous !== undefined
       const seen = new Set()
-      const walk = (node, depth) => {
+      const walk = (node, depth, prior) => {
         if (depth > 64 || seen.size >= 256 || seen.has(node)) throw new Error('Layer tree exceeds restore limits')
         seen.add(node)
         const values = Object.create(null)
+        const canonical = core.isLayerNode(node)
         for (const key of fields) {
-          const value = host.read(node, key)
+          const name = canonical && key === 'tex' ? 'texture'
+            : canonical && key === 'layer_type' ? 'layerType' : key
+          const value = Object.hasOwn(node, name) ? node[name] : undefined
+          if (unchanged && (value ?? undefined) !== prior?.[key]) unchanged = false
           if (value == null) continue
           const kind = typeof value
           if (kind !== 'string' && kind !== 'number' && kind !== 'boolean') throw new Error('Non-scalar layer field: ' + key)
@@ -96,20 +82,35 @@ export async function installLayerBridge(lua, core) {
         }
         // These fields are refusal conditions, never restorable payloads.
         // Preserve Lua truthiness (0 is true) and avoid serializing opaque data.
-        if (node.userdata != null) values.userdata = true
+        const opaque = node.userdata != null
+        if (opaque !== Boolean(prior?.userdata)) unchanged = false
+        if (opaque) values.userdata = true
         for (const key of ['quake','shake','fade']) {
           const effect = node[key]
-          if (effect == null || effect === false) continue
-          if (typeof effect !== 'object') throw new Error('Invalid layer effect: ' + key)
-          if (effect.active != null && effect.active !== false) values[key] = {active:true}
+          const present = effect != null && effect !== false
+          if (present && typeof effect !== 'object') throw new Error('Invalid layer effect: ' + key)
+          const active = present && effect.active != null && effect.active !== false
+          if (active !== Boolean(prior?.[key])) unchanged = false
+          if (active) values[key] = {active:true}
         }
-        values.children = (node.children ?? []).map(child => walk(child, depth + 1))
+        const children = node.children ?? []
+        if (!Array.isArray(children)) throw new Error('Invalid layer children')
+        const childCount = children.length
+        if (childCount !== prior?.children.length) unchanged = false
+        values.children = new Array(childCount)
+        for (let index = 0; index < childCount; index++) {
+          if (index in children) {
+            values.children[index] = walk(children[index], depth + 1, prior?.children[index])
+          } else if (unchanged && index in prior.children) {
+            unchanged = false
+          }
+        }
         return values
       }
-      // Always walk the current graph, including all limits and refusal fields.
-      // Reuse only the immutable encoding of an exactly equal detached tree.
-      const tree = walk(core.getRoot(), 0)
-      if (scalarFields === restoreTreeArgument && restoreTree && sameRestoreTree(tree, restoreTree)) return restoreSource
+      // Compare detached values during the validating walk. Direct live edits,
+      // including refusals and tree reordering, are checked on every capture.
+      const tree = walk(core.getRoot(), 0, previous)
+      if (unchanged) return previousSource
       const source = luaLiteralValue(tree) // validates finite/safe numeric values
       restoreTreeArgument = scalarFields
       restoreTree = tree

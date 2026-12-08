@@ -52,16 +52,6 @@ proc = subprocess.Popen([EXE, "--headless"], stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         cwd=os.path.dirname(EXE), bufsize=1, text=True,
                         encoding="utf-8", errors="replace")
-deadline = time.monotonic() + 60
-ready = False
-while time.monotonic() < deadline:
-    line = proc.stdout.readline()
-    if "Backends ready" in line:
-        ready = True
-        break
-print("ready:", ready)
-assert ready
-
 q = queue.Queue()
 
 def reader():
@@ -77,9 +67,12 @@ req = {"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"code": "return "
 proc.stdin.write(json.dumps(req) + "\n")
 proc.stdin.flush()
 result = None
-dl = time.monotonic() + 30
+dl = time.monotonic() + 60
 while time.monotonic() < dl:
-    line = q.get(timeout=30)
+    try:
+        line = q.get(timeout=max(.001, dl - time.monotonic()))
+    except queue.Empty:
+        break
     if line is None:
         break
     try:
@@ -92,6 +85,7 @@ while time.monotonic() < dl:
 print("ENGINE RESULT:", result)
 proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "stop"}) + "\n")
 proc.stdin.flush()
+proc.stdin.close()
 try:
     proc.wait(timeout=5)
 except Exception:

@@ -1,4 +1,4 @@
-import {readAssetBytes} from './restore-assets.js'
+import {equalAssetBytes,readAssetBytes} from './restore-assets.js'
 
 const DEFAULT_FONT={version:1,active:true,font:2,path:'assets/fonts/NotoSansCJKsc-Regular.otf',size:20}
 let familySequence=0
@@ -10,12 +10,6 @@ function description(value) {
   if (![0,1,2].includes(font) || !Number.isInteger(size) || size<1 || size>256 || typeof path!=='string') throw new Error('Invalid font selection')
   if (font!==2 && (path!=='' || size!==(font===0?16:32))) throw new Error('Invalid bitmap font preset')
   return {version:1,active:true,font,path,size}
-}
-
-function sameBytes(left,right) {
-  if(left.byteLength!==right.byteLength)return false
-  for(let index=0;index<left.byteLength;index++)if(left[index]!==right[index])return false
-  return true
 }
 
 /** FontFace decodes owned bytes before its face enters the document font set.
@@ -51,12 +45,13 @@ export function createFontRestore({core,fetchImpl=globalThis.fetch,assetUrl=path
       let resource=null
       if (value.active && value.font===2) {
         if (!fontSet || typeof FontFaceClass!=='function') throw new Error('Browser font decoder unavailable')
-        const bytes=await readAssetBytes(value.path,{fetchImpl,assetUrl,maxBytes:32*1024*1024})
+        const reuseBytes=activeResource?.face.status==='loaded' ? activeResource.bytes : undefined
+        const bytes=await readAssetBytes(value.path,{fetchImpl,assetUrl,maxBytes:32*1024*1024,reuseBytes})
         if (closed) throw new Error('Font preparation host is closed')
         // Re-read and validate every asset. Only the currently owned decoded
         // face can be reused, and only for byte-identical content. Font size
         // belongs to the draw state, not to the decoded OpenType resource.
-        if (activeResource?.face.status==='loaded' && sameBytes(activeResource.bytes,bytes)) {
+        if (activeResource?.face.status==='loaded' && equalAssetBytes(activeResource.bytes,bytes)) {
           resource=activeResource
         } else {
           const face=new FontFaceClass('CaesuraRestoredFont'+(++familySequence),bytes.buffer)

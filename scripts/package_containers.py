@@ -198,7 +198,8 @@ def _owned(before: list[dict], after: list[dict], source: Path, mount: Path) -> 
             "entities": entries}
 
 
-def _dmg(report: dict, tool: Path, environment: dict, timeout: float, relative: str):
+def _dmg(report: dict, tool: Path, environment: dict, timeout: float, relative: str,
+         inspect_dmg):
     attempt, source = Path(report["attempt_path"]), Path(report["execution_input"]["path"])
     mount = attempt / "mount"
     mount.mkdir(mode=0o700)
@@ -230,7 +231,10 @@ def _dmg(report: dict, tool: Path, environment: dict, timeout: float, relative: 
         if identities(attached) != identities(ownership["entities"]):
             raise ValueError("Attach plist and independently observed mounted devices differ")
         report["attach_plist_matched"] = True
-        _prepare_payload(report, _payload(mount, relative))
+        payload = _payload(mount, relative)
+        if inspect_dmg is not None:
+            inspect_dmg(report, source, payload, environment, timeout)
+        _prepare_payload(report, payload)
     finally:
         if attach_attempted:
             # Re-establish ownership even if attach timed out or returned malformed
@@ -275,13 +279,14 @@ def prepare_container(input_path: str | Path, attempt_dir: str | Path, *,
                       container_format: str, expected_sha256: str,
                       payload_relative_path: str,
                       hdiutil_executable: str | Path | None = None,
-                      timeout_seconds: float = 120) -> dict:
+                      timeout_seconds: float = 120, inspect_dmg=None) -> dict:
     """Return CONTAINER_PREPARED/CONTAINER_FAIL, always runtime NOT_RUN.
 
     Existing/unsafe attempt paths raise without writing there. Once this call
     creates an attempt, all controlled failures retain container-preparation.json.
     payload_relative_path='.' selects the whole actual volume/AppDir; nested
-    paths must be explicit, canonical, contained directories.
+    paths must be explicit, canonical, contained directories. An optional DMG
+    inspector runs on the locked image and selected payload before detach.
     """
     attempt = _new_attempt(attempt_dir)
     report = {"schema": SCHEMA, "status": "CONTAINER_FAIL", "accepted": False,
@@ -295,6 +300,8 @@ def prepare_container(input_path: str | Path, attempt_dir: str | Path, *,
     try:
         if container_format not in {"dmg", "appimage"}:
             raise ValueError("Only explicit dmg/appimage formats are supported")
+        if inspect_dmg is not None and container_format != "dmg":
+            raise ValueError("An attached DMG is required for the image inspector")
         if (not isinstance(expected_sha256, str) or
                 not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256)):
             raise ValueError("An externally locked SHA256 is mandatory")
@@ -337,7 +344,7 @@ def prepare_container(input_path: str | Path, attempt_dir: str | Path, *,
             if tool.is_relative_to(attempt):
                 raise ValueError("hdiutil must be an independently supplied host tool")
             report["tools"][str(tool)] = _sha256_file(tool)
-            _dmg(report, tool, environment, timeout_seconds, payload_relative_path)
+            _dmg(report, tool, environment, timeout_seconds, payload_relative_path, inspect_dmg)
         else:
             if hdiutil_executable is not None:
                 raise ValueError("AppImage does not accept a hdiutil tool override")
@@ -359,11 +366,11 @@ def prepare_container(input_path: str | Path, attempt_dir: str | Path, *,
         try:
             if report["input"]["sha256_before"] is not None:
                 report["input"]["sha256_after"] = _sha256_file(Path(report["input"]["path"]))
-                if report["input"]["sha256_after"] != report["expected_sha256"]:
+                if report["input"]["sha256_after"] != report["input"]["sha256_before"]:
                     raise ValueError("Original container changed during preparation")
             if "execution_input" in report:
                 report["execution_input"]["sha256_after"] = _sha256_file(Path(report["execution_input"]["path"]))
-                if report["execution_input"]["sha256_after"] != report["expected_sha256"]:
+                if report["execution_input"]["sha256_after"] != report["execution_input"]["sha256_before"]:
                     raise ValueError("Locked execution copy changed during preparation")
             for tool, digest in report["tools"].items():
                 if _sha256_file(Path(tool)) != digest:

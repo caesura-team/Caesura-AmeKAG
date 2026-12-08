@@ -72,6 +72,8 @@ void JobSystem::init() {
         m_workers.emplace_back(&JobSystem::workerLoop, this, i);
     }
 
+    // Keep lifecycle logging on the caller thread. RPC hosts send stdout
+    // and stderr through separate stream locks to the same diagnostic pipe.
     printf("[JobSystem] Initialized: %d worker(s) (hw=%u)\n",
            m_workerCount, std::thread::hardware_concurrency());
 }
@@ -228,7 +230,6 @@ bool JobSystem::tryDequeueJob(int workerIndex, Job& out) {
 
 void JobSystem::workerLoop(int workerIndex) {
     t_isWorkerThread = true;
-    printf("[JobSystem] Worker %d started.\n", workerIndex);
 
     while (m_running.load() || m_pendingJobs.load() > 0) {
         Job job;
@@ -269,8 +270,6 @@ void JobSystem::workerLoop(int workerIndex) {
             notifyWorkers();
         }
     }
-
-    printf("[JobSystem] Worker %d stopped.\n", workerIndex);
 }
 
 } // namespace Caesura

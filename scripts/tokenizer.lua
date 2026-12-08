@@ -24,6 +24,15 @@ local dq_esc  = P("\\") * P('"')           -- \" escape
 local sq_esc  = P("\\") * P("'")           -- \' escape
 local qval    = dquote * C((dq_esc + (1 - dquote))^0) * dquote
               + squote * C((sq_esc + (1 - squote))^0) * squote
+-- Named long values use [=[...]=] with one or more equal signs. Unlike the
+-- short quotes, their contents can contain either quote, backslashes, and
+-- bracket commands without the tokenizer stripping or adding any bytes.
+local longval = P("[=") * P(function(subject, position)
+    local equals, start = subject:match("^(=*)%[()", position)
+    if not equals then return nil end
+    local close, last = subject:find("]=" .. equals .. "]", start, true)
+    if close then return { last + 1, subject:sub(start, close - 1) } end
+end)
 local uval    = C((1 - S(" \t\r\n]"))^1)
 -- Bare positional value (KAG3 syntax: [delay 500], [se 1], [gallery 2]):
 -- params[1] gets the raw string; handlers tonumber it. Comes AFTER the
@@ -31,14 +40,20 @@ local uval    = C((1 - S(" \t\r\n]"))^1)
 -- Dotted key path: f.name / f.hp / sf.chapter (KAG3 [set f.x = v]).
 -- One capture spanning the whole dotted key, so the pair is {1, "f.name"}.
 local dkey    = C(ident * (P(".") * ident)^0)
-local param   = Ct(dkey * space * "=" * space * (qval + uval))
-              + Ct(Cc("1") * (qval + uval))
+local function parameter(named, bare)
+    return Ct(dkey * space * "=" * space * named) + Ct(Cc("1") * bare)
+end
+local named_value, bare_value = longval + qval + uval, qval + uval
+local param = parameter(named_value, bare_value)
 
 -- Command body: ["cmd", name, {{key,val},...}]
-local cmd_body = Ct(Cc("cmd") * C(ident) * space * Ct(param * space)^0)
+local function command(parameters)
+    local body = Ct(Cc("cmd") * C(ident) * space * Ct(parameters * space)^0)
+    return P("[") * space * body * space * P("]")
+end
+local cmd_pat = command(param)
 -- Text body: ["text", content]
 local text_body = Ct(Cc("text") * C((1 - S("[\r\n*"))^1))
-local cmd_pat  = P("[") * space * cmd_body * space * P("]")
 
 -- Skip: whitespace (1+) or comment (; ... optional newline), repeated
 local comment = P(";") * (1 - S("\r\n"))^0 * (P("\r")^-1 * P("\n"))^-1
@@ -94,6 +109,16 @@ local grammar = Ct(
 -- reported the match START including leading comments, so editor
 -- jumps landed on the comment, not the command.
 local one_token = Ct(skip * Cp() * (explicit_cmds + label_pat + block_text + text_body) * Cp())
+-- Tooling can request positions for individual values. The ordinary runtime
+-- and lint paths keep the existing capture shape and per-token cost.
+local positioned_token
+local function token_with_parameter_positions()
+    if not positioned_token then
+        local params = parameter(Ct(Cp() * named_value * Cp()), Ct(Cp() * bare_value * Cp()))
+        positioned_token = Ct(skip * Cp() * (iscript_pat + command(params) + label_pat + block_text + text_body) * Cp())
+    end
+    return positioned_token
+end
 
 -- Bare positional args ([set f.hp 30], [wait 500]): the LPeg param
 -- pattern emits a fixed "1" position marker for every bare value;
@@ -171,15 +196,16 @@ end
 --  and a Cp() end-position capture yields the exact byte offset. Comments
 --  and blank lines are consumed by the pattern between tokens, so offsets
 --  are source-accurate (the durable fix for ks_check line numbers).
-function tokenizer.parse_with_offsets(ks_text)
+function tokenizer.parse_with_offsets(ks_text, include_parameter_positions)
     if not ks_text or ks_text == "" then return {} end
     if ks_text:byte(1) == 0xEF and ks_text:byte(2) == 0xBB and ks_text:byte(3) == 0xBF then
         ks_text = ks_text:sub(4)
     end
     local out = {}
     local init = 1
+    local pattern = include_parameter_positions and token_with_parameter_positions() or one_token
     while true do
-        local cap = lpeg.match(one_token, ks_text, init)
+        local cap = lpeg.match(pattern, ks_text, init)
         if not cap then break end
         local startpos = cap[1] or init  -- after leading skip (cmd's '[')
         local t = cap[2]                -- the token capture table
@@ -201,10 +227,16 @@ function tokenizer.parse_with_offsets(ks_text)
                 -- FIRST param's wrapper, dropping every later argument —
                 -- [set f.hp 80] lost "80" and ks_check mis-validated).
                 local params = {}
+                local spans = include_parameter_positions and {} or nil
                 for i = 3, #t do
                     if type(t[i]) == "table" then
                         for _, p in ipairs(t[i]) do
                             if type(p) == "table" and p[1] ~= nil then
+                                if spans then
+                                    local location = p[2]
+                                    spans[#spans + 1] = { offset = location[1], end_offset = location[3] - 1 }
+                                    p[2] = location[2]
+                                end
                                 params[#params + 1] = p
                             end
                         end
@@ -212,6 +244,10 @@ function tokenizer.parse_with_offsets(ks_text)
                 end
                 tok.params = params
                 renumber_bare_params(tok.params)
+                if spans then
+                    for i, span in ipairs(spans) do span.key = params[i][1] end
+                    tok.param_spans = spans
+                end
             elseif typ == "text" then
                 tok.type = "text"; tok.content = t[2] or ""
             elseif typ == "label" then

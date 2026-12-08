@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest'
-import {validateStoryBrowserReport,requiredSources,allowFreshViteDependency,viteFsPath,browserFailureSummary,waitForBrowserPort,waitForBrowserStartup} from './test-support/run-story-browser-benchmark.mjs'
+import {readStoryBrowserMode,validateStoryBrowserReport,requiredSources,allowFreshViteDependency,viteFsPath,browserFailureSummary,waitForBrowserPort,waitForBrowserStartup} from './test-support/run-story-browser-benchmark.mjs'
 import {mkdtempSync,mkdirSync,writeFileSync,symlinkSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join,posix} from 'node:path'
@@ -43,14 +43,28 @@ function report() {
   const sources=Object.fromEntries(requiredSources.map(path=>[path,'a'.repeat(64)]))
   return {passed:true,sourceStable:true,browserExited:true,endpointClosed:true,launcherExit:0,
     browser:process.execPath,browserVersion:'Chrome/154.0.0.0',browserSha256:'b'.repeat(64),browserPid:123,node:process.version,
+    browserMode:'headless',browserArguments:['--headless=new'],
     sourceBefore:sources,sourceAfter:{...sources},sourceManifestSha256:createHash('sha256').update(JSON.stringify(sources)).digest('hex'),
     owner:{actualExit:0,cleanupComplete:true,timedOut:false,python:process.execPath},
     result:{visibility:'visible',disposed:true,audioAvailable:false,audioProfile:'unavailable-real-closed-context',
       warmup:{...sample},samples:Array.from({length:3},()=>({...sample}))}}
 }
 describe('required real-browser story report',()=>{
+  it('accepts only an explicitly declared browser mode', ()=>{
+    expect(readStoryBrowserMode(null)).toBe('headless')
+    expect(readStoryBrowserMode('headless')).toBe('headless')
+    expect(readStoryBrowserMode('headed')).toBe('headed')
+    expect(()=>readStoryBrowserMode('unknown')).toThrow(/browser mode/i)
+  })
   it('retains all three measured samples',()=>{
     const value=report();expect(validateStoryBrowserReport(value)).toBe(value.result.samples)
+  })
+  it('binds the requested headed mode to the browser launch arguments',()=>{
+    const value={...report(),browserMode:'headed',browserArguments:[]}
+    expect(validateStoryBrowserReport(value,'headed')).toBe(value.result.samples)
+    expect(()=>validateStoryBrowserReport(value,'headless')).toThrow(/browser mode/i)
+    value.browserArguments=['--headless=old']
+    expect(()=>validateStoryBrowserReport(value,'headed')).toThrow(/browser mode/i)
   })
   it.each([
     ['missing browser',value=>{value.passed=false}],
@@ -61,6 +75,8 @@ describe('required real-browser story report',()=>{
     ['forced cleanup',value=>{value.cleanupFallback=true}],
     ['missing browser path',value=>{delete value.browser}],
     ['missing browser version',value=>{delete value.browserVersion}],
+    ['missing browser mode',value=>{delete value.browserMode}],
+    ['missing headless switch',value=>{value.browserArguments=[]}],
     ['missing browser digest',value=>{delete value.browserSha256}],
     ['missing browser pid',value=>{delete value.browserPid}],
     ['missing node identity',value=>{delete value.node}],

@@ -25,6 +25,8 @@ function runVite(command, root, web) {
   // Vitest observes the actual emitted files and the HTTP response.
   const program = `
     import { build, createServer, loadConfigFromFile } from ${JSON.stringify(pathToFileURL(resolve(here, 'node_modules/vite/dist/node/index.js')).href)};
+    import { once } from 'node:events';
+    import { createServer as createHttpServer } from 'node:http';
     import { dirname, join } from 'node:path';
     const [configFile, command, root, web] = process.argv.slice(1);
     const loaded = await loadConfigFromFile({ command, mode: command === 'build' ? 'production' : 'development' }, configFile, dirname(configFile), 'silent');
@@ -33,12 +35,17 @@ function runVite(command, root, web) {
     if (command === 'build') {
       await build({ ...config, build: { ...config.build, outDir: join(root, 'dist'), emptyOutDir: false } });
     } else {
-      const server = await createServer({ ...config, server: { host: '127.0.0.1', port: 0, strictPort: true } });
+      const vite = await createServer({ ...config, server: { middlewareMode: true, hmr: false } });
+      // Vite treats port 0 as its default port. Bind the middleware to an
+      // owned HTTP server so the operating system assigns an available port.
+      const server = createHttpServer(vite.middlewares);
       try {
-        await server.listen();
-        const response = await fetch('http://127.0.0.1:' + server.httpServer.address().port + '/assets/fixture.txt', { redirect: 'error' });
+        await once(server.listen(0, '127.0.0.1'), 'listening');
+        const response = await fetch('http://127.0.0.1:' + server.address().port + '/assets/fixture.txt', { redirect: 'error' });
         console.log('VITE_FIXTURE_RESULT:' + JSON.stringify({ status: response.status, body: await response.text() }));
-      } finally { await server.close(); }
+      } finally {
+        await Promise.all([vite.close(), new Promise(resolve => server.close(resolve))]);
+      }
     }
   `
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(VITEST|VITE_NODE|TINYPOOL)/.test(key)))

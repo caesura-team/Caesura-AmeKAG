@@ -1,5 +1,39 @@
 # 当前迭代计划
 
+2026-11-20 开始实施桌面 Studio。以 v1.1.0 为基线，按工程读写、常用剧情可视化、离线导出和真实作者验收推进。[迭代目标](2026-11-20-001-authoring-workflow.md) · [执行手册](2026-11-20-002-studio-development-playbook.md)
+
+2026-11-21 Windows 作者候选已实测桌面保存和重开、图形编剧、工程内图片和音频、原生预览及离线导出。[实测记录与剩余工单](2026-11-21-001-studio-windows-evidence.md)
+
+2026-11-23 记录 Windows 与 Linux 本地试用包、原生冷恢复、译文在两类玩家端的运行结果，以及尚待完成的验收。[试用候选与验收记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-25 刷新三个桌面试用包。Windows 离线运行库和 RPC 启动诊断修复已复验。Web 性能、干净 Windows 主机、macOS 签名公证及首次作者试用仍待验收。[最新试用候选与验收记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-26 Windows 原生门禁核验通过，Windows Web 串行测试 793 项全过。Windows 和 Linux 实际包通过只读导出，Linux 的 Chrome 根路径和子路径完成离线复验。托管 macOS Web 主路线性能仍低于门槛，正式发布的外部验收仍待完成。[实物包及验收记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-27 Windows 和 Linux 试用包刷新，实际玩家复验了入门对白框和存档。两端完整原生门禁已核验，Windows Web 793 项全过，两端的实际 Web ZIP 通过真实 Chrome 离线复验。另补录 v1.1.0 的中文工程 IDE 基线。[最新试用包证据](2026-11-23-001-studio-pilot-evidence.md) · [旧 IDE 基线](2026-11-21-001-studio-windows-evidence.md)
+
+2026-11-28 WSL Linux Web 全量 793 项通过，真实 Chrome 主路线达到原吞吐门槛。macOS 候选执行入口已接入导出 ZIP 的实际浏览器验收与原 Web 全量门禁，等待 Apple Silicon 复验。[复验记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-29 已核对 Windows 实物包工程交接。独立 Studio 配置接手中文路径副本，导入素材、保存新路线并导出。实际 Windows ZIP 通过双结局和冷读档，Web ZIP 通过 Chrome 根／子路径和离线重载。[交接记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-29 修复相邻选项顶边命中。更新后的 Windows 与 Linux 试用包在实际导出玩家中复验两条路线和冷读档。已备好带声 Windows 主机验收样例，并在本机确认玩家进程的设备音频信号。[实物复验记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-30 Windows 与 WSL Linux 完整原生门禁收据核验通过，同一候选的两端 Web 各通过 793 项。最新 Windows 包 30 次热预览的 P95 为 349.27 毫秒。两端实物包的译文 ZIP 通过真实 Chrome 根路径、子路径与离线重载。[完整本地复验](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-11-30 Apple Silicon 候选流程已准备旧 DMG 升级复验和浏览器原始报告留存。源码和旧包通过 Expo CLI 本地归档预检，等待 Apple Silicon 实际运行。[macOS 复验准备](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-12-03 Apple Silicon 未签名候选通过只读安装、旧包保存、新包重开、旧包回读和原生作者流程。译文 Web ZIP 静态检查通过，Chrome 首次导航超时，已保留失败报告。[macOS 实物包与验收记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-12-03 修复 Chrome 启动环境后，Apple Silicon 实物候选的译文 Web ZIP 通过根路径、部署子路径与离线重载。相同候选的 Web 全量为 792/793 项，主路线性能仍低于原门槛。[最新 macOS 候选证据](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-12-03 `f7b8a3d6` 的 Apple Silicon 未签名实物候选通过桌面、原生和译文 ZIP，macOS 有窗口、Windows 及独立 Ubuntu 无窗口 Web 均通过 797 项。保留 WSL 的两项性能失败。正式作者版待 macOS 签名公证、独立干净 Windows 主机播放和首次作者试用。[候选验收与原始作业](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-12-03 当前三平台安装包、入门资料和记录表已打成各自的 0.1.0 作者试用 ZIP，实际玩家的独立 Windows 验收包也已归入交接。[试用交接校验记录](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-12-07 随包中文字体修复后刷新三平台作者试用 ZIP。Linux 独立网络环境通过图形导出与实际字形验证，Windows 实包通过原生和 Web 验收，Apple Silicon 实包与 Web 797 项复验通过。[字体修订后的试用交接](2026-11-23-001-studio-pilot-evidence.md)
+
+2026-12-07 macOS 正式 DMG 新增签名、公证、装订与核验的生产入口。Apple Silicon 实测在提交前拒绝 ad-hoc 签名应用，已保留只读挂载和卸载证据。[正式 DMG 生产验收](2026-11-23-001-studio-pilot-evidence.md)
+
 2026-10-26 计划续排：[交付闭环优先的下一轮迭代（I8–I10 / U30–U38）](2026-09-05-001-refactor-runtime-foundation-plan.md)。PR #27 在 `e4e40be2` 上的 [CI run 37195162558](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/37195162558) 十二项全部成功（三桌面 Debug 与 Release&Package、Web Final Package、iOS 探针、Android 静态与编译包探针、release-input 聚合），合并 `b994cfe6` 后 master CI 亦成功；PR #28 仅文档，合并 `01c52fad`。赞助文档提交触及仓库根 README 与 .github/FUNDING.yml 后平台矩阵有效证据 HEAD 变为 `c440f5ed`，已同步 YAML 锚点并重生成 `platform-status.md`（`f065fec1`）。原 CPU INCONCLUSIVE、Linux sanitizer strict FAIL、EAS/设备/Steam/物理音频与 hosted tag dry-run 保留；U1–U29 未闭合项不变，Studio 暂停。续排按 I8 交付闭环 → I9 已知红点 → I10 外部条件验证推进，任务见计划 §5.1、U30–U38 与[当前待办](2026-09-05-003-runtime-foundation-todo.md)。
 
 2026-10-26 计划执行（I8–I10）：[U31 候选范围验收](2026-10-26-002-i8-candidate-scope-acceptance.md) 绑定 PR #27 的 12/12 运行、30 artifact 与六配置执行计数（release_ready=false）；U32 按该记录同步 [平台声明](../design/platform-support-matrix.md) 并关闭旧草稿 PR #25；[U33 发布准备](2026-10-26-004-i8-release-1.1.0-prep.md) 给出 1.1.0/1.0.2 选项与 tag dry-run 前提（G1/G2 未决，未 tag）；[U34 sanitizer strict 复现](2026-10-26-006-i9-u34-sanitizer-strict.md) 仍 FAIL（第三方 Mesa/libgallium 240 B/3，第一方零诊断，待 G5）；[U35 CPU 正式配对测量](2026-10-26-007-i9-u35-cpu-baseline.md) validation PASS、measurement INCONCLUSIVE（未放宽阈值、未重采样挑绿）；[U36 能力闭包残余](2026-10-26-001-i9-u36-capability-closure-residuals.md) 修复扫描器嵌套函数切片并重生成矩阵（UNWIRED 7→0、PARTIAL 5→2、CLOSED 131→141，quickmenu 两命令与 live2d 两命令保留）；[U37/U38 外部条件 lane](2026-10-26-005-i10-platform-condition-lanes.md) 记录 Android/iOS/Metal/Steam/物理音频 NOT_RUN/NOT_MEASURED。032 facts 与 platform anchor 已同步；U1–U29 未闭合项和外部条件保持原状。

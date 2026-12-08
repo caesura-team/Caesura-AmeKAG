@@ -43,26 +43,6 @@ def _reader_loop():
 reader = threading.Thread(target=_reader_loop, daemon=True)
 reader.start()
 
-# The same reader owns stdout from startup through exit. A synchronous
-# readline in this loop would not actually obey the startup deadline.
-startup_deadline = time.monotonic() + 45.0
-boot_line = None
-while time.monotonic() < startup_deadline:
-    try:
-        line = _line_queue.get(timeout=max(.001, startup_deadline - time.monotonic()))
-    except queue.Empty:
-        break
-    if line is None: break
-    boot_line = line.strip()
-    if "Backends ready" in line: break
-if not boot_line or "Backends ready" not in boot_line:
-    if proc.poll() is None: proc.kill()
-    proc.wait(timeout=10)
-    reader.join(timeout=3)
-    proc.stdin.close(); proc.stdout.close()
-    raise RuntimeError("engine did not reach 'Backends ready' within 45s "
-                       "(last line: %r)" % (boot_line or "<none>"))
-
 def request(req, timeout=20):
     proc.stdin.write(json.dumps(req) + "\n")
     proc.stdin.flush()
@@ -94,7 +74,8 @@ def check(name, condition):
 
 
 try:
-    r = request({"id": 1, "method": "ping"})
+    # The request loop starts after the engine and its Lua scripts are ready.
+    r = request({"id": 1, "method": "ping"}, timeout=45)
     check("ping", r.get("result") == "ok")
 
     r = request({"id": 2, "method": "eval", "code": "return 1 + 1"})

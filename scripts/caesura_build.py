@@ -107,9 +107,29 @@ def _ignore_junk(_dir, names):
             if n in PRUNE_DIR_NAMES or os.path.splitext(n)[1] in PRUNE_SUFFIXES]
 
 
+def _set_staged_owner_access(path: Path, access: int) -> None:
+    observed = path.stat(follow_symlinks=False).st_mode
+    mode = stat.S_IMODE(observed)
+    if not stat.S_ISLNK(observed) and mode & access != access:
+        path.chmod(mode | access)
+
+
+def _copy_staged_file(src, dst):
+    copied = shutil.copy2(src, dst)
+    _set_staged_owner_access(Path(copied), stat.S_IRUSR | stat.S_IWUSR)
+    return copied
+
+
 def _copy_tree(src: Path, dst: Path) -> None:
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_junk)
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_junk,
+                    copy_function=_copy_staged_file)
+    # copytree applies the source directory modes after visiting the children.
+    # The owned copy still needs pruning, boot generation, and asset overlays.
+    _set_staged_owner_access(dst, stat.S_IRWXU)
+    for directory, children, _ in os.walk(dst):
+        for child in children:
+            _set_staged_owner_access(Path(directory) / child, stat.S_IRWXU)
 
 
 def _copied_files(directory):
@@ -262,7 +282,7 @@ def _prepare_zip(path: Path):
     return state, receipt_state
 
 
-def _publish_outputs(items) -> None:
+def _publish_outputs(items, *, no_clobber_files=False) -> None:
     """Promote only complete candidates; restore earlier names on ordinary I/O failure.
 
     Filesystem renames cannot make several names power-loss atomic. Old copies
@@ -270,7 +290,7 @@ def _publish_outputs(items) -> None:
     An interrupted promotion therefore retains recoverable previous bytes.
     """
     backups, promoted = [], []
-    new_states = [_output_state(source) for source, _, _ in items]
+    new_states = [_output_state(source) if source is not None else None for source, _, _ in items]
     try:
         for _, destination, expected in items:
             if _output_state(destination) != expected:
@@ -290,16 +310,26 @@ def _publish_outputs(items) -> None:
                     raise BuildError("Output changed while acquiring replacement: %s" % destination)
             elif os.path.lexists(destination):
                 raise BuildError("Output appeared during packaging: %s" % destination)
-            source.rename(destination)
-            promoted.append((index, source, destination))
+            if source is None:
+                # The old name is already in our rollback backup.
+                continue
+            linked = no_clobber_files and expected is None and os.name != "nt" and source.is_file()
+            if linked:
+                os.link(source, destination)
+            else:
+                source.rename(destination)
+            promoted.append((index, source, destination, linked))
         for index, (_, destination, _) in enumerate(items):
             if _output_state(destination) != new_states[index]:
                 raise BuildError("Published output changed before completion: %s" % destination)
     except BaseException:
-        for index, source, destination in reversed(promoted):
+        for index, source, destination, linked in reversed(promoted):
             try:
                 if _output_state(destination) == new_states[index]:
-                    destination.rename(source)
+                    if linked:
+                        destination.unlink()
+                    else:
+                        destination.rename(source)
             except (OSError, BuildError):
                 pass  # Preserve the public and backup names for recovery.
         for destination, backup, _ in reversed(backups):
@@ -345,7 +375,7 @@ def _assemble_clean(project: Path, entry_scene: Path, engine: Path, out: Path,
         return info
 
 
-def find_node() -> str:
+def find_node(*, offline=False) -> str:
     """Resolve Node EXPLICITLY, never the bare name semantics alone.
 
     Node is already an implicit hard dependency of web packaging (vite/wasmoon
@@ -355,8 +385,10 @@ def find_node() -> str:
     actual file (nvm/nvs shims can shadow the real node on PATH).
     """
     env = os.environ.get("CAESURA_NODE", "").strip()
-    if env and Path(env).is_file():
+    if env and (not offline or Path(env).is_absolute()) and Path(env).is_file():
         return env
+    if offline:
+        raise BuildError("Offline Web export requires CAESURA_NODE to name an absolute bundled Node executable.")
     found = shutil.which("node")
     if found and Path(found).is_file():
         return found
@@ -376,7 +408,7 @@ def find_node() -> str:
         "No Node.js found (web packaging requires node; set CAESURA_NODE)")
 
 
-def find_lua() -> str:
+def find_lua(*, offline=False) -> str:
     """Explicit CAESURA_LUA, then packaged/build-tree interpreters, then PATH.
 
     external/lua/lua[.exe] exists in the RELEASE PACKAGE (installed from the
@@ -391,19 +423,22 @@ def find_lua() -> str:
     if "CAESURA_LUA" in os.environ:
         explicit = os.environ["CAESURA_LUA"]
         path = Path(explicit).resolve()
-        if not explicit or not path.is_file():
+        if not explicit or (offline and not Path(explicit).is_absolute()) or not path.is_file():
             raise BuildError("CAESURA_LUA does not point at a Lua interpreter: %s"
                              % (explicit or "<empty>"))
         return str(path)
 
     candidates = [ROOT / "external/lua/lua.exe", ROOT / "external/lua/lua"]
-    for cfg in ("Release", "Debug", "RelWithDebInfo", "MinSizeRel", ""):
-        base = (ROOT / "build" / "lua" / cfg) if cfg else (ROOT / "build" / "lua")
-        candidates.append(base / "lua.exe")
-        candidates.append(base / "lua")
+    if not offline:
+        for cfg in ("Release", "Debug", "RelWithDebInfo", "MinSizeRel", ""):
+            base = (ROOT / "build" / "lua" / cfg) if cfg else (ROOT / "build" / "lua")
+            candidates.append(base / "lua.exe")
+            candidates.append(base / "lua")
     for c in candidates:
         if c.is_file():
             return str(c)
+    if offline:
+        raise BuildError("Offline export requires bundled Lua or an absolute CAESURA_LUA interpreter.")
     for c in ("lua5.4", "lua"):
         if shutil.which(c):
             return c
@@ -649,14 +684,14 @@ def _require_capability_inputs(report, project):
 
 
 def run_capability_check(project: Path, scenes, target: str, *, engine=None,
-                         skip_syntax=False, output=None) -> dict:
+                         skip_syntax=False, output=None, studio_diagnostics=False) -> dict:
     """One real Lua checker owns declarations and statically identifiable calls."""
     # Reject an invalid authoritative interpreter before starting the selected
     # engine or any other external process, including when lint is skipped.
     lua = find_lua()
     project = project.resolve()
     scenes = list(scenes)
-    inputs = _capability_inputs(project, scenes)
+    inputs = None if studio_diagnostics else _capability_inputs(project, scenes)
     expected_digest = capability_catalog_sha256()
     if target == "native":
         profile = native_capability_profile(engine or find_engine())
@@ -680,7 +715,12 @@ def run_capability_check(project: Path, scenes, target: str, *, engine=None,
                    "--target", target, "--profile", str(profile_path),
                    "--project", str(metadata), "--json-output", str(report_path)]
         if skip_syntax: command.append("--capabilities-only")
-        command.extend(str(scene.resolve()) for scene in scenes)
+        if studio_diagnostics:
+            inventory = scratch / "scenes.json"
+            inventory.write_text(json.dumps([str(scene) for scene in scenes], ensure_ascii=False), encoding="utf-8")
+            command.extend(["--studio-inventory", str(inventory)])
+        else:
+            command.extend(str(scene.resolve()) for scene in scenes)
         try:
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", timeout=120)
@@ -690,6 +730,10 @@ def run_capability_check(project: Path, scenes, target: str, *, engine=None,
         if not report_path.is_file():
             raise BuildError("Capability checker did not produce a report:\n" + text[-12000:])
         report = json.loads(report_path.read_text(encoding="utf-8"))
+        if studio_diagnostics:
+            if result.returncode not in (0, 1) or not isinstance(report.get("studio"), dict):
+                raise BuildError("The Studio capability checker did not return a complete report.")
+            return report
         if _capability_inputs(project, scenes) != inputs:
             raise BuildError("Project or runtime inputs changed during capability validation.")
         report["profile"] = profile
@@ -913,7 +957,7 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
         for src in (project / ref, ROOT / ref):
             if src.is_file():
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
+                _copy_staged_file(src, dst)
                 copied.append(ref)
                 break
         else:
@@ -1105,12 +1149,12 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
 
     # 1. engine binary + every runtime lib beside it (no manual DLL copying
     #    is ever asked of the player — that is the whole point of game-only).
-    shutil.copy2(engine, out / engine.name)
+    _copy_staged_file(engine, out / engine.name)
     if capabilities is not None and _file_sha256(out / engine.name) != capabilities["profile"]["binary_sha256"]:
         raise BuildError("Packaged engine differs from the capability-checked binary.")
     libs = runtime_libs(engine)
     for lib in libs:
-        shutil.copy2(lib, out / lib.name)
+        _copy_staged_file(lib, out / lib.name)
     say("[build] engine: %s (+%d runtime lib%s)"
         % (engine.name, len(libs), "" if len(libs) == 1 else "s"))
 
@@ -1123,7 +1167,7 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
         for shader in shaders:
             destination = out / shader
             destination.parent.mkdir(exist_ok=True)
-            shutil.copy2(engine.parent / shader, destination)
+            _copy_staged_file(engine.parent / shader, destination)
         if shaders:
             say("[build] Live2D: copied %d shader files from the selected engine" % len(shaders))
 
@@ -1348,7 +1392,7 @@ def _package_complete(produced) -> None:
     print("=" * 66)
 
 
-def _package_both(args, project: Path, out_dir: Path) -> int:
+def _package_both(args, project: Path, out_dir: Path, output_root: Path | None) -> int:
     """Prepare both validated packages privately, then commit all six names."""
     tag = "win64" if os.name == "nt" else platform.system().lower()
     specifications = [(project.name + "-game", project.name + "-" + tag + ".zip", "caesura-native-output"),
@@ -1373,8 +1417,10 @@ def _package_both(args, project: Path, out_dir: Path) -> int:
             previous[directory] = _prepare_out(directory, kind=kind)
             previous[archive], previous[_zip_receipt(archive)] = _prepare_zip(archive)
         stage_parent = out_dir.parent
-        if not stage_parent.is_relative_to(ROOT.resolve()):
-            stage_parent = ROOT  # --out ROOT still needs Node's ROOT boundary.
+        allowed = output_root or ROOT.resolve()
+        if not stage_parent.is_relative_to(allowed):
+            # An explicit root bounds scratch as well as delivered files.
+            stage_parent = output_root or ROOT
         stage_parent.mkdir(parents=True, exist_ok=True)
         if out_dir.exists() and out_dir.stat().st_dev != stage_parent.stat().st_dev:
             stage_parent = out_dir  # An actual mounted destination volume.
@@ -1383,6 +1429,7 @@ def _package_both(args, project: Path, out_dir: Path) -> int:
             for target in ("windows", "web"):
                 child_args = type("A", (), {**vars(args), "project": str(project),
                                              "target": target, "out": str(prepared),
+                                             "output_root": str(output_root) if output_root else None,
                                              "_defer_complete": True})()
                 result = cmd_package(child_args)
                 if result != 0:
@@ -1407,15 +1454,32 @@ def _package_both(args, project: Path, out_dir: Path) -> int:
 
 def cmd_package(args) -> int:
     targets = ["windows", "web"] if args.target == "both" else [args.target]
+    if args.target == "native":
+        targets = ["windows"]
     if args.target == "auto":
         targets = ["windows"] if os.name == "nt" else ["web"]
     produced = []
+    offline = getattr(args, "offline", False)
+    output_root = None
     try:
+        selected = getattr(args, "output_root", None)
+        if selected:
+            root_arg = Path(selected)
+            if not root_arg.is_absolute() or not root_arg.is_dir():
+                raise BuildError("--output-root must be an existing absolute folder.")
+            output_root = root_arg.resolve(strict=True)
+            _no_output_links(output_root)
+        if offline:
+            find_lua(offline=True)
+            if "web" in targets:
+                find_node(offline=True)
         project = resolve_project(args.project)
         project_entry = pick_entry_scene(project, collect_scenes(project), getattr(args, "entry", None))
         # --out is a container for named game/ZIP leaves. Resolve this parent
         # once so an alias retarget cannot redirect later preparation/promotion.
-        out_dir = (Path(args.out) if args.out else (ROOT / "dist")).resolve()
+        out_dir = (Path(args.out) if args.out else (output_root or ROOT / "dist")).resolve()
+        if output_root and not out_dir.is_relative_to(output_root):
+            raise BuildError("The export must stay in the selected output root: %s" % output_root)
     except (BuildError, OSError) as e:
         print("caesura package: %s" % e, file=sys.stderr)
         return 1
@@ -1425,12 +1489,13 @@ def cmd_package(args) -> int:
         web_out = out_dir / ("%s-web" % project.name)
         try:
             _no_output_links(web_out)
-            if not web_out.is_relative_to(ROOT.resolve()) or web_out == ROOT.resolve():
-                raise BuildError("Web output must stay inside the repo root: %s" % web_out)
+            allowed = output_root or ROOT.resolve()
+            if not web_out.is_relative_to(allowed) or web_out == allowed:
+                raise BuildError("Web output must stay inside its allowed root: %s" % web_out)
         except (BuildError, OSError) as error:
             print("caesura package: %s" % error, file=sys.stderr)
             return 1
-        return _package_both(args, project, out_dir)
+        return _package_both(args, project, out_dir, output_root)
 
     for target in targets:
         if target == "windows":
@@ -1442,8 +1507,9 @@ def cmd_package(args) -> int:
             try:
                 previous = _prepare_out(destination)
                 previous_zip, previous_receipt = _prepare_zip(zip_path)
-                out_dir.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.TemporaryDirectory(prefix="." + out_dir.name + ".package-", dir=out_dir.parent) as temporary:
+                stage_parent = out_dir if output_root and out_dir == output_root else out_dir.parent
+                stage_parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix="." + out_dir.name + ".package-", dir=stage_parent) as temporary:
                     stage = Path(temporary) / destination.name
                     build_args = type("A", (), {
                         "project": str(project), "out": str(stage),
@@ -1475,10 +1541,19 @@ def cmd_package(args) -> int:
             # Carry the same selected project inputs into the Web pipeline.
             web_out = out_dir / ("%s-web" % project.name)
             zip_path = out_dir / ("%s-web.zip" % project.name)
-            cmd = [find_node(), "scripts/package_game.mjs", _rel(project),
+            try:
+                node = find_node(offline=offline)
+            except BuildError as error:
+                print("caesura package: %s" % error, file=sys.stderr)
+                return 1
+            cmd = [node, "scripts/package_game.mjs", _rel(project),
                    "--out", _rel(web_out), "--zip", _rel(zip_path),
                    "--entry", project_entry.relative_to(project).as_posix(),
                    "--defer-complete"]
+            if output_root:
+                cmd.extend(["--output-root", str(output_root)])
+            if offline:
+                cmd.extend(["--offline", "--python", str(Path(sys.executable).resolve())])
             if (project / "assets").is_dir():
                 cmd.extend(["--assets", str(project / "assets")])
             if args.skip_check: cmd.append("--skip-check")

@@ -193,6 +193,7 @@ _Category: layer · Blocking: no (fire-and-forget) · KAG3-compatible csp comman
 | `storage` | file | - | - | - | - |
 | `x` | number | 0 | - | - | - |
 | `y` | number | 0 | - | - | - |
+| `z` | number | - | -1024..1024 | - | - |
 
 ### `[dec]`
 
@@ -1279,6 +1280,7 @@ _Category: text · Blocking: no (fire-and-forget) · KAG3-compatible textbox com
 | Param | Type | Default | Range / Choices | Required | Aliases |
 |---|---|---|---|---|---|
 | `color` | string | 0,0,0 | - | - | - |
+| `dock_bottom` | boolean | - | - | - | - |
 | `h` | number | 200 | 32..1024 | - | - |
 | `opacity` | number | 200 | 0..255 | - | - |
 | `visible` | boolean | true | - | - | - |

@@ -1,149 +1,305 @@
-// Caesura Studio — Electron main process.
-// Launches the engine in editor mode (hidden GPU window + HTTP RPC on
-// :9876), opens the IDE window, proxies /api to the engine and recycles
-// the engine process on quit. VS Code-style desktop IDE (Electron is the
-// same shell VS Code uses).
-// CommonJS (.cjs): the Electron main process must be CJS regardless of
-// the renderer's "type": "module" (Vite requirement).
-
-const { app, BrowserWindow, shell, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
-const path = require('node:path')
 const fs = require('node:fs')
-const { createServer, request } = require('node:http')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { StudioProjects } = require('./projects.cjs')
+const { assetDialogFilters, mintAssetPreview, serveAssetPreview } = require('./asset-preview.cjs')
+const { WorkspaceWorker, engineCandidates, studioError } = require('./workspace.cjs')
+const { StudioGameTasks } = require('./game-tasks.cjs')
 
-const ENGINE_PORT = 9876
-const RENDERER_PORT = 5920 // dev-only static server port
-
-let engineProc = null
-let rendererServer = null
+const scheme = 'caesura'
+const studioURL = scheme + '://studio/index.html'
+const editorRoot = path.join(__dirname, '..')
+const rendererRoot = path.join(editorRoot, 'dist')
 let mainWindow = null
+let projects
+let gameTasks
+let reviewedTranslation
+let reviewedAsset
+let launchProject
+let quitting = false
+let closeApproved = false
 
-// ---------------------------------------------------------------------------
-// Engine lifecycle: spawn the game engine in editor mode and keep it alive
-// for the whole IDE session; kill it on quit.
-// ---------------------------------------------------------------------------
+protocol.registerSchemesAsPrivileged([{
+  scheme,
+  privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true, stream: true },
+}])
 
-function resolveEngineExe() {
-  // 1) env override (packaged app: set CAESURA_ENGINE_EXE to the game exe)
-  if (process.env.CAESURA_ENGINE_EXE) return process.env.CAESURA_ENGINE_EXE
-  // 2) dev: sibling build/Debug/CaesuraAmeKAG.exe
-  const candidates = [
-    path.join(__dirname, '..', '..', 'build', 'Debug', 'CaesuraAmeKAG.exe'),
-    path.join(app.getAppPath(), '..', 'CaesuraAmeKAG.exe'),
-    path.join(process.resourcesPath || '', 'CaesuraAmeKAG.exe'),
-  ]
-  for (const c of candidates) {
-    try {
-      if (fs.existsSync(c)) return c
-    } catch {
-      /* keep looking */
-    }
+function engineExecutable() {
+  const override = process.env.CAESURA_ENGINE_EXE
+  const candidates = engineCandidates(process.resourcesPath, editorRoot, app.isPackaged, override)
+  const executable = candidates.find(value => path.isAbsolute(value) && fs.statSync(value, {
+    throwIfNoEntry: false,
+  })?.isFile())
+  if (!executable) {
+    throw studioError('ENGINE_NOT_FOUND', 'The Caesura engine was not found in this Studio installation.')
   }
-  return null
+  return executable
 }
 
-function startEngine() {
-  if (engineProc) return
-  const exe = resolveEngineExe()
-  if (!exe) {
-    console.error('[ide] engine executable not found — run the game binary first')
-    return
-  }
-  console.log('[ide] spawning engine:', exe)
-  engineProc = spawn(exe, ['--editor', '--backend', 'dx11'], {
-    cwd: path.dirname(exe),
+function workspaceFor(root) {
+  const executable = engineExecutable()
+  const child = spawn(executable, ['--studio-workspace', root], {
+    cwd: path.dirname(executable),
     windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
-  engineProc.stdout && engineProc.stdout.on('data', (d) => process.stdout.write(`[engine] ${d}`))
-  engineProc.stderr && engineProc.stderr.on('data', (d) => process.stderr.write(`[engine] ${d}`))
-  engineProc.on('exit', (code) => {
-    console.log('[ide] engine exited with code', code)
-    engineProc = null
+  return new WorkspaceWorker(child)
+}
+
+function gameTaskService() {
+  const executable = engineExecutable()
+  const engineRoot = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.dirname(executable)
+  const python = (!app.isPackaged && process.env.CAESURA_STUDIO_PYTHON) ||
+    path.join(process.resourcesPath, 'toolchain', 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
+  const node = (!app.isPackaged && process.env.CAESURA_NODE) ||
+    path.join(process.resourcesPath, 'toolchain', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
+  return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'), node, executable)
+}
+
+function resourcePath(address) {
+  const url = new URL(address)
+  if (url.protocol !== scheme + ':' || url.host !== 'studio' || url.username || url.password) return null
+  // Reuse the installed engine font. Other engine assets are outside this protocol route.
+  if (url.pathname === '/bundled-font/NotoSansCJKsc-Regular.otf') {
+    const assetRoot = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(editorRoot, '..')
+    return path.join(assetRoot, 'assets', 'fonts', 'NotoSansCJKsc-Regular.otf')
+  }
+  const parts = decodeURIComponent(url.pathname.slice(1) || 'index.html').split('/')
+  if (parts.some(part => part === '' || part === '.' || part === '..' || /[\\:\u0000-\u001f]/u.test(part))) {
+    return null
+  }
+  return path.join(rendererRoot, ...parts)
+}
+
+function installProtocol() {
+  const readAsset = projects.readAsset.bind(projects)
+  protocol.handle(scheme, async request => {
+    try {
+      const asset = await serveAssetPreview(request, readAsset)
+      if (asset) return asset
+      if (request.method !== 'GET') return new Response(null, { status: 405 })
+      const resource = resourcePath(request.url)
+      if (!resource) return new Response(null, { status: 404 })
+      const reply = await net.fetch(pathToFileURL(resource).href)
+      const headers = new Headers(reply.headers)
+      headers.set('Content-Security-Policy',
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+        "worker-src 'self' blob:; img-src 'self' data: blob:; font-src 'self' data:; " +
+        "media-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+      return new Response(reply.body, { status: reply.status, headers })
+    } catch {
+      return new Response(null, { status: 404 })
+    }
   })
 }
 
-function stopEngine() {
-  if (engineProc) {
-    engineProc.kill()
-    engineProc = null
+async function selectProject() {
+  const reply = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] })
+  return reply.canceled ? null : projects.open(reply.filePaths[0])
+}
+
+async function translationReport(sessionId, language, args = []) {
+  const { workspace } = projects.require(sessionId)
+  const report = await gameTaskService().localize(workspace, language, args)
+  projects.require(sessionId)
+  return report
+}
+
+async function exportProject(sessionId, target, background = false) {
+  if (target !== 'web' && target !== 'windows' && target !== 'native') {
+    throw studioError('INVALID_TARGET', 'Choose a supported export target.')
+  }
+  projects.require(sessionId)
+  const selected = await dialog.showOpenDialog(mainWindow, {
+    title: target === 'web' ? '选择 Web 导出目录' : '选择游戏导出目录',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  const output = selected.filePaths[0]
+  if (selected.canceled || !output) return null
+  const { workspace } = projects.require(sessionId)
+  if (background) return gameTaskService().startExport(sessionId, workspace, target, output)
+  if (target === 'web') return gameTaskService().exportWeb(workspace, output)
+  if (target === 'native') return gameTaskService().exportNative(workspace, output)
+  return gameTaskService().exportWindows(workspace, output)
+}
+
+function projectArgument() {
+  const index = process.argv.indexOf('--project')
+  if (index < 0) return null
+  const selected = process.argv[index + 1]
+  if (!selected || !path.isAbsolute(selected)) {
+    throw studioError('INVALID_PATH', 'Supply an absolute folder path after --project.')
+  }
+  return selected
+}
+
+function registerProjectIpc() {
+  const handlers = {
+    'studio:open-guide': async () => {
+      const guide = app.isPackaged
+        ? path.join(path.dirname(engineExecutable()), 'Studio-Guide.txt')
+        : path.join(editorRoot, '..', 'docs', 'guides', 'studio-getting-started.md')
+      const result = await shell.openPath(guide)
+      if (result) throw studioError('GUIDE_UNAVAILABLE', result)
+    },
+    'studio:initial-project': () => {
+      launchProject ??= projects.open(projectArgument())
+      return launchProject
+    },
+    'studio:open-project': selectProject,
+    'studio:confirm-window-close': () => {
+      closeApproved = true
+      setImmediate(() => mainWindow?.close())
+    },
+    'studio:reopen-project': id => projects.reopen(id),
+    'studio:close-project': id => projects.close(id),
+    'studio:recent-projects': () => projects.recentProjects(),
+    'studio:list-assets': id => projects.listAssets(id),
+    'studio:asset-preview-url': (id, relative) =>
+      mintAssetPreview(id, relative, projects.readAsset.bind(projects)),
+    'studio:import-asset': async (id, kind) => {
+      projects.require(id)
+      const selected = await dialog.showOpenDialog(mainWindow, {
+        title: '导入素材', properties: ['openFile'], filters: assetDialogFilters(kind),
+      })
+      const source = selected.filePaths[0]
+      return selected.canceled || !source ? null : projects.importAsset(id, source, kind)
+    },
+    'studio:read-document': (id, relative) => projects.read(id, relative),
+    'studio:save-document': (id, relative, text, revision) => projects.save(id, relative, text, revision),
+    'studio:load-draft': (id, relative) => projects.loadDraft(id, relative),
+    'studio:store-draft': (id, draft) => projects.storeDraft(id, draft),
+    'studio:clear-draft': (id, relative, text) => projects.clearDraft(id, relative, text),
+    'studio:create-project': async template => {
+      const target = await dialog.showSaveDialog(mainWindow, {
+        title: '新建工程', defaultPath: path.join(app.getPath('documents'), '我的作品'),
+      })
+      if (target.canceled) return null
+      await gameTaskService().createProject(target.filePath, template)
+      return projects.open(target.filePath)
+    },
+    'studio:preview-start': id => gameTaskService().startPreview(projects.require(id).workspace),
+    'studio:duplicate-project': async id => {
+      const { workspace } = projects.require(id)
+      const target = await dialog.showSaveDialog(mainWindow, {
+        title: '复制已保存工程',
+        defaultPath: path.join(path.dirname(workspace.root), path.basename(workspace.root) + ' 副本'),
+      })
+      if (target.canceled || !target.filePath) return null
+      projects.require(id)
+      await gameTaskService().duplicateProject(workspace, target.filePath)
+      projects.require(id)
+      return projects.open(target.filePath)
+    },
+    'studio:preview-frame': async (id, input) => {
+      const { workspace } = projects.require(id)
+      const frame = await gameTaskService().capturePreview(workspace, input)
+      projects.require(id)
+      return frame
+    },
+    'studio:scene-boundaries': (id, request) => {
+      const { workspace } = projects.require(id)
+      if (!request || typeof request.path !== 'string' || !workspace.documents.includes(request.path) ||
+          !request.path.toLowerCase().endsWith('.ks') || typeof request.text !== 'string' ||
+          !request.text.isWellFormed() || Buffer.byteLength(request.text) > 2 * 1024 * 1024) {
+        throw studioError('INVALID_DOCUMENT', 'Select a KAG document in this project.')
+      }
+      return gameTaskService().sceneBoundaries(request.text)
+    },
+    'studio:check-project': async (id, target) => {
+      const { workspace } = projects.require(id)
+      const report = await gameTaskService().checkProject(workspace, target)
+      projects.require(id)
+      return report
+    },
+    'studio:localize-lint': (id, language) => translationReport(id, language),
+    'studio:localize-export': async (id, language) => {
+      projects.require(id)
+      const output = await dialog.showSaveDialog(mainWindow, {
+        title: '导出翻译表', defaultPath: 'translation.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      })
+      if (output.canceled) return null
+      const report = await translationReport(id, language, ['--export-csv', output.filePath])
+      if (!report.exported) throw studioError('TRANSLATION_EXPORT_FAILED',
+        report.issues.find(issue => issue.severity === 'error')?.message || '工具未确认已导出翻译表。')
+      return { output: output.filePath }
+    },
+    'studio:localize-preview': async (id, language) => {
+      projects.require(id)
+      const input = await dialog.showOpenDialog(mainWindow, {
+        title: '打开翻译表', properties: ['openFile'],
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      })
+      if (input.canceled) return null
+      const filename = input.filePaths[0]
+      const report = await translationReport(id, language, ['--import-csv', filename])
+      reviewedTranslation = { id, language, filename, revision: report.revision }
+      return report
+    },
+    'studio:localize-apply': async (id, language, revision) => {
+      if (!reviewedTranslation || reviewedTranslation.id !== id ||
+          reviewedTranslation.language !== language || reviewedTranslation.revision !== revision) {
+        throw studioError('TRANSLATIONS_STALE', '请重新检查翻译表，再应用修改。')
+      }
+      const { filename } = reviewedTranslation
+      reviewedTranslation = undefined
+      return translationReport(id, language, ['--import-csv', filename, '--apply', '--expected-revision', revision])
+    },
+    'studio:asset-references': async (id, asset, newLeaf) => {
+      const { workspace } = projects.require(id)
+      const report = await gameTaskService().assetReferences(workspace, asset, newLeaf)
+      projects.require(id)
+      if (newLeaf !== undefined) reviewedAsset = { id, asset, newLeaf, revision: report.revision }
+      return report
+    },
+    'studio:asset-rename': async (id, asset, newLeaf, revision) => {
+      const { workspace } = projects.require(id)
+      if (!reviewedAsset || reviewedAsset.id !== id || reviewedAsset.asset !== asset ||
+          reviewedAsset.newLeaf !== newLeaf || reviewedAsset.revision !== revision) {
+        throw studioError('ASSET_REVIEW_STALE', '请重新预览素材更名，再应用修改。')
+      }
+      reviewedAsset = undefined
+      const report = await gameTaskService().assetReferences(workspace, asset, newLeaf, revision)
+      projects.require(id)
+      return report
+    },
+    'studio:start-export': (id, target) => exportProject(id, target, true),
+    'studio:export-status': (id, jobId) => {
+      projects.require(id)
+      return gameTaskService().exportStatus(id, jobId)
+    },
+    'studio:cancel-export': (id, jobId) => {
+      projects.require(id)
+      return gameTaskService().cancelExport(id, jobId)
+    },
+    'studio:show-export': (id, jobId) => {
+      projects.require(id)
+      const job = gameTaskService().exportStatus(id, jobId)
+      if (job.phase !== 'succeeded') throw studioError('EXPORT_PENDING', 'The game package is not ready.')
+      shell.showItemInFolder(path.join(job.output, job.artifacts[0].name))
+    },
+    'studio:export-windows': id => exportProject(id, 'windows'),
+    'studio:export-web': id => exportProject(id, 'web'),
+  }
+  for (const [channel, handler] of Object.entries(handlers)) {
+    ipcMain.handle(channel, async (event, ...args) => {
+      if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+          event.senderFrame?.url !== studioURL) {
+        return { ok: false, error: { code: 'UNTRUSTED_FRAME', message: 'This request is outside Studio.' } }
+      }
+      try {
+        return { ok: true, value: await handler(...args) }
+      } catch (error) {
+        return { ok: false, error: { code: error.code || 'STUDIO_ERROR', message: error.message } }
+      }
+    })
   }
 }
 
-// ---------------------------------------------------------------------------
-// Dev renderer server: serve editor/dist when not running under vite dev.
-// ---------------------------------------------------------------------------
-
-const MIME = {
-  '.html': 'text/html',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.json': 'application/json',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.map': 'application/json',
-}
-
-function serveStatic(port) {
-  const root = path.join(__dirname, '..', 'dist')
-  rendererServer = createServer((req, res) => {
-    const url = (req.url || '/').split('?')[0]
-    const rel = url === '/' ? 'index.html' : url.replace(/^\/+/, '')
-    const file = path.join(root, rel)
-    try {
-      const data = fs.readFileSync(file)
-      const ext = path.extname(file).toLowerCase()
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' })
-      res.end(data)
-    } catch {
-      // SPA fallback
-      try {
-        const idx = fs.readFileSync(path.join(root, 'index.html'))
-        res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end(idx)
-      } catch {
-        res.writeHead(404)
-        res.end('not found')
-      }
-    }
-  })
-  rendererServer.listen(port, '127.0.0.1', () => {
-    console.log(`[ide] renderer server on http://127.0.0.1:${port}`)
-  })
-}
-
-// ---------------------------------------------------------------------------
-// /api proxy to the engine's HTTP RPC server (keeps the renderer
-// same-origin; no CORS, no token exposure in the page).
-// ---------------------------------------------------------------------------
-
-function proxyApi(req, res) {
-  const upstream = request(
-    {
-      host: '127.0.0.1',
-      port: ENGINE_PORT,
-      path: req.url,
-      method: req.method,
-      headers: Object.assign({}, req.headers, { host: `127.0.0.1:${ENGINE_PORT}` }),
-    },
-    (upRes) => {
-      res.writeHead(upRes.statusCode || 502, upRes.headers)
-      upRes.pipe(res)
-    },
-  )
-  upstream.on('error', () => {
-    res.writeHead(502, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ status: 'error', message: 'engine unreachable' }))
-  })
-  req.pipe(upstream)
-}
-
-// ---------------------------------------------------------------------------
-// Window
-// ---------------------------------------------------------------------------
-
-function createWindow() {
+async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -152,63 +308,53 @@ function createWindow() {
     title: 'Caesura Studio',
     backgroundColor: '#1e1e2e',
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   })
-
-  // external links (if any) open in the system browser, never in-window
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
-    return { action: 'deny' }
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  mainWindow.webContents.on('will-navigate', event => event.preventDefault())
+  mainWindow.webContents.on('will-attach-webview', event => event.preventDefault())
+  mainWindow.webContents.on('will-prevent-unload', event => {
+    if (closeApproved) event.preventDefault()
+    else mainWindow?.webContents.send('studio:close-requested')
   })
-
-  // dev: vite dev server; prod: bundled dist via local static server
-  const devUrl = process.env.VITE_DEV_SERVER_URL
-  if (devUrl) {
-    mainWindow.loadURL(devUrl)
-  } else {
-    serveStatic(RENDERER_PORT)
-    mainWindow.loadURL(`http://127.0.0.1:${RENDERER_PORT}`)
-  }
-  mainWindow.on('closed', () => {
-    mainWindow = null
-  })
+  mainWindow.on('closed', () => { mainWindow = null })
+  await mainWindow.loadURL(studioURL)
 }
 
-// ---------------------------------------------------------------------------
-// IPC: the renderer can ask for engine control
-// ---------------------------------------------------------------------------
-
-ipcMain.handle('ide:engine-status', () => ({
-  running: engineProc !== null,
-  port: ENGINE_PORT,
-}))
-
-ipcMain.handle('ide:open-external', (_e, url) => {
-  if (typeof url === 'string') shell.openExternal(url)
-  return true
-})
-
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
-
-app.whenReady().then(() => {
-  startEngine()
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
-  })
-})
-
-app.on('window-all-closed', () => {
-  stopEngine()
-  if (rendererServer) rendererServer.close()
+if (!app.requestSingleInstanceLock()) {
   app.quit()
-})
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore()
+    mainWindow?.focus()
+  })
 
-app.on('before-quit', () => {
-  stopEngine()
-})
+  app.whenReady().then(async () => {
+    if (!fs.existsSync(path.join(rendererRoot, 'index.html'))) {
+      throw new Error('Studio UI is missing. Run npm run build in the editor directory before local development.')
+    }
+    projects = new StudioProjects(app.getPath('userData'), workspaceFor)
+    installProtocol()
+    session.defaultSession.setPermissionCheckHandler(() => false)
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    registerProjectIpc()
+    await createWindow()
+  }).catch(error => {
+    dialog.showErrorBox('Caesura Studio', error.message)
+    app.quit()
+  })
+
+  app.on('window-all-closed', () => app.quit())
+  app.on('will-quit', event => {
+    if (quitting || !projects) return
+    event.preventDefault()
+    Promise.allSettled([projects.dispose(), gameTasks?.dispose()]).finally(() => {
+      quitting = true
+      app.quit()
+    })
+  })
+}

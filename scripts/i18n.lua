@@ -33,6 +33,7 @@ i18n.lines = {}
 -- Markup tag names that must never be treated as {key} translation tokens
 -- (inline text markup wins over i18n; see kag/text_layout.lua).
 local MARKUP_NAMES = { b = true, i = true, s = true, color = true, size = true }
+local PLACEHOLDER_PATTERN = "{([%w_]+)}"
 
 -- ===========================================================================
 -- i18n.fnv1a(text) -> 8-hex FNV-1a 32-bit hash of a string
@@ -172,7 +173,7 @@ end
 -- ===========================================================================
 function i18n.expand(text)
     if not text or #text == 0 then return text or "" end
-    return (text:gsub("{([%w_]+)}", function(key)
+    return (text:gsub(PLACEHOLDER_PATTERN, function(key)
         if MARKUP_NAMES[key] then return "{" .. key .. "}" end
         -- [plural-guard] A string-table key whose value is a PLURAL VARIANT
         -- TABLE ({ one=.., other=.. }) can only pick the right form via
@@ -207,11 +208,40 @@ end
 --  Applied by the KAG text pipeline ([ch]/[text]) BEFORE markup parsing,
 --  so translated strings may themselves carry {color}/{size}/{b}/{i} markup.
 -- ===========================================================================
+function i18n.line_key(scene, text)
+    return tostring(scene or "") .. ":" .. i18n.fnv1a(text)
+end
+
+function i18n.placeholder_keys(text)
+    local keys = {}
+    for name in text:gmatch(PLACEHOLDER_PATTERN) do
+        if not MARKUP_NAMES[name] then keys[#keys + 1] = name end
+    end
+    table.sort(keys)
+    return keys
+end
+
 function i18n.localize(text, scene)
     if not text or #text == 0 then return text or "" end
-    local lineKey = tostring(scene or "") .. ":" .. i18n.fnv1a(text)
+    local lineKey = i18n.line_key(scene, text)
     local line = i18n.lines[lineKey]
-    if line ~= nil and #tostring(line) > 0 then return tostring(line) end
+    if line == nil or line == "" then
+        local studioKeys = i18n.strings.__studio_portable_lines
+        local relative = type(scene) == "string" and scene:match("^projects/[^/]+/(.+)$")
+        if type(studioKeys) == "table" and relative then
+            local portable = i18n.line_key(relative, text)
+            if studioKeys[portable] == 1 then
+                lineKey, line = portable, i18n.lines[portable]
+            end
+        end
+    end
+    if line ~= nil and #tostring(line) > 0 then
+        local expansion = i18n.strings.__studio_expand_lines
+        if type(expansion) == "table" and expansion[lineKey] == 1 then
+            return i18n.expand(tostring(line))
+        end
+        return tostring(line)
+    end
     return i18n.expand(text)
 end
 
@@ -497,7 +527,7 @@ function i18n.translate(text, params)
         template = i18n.localize(text)
     end
     if not params or next(params) == nil then return template end
-    return (template:gsub("{([%w_]+)}", function(name)
+    return (template:gsub(PLACEHOLDER_PATTERN, function(name)
         if MARKUP_NAMES[name] then return "{" .. name .. "}" end
         if params[name] ~= nil and name ~= "" then
             return tostring(params[name])

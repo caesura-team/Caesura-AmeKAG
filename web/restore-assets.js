@@ -10,15 +10,35 @@ function validPath(path) {
     && !path.startsWith('/') && !path.includes('..') && !/[\x00-\x1f\\:]/.test(path)
 }
 
-async function readResponseBytes(response, maxBytes) {
+function matchesRange(bytes, offset, chunk) {
+  const previous = new DataView(bytes.buffer, bytes.byteOffset + offset, chunk.byteLength)
+  const current = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  const wholeWords = chunk.byteLength - chunk.byteLength % 4
+  // Stream chunks can begin at unaligned offsets. DataView compares words
+  // without rounding those offsets or ignoring the final bytes.
+  for (let index = 0; index < wholeWords; index += 4) {
+    if (previous.getUint32(index) !== current.getUint32(index)) return false
+  }
+  for (let index = wholeWords; index < chunk.byteLength; index++) {
+    if (previous.getUint8(index) !== current.getUint8(index)) return false
+  }
+  return true
+}
+
+export function equalAssetBytes(left, right) {
+  return left === right || (left.byteLength === right.byteLength && matchesRange(left, 0, right))
+}
+
+async function readResponseBytes(response, maxBytes, reuseBytes) {
   if (!response?.ok) throw new Error('Asset fetch failed: ' + (response?.status ?? 'unavailable'))
   if (!response.body?.getReader) throw new Error('Asset byte stream unavailable')
   const reader = response.body.getReader()
   try {
-    if (Number(response.headers?.get('content-length')) > maxBytes) {
+    const advertised = Number(response.headers?.get('content-length'))
+    if (advertised > maxBytes) {
       throw new Error('Asset exceeds encoded size limit')
     }
-    let bytes = new Uint8Array(0)
+    let bytes
     let size = 0
     while (true) {
       const { done, value } = await reader.read()
@@ -28,10 +48,18 @@ async function readResponseBytes(response, maxBytes) {
       if (!ArrayBuffer.isView(value) || value.BYTES_PER_ELEMENT !== 1) throw new Error('Invalid asset byte stream')
       const nextSize = size + value.byteLength
       if (nextSize > maxBytes) throw new Error('Asset exceeds encoded size limit')
-      if (nextSize > bytes.byteLength) {
-        const capacity = Math.min(maxBytes, Math.max(nextSize, bytes.byteLength * 2, 4096))
+      if (!bytes && reuseBytes && nextSize <= reuseBytes.byteLength && matchesRange(reuseBytes, size, value)) {
+        size = nextSize
+        continue
+      }
+      if (!bytes || nextSize > bytes.byteLength) {
+        // Use Content-Length to avoid overshooting the exact allocation. Actual
+        // streamed bytes still determine growth and uphold the size limit.
+        const growthLimit = Number.isSafeInteger(advertised) && advertised >= nextSize
+          ? advertised : maxBytes
+        const capacity = Math.min(growthLimit, Math.max(nextSize, (bytes?.byteLength ?? 0) * 2, 4096))
         const grown = new Uint8Array(capacity)
-        grown.set(bytes)
+        if (size > 0) grown.set((bytes ?? reuseBytes).subarray(0, size))
         bytes = grown
       }
       // Copy before reading again; the reader may reuse its backing buffer.
@@ -40,6 +68,7 @@ async function readResponseBytes(response, maxBytes) {
       size = nextSize
     }
     if (size === 0) throw new Error('Asset data is empty')
+    if (!bytes) return size === reuseBytes.byteLength ? reuseBytes : new Uint8Array(reuseBytes.subarray(0, size))
     return bytes.byteLength === size ? bytes : bytes.slice(0, size)
   } catch (error) {
     try { await reader.cancel() } catch { /* Preserve the original read failure. */ }
@@ -49,14 +78,16 @@ async function readResponseBytes(response, maxBytes) {
   }
 }
 
-/** Shared bounded reader for image, font and audio preparation. Returns an
- *  owned Uint8Array; callers must decode it before committing live state. */
-export async function readAssetBytes(path, { fetchImpl = globalThis.fetch, assetUrl = value => value, maxBytes = MAX_IMAGE_BYTES } = {}) {
+/** Read a bounded, owned byte buffer. A caller may supply its immutable
+ *  existing buffer for reuse after an exact match with the complete stream. */
+export async function readAssetBytes(path, {
+  fetchImpl = globalThis.fetch, assetUrl = value => value, maxBytes = MAX_IMAGE_BYTES, reuseBytes,
+} = {}) {
   if (!validPath(path)) throw new Error('Unsafe asset path')
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes > MAX_IMAGE_BYTES) {
     throw new Error('Invalid asset byte limit')
   }
-  return readResponseBytes(await fetchImpl(await assetUrl(path)), maxBytes)
+  return readResponseBytes(await fetchImpl(await assetUrl(path)), maxBytes, reuseBytes)
 }
 
 async function decodeBrowserImage(bytes) {

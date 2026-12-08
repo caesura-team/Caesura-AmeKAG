@@ -1,0 +1,44 @@
+const { contextBridge, ipcRenderer } = require('electron')
+
+contextBridge.exposeInMainWorld('caesuraStudio', {
+  authorPlatform: process.platform,
+  openGuide: () => ipcRenderer.invoke('studio:open-guide'),
+  initialProject: () => ipcRenderer.invoke('studio:initial-project'),
+  openProject: () => ipcRenderer.invoke('studio:open-project'),
+  onCloseRequested: callback => {
+    const listener = () => callback()
+    ipcRenderer.on('studio:close-requested', listener)
+    return () => { ipcRenderer.removeListener('studio:close-requested', listener) }
+  },
+  confirmWindowClose: () => ipcRenderer.invoke('studio:confirm-window-close'),
+  reopenProject: projectId => ipcRenderer.invoke('studio:reopen-project', projectId),
+  closeProject: sessionId => ipcRenderer.invoke('studio:close-project', sessionId),
+  recentProjects: () => ipcRenderer.invoke('studio:recent-projects'),
+  listAssets: sessionId => ipcRenderer.invoke('studio:list-assets', sessionId),
+  assetPreviewUrl: (sessionId, path) => ipcRenderer.invoke('studio:asset-preview-url', sessionId, path),
+  importAsset: (sessionId, kind) => ipcRenderer.invoke('studio:import-asset', sessionId, kind),
+  readDocument: (sessionId, path) => ipcRenderer.invoke('studio:read-document', sessionId, path),
+  saveDocument: (sessionId, path, text, revision) =>
+    ipcRenderer.invoke('studio:save-document', sessionId, path, text, revision),
+  loadDraft: (sessionId, path) => ipcRenderer.invoke('studio:load-draft', sessionId, path),
+  storeDraft: (sessionId, draft) => ipcRenderer.invoke('studio:store-draft', sessionId, draft),
+  clearDraft: (sessionId, path, text) => ipcRenderer.invoke('studio:clear-draft', sessionId, path, text),
+  createProject: template => ipcRenderer.invoke('studio:create-project', template),
+  duplicateProject: sessionId => ipcRenderer.invoke('studio:duplicate-project', sessionId),
+  previewStart: sessionId => ipcRenderer.invoke('studio:preview-start', sessionId),
+  previewFrame: (sessionId, input) => ipcRenderer.invoke('studio:preview-frame', sessionId, input),
+  checkProject: (sessionId, target) => ipcRenderer.invoke('studio:check-project', sessionId, target),
+  localizeLint: (sessionId, language) => ipcRenderer.invoke('studio:localize-lint', sessionId, language),
+  localizeExport: (sessionId, language) => ipcRenderer.invoke('studio:localize-export', sessionId, language),
+  localizePreview: (sessionId, language) => ipcRenderer.invoke('studio:localize-preview', sessionId, language),
+  localizeApply: (sessionId, language, revision) => ipcRenderer.invoke('studio:localize-apply', sessionId, language, revision),
+  assetReferences: (sessionId, asset, newLeaf) => ipcRenderer.invoke('studio:asset-references', sessionId, asset, newLeaf),
+  assetRename: (sessionId, asset, newLeaf, revision) => ipcRenderer.invoke('studio:asset-rename', sessionId, asset, newLeaf, revision),
+  sceneBoundaries: (sessionId, request) => ipcRenderer.invoke('studio:scene-boundaries', sessionId, request),
+  startExport: (sessionId, target) => ipcRenderer.invoke('studio:start-export', sessionId, target),
+  exportStatus: (sessionId, jobId) => ipcRenderer.invoke('studio:export-status', sessionId, jobId),
+  cancelExport: (sessionId, jobId) => ipcRenderer.invoke('studio:cancel-export', sessionId, jobId),
+  showExport: (sessionId, jobId) => ipcRenderer.invoke('studio:show-export', sessionId, jobId),
+  exportWindows: sessionId => ipcRenderer.invoke('studio:export-windows', sessionId),
+  exportWeb: sessionId => ipcRenderer.invoke('studio:export-web', sessionId),
+})

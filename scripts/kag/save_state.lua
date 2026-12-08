@@ -62,8 +62,9 @@ local function textbox_style(value)
     -- malformed slot: cl replays this table without scheduler coercion.
     for key, spec in pairs(schema.specs("textbox")) do
         local field = restored[key]
-        if type(field) ~= spec.type or (spec.type == "number"
-            and ((spec.min and field < spec.min) or (spec.max and field > spec.max))) then
+        if (key ~= "dock_bottom" or field ~= nil)
+            and (type(field) ~= spec.type or (spec.type == "number"
+                and ((spec.min and field < spec.min) or (spec.max and field > spec.max)))) then
             error("Invalid saved textbox_style." .. key, 0)
         end
     end

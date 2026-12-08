@@ -36,6 +36,9 @@
 //    --out <dir>       package destination (default dist/<game-name>)
 //    --assets <dir>    author asset source over the shared pool, shipped as assets/
 //    --no-web-build    reuse an existing web/dist; do not (re)build it
+//    --offline         use only the precompiled player and offline interpreters
+//    --output-root <dir> authorize outputs below an existing absolute folder
+//    --python <path>   use this absolute Python executable for --zip
 //    --skip-check      skip ordinary lint, while retaining required capability checks
 //    --release         also print the CPack desktop-Release handoff (docs only)
 //    --entry <scene>   select the bundle's default startup scene
@@ -51,7 +54,7 @@ import { createHash } from 'node:crypto'
 import { luaLiteralValue } from '../web/lua-value.js'
 import { copyDirectorySync } from './copy_tree.mjs'
 import { writeOfflineManifest } from './offline_manifest.mjs'
-import { join, resolve, dirname, basename, relative, isAbsolute } from 'node:path'
+import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { webCatalogSha256, verifyWebCapabilityProfile, createPackagedWebCapabilityProfile } from './web_capability_profile.mjs'
@@ -113,6 +116,9 @@ Options
   --out <dir>       package destination (default dist/<game-name>)
   --assets <dir>    author asset source (default: project assets/ over shared pool)
   --no-web-build    reuse an existing web/dist; do not (re)build it
+  --offline         use only the precompiled player and offline interpreters
+  --output-root <dir> authorize outputs below an existing absolute folder
+  --python <path>   use this absolute Python executable for --zip
   --skip-check      skip ordinary lint; required capability checks still run
   --release         also print the CPack desktop-Release handoff (docs only)
   --entry <scene>   select the bundle's default startup scene
@@ -129,7 +135,7 @@ Exit: 0 = packaged, 1 = any step failed.`)
 //   (build/lua/<config>/lua[.exe], present after cmake --build) -> PATH
 //   lua5.4 / lua. FATAL only when ALL levels miss, listing every location
 //   probed (honest diagnostics; never a silent skip).
-function probeLua() {
+function probeLua(offline) {
   const configured = process.env.CAESURA_LUA
   if (configured !== undefined) {
     // Like Path.resolve() in caesura_build.py, a relative environment override
@@ -138,23 +144,26 @@ function probeLua() {
     let selected = null
     try {
       const path = resolve(configured)
-      if (configured && statSync(path).isFile()) selected = path
+      if (configured && (!offline || isAbsolute(configured)) && statSync(path).isFile()) selected = path
     } catch { /* Missing/inaccessible paths are an explicit configuration error. */ }
     if (!selected) fail('CAESURA_LUA does not point at a Lua interpreter: ' + (configured || '<empty>'))
     return selected
   }
-  const candidates = [
-    'external/lua/lua.exe', 'external/lua/lua',
-    'build/lua/Release/lua.exe', 'build/lua/Release/lua',
-    'build/lua/Debug/lua.exe', 'build/lua/Debug/lua',
-    'build/lua/RelWithDebInfo/lua.exe', 'build/lua/RelWithDebInfo/lua',
-    'build/lua/MinSizeRel/lua.exe', 'build/lua/MinSizeRel/lua',
-    'build/lua/lua.exe', 'build/lua/lua',
-  ]
+  const candidates = ['external/lua/lua.exe', 'external/lua/lua']
+  if (!offline) {
+    candidates.push(
+      'build/lua/Release/lua.exe', 'build/lua/Release/lua',
+      'build/lua/Debug/lua.exe', 'build/lua/Debug/lua',
+      'build/lua/RelWithDebInfo/lua.exe', 'build/lua/RelWithDebInfo/lua',
+      'build/lua/MinSizeRel/lua.exe', 'build/lua/MinSizeRel/lua',
+      'build/lua/lua.exe', 'build/lua/lua',
+    )
+  }
   for (const c of candidates) {
     const p = join(ROOT, c)
     if (existsSync(p)) return p
   }
+  if (offline) return null
   // PATH lua5.4 / lua (mirrors `command -v` without a shell layer).
   const win = process.platform === 'win32'
   const dirs = (process.env.PATH || '').split(win ? ';' : ':')
@@ -169,15 +178,10 @@ function probeLua() {
   return null
 }
 
-const LUA_PATH = probeLua()
-if (!LUA_PATH) {
-  fail('no Lua interpreter (probed: external/lua/lua[.exe], build/lua/{Release,Debug,RelWithDebInfo,MinSizeRel}/lua[.exe], build/lua/lua[.exe], PATH lua5.4/lua)')
-}
-
 // ------------------------------------------------------------- options ------
 const argv = process.argv.slice(2)
 let OUT = '', ASSET_SRC = '', NO_WEB_BUILD = false, RELEASE = false, SKIP_CHECK = false, DEFER_COMPLETE = false,
-    ENTRY = '', ZIP_ARCHIVE = ''
+    ENTRY = '', ZIP_ARCHIVE = '', OFFLINE = false, OUTPUT_ROOT = '', PYTHON = ''
 const POSITIONAL = []
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i]
@@ -185,6 +189,9 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--assets') { ASSET_SRC = argv[++i]; if (ASSET_SRC === undefined) fail('--assets requires a value') }
   else if (a === '--entry') { ENTRY = argv[++i]; if (ENTRY === undefined) fail('--entry requires a value') }
   else if (a === '--zip') { ZIP_ARCHIVE = argv[++i]; if (ZIP_ARCHIVE === undefined) fail('--zip requires a value') }
+  else if (a === '--output-root') { OUTPUT_ROOT = argv[++i]; if (!OUTPUT_ROOT) fail('--output-root requires a directory') }
+  else if (a === '--python') { PYTHON = argv[++i]; if (!PYTHON) fail('--python requires an executable') }
+  else if (a === '--offline') { OFFLINE = true; NO_WEB_BUILD = true }
   else if (a === '--no-web-build') { NO_WEB_BUILD = true }
   else if (a === '--skip-check') { SKIP_CHECK = true }
   // The creator wrapper reports completion after all requested targets commit.
@@ -193,6 +200,19 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '-h' || a === '--help') { printHelp(); process.exit(0) }
   else if (a.startsWith('-')) fail('unknown option: ' + a)
   else POSITIONAL.push(a)
+}
+
+const LUA_PATH = probeLua(OFFLINE)
+if (!LUA_PATH) {
+  fail(OFFLINE ? 'offline export requires the bundled Lua interpreter or an absolute CAESURA_LUA'
+    : 'no Lua interpreter (probed: external/lua/lua[.exe], build/lua/{Release,Debug,RelWithDebInfo,MinSizeRel}/lua[.exe], build/lua/lua[.exe], PATH lua5.4/lua)')
+}
+if (ZIP_ARCHIVE && OFFLINE && !PYTHON) fail('offline --zip requires an explicit --python executable')
+if (PYTHON) {
+  if (!isAbsolute(PYTHON) || !existsSync(PYTHON) || !statSync(PYTHON).isFile()) {
+    fail('--python must point at an absolute Python executable')
+  }
+  PYTHON = realpathSync(PYTHON)
 }
 
 // ------------------------------------------------- 1. resolve input ----------
@@ -256,21 +276,28 @@ pkg('input: ' + KAGS.length + ' scene(s) -> ' + KAGS_DISPLAY.join(' '))
 const FIRST = KAGS[0]
 let GAME_NAME = basename(statSync(firstInput).isDirectory() ? firstInput : dirname(FIRST))
 if (GAME_NAME === '.' || GAME_NAME === '') GAME_NAME = basename(FIRST, '.ks')
-if (!OUT) OUT = 'dist/' + GAME_NAME
+let allowed = realpathSync(ROOT)
+if (OUTPUT_ROOT) {
+  if (!isAbsolute(OUTPUT_ROOT)) fail('--output-root requires an absolute directory')
+  try {
+    allowed = realpathSync(OUTPUT_ROOT)
+    if (!statSync(allowed).isDirectory()) fail('--output-root must be an existing directory')
+    noOutputLinks(allowed)
+  } catch (error) { fail('cannot authorize --output-root: ' + error.message) }
+}
+function isBelow(parent, candidate) {
+  const rel = relative(parent, candidate)
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)
+}
+if (!OUT) OUT = OUTPUT_ROOT ? join(allowed, GAME_NAME) : 'dist/' + GAME_NAME
 const FINAL_OUT = canonicalOutputPath(p2r(OUT))
 const FINAL_ZIP = ZIP_ARCHIVE ? canonicalOutputPath(p2r(ZIP_ARCHIVE)) : null
 let OUT_PATH = FINAL_OUT
-// t186 A2: Node fs.rmSync has NO '..' refusal — it deletes exactly what the
-// resolved path names (verified: rmSync on '../x' removes the sibling dir,
-// unlike GNU coreutils rm which refuses; the old .sh leaned on that coreutils
-// refusal + set -e). Guard so a CLI --out that escapes the repo root cannot
-// recursively delete anything outside it. Allowed: any path strictly inside
-// ROOT (e.g. dist/<game>). Denied: ROOT itself, '..' traversal, absolute
-// paths outside ROOT.
-{
-  const rel = relative(realpathSync(ROOT), OUT_PATH)
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
-    fail('--out must stay inside the repo root (' + ROOT + '); resolved OUT_PATH=' + OUT_PATH + ' — allowed form: dist/<game> or another repo-relative subdirectory')
+for (const [flag, path] of [['--out', FINAL_OUT], ['--zip', FINAL_ZIP]]) {
+  if (!path) continue
+  if (!isBelow(allowed, path)) {
+    const scope = OUTPUT_ROOT ? 'the selected output root' : 'the repo root'
+    fail(flag + ' must stay inside ' + scope + ' (' + allowed + '): ' + path)
   }
 }
 
@@ -281,7 +308,7 @@ const OUTPUT_LEDGER = '.caesura-output.json'
 const ownedStages = []
 process.once('exit', () => {
   for (const directory of ownedStages) {
-    try { rmSync(directory, { recursive: true, force: true }) } catch { /* exclusive scratch only */ }
+    try { noOutputLinks(directory); rmSync(directory, { recursive: true, force: true }) } catch { /* exclusive scratch only */ }
   }
 })
 function noOutputLinks(path) {
@@ -343,8 +370,9 @@ function prepareArchive(path) {
   return [state, receiptState]
 }
 function privateStage(destination) {
-  // Keep incomplete work outside the delivery parent, even after a hard kill.
-  const parent = dirname(dirname(destination))
+  // An explicitly selected root bounds scratch as well as final outputs.
+  // Stage beside the destination so publication stays on the same volume.
+  const parent = OUTPUT_ROOT ? dirname(destination) : dirname(dirname(destination))
   noOutputLinks(destination)
   mkdirSync(parent, { recursive: true })
   const directory = mkdtempSync(join(parent, '.' + basename(destination) + '.staging-'))
@@ -470,7 +498,9 @@ const DEPENDENCIES_PATH = join(STAGE, 'asset-dependencies.json')
 try {
   const baked = [...KAGS_DISPLAY]
   BAKED_SCENE_PATHS = baked
-  const rr = spawnSync(LUA_PATH, [join(ROOT, 'scripts', 'ks_bake.lua'), ...baked, '--web', STAGE], { cwd: ROOT, stdio: 'inherit' })
+  const bakeArgs = [join(ROOT, 'scripts', 'ks_bake.lua'), ...baked, '--web', STAGE]
+  if (OFFLINE) bakeArgs.push('--prepared-web-dir')
+  const rr = spawnSync(LUA_PATH, bakeArgs, { cwd: ROOT, stdio: 'inherit' })
   if (rr.status !== 0) {
     pkg('FAIL: ks_bake web bundle failed')
     process.exit(1)
@@ -562,6 +592,7 @@ if (!NO_WEB_BUILD) {
   }
 }
 if (!existsSync(join(WEB_DIST, 'index.html'))) {
+  if (OFFLINE) fail('the installed precompiled Web player is missing: ' + WEB_DIST)
   console.log()
   pkg('FAIL: web player not built (missing ' + WEB_DIST + '/index.html).')
   pkg('  Build it once with:  (cd web && npm install && node_modules/.bin/vite build)')
@@ -583,11 +614,11 @@ let previousOutput, previousZip, previousReceipt
 try {
   previousOutput = prepareOutput(FINAL_OUT)
   if (FINAL_ZIP) {
-    const archiveRelative = relative(FINAL_OUT, FINAL_ZIP)
-    const outputRelative = relative(FINAL_ZIP, FINAL_OUT)
-    if ((!archiveRelative.startsWith('..') && !isAbsolute(archiveRelative)) ||
-        (!outputRelative.startsWith('..') && !isAbsolute(outputRelative))) {
-      throw new Error('--zip must not overlap the output directory')
+    for (const archivePath of [FINAL_ZIP, zipReceipt(FINAL_ZIP)]) {
+      if (relative(FINAL_OUT, archivePath) === '' || isBelow(FINAL_OUT, archivePath) ||
+          isBelow(archivePath, FINAL_OUT)) {
+        throw new Error('--zip must not overlap the output directory')
+      }
     }
     ;[previousZip, previousReceipt] = prepareArchive(FINAL_ZIP)
   }
@@ -601,11 +632,20 @@ mkdirSync(join(OUT_PATH, 'scripts'), { recursive: true })
 mkdirSync(join(OUT_PATH, 'assets'), { recursive: true })
 
 writeFileSync(join(OUT_PATH, 'index.html'), configuredHtml)
-if (existsSync(join(WEB_DIST, 'sw.js'))) copyFileSync(join(WEB_DIST, 'sw.js'), join(OUT_PATH, 'sw.js'))
+// The generated worker is finalized in the writable delivery staging tree.
+const builtWorker = join(WEB_DIST, 'sw.js')
+if (existsSync(builtWorker)) writeFileSync(join(OUT_PATH, 'sw.js'), readFileSync(builtWorker))
 if (existsSync(join(WEB_DIST, 'manifest.webmanifest'))) copyFileSync(join(WEB_DIST, 'manifest.webmanifest'), join(OUT_PATH, 'manifest.webmanifest'))
-if (existsSync(join(WEB_DIST, 'web-assets'))) copyDirectorySync(join(WEB_DIST, 'web-assets'), join(OUT_PATH, 'web-assets'))
+// An installed tool can be read-only. Private stage copies must allow
+// author asset overlays, pruning, publication, and failure cleanup.
+const stageCopyOptions = { writable: true }
+if (existsSync(join(WEB_DIST, 'web-assets'))) {
+  copyDirectorySync(join(WEB_DIST, 'web-assets'), join(OUT_PATH, 'web-assets'), stageCopyOptions)
+}
 else pkg('WARN: ' + join(WEB_DIST, 'web-assets') + ' missing — packaged player may ship without wasm/chunks') // t186 NIT: loud WARN, skip semantics kept
-if (existsSync(join(WEB_DIST, 'scripts'))) copyDirectorySync(join(WEB_DIST, 'scripts'), join(OUT_PATH, 'scripts'))
+if (existsSync(join(WEB_DIST, 'scripts'))) {
+  copyDirectorySync(join(WEB_DIST, 'scripts'), join(OUT_PATH, 'scripts'), stageCopyOptions)
+}
 
 // Preserve the verified build's script index along with its matching Lua tree.
 
@@ -627,7 +667,7 @@ pruneTree(join(OUT_PATH, 'scripts'))
 // Shared template resources remain available. Author files are copied last,
 // including same-name overrides, and always land under the package's assets/.
 for (const source of ASSET_ROOTS) {
-  copyDirectorySync(source, join(OUT_PATH, 'assets'))
+  copyDirectorySync(source, join(OUT_PATH, 'assets'), stageCopyOptions)
   pkg('asset source: ' + toPosix(source) + ' -> assets/')
 }
 if (!ASSET_ROOTS.length) pkg('WARN: no shared or project assets found')
@@ -791,12 +831,13 @@ if (ZIP_ARCHIVE) {
   const stagedZip = join(privateStage(FINAL_ZIP), basename(FINAL_ZIP))
   let zr
   try {
-    zr = spawnSync('python', ['-c', ZIP_CODE, OUT_PATH, stagedZip], { stdio: 'inherit' })
+    const invocation = PYTHON ? ['-I', '-B', '-c'] : ['-c']
+    zr = spawnSync(PYTHON || 'python', [...invocation, ZIP_CODE, OUT_PATH, stagedZip], { stdio: 'inherit' })
   } catch (e) {
     pkg('FAIL: python not available for --zip: ' + e.message)
     process.exit(1)
   }
-  if (zr.error) {
+  if (zr.error && !PYTHON) {
     try {
       zr = spawnSync('python3', ['-c', ZIP_CODE, OUT_PATH, stagedZip], { stdio: 'inherit' })
     } catch (e) {

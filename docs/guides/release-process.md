@@ -681,3 +681,28 @@ gh run list --workflow release.yml --limit 5
 # manual publishing is a separate G3 action (not run by release.yml):
 # gh release create v1.1.0 <verified-final-package> --title "Caesura (AmeKAG) v1.1.0" --notes-file CHANGELOG.md --draft
 ```
+
+## Studio macOS distribution check
+
+Use the release team's Developer ID Application identity and notary credentials on a configured Mac. Build a DMG containing the signed Studio app and its nested code. The finalizer checks the app on a read-only mount, signs a private copy of the DMG, submits it to Apple, staples the accepted ticket, and runs the distribution validator. Use a fresh directory outside the repository for the resulting DMG and receipts. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+```bash
+python3 -I scripts/finalize_studio_macos_distribution.py \
+  --dmg "/absolute/path/Caesura-Studio-0.1.0-macOS-arm64.dmg" \
+  --sha256 "$STUDIO_INPUT_DMG_SHA256" --team-id "$STUDIO_TEAM_ID" \
+  --identity "$STUDIO_DEVELOPER_ID_SHA1" --keychain-profile "$STUDIO_NOTARY_PROFILE" \
+  --attempt "/absolute/path/studio-distribution-finalization"
+```
+
+Use the path and digest from a `DISTRIBUTION_VERIFIED` receipt for first-launch acceptance. The finalizer leaves the input DMG intact. If the command stops after submission, use the ID and signed image digest in `submission.json` to check the existing submission with `notarytool`, then staple and verify the same staged copy. Keep the notarization log with the release evidence.
+
+For independent verification of an already-stapled DMG, run the validator with the recorded final digest and expected Team ID.
+
+```bash
+python3 -I scripts/verify_studio_macos_distribution.py \
+  --dmg "/absolute/path/Caesura-Studio-0.1.0-macOS-arm64.dmg" \
+  --sha256 "$STUDIO_DMG_SHA256" --team-id "$STUDIO_TEAM_ID" \
+  --attempt "/absolute/path/studio-distribution-evidence"
+```
+
+An `APPLE_CHECKS_PASSED` result binds Apple's signature, stapled-ticket and Gatekeeper assessments to the logged DMG and to the Studio app on its read-only mount. Keep the receipt and command logs with the release evidence. Complete the first-launch acceptance separately by downloading the same DMG on a clean Mac, dragging Studio into Applications, and opening it through Finder with Gatekeeper enabled. [Apple Gatekeeper assessment guidance](https://developer.apple.com/library/archive/technotes/tn2206/)

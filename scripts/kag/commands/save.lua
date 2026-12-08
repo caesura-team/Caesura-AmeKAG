@@ -213,6 +213,7 @@ local function capture_state(ctx)
                 color = _type(st.color) == "string" and st.color or "0,0,0",
                 opacity = st.opacity or 200,
                 visible = st.visible ~= false,
+                dock_bottom = st.dock_bottom,
             }
         end
     end

@@ -95,6 +95,32 @@ local function resolve_line_height(ctx)
     return line_height
 end
 
+local DOCKED_NAME_GAP = 16
+
+local function fit_docked_box(node, width, height, desired_height)
+    local box_height = math.min(height, desired_height)
+    local top = height - box_height
+    local moved = node and (node.x ~= 0 or node.y ~= top or node.w ~= width or node.h ~= box_height)
+    if moved then
+        node.x, node.y, node.w, node.h = 0, top, width, box_height
+    end
+    return top, box_height, moved
+end
+
+local function docked_dialogue_y(ctx, width, height, line_height, has_speaker)
+    local style = ctx.textbox_style
+    if style and style.dock_bottom and style.visible then
+        local speaker_space = has_speaker and line_height + DOCKED_NAME_GAP or 0
+        local desired_height = math.max(style.h, speaker_space + line_height)
+        local layers = require("layers")
+        local box = layers.get("_textbox")
+        local top, box_height, moved = fit_docked_box(box, width, height, desired_height)
+        if moved then layers.mark_dirty(box) end
+        local inset = math.max(speaker_space, math.min(60, math.floor(box_height / 2)))
+        return top + math.min(inset, math.max(0, box_height - line_height))
+    end
+end
+
 local function resolve_max_width(ctx, params, x)
     local explicit = params.max_width
     if explicit and explicit > 0 then return explicit end
@@ -210,8 +236,14 @@ local function _drawMessage(ctx, entry, yOverride)
                 clamp_byte(tr or 255), clamp_byte(tg or 255),
                 clamp_byte(tb or 255), 255)
         else
+            local style = ctx.textbox_style
+            local nameY = 540
+            if style and style.dock_bottom and style.visible then
+                local box = require("layers").get("_textbox")
+                nameY = math.max(box and box.y or 0, msgY - lineHeight - DOCKED_NAME_GAP)
+            end
             TextScene.add_text(
-                ctx, "[" .. speaker .. "]", opts.nameX or 540, 540, color,
+                ctx, "[" .. speaker .. "]", opts.nameX or 540, nameY, color,
                 nil, 1, false, false, true)
         end
     end
@@ -379,18 +411,25 @@ schema.define("textbox", {
     color   = { type = "string", default = "0,0,0" },
     opacity = { type = "number", default = 200, min = 0, max = 255 },
     visible = { type = "boolean", default = true },
+    dock_bottom = { type = "boolean", desc = "Fit the box to the logical viewport bottom and reserve room for dialogue and speaker rows" },
 })
 
 function TextCommands.textbox(ctx, params)
     ctx.textbox_style = {
         x = params.x, y = params.y, w = params.w, h = params.h,
         color = params.color, opacity = params.opacity, visible = params.visible,
+        dock_bottom = params.dock_bottom,
     }
     local layers = require("layers")
     local bg = layers.ensure(ctx, "_textbox", 2)  -- below message text
     bg.visible = params.visible
-    bg.x, bg.y = params.x, params.y
-    bg.w, bg.h = params.w, params.h
+    if params.dock_bottom then
+        local width, height = require("viewport").wh()
+        fit_docked_box(bg, width, height, params.h)
+    else
+        bg.x, bg.y = params.x, params.y
+        bg.w, bg.h = params.w, params.h
+    end
     -- color "r,g,b" -> solid texture (backend.create_solid_texture)
     local r, g, b = params.color:match("(%d+),%s*(%d+),%s*(%d+)")
     if r then
@@ -801,7 +840,8 @@ function TextCommands.ch(ctx, params)
     -- speaker line; NVL mode continues at the accumulated cursor (reset by
     -- [nvl]/[nvl clear]/[p] to the top of the page). 580 was the 720-px
     -- baseline; at H it becomes H - 140 so the box hugs the bottom.
-    local msgY = nvl and (ctx.textCursorY or NVL_Y0) or math.max(0, vh - 140)
+    local msgY = nvl and (ctx.textCursorY or NVL_Y0)
+        or docked_dialogue_y(ctx, vw, vh, lineHeight, #speaker > 0) or math.max(0, vh - 140)
     local maxWidth = nvl and math.max(1, vw - 96)
         or resolve_max_width(ctx, params, msgX)
 
@@ -878,6 +918,10 @@ function TextCommands.text(ctx, params)
     local lineHeight = resolve_line_height(ctx)
     local x = nvl and NVL_X or 32
     local y = nvl and (ctx.textCursorY or NVL_Y0) or 580
+    if not nvl and ctx.textbox_style and ctx.textbox_style.dock_bottom then
+        local width, height = require("viewport").wh()
+        y = docked_dialogue_y(ctx, width, height, lineHeight, false) or y
+    end
     local maxWidth = nvl and NVL_MAX_WIDTH or resolve_max_width(ctx, params, x)
 
     -- Record the page source for the language hot-switch redraw, then
@@ -1506,8 +1550,10 @@ function TextCommands.endbutton(ctx, params)
         local buttons = ctx._choiceButtonsActive
         if not buttons then return end
         local vw, _ = require("viewport").wh()
-        for _, choice in ipairs(buttons) do
+        for index, choice in ipairs(buttons) do
+            local next_choice = buttons[index + 1]
             if y >= (choice.y - 6) and y <= (choice.y + choice.h + 10)
+               and (not next_choice or y < next_choice.y)
                and x >= 0 and x <= (vw or 1920) then
                 ctx._selectedChoice = choice
                 ctx._choiceMode = false

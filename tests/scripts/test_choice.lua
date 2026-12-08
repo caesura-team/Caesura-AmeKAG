@@ -37,13 +37,13 @@ check("endbutton installs choice mode", ctx._choiceMode == true)
 check("choice buttons active", ctx._choiceButtonsActive ~= nil and #ctx._choiceButtonsActive == 2)
 check("button regions assigned", ctx._choiceButtonsActive[1].y ~= nil)
 
--- Simulate a click at the second button: hit-test via the installed handler
+-- The first visible pixel of the second row belongs to the second choice.
 local handler = _G._KAG_onClick
 check("click handler installed", type(handler) == "function")
 _G._GAME_MOUSE_X = 100
-_G._GAME_MOUSE_Y = ctx._choiceButtonsActive[2].y + 5  -- inside button 2 region
+_G._GAME_MOUSE_Y = ctx._choiceButtonsActive[2].y
 pcall(handler)
-check("choice 2 selected", ctx._selectedChoice ~= nil and ctx._selectedChoice.target == "*right")
+check("choice 2 selected at its top edge", ctx._selectedChoice ~= nil and ctx._selectedChoice.target == "*right")
 check("choice mode cleared", ctx._choiceMode == false)
 check("waiting_input cleared", ctx.waiting_input == false)
 check("handler restored", _G._KAG_onClick ~= handler or _G._KAG_onClick == nil)
@@ -61,10 +61,10 @@ local ctx2 = {
     _choiceButtons = { { text = "Only", target = "*only" } },
 }
 local choiceCo2 = start_choice(ctx2)
-_G._GAME_MOUSE_X = 700   -- right of the 600 hit-box
-_G._GAME_MOUSE_Y = 500
+_G._GAME_MOUSE_X = -1
+_G._GAME_MOUSE_Y = ctx2._choiceButtonsActive[1].y + 5
 local h2 = _G._KAG_onClick
-pcall(h2)
+assert(pcall(h2))
 check("out-of-box click not selected", ctx2._selectedChoice == nil)
 assert(coroutine.close(choiceCo2))
 

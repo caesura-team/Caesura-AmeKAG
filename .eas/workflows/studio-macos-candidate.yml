@@ -1,0 +1,56 @@
+name: Studio macOS candidate
+run_name: Studio macOS ${{ inputs.source_sha }}
+
+defaults:
+  image: macos-tahoe-26.5-xcode-26.6
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+        description: Source commit recorded by the candidate producer
+      archive_sha256:
+        type: string
+        required: true
+        description: SHA-256 of the uploaded source bundle based on v1.1.0
+      baseline_source_sha:
+        type: string
+        required: true
+        description: Source commit of the previously verified Studio candidate used for the upgrade
+
+jobs:
+  candidate:
+    name: Assemble and run the unsigned offline Studio candidate
+    type: custom
+    runs_on: macos-medium
+    env:
+      CAESURA_STUDIO_SOURCE: ${{ inputs.source_sha }}
+      CAESURA_STUDIO_ARCHIVE: ${{ inputs.archive_sha256 }}
+      CAESURA_STUDIO_BASELINE_SOURCE: ${{ inputs.baseline_source_sha }}
+    steps:
+      - uses: eas/checkout
+      - name: Package and exercise the author app
+        run: |
+          set -eu
+          root="$PWD"
+          evidence="$root/studio-candidate-evidence"
+          mkdir -p "$evidence"
+          printf '%s  studio-source.bundle\n' "$CAESURA_STUDIO_ARCHIVE" | shasum -a 256 -c -
+          source="$(mktemp -d)/source"
+          git init "$source"
+          git -C "$source" fetch --depth=1 https://github.com/caesura-team/Caesura-AmeKAG.git refs/tags/v1.1.0
+          test "$(git -C "$source" rev-parse 'FETCH_HEAD^{commit}')" = 1ed5e50d19b1fe5f25ee0ee4ee87b9d0d6d58637
+          git -C "$source" checkout --detach 'FETCH_HEAD^{commit}'
+          git -C "$source" bundle verify "$root/studio-source.bundle"
+          git -C "$source" fetch "$root/studio-source.bundle" refs/heads/codex/studio-foundation
+          test "$(git -C "$source" rev-parse FETCH_HEAD)" = "$CAESURA_STUDIO_SOURCE"
+          git -C "$source" checkout --detach FETCH_HEAD
+          bash "$source/scripts/eas/studio_macos_candidate.sh" "$source" "$evidence"
+      - uses: eas/upload_artifact
+        if: ${{ always() }}
+        with:
+          type: other
+          name: studio-macos-candidate-evidence
+          path: studio-candidate-evidence/**/*
