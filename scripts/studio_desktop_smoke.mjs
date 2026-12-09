@@ -14,7 +14,7 @@ const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undef
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
-  '--recovery', '--linux-export-dialog', '--linux-cjk-font',
+  '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -371,6 +371,108 @@ if (checkRecovery) {
     assert.equal(await readFile(filename, 'utf8'), draftText)
   })
   console.log('Studio package recovered an abrupt exit, protected an external edit, and reopened the explicitly saved draft.')
+}
+
+if (modes.includes('--workbench')) {
+  const chapter = '篇章/chapter02.ks'
+  const unopened = '篇章/chapter03.ks'
+  const chapterText = '*turn\r\n[ch text="展开旧地图"]\r\n[end]\r\n'
+  const searchNeedle = '旧书钥匙🌙'
+  await mkdir(path.join(project, '篇章'))
+  await writeFile(path.join(project, chapter), chapterText)
+  await writeFile(path.join(project, unopened), `[ch text="${searchNeedle}"]\r\n[end]\r\n`)
+  const modifier = process.platform === 'darwin' ? 4 : 2
+  const divider = 'document.querySelector(\'[aria-label="调整左侧栏宽度"]\')'
+  const paletteInput = 'document.querySelector(".studio-quick-field input")'
+  let navigatorWidth
+
+  async function press(call, key, code, windowsVirtualKeyCode, modifiers = 0) {
+    const event = { key, code, windowsVirtualKeyCode, modifiers }
+    await call('Input.dispatchKeyEvent', { ...event, type: 'keyDown' })
+    await call('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
+  }
+
+  async function capture(call, name) {
+    const screenshot = await call('Page.captureScreenshot', { format: 'png' })
+    await writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(screenshot.data, 'base64'))
+  }
+
+  await withStudio('workbench', async ({ call, evaluate }) => {
+    await press(call, 'p', 'KeyP', 80, modifier)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open focus')
+    await call('Input.insertText', { text: 'chpt2:2' })
+    await until(() => evaluate('document.querySelector(".studio-quick [aria-selected=true]")?.innerText.includes("chapter02.ks")'), 'the fuzzy match')
+    await capture(call, 'workbench-quick-open')
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '展开旧地图'), 'quick open at line 2')
+    assert.equal(await evaluate(`document.querySelector('.studio-tree-open[aria-current="page"]').title`), chapter)
+
+    await press(call, 'O', 'KeyO', 79, modifier | 8)
+    await until(() => evaluate('document.querySelector(".studio-quick [aria-selected=true]")?.innerText.includes("turn")'), 'the KAG scene label')
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '*turn'), 'navigation to the actual KAG label')
+
+    await press(call, 'p', 'KeyP', 80, modifier)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open before switching tabs')
+    await call('Input.insertText', { text: 'story:1' })
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '*start'), 'switch to the existing story tab')
+    await press(call, 'p', 'KeyP', 80, modifier)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open for a previously viewed tab')
+    await call('Input.insertText', { text: 'chpt2:2' })
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '展开旧地图'), 'exact navigation after restoring a tab view state')
+
+    await appendSource({ call, evaluate }, `; ${searchNeedle}\r\n`)
+    await press(call, 'F', 'KeyF', 70, modifier | 8)
+    await until(() => evaluate('document.activeElement?.classList.contains("studio-search-input")'), 'project search focus')
+    await call('Input.insertText', { text: searchNeedle })
+    await until(() => evaluate('document.querySelectorAll(".studio-search-match").length === 2'), 'matches in the unsaved buffer and unopened file')
+    await capture(call, 'workbench-project-search')
+    const result = `Array.from(document.querySelectorAll('.studio-search-result')).find(button => button.getAttribute('aria-label')?.startsWith(${JSON.stringify(unopened + ':')}))`
+    await evaluate(`(${result}).click()`)
+    await until(() => atEditorLine(evaluate, searchNeedle), 'navigation to the unopened search result')
+    assert.equal(await readFile(path.join(project, chapter), 'utf8'), chapterText, 'Searching must not save a dirty draft')
+
+    await press(call, 'F1', 'F1', 112)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'the command palette')
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('.quick-input-widget')).some(widget => widget.getClientRects().length > 0)`), false,
+      'Only the Studio command palette should open over Monaco')
+    await call('Input.insertText', { text: '保存全部' })
+    await press(call, 'Enter', 'Enter', 13)
+    await until(async () => (await readFile(path.join(project, chapter), 'utf8')).includes(searchNeedle), 'save all via the palette')
+
+    navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
+    await evaluate(`${divider}.focus()`)
+    await press(call, 'ArrowRight', 'ArrowRight', 39)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) > ${navigatorWidth}`), 'keyboard-adjusted navigator width')
+    navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
+    await call('Emulation.setDeviceMetricsOverride', { width: 960, height: 600, deviceScaleFactor: 1, mobile: false })
+    await until(() => evaluate('document.querySelector(".studio-editor").clientWidth >= 300 && document.documentElement.scrollWidth === innerWidth'), 'compact workbench layout')
+    await evaluate(`${divider}.focus()`)
+    await press(call, 'End', 'End', 35)
+    const compactWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuemax'))`)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) === ${compactWidth} && document.querySelector('#studio-navigator').clientWidth === ${compactWidth}`),
+      'compact pane width matches its accessible value')
+    await press(call, 'ArrowLeft', 'ArrowLeft', 37)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) < ${compactWidth}`), 'single-key shrink from the compact maximum')
+    await until(() => evaluate(`(() => {
+      const tabs = document.querySelector('.studio-tabs').getBoundingClientRect()
+      const active = document.querySelector('.studio-tab[data-active=true]').getBoundingClientRect()
+      return active.left >= tabs.left - 1 && active.right <= tabs.right + 1
+    })()`), 'active tab stays visible at the compact width')
+    await capture(call, 'workbench-compact')
+    await call('Emulation.clearDeviceMetricsOverride')
+    navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
+    await press(call, 'b', 'KeyB', 66, modifier)
+    await until(() => evaluate('document.querySelector("#studio-navigator").hidden'), 'the collapsed navigator')
+  })
+
+  await withStudio('workbench-reopen', async ({ call, evaluate }) => {
+    assert.equal(await evaluate('document.querySelector("#studio-navigator").hidden'), true)
+    await press(call, 'b', 'KeyB', 66, modifier)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) === ${navigatorWidth}`), 'the persisted navigator width')
+  })
 }
 
 if (modes.includes('--visual')) {

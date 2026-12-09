@@ -11,14 +11,18 @@ export function useSourceEditor(
 ) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
   const navigation = useRef<{ modelPath: string } &
-    ({ source: string; offset: number } | { line: number; column: number })>()
+    ({ source: string; offset: number } | { line: number; column: number } | { focusOnly: true })>()
 
   function navigateWhenReady() {
     const editor = editorRef.current
     const model = editor?.getModel()
     const pending = navigation.current
-    if (!pending || !editor || !model || model.uri.path !== pending.modelPath) return
+    if (!pending || !editor || !model || model.isDisposed() || model.uri.path !== pending.modelPath) return
     navigation.current = undefined
+    if ('focusOnly' in pending) {
+      editor.focus()
+      return
+    }
     if ('source' in pending && model.getValue() !== pending.source) return
     const position = 'source' in pending
       ? model.getPositionAt(sceneInsertion(pending.source, pending.offset, '').position)
@@ -30,7 +34,10 @@ export function useSourceEditor(
 
   function bindEditor(editor: monaco.editor.IStandaloneCodeEditor) {
     editorRef.current = editor
-    const listener = editor.onDidChangeModel(navigateWhenReady)
+    // The React wrapper restores the tab's saved view immediately after setModel.
+    const listener = editor.onDidChangeModel(() => queueMicrotask(() => {
+      if (editorRef.current === editor) navigateWhenReady()
+    }))
     editor.onDidDispose(() => {
       listener.dispose()
       if (editorRef.current === editor) editorRef.current = undefined
@@ -66,6 +73,12 @@ export function useSourceEditor(
 
   return {
     bindEditor,
+    focusFile: async (path: string) => {
+      if (!sessionId) return
+      navigation.current = { modelPath: '/' + sessionId + '/' + path, focusOnly: true }
+      await openDocument(path)
+      navigateWhenReady()
+    },
     navigate: async (path: string, source: string, offset: number) => {
       if (!sessionId) return
       navigation.current = { modelPath: '/' + sessionId + '/' + path, source, offset }

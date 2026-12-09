@@ -46,6 +46,104 @@ async function open() {
 
 afterEach(cleanup)
 
+describe('Studio workbench', () => {
+  afterEach(() => window.localStorage.clear())
+
+  it('opens a project script with fuzzy Quick Open using only the keyboard', async () => {
+    const desktop = bridge()
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    const query = screen.getByRole('combobox', { name: '快速打开' })
+    expect(document.activeElement).toBe(query)
+    fireEvent.change(query, { target: { value: 'scnd' } })
+    expect(screen.getByRole('option', { name: 'second.ks' })).toBeTruthy()
+    fireEvent.keyDown(query, { key: 'Enter' })
+    await waitFor(() => expect(desktop.readDocument).toHaveBeenCalledWith(project.sessionId, 'second.ks'))
+    expect(screen.queryByRole('combobox', { name: '快速打开' })).toBeNull()
+  })
+
+  it('opens engineering search by shortcut and finds draft text alongside unopened scripts', async () => {
+    const desktop = bridge({ readDocument: vi.fn(async (_session, path) => ok({
+      path, text: path === 'story.ks' ? '旧的台词' : '未打开的钥匙', revision: 'original',
+    })) })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '待保存的钥匙' } })
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true })
+    const query = screen.getByRole('searchbox', { name: '搜索文字' })
+    expect(document.activeElement).toBe(query)
+    fireEvent.change(query, { target: { value: '钥匙' } })
+    const unopened = await screen.findByRole('button', { name: /second\.ks:1:5/ })
+    expect(screen.getByRole('button', { name: /story\.ks:1:5/ })).toBeTruthy()
+    fireEvent.click(unopened)
+    await waitFor(() => expect((screen.getByRole('textbox', { name: '剧本文本' }) as HTMLTextAreaElement).value).toBe('未打开的钥匙'))
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('finds KAG scene labels from the current unsaved document', async () => {
+    const sceneBoundaries = vi.fn<NonNullable<StudioBridge['sceneBoundaries']>>(async () => ok({
+      scenes: [{ label: '*start', offset: 7 }, { label: '*新场景', offset: 18 }],
+      labels: ['*start', '*新场景'], appendOffset: 18,
+      graph: { scenes: [{ label: '*start', offset: 0 }, { label: '*新场景', offset: 7 }], links: [] },
+    }))
+    render(<StudioApp bridge={bridge({ sceneBoundaries })} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '*start\n*新场景\n' } })
+    fireEvent.keyDown(window, { key: 'O', ctrlKey: true, shiftKey: true })
+    const query = screen.getByRole('combobox', { name: '转到场景' })
+    fireEvent.change(query, { target: { value: '@场景' } })
+    await screen.findByRole('option', { name: '*新场景' })
+    expect(screen.queryByRole('option', { name: '*start' })).toBeNull()
+    expect(sceneBoundaries).toHaveBeenCalledWith(project.sessionId, { path: 'story.ks', text: '*start\n*新场景\n' })
+  })
+
+  it('can relaunch Quick Open from its own command mode and leaves focus in the fresh field', async () => {
+    render(<StudioApp bridge={bridge()} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    fireEvent.change(screen.getByRole('combobox', { name: '快速打开' }), { target: { value: '>快速打开剧本' } })
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '命令面板' }), { key: 'Enter' })
+    const reopened = screen.getByRole('combobox', { name: '快速打开' }) as HTMLInputElement
+    expect(reopened.value).toBe('')
+    expect(document.activeElement).toBe(reopened)
+  })
+
+  it('runs Save All through the command palette and honors the workspace save contract', async () => {
+    const desktop = bridge()
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '从命令面板保存' } })
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    const query = screen.getByRole('combobox', { name: '命令面板' })
+    fireEvent.change(query, { target: { value: '>保存全部' } })
+    fireEvent.keyDown(query, { key: 'Enter' })
+    await waitFor(() => expect(desktop.saveDocument).toHaveBeenCalledWith(
+      project.sessionId, 'story.ks', '\uFEFF从命令面板保存', 'original',
+    ))
+  })
+
+  it('persists the explorer width and only hides the panel, retaining unsaved script text', async () => {
+    const desktop = bridge()
+    const view = render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    const divider = screen.getByRole('separator', { name: '调整左侧栏宽度' })
+    const width = Number(divider.getAttribute('aria-valuenow'))
+    fireEvent.keyDown(divider, { key: 'ArrowRight' })
+    expect(Number(divider.getAttribute('aria-valuenow'))).toBeGreaterThan(width)
+    fireEvent.change(editor, { target: { value: '待保存' } })
+    fireEvent.click(screen.getByRole('button', { name: '隐藏左侧栏' }))
+    expect(screen.queryByRole('complementary', { name: '工程剧本' })).toBeNull()
+    expect((editor as HTMLTextAreaElement).value).toBe('待保存')
+    view.unmount()
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    expect(screen.queryByRole('complementary', { name: '工程剧本' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '显示左侧栏' }))
+    expect(Number(screen.getByRole('separator', { name: '调整左侧栏宽度' }).getAttribute('aria-valuenow'))).toBeGreaterThan(width)
+  })
+})
+
 describe('桌面工程编辑', () => {
   it('saves a new line by shortcut, preserving the source BOM and line endings', async () => {
     const desktop = bridge()

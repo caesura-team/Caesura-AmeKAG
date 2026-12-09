@@ -1,25 +1,32 @@
 import Editor from '@monaco-editor/react'
 import type * as monaco from 'monaco-editor'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { registerKagLanguage } from '../ide/kagLanguage'
 import type { StudioBridge, StudioTemplate } from './bridge'
 import { displaySource } from './sourceText'
 import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
 import { ProblemsView } from './ProblemsView'
+import { QuickAccess, type QuickMode, type StudioCommand } from './QuickAccess'
 import { TranslationView } from './TranslationView'
 import { SceneComposer } from './SceneComposer'
 import { StoryGraphView } from './StoryGraphView'
 import { useSourceEditor } from './sourceEditor'
 import { useStudioWorkspace } from './workspace'
+import { WorkspaceExplorer } from './WorkspaceExplorer'
+import { WorkspaceSearch } from './WorkspaceSearch'
+import { PaneDivider, useWorkbenchLayout } from './WorkbenchLayout'
 import './studio.css'
 
 type WorkspaceState = ReturnType<typeof useStudioWorkspace>
 
-function StudioEditor({ workspace, sessionId, onEditor }: {
+function StudioEditor({ workspace, sessionId, onEditor, onPosition, wordWrap, minimap }: {
   workspace: WorkspaceState
   sessionId: string
   onEditor: (editor: monaco.editor.IStandaloneCodeEditor) => void
+  onPosition: (position: monaco.IPosition | null) => void
+  wordWrap: boolean
+  minimap: boolean
 }) {
   const instance = useRef<typeof monaco>()
   const prefix = `inmemory://caesura-studio/${encodeURIComponent(sessionId)}/`
@@ -30,7 +37,7 @@ function StudioEditor({ workspace, sessionId, onEditor }: {
       .forEach((model) => model.dispose())
   }, [prefix])
 
-  if (!active) return <div className="studio-empty">从左侧打开剧本</div>
+  if (!active) return <div className="studio-empty">使用快速打开，或从左侧选择剧本。</div>
   const path = active.saved.path
   const encodedPath = path.split('/').map(encodeURIComponent).join('/')
   return (
@@ -44,7 +51,11 @@ function StudioEditor({ workspace, sessionId, onEditor }: {
       beforeMount={registerKagLanguage}
       onMount={(editor, monacoInstance) => {
         instance.current = monacoInstance
+        const cursor = editor.onDidChangeCursorPosition((event) => onPosition(event.position))
+        const model = editor.onDidChangeModel(() => onPosition(editor.getPosition()))
+        editor.onDidDispose(() => { cursor.dispose(); model.dispose() })
         onEditor(editor)
+        onPosition(editor.getPosition())
       }}
       onChange={(value, event) => {
         if (value !== undefined) workspace.edit(path, value, event?.changes)
@@ -54,9 +65,10 @@ function StudioEditor({ workspace, sessionId, onEditor }: {
         readOnly: state.busy || !!state.switchRequest || !!active.draft || !!active.conflict,
         fontFamily: "'Caesura Studio CJK', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace",
         fontSize: 15,
-        minimap: { enabled: false },
+        minimap: { enabled: minimap },
         scrollBeyondLastLine: false,
-        wordWrap: 'on',
+        wordWrap: wordWrap ? 'on' : 'off',
+        automaticLayout: true,
       }}
     />
   )
@@ -73,20 +85,17 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const [showProblems, setShowProblems] = useState(false)
   const [showTranslation, setShowTranslation] = useState(false)
   const [template, setTemplate] = useState<StudioTemplate>('basic')
+  const [quick, setQuick] = useState<{ mode: QuickMode; sequence: number } | null>(null)
+  const quickSequence = useRef(0)
+  const [navigator, setNavigator] = useState<'files' | 'search'>('files')
+  const [searchFocus, setSearchFocus] = useState(0)
+  const [position, setPosition] = useState<monaco.IPosition | null>(null)
+  const previousFocus = useRef<HTMLElement>()
+  const recentFiles = useRef<{ sessionId?: string; paths: string[] }>({ paths: [] })
+  const tabStrip = useRef<HTMLDivElement>(null)
+  const { layout, set: setLayout, reset: resetLayout, navigatorWidth, composerWidth,
+    navigatorMax, composerMax } = useWorkbenchLayout()
   const saving = state.files.some((file) => file.saving)
-
-  useEffect(() => {
-    const shortcuts = (event: KeyboardEvent) => {
-      if (event.altKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return
-      event.preventDefault()
-      event.stopPropagation()
-      if (state.busy || state.switchRequest || saving) return
-      if (event.shiftKey) void saveAll()
-      else if (documentPath) void save(documentPath)
-    }
-    window.addEventListener('keydown', shortcuts, true)
-    return () => window.removeEventListener('keydown', shortcuts, true)
-  }, [documentPath, save, saveAll, saving, state.busy, state.switchRequest])
 
   const { live, requestWindowClose } = workspace
   useEffect(() => bridge.onCloseRequested?.(requestWindowClose), [bridge, requestWindowClose])
@@ -111,62 +120,165 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const closingTab = typeof switchRequest === 'object' && 'documentPath' in switchRequest
     ? state.files.find((file) => file.saved.path === switchRequest.documentPath) : undefined
   const sourceEditor = useSourceEditor(project?.sessionId, documentPath, workspace.openDocument)
+  const hasComposer = !!bridge.sceneBoundaries && !!documentPath?.toLowerCase().endsWith('.ks')
+  const modal = creating || showFrame || showGraph || showProblems || showTranslation || !!switchRequest
+  const canSave = !busy && !!active && dirty(active) && !active.draft && !active.conflict
+  const fileBlocked = busy || !!state.reading
+  const modifier = bridge.authorPlatform === 'darwin' ? '⌘' : 'Ctrl+'
+  const fileShortcut = `${modifier}P`
+  const commandShortcut = `${modifier}Shift+P`
+
+  function openQuick(mode: QuickMode) {
+    if (!quick && document.activeElement instanceof HTMLElement) previousFocus.current = document.activeElement
+    setQuick({ mode, sequence: ++quickSequence.current })
+  }
+
+  function closeQuick(restoreFocus: boolean) {
+    setQuick(null)
+    if (restoreFocus) previousFocus.current?.focus()
+  }
+
+  function showNavigator(view: 'files' | 'search') {
+    setNavigator(view)
+    setLayout('navigatorVisible', true)
+    if (view === 'search') setSearchFocus((current) => current + 1)
+  }
+
+  function navigateFile(path: string, line?: number, column?: number) {
+    if (fileBlocked) return
+    if (line === undefined) void sourceEditor.focusFile(path)
+    else void sourceEditor.navigateLine(path, line, column)
+  }
+
+  useEffect(() => {
+    if (layout.navigatorVisible && navigator === 'search') {
+      document.querySelector<HTMLInputElement>('#studio-navigator .studio-search-input')?.focus()
+    }
+  }, [layout.navigatorVisible, navigator, searchFocus])
+
+  useEffect(() => {
+    const current = recentFiles.current
+    const sessionId = project?.sessionId
+    const prior = current.sessionId === sessionId ? current.paths : []
+    recentFiles.current = { sessionId,
+      paths: documentPath ? [documentPath, ...prior.filter((path) => path !== documentPath)].slice(0, 50) : prior }
+  }, [project?.sessionId, documentPath])
+
+  useEffect(() => {
+    const strip = tabStrip.current
+    const selected = strip?.querySelector('[data-active="true"]')
+    if (!strip || !selected) return
+    const row = strip.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < row.left) strip.scrollLeft += tab.left - row.left
+    else if (tab.right > row.right) strip.scrollLeft += tab.right - row.right
+  }, [documentPath, navigatorWidth, composerWidth, layout.navigatorVisible, layout.composerVisible, hasComposer])
+
+  const commands: StudioCommand[] = [
+    { id: 'open', label: '打开工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('open') },
+  ]
+  if (bridge.createProject) commands.push({ id: 'new', label: '新建工程', group: '工程', disabled: busy, run: () => setCreating(true) })
+  if (bridge.openGuide) commands.push({ id: 'help', label: '帮助', group: 'Studio', run: () => void workspace.openGuide() })
+  if (project) {
+    commands.push(
+      { id: 'quick-open', label: '快速打开剧本', group: '导航', shortcut: fileShortcut, disabled: fileBlocked, run: () => openQuick('files') },
+      { id: 'line', label: '转到行', group: '导航', shortcut: `${modifier}G`, disabled: fileBlocked || !documentPath, run: () => openQuick('line') },
+      { id: 'symbols', label: '转到场景', group: '导航', shortcut: `${modifier}Shift+O`, disabled: fileBlocked || !hasComposer,
+        run: () => openQuick('symbols') },
+      { id: 'search', label: '搜索工程', group: '导航', shortcut: `${modifier}Shift+F`, run: () => showNavigator('search') },
+      { id: 'save', label: '保存', group: '编辑', shortcut: `${modifier}S`, disabled: !canSave, run: () => { if (documentPath) void save(documentPath) } },
+      { id: 'save-all', label: '保存全部', group: '编辑', shortcut: `${modifier}Shift+S`, disabled: busy || !hasDirty, run: () => void saveAll() },
+      { id: 'close', label: '关闭工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('close') },
+      { id: 'navigator', label: layout.navigatorVisible ? '隐藏左侧栏' : '显示左侧栏', group: '布局', shortcut: `${modifier}B`,
+        run: () => setLayout('navigatorVisible', !layout.navigatorVisible) },
+      { id: 'composer', label: layout.composerVisible ? '隐藏剧情制作栏' : '显示剧情制作栏', group: '布局',
+        disabled: !hasComposer, run: () => setLayout('composerVisible', !layout.composerVisible) },
+      { id: 'word-wrap', label: layout.wordWrap ? '关闭自动换行' : '开启自动换行', group: '编辑器',
+        run: () => setLayout('wordWrap', !layout.wordWrap) },
+      { id: 'minimap', label: layout.minimap ? '隐藏编辑器缩略图' : '显示编辑器缩略图', group: '编辑器',
+        run: () => setLayout('minimap', !layout.minimap) },
+      { id: 'reset-layout', label: '还原工作台布局', group: '布局', run: resetLayout },
+    )
+    if (bridge.sceneBoundaries) commands.push({ id: 'graph', label: '剧情图', group: '剧情', disabled: busy, run: () => setShowGraph(true) })
+    if (bridge.checkProject) commands.push({ id: 'problems', label: '问题检查', group: '核验', disabled: !canRun, run: () => setShowProblems(true) })
+    if (bridge.localizeLint) commands.push({ id: 'translation', label: '翻译', group: '剧情', disabled: !canRun, run: () => setShowTranslation(true) })
+    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canRun, run: () => void workspace.runProject('preview') })
+    if (bridge.previewFrame) commands.push({ id: 'frame', label: '查看引擎画面', group: '运行', disabled: !canRun, run: () => setShowFrame(true) })
+    if (bridge.duplicateProject) commands.push({ id: 'duplicate', label: '复制工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('duplicate') })
+    if (managedExport || bridge.exportWindows) commands.push({ id: 'export-native', group: '导出', disabled: !canRun,
+      label: `导出 ${bridge.authorPlatform === 'linux' ? 'Linux' : bridge.authorPlatform === 'darwin' ? 'macOS' : 'Windows'} 游戏`,
+      run: () => void workspace.runProject('export-windows') })
+    if (managedExport || bridge.exportWeb) commands.push({ id: 'export-web', label: '导出 Web 游戏', group: '导出', disabled: !canRun, run: () => void workspace.runProject('export-web') })
+  }
+
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (event.isComposing || event.altKey || modal ||
+          document.querySelector('.studio-app [role="dialog"][aria-modal="true"]:not(.studio-quick)')) return
+      const key = event.key.toLowerCase()
+      if (key === 'f1' && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        event.preventDefault()
+        event.stopPropagation()
+        openQuick('commands')
+        return
+      }
+      if (!(event.ctrlKey || event.metaKey)) return
+      if (key === 'p' && (event.shiftKey || (project && !fileBlocked))) {
+        event.preventDefault()
+        event.stopPropagation()
+        openQuick(event.shiftKey ? 'commands' : 'files')
+        return
+      }
+      if (quick) return
+      if (key === 'tab' && !fileBlocked && state.files.length > 1) {
+        event.preventDefault()
+        event.stopPropagation()
+        const next = state.files.findIndex((file) => file.saved.path === documentPath) + (event.shiftKey ? -1 : 1)
+        navigateFile(state.files[(next + state.files.length) % state.files.length].saved.path)
+        return
+      }
+      const names: Record<string, string> = { s: 'save', 'shift+s': 'save-all', 'shift+f': 'search',
+        'shift+o': 'symbols', b: 'navigator', g: 'line' }
+      const command = commands.find((item) => item.id === names[(event.shiftKey ? 'shift+' : '') + key])
+      if (!command) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!command.disabled) command.run()
+    }
+    window.addEventListener('keydown', shortcuts, true)
+    return () => window.removeEventListener('keydown', shortcuts, true)
+  })
+
+  function action(id: string, className?: string) {
+    const command = commands.find((item) => item.id === id)
+    return command && <button key={id} type="button" disabled={command.disabled} className={className}
+      title={command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
+      onClick={command.run}>{command.label}</button>
+  }
   return (
     <main className="studio-app" aria-label="Caesura Studio">
       <header className="studio-top">
-        <div>
-          <h1>Caesura Studio</h1>
-          {bridge.openGuide && (
-            <button className="studio-help" type="button" onClick={() => void workspace.openGuide()}>帮助</button>
-          )}
-          {project && <span title={project.root}>{project.name}</span>}
+        <div className="studio-titlebar">
+          <div className="studio-brand">
+            <h1>Caesura Studio</h1>
+            {project && <span title={project.root}>{project.name}</span>}
+          </div>
+          <div className="studio-launchers">
+            {project && <button type="button" className="studio-quick-launch" disabled={fileBlocked}
+              title={fileShortcut} onClick={() => openQuick('files')}>快速打开 <kbd>{fileShortcut}</kbd></button>}
+            <button type="button" title={commandShortcut} onClick={() => openQuick('commands')}>命令面板</button>
+          </div>
+          <div className="studio-title-actions">
+            {action('open')}{action('new')}{action('help')}
+          </div>
         </div>
-        <div className="studio-top-actions">
-          <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('open')}>打开工程</button>
-          {project && bridge.sceneBoundaries && (
-            <button type="button" disabled={busy} onClick={() => setShowGraph(true)}>剧情图</button>
-          )}
-          {bridge.createProject && (
-            <button type="button" disabled={busy} onClick={() => setCreating(true)}>新建工程</button>
-          )}
-          {project && bridge.checkProject && (
-            <button type="button" disabled={!canRun} onClick={() => setShowProblems(true)}
-              title={!canRun ? '先保存工程修改' : undefined}>问题检查</button>
-          )}
-          {project && bridge.localizeLint && (
-            <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
-              onClick={() => setShowTranslation(true)}>翻译</button>
-          )}
-          {project && bridge.previewStart && (
-            <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
-              onClick={() => void workspace.runProject('preview')}>运行预览</button>
-          )}
-          {project && bridge.previewFrame && (
-            <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
-              onClick={() => setShowFrame(true)}>查看引擎画面</button>
-          )}
-          {project && (managedExport || bridge.exportWindows) && (
-            <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
-              onClick={() => void workspace.runProject('export-windows')}>导出 {bridge.authorPlatform === 'linux' ? 'Linux' : bridge.authorPlatform === 'darwin' ? 'macOS' : 'Windows'} 游戏</button>
-          )}
-          {project && (managedExport || bridge.exportWeb) && (
-            <button type="button" disabled={!canRun} title={!canRun ? '先保存工程修改' : undefined}
-              onClick={() => void workspace.runProject('export-web')}>导出 Web 游戏</button>
-          )}
-          {project && <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('close')}>关闭工程</button>}
-          {project && bridge.duplicateProject &&
-            <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('duplicate')}>复制工程</button>}
-          {project && <button type="button" disabled={busy || !hasDirty} onClick={() => void saveAll()} title="Ctrl / ⌘ + Shift + S">保存全部</button>}
-          {project && (
-            <button
-              type="button"
-              className="studio-primary"
-              disabled={busy || !active || !dirty(active) || !!active.draft || !!active.conflict}
-              onClick={() => { if (documentPath) void save(documentPath) }}
-              title="Ctrl / ⌘ + S"
-            >保存</button>
-          )}
-        </div>
+        {project && <nav className="studio-toolbar" aria-label="工程操作">
+          <div className="studio-action-group">{action('save', 'studio-primary')}{action('save-all')}</div>
+          <div className="studio-action-group">{action('graph')}{action('problems')}{action('translation')}</div>
+          <div className="studio-action-group">{action('preview')}{action('frame')}</div>
+          <div className="studio-action-group">{action('export-native')}{action('export-web')}</div>
+          <div className="studio-action-group studio-project-actions">{action('duplicate')}{action('close')}</div>
+        </nav>}
       </header>
 
       {state.projectOperation && (state.projectOperation === 'preview' || !state.exportJob) && (
@@ -194,24 +306,36 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       )}
 
       {project ? (
-        <div className="studio-workspace">
-          <aside className="studio-files" aria-label="工程剧本">
-            <h2>工程剧本</h2>
-            <p className="studio-project-root" title={project.root}>{project.root}</p>
-            {project.documents.map((path) => (
-              <button
-                type="button"
-                key={path}
-                aria-current={state.active === path ? 'page' : undefined}
-                disabled={state.busy || !!state.reading}
-                onClick={() => void workspace.openDocument(path)}
-              >{path}</button>
-            ))}
-            {project.documents.length === 0 && <p>此工程内没有找到剧本。</p>}
-          </aside>
+        <div className="studio-workspace" style={{ '--studio-left': `${navigatorWidth}px`,
+          '--studio-right': `${composerWidth}px` } as CSSProperties}>
+          <nav className="studio-activity" aria-label="工作区视图">
+            <button type="button" aria-pressed={layout.navigatorVisible && navigator === 'files'}
+              onClick={() => showNavigator('files')}>剧本</button>
+            <button type="button" aria-pressed={layout.navigatorVisible && navigator === 'search'}
+              title={`${modifier}Shift+F`} onClick={() => showNavigator('search')}>搜索</button>
+          </nav>
+          <div className="studio-navigator" id="studio-navigator" hidden={!layout.navigatorVisible}>
+            <aside className="studio-files" aria-label="工程剧本" hidden={navigator !== 'files'}>
+              <div className="studio-pane-heading">
+                <h2>工程剧本</h2>
+                <p className="studio-project-root" title={project.root}>{project.root}</p>
+              </div>
+              <WorkspaceExplorer key={project.sessionId} documents={project.documents} activePath={state.active}
+                busy={fileBlocked} onOpen={navigateFile} />
+              {!project.documents.length && <p>此工程内没有找到剧本。</p>}
+            </aside>
+            <aside className="studio-files studio-search-pane" aria-label="工程搜索" hidden={navigator !== 'search'}>
+              <div className="studio-pane-heading"><h2>工程搜索</h2></div>
+              <WorkspaceSearch bridge={bridge} project={project} buffers={buffers}
+                disabled={fileBlocked || !layout.navigatorVisible || navigator !== 'search'} onNavigate={navigateFile} />
+            </aside>
+          </div>
+          {layout.navigatorVisible && <PaneDivider pane="navigatorWidth" width={navigatorWidth} maximum={navigatorMax}
+            onWidth={(width) => setLayout('navigatorWidth', width)} />}
 
           <section className="studio-document" aria-label="剧本编辑器">
-            <div className="studio-tabs" aria-label="打开的剧本">
+            <div className="studio-document-bar">
+            <div className="studio-tabs" aria-label="打开的剧本" ref={tabStrip}>
               {state.files.map((file) => (
                 <div key={file.saved.path} className="studio-tab" data-active={file.saved.path === state.active}>
                   <button type="button" onClick={() => void workspace.openDocument(file.saved.path)} title={file.saved.path}>
@@ -226,6 +350,10 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
                   >×</button>
                 </div>
               ))}
+            </div>
+              <div className="studio-layout-actions" aria-label="布局操作">
+                {action('navigator')}{hasComposer && action('composer')}
+              </div>
             </div>
 
             {state.reading && <div className="studio-message" role="status">正在读取 {state.reading}</div>}
@@ -260,22 +388,32 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
 
             <div className="studio-editor">
               <StudioEditor key={project.sessionId} sessionId={project.sessionId} workspace={workspace}
+                wordWrap={layout.wordWrap} minimap={layout.minimap} onPosition={setPosition}
                 onEditor={sourceEditor.bindEditor} />
             </div>
-            <footer className="studio-status" role="status">
-              <span>{documentPath}</span>
+            <footer className="studio-status">
+              <span title={documentPath}>{documentPath}</span>
               {active && (
-                <span>{active.saving ? '正在保存' : dirty(active) ? '尚未保存' : '已保存'}</span>
+                <div className="studio-status-items">
+                  {position && <button type="button" onClick={() => openQuick('line')} disabled={fileBlocked}
+                    title={`${modifier}G`}>行 {position.lineNumber}，列 {position.column}</button>}
+                  <span>{documentPath?.toLowerCase().endsWith('.ks') ? 'KAG' : 'Lua'}</span>
+                  <span role="status">{active.saving ? '正在保存' : dirty(active) ? '尚未保存' : '已保存'}</span>
+                </div>
               )}
             </footer>
           </section>
-          {bridge.sceneBoundaries && active && documentPath?.toLowerCase().endsWith('.ks') && (
+          {hasComposer && layout.composerVisible && <PaneDivider pane="composerWidth" width={composerWidth} maximum={composerMax}
+            onWidth={(width) => setLayout('composerWidth', width)} />}
+          {hasComposer && active && documentPath && (
+            <div className="studio-composer-dock" id="studio-composer-dock" hidden={!layout.composerVisible}>
             <SceneComposer key={project.sessionId + '/' + documentPath} bridge={bridge}
               sessionId={project.sessionId} path={documentPath} source={displaySource(active.text)}
               disabled={busy || !!active.draft || !!active.conflict}
               onInsert={sourceEditor.insert} onChangeSource={sourceEditor.change} onNavigate={sourceEditor.navigate}
               projectDocuments={project.documents} savedForAssetChange={canRun}
               onNavigateReference={sourceEditor.navigateLine} renameAsset={bridge.assetRename ? workspace.renameAsset : undefined} />
+            </div>
           )}
         </div>
       ) : (
@@ -297,6 +435,14 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           )}
         </section>
       )}
+
+      {quick && <QuickAccess key={quick.sequence} mode={quick.mode} commands={commands}
+        paths={fileBlocked ? [] : project?.documents ?? []}
+        recent={fileBlocked ? [] : recentFiles.current.paths} activePath={fileBlocked ? undefined : documentPath}
+        sceneBoundaries={bridge.sceneBoundaries} symbolContext={hasComposer && project && active && !fileBlocked ? {
+          path: active.saved.path, sessionId: project.sessionId, text: displaySource(active.text),
+        } : undefined}
+        onOpen={navigateFile} onSymbol={(path, text, offset) => void sourceEditor.navigate(path, text, offset)} onClose={closeQuick} />}
 
       {showTranslation && project && bridge.localizeLint && (
         <TranslationView key={project.sessionId} bridge={bridge} sessionId={project.sessionId}
