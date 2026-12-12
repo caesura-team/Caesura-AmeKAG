@@ -250,7 +250,9 @@ def run_owned_command(argv: Sequence[str], cwd: str | Path, stdout: BinaryIO,
     started = time.monotonic()
     try:
         if job is not None:
-            launcher = [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+            # The helper can run inside a read-only Studio installation.
+            # The command's own -B applies only to its child interpreter.
+            launcher = [sys.executable, "-I", "-B", "-S", str(Path(__file__).resolve()),
                         "--owned-launcher", *command]
             process = subprocess.Popen(
                 launcher, cwd=cwd, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,

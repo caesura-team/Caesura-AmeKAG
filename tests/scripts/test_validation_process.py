@@ -19,6 +19,19 @@ import validation_process
 
 
 class ValidationProcessTests(unittest.TestCase):
+
+    def test_preview_helper_preserves_a_read_only_python_installation(self):
+        command = [sys.executable, "-I", "-B", "-c", "import sys; print(sys.dont_write_bytecode)"]
+        with mock.patch.object(validation_process.subprocess, "Popen", wraps=subprocess.Popen) as launch:
+            self.assertEqual(self.invoke(command), 0)
+        self.assertEqual(self.stdout_path.read_text().strip(), "True")
+        argv = launch.call_args.args[0]
+        if os.name == "nt":
+            self.assertIn("-B", argv[:argv.index("--owned-launcher")])
+            self.assertEqual(argv[argv.index("--owned-launcher") + 1:], command)
+        else:
+            self.assertEqual(argv, command)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="caesura-owned-process-")
         self.addCleanup(self.directory.cleanup)

@@ -127,7 +127,7 @@ def license_file(distribution, *names):
     raise ValueError(f"Missing redistributable license in {distribution}.")
 
 
-def copy_distribution(source, destination):
+def copy_distribution(source, destination, *, ignore=None):
     # Standalone Python uses relative links, notably bin/python3 on Unix.
     # Keep those links while preventing dependency resolution into the host.
     source = source.resolve(strict=True)
@@ -138,7 +138,14 @@ def copy_distribution(source, destination):
                 raise ValueError(f"Distribution link leaves its input tree: {entry}")
         elif getattr(entry.lstat(), "st_file_attributes", 0) & 0x400:
             raise ValueError(f"Distribution contains a junction: {entry}")
-    shutil.copytree(source, destination, symlinks=True)
+    shutil.copytree(source, destination, symlinks=True, ignore=ignore)
+
+
+def stage_python(source, destination):
+    # Imported caches can contain local absolute filenames and can be stale
+    # after extraction. Keep source, licenses and any bytecode-only modules
+    # outside __pycache__, with the same link validation as other payloads.
+    copy_distribution(source, destination, ignore=shutil.ignore_patterns("__pycache__", "*.pdb"))
 
 
 def add_web_player(player, staged):
@@ -412,6 +419,8 @@ def verify_payload(output, target, expected, unsigned):
     python = resources / "toolchain/python"
     node = resources / "toolchain/node" if "node" in expected else None
     check_inputs(engine, python, node, target)
+    if any(python.rglob("__pycache__")) or any(python.rglob("*.pdb")):
+        raise ValueError("Packaged Python contains machine-local cache or debug symbols.")
     embedded = json.loads(require_file(engine / "STUDIO-TOOLCHAIN.json").read_text(encoding="utf-8"))
     if embedded != expected:
         raise ValueError("Packaged Studio toolchain manifest changed.")
@@ -463,7 +472,7 @@ def package(args, target):
         staged = payload / "engine"
         python_stage = payload / "python"
         copy_distribution(args.engine, staged)
-        copy_distribution(args.python, python_stage)
+        stage_python(args.python, python_stage)
         python_license = license_file(python_stage, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
         if python_license.parent != python_stage:
             shutil.copy2(python_license, python_stage / "LICENSE.txt")

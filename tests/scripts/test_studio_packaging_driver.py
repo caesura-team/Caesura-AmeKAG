@@ -59,6 +59,28 @@ def windows_image(*imports, delayed=()):
 
 
 class StudioPackagingDriverTests(unittest.TestCase):
+
+    def test_python_stage_omits_machine_local_cache_and_symbols_without_editing_input(self):
+        from package_studio import stage_python
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target = root / "python", root / "clean"
+            cache = source / "Lib/package/__pycache__"
+            cache.mkdir(parents=True)
+            (cache / "load.cpython-312.pyc").write_bytes(b"absolute local path")
+            (source / "python.pdb").write_bytes(b"build symbols")
+            (source / "Lib/package/load.py").write_text("value = 1", encoding="utf-8")
+            (source / "LICENSE.txt").write_text("Python license", encoding="utf-8")
+            (source / "Lib/standalone.pyc").write_bytes(b"standalone bytecode module")
+            stage_python(source, target)
+            self.assertFalse((target / "Lib/package/__pycache__").exists())
+            self.assertFalse((target / "python.pdb").exists())
+            self.assertEqual((target / "Lib/package/load.py").read_text(), "value = 1")
+            self.assertEqual((target / "LICENSE.txt").read_text(), "Python license")
+            self.assertEqual((target / "Lib/standalone.pyc").read_bytes(), b"standalone bytecode module")
+            self.assertTrue((cache / "load.cpython-312.pyc").exists())
+            self.assertTrue((source / "python.pdb").exists())
+
     def test_terminal_packaging_pins_only_runtime_files_for_the_selected_host(self):
         from package_studio import stage_terminal, verify_terminal, TERMINAL_JS
         for system, arch, folder, binaries in (
