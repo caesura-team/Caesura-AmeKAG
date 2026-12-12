@@ -1,6 +1,6 @@
 # Studio 独立工作台与 Apple 主线整合
 
-本次本地实现以 `8563541a` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
+本次本地实现以 `78eea101` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
 
 ## 实现范围
 
@@ -26,6 +26,10 @@
 在 `14937421` 上 Windows Debug 的长字符串与 3,000 行表达式测试分别耗时 2.031 秒和 10.014 秒，超过既有 2 秒和 10 秒门槛。该次验证保留失败记录。`2612e91a` 用显式分组栈处理条件表达式，在分词时直接查找下一个候选引号，保留转义和 UTF-8 位置。`aa435630` 将同样的条件语义用于只读断点和监视。复验时应保持原时间门槛，并检查长字符串、注释、空值回退、函数参数、数组索引，以及超长对白后的下一条指令。
 
 在 `9a097fc1` 上，Windows Debug 与 WSL Linux Release 的执行记录均通过验证。随后用延迟响应复现了紧接时间轴定位的 F11 操作被忽略，`dd047e87` 保留主进程命令顺序，让只读定位期间的单步命令可以正常发出。`8563541a` 修复了对白后直接接选项时文字被截断的问题。验收时需要检查显示出来的两行选项，并实际点击第二行，不能仅检查选项表或自动选择的游戏结果。
+
+在 `4b42b6b3` 上，Windows Debug 和 WSL Linux Release 的完整验证记录均通过核验，Studio 两端各通过 751 项界面测试与 83 项桌面服务测试。Windows Web 套件与其他任务同时运行时，2,000 行相对 1,000 行的配对耗时比为 2.5104，超出 2.5 门槛。独占对照为 2.1103，独占完整套件为 2.1892，803 项通过。保留了原始失败与原门槛。已读标记允许直接修改，因此快照仍须检查原表中的所有标记。超长场景的性能仍需关注。
+
+对照运行前后的 Windows 安装内容时发现了 Python 缓存写入。`78eea101` 在制作工具链时排除本机缓存和调试符号，并让用于管理子进程的 Windows 辅助程序也禁止写入字节码。检查安装包时应比对实际运行前后的文件清单和内容摘要。
 
 ## 证据边界
 
