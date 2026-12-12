@@ -48,6 +48,9 @@ public:
 
 private:
     SDL_Window* m_window = nullptr;
+#if defined(SDL_PLATFORM_IOS)
+    SDL_MetalView m_metalView = nullptr;
+#endif
     void* m_glContext = nullptr;
     int  m_width  = 1280;
     int  m_height = 720;

@@ -86,7 +86,8 @@ public:
     IMeshRenderer& meshRenderer() { requireInitialized(); return *m_meshRenderer; }
     // Pure mapping from an SDL app event type to the mobile adapter callback
     // (onPause/onResume), extracted so it can be unit-tested without SDL.
-    static void handleAppLifecycle(IMobileAdapter* adapter, lua_State* L, Uint32 eventType);
+    static void handleAppLifecycle(IMobileAdapter* adapter, lua_State* L, Uint32 eventType,
+                                   Sint32 orientation = SDL_ORIENTATION_UNKNOWN);
     // Unified lifecycle (Track P2): receives LifecycleService events from
     // Engine::appLifecycleWatch (desktop SDL source) / native mobile sources.
     void onLifecycleEvent(LifecycleEvent event) override;
@@ -106,6 +107,8 @@ private:
     void processEvents();
     void dispatchPlatformEvent(const SDL_Event& event, bool internalTouch = false);
     void dispatchTouchEvent(const SDL_Event& event);
+    bool mapWindowToCanvas(float& x, float& y) const;
+    void syncPresentationSize();
     void pumpGestures(double nowMs);
     void cancelPointerInput();
     bool isLifecyclePaused() const;

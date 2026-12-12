@@ -16,11 +16,17 @@ REQUIRED_RENDER_SHADERS = [
     ('kEmbeddedMetal_stretch_blt_vs', 'kEmbeddedMetal_stretch_blt_vs_size', 'vertex'),
     ('kEmbeddedMetal_affine_blt_vs', 'kEmbeddedMetal_affine_blt_vs_size', 'vertex'),
     ('kEmbeddedMetal_fs_texture', 'kEmbeddedMetal_fs_texture_size', 'fragment'),
+    ('kEmbeddedMetal_fs_modulated_texture', 'kEmbeddedMetal_fs_modulated_texture_size', 'fragment'),
     ('kEmbeddedMetal_fs_blend', 'kEmbeddedMetal_fs_blend_size', 'fragment'),
     ('kEmbeddedMetal_fs_transition', 'kEmbeddedMetal_fs_transition_size', 'fragment'),
     ('kEmbeddedMetal_fs_vfx', 'kEmbeddedMetal_fs_vfx_size', 'fragment'),
     ('kEmbeddedMetal_stretch_blt_fs', 'kEmbeddedMetal_stretch_blt_fs_size', 'fragment'),
     ('kEmbeddedMetal_affine_blt_fs', 'kEmbeddedMetal_affine_blt_fs_size', 'fragment'),
+    ('kEmbeddedMetal_fs_postfx_vignette', 'kEmbeddedMetal_fs_postfx_vignette_size', 'fragment'),
+    ('kEmbeddedMetal_fs_postfx_lut', 'kEmbeddedMetal_fs_postfx_lut_size', 'fragment'),
+    ('kEmbeddedMetal_fs_postfx_blur', 'kEmbeddedMetal_fs_postfx_blur_size', 'fragment'),
+    ('kEmbeddedMetal_fs_postfx_bloom', 'kEmbeddedMetal_fs_postfx_bloom_size', 'fragment'),
+    ('kEmbeddedMetal_fs_postfx_lut3d', 'kEmbeddedMetal_fs_postfx_lut3d_size', 'fragment'),
 ]
 
 REQUIRED_MINIGAME_SHADERS = [
@@ -29,7 +35,7 @@ REQUIRED_MINIGAME_SHADERS = [
 ]
 
 def verify_render_shaders():
-    print('[1/3] Verifying 10 2D Render Metal Embedded Shaders...')
+    print(f'[1/3] Verifying {len(REQUIRED_RENDER_SHADERS)} 2D Render Metal Embedded Shaders...')
     if not RENDER_H.exists() or not RENDER_CPP.exists():
         print('ERROR: Render shader files not found')
         return False
@@ -106,7 +112,8 @@ def main():
     f_ok = verify_fallbacks()
     print('-------------------------------------------------------')
     if r_ok and m_ok and f_ok:
-        print('PASS: All 12 Metal shader assets and fallback pathways verified.')
+        total = len(REQUIRED_RENDER_SHADERS) + len(REQUIRED_MINIGAME_SHADERS)
+        print(f'PASS: All {total} Metal shader assets and fallback pathways verified.')
         sys.exit(0)
     else:
         print('FAIL: Metal shader verification failed.')

@@ -153,13 +153,30 @@ if(NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
     add_subdirectory(probes/crypto_allocation)
 endif()
 
+# file(GENERATE) cannot expand Xcode's EFFECTIVE_PLATFORM_NAME. Resolve it
+# when the build phase runs. Never sync the test suite into the signed player.
+set(_fixture_app_dir "$<TARGET_FILE_DIR:CaesuraAmeKAG>")
+set(_fixture_ios "")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(_fixture_app_dir "${CMAKE_CURRENT_BINARY_DIR}/apple-fixtures/$<CONFIG>/desktop")
+    if(CMAKE_GENERATOR STREQUAL "Xcode")
+        set(_fixture_ios [=[
+if(NOT "$ENV{EFFECTIVE_PLATFORM_NAME}" MATCHES "^-(iphoneos|iphonesimulator)$")
+    message(FATAL_ERROR "iOS test fixture synchronization requires the Xcode platform suffix")
+endif()
+string(REPLACE [==[${EFFECTIVE_PLATFORM_NAME}]==] "$ENV{EFFECTIVE_PLATFORM_NAME}"
+    CAESURA_FIXTURE_TEST_OUTPUT "${CAESURA_FIXTURE_TEST_OUTPUT}")
+]=])
+    endif()
+endif()
 file(GENERATE
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/sync_caesura_test_assets_$<CONFIG>.cmake"
     CONTENT "
 set(CAESURA_FIXTURE_SOURCE_ROOT [[${CMAKE_SOURCE_DIR}]])
 set(CAESURA_FIXTURE_BUILD_ROOT [[${CMAKE_BINARY_DIR}]])
 set(CAESURA_FIXTURE_TEST_OUTPUT [[$<TARGET_FILE_DIR:CaesuraTests>]])
-set(CAESURA_FIXTURE_APP_OUTPUT [[$<TARGET_FILE_DIR:CaesuraAmeKAG>]])
+set(CAESURA_FIXTURE_APP_OUTPUT [[${_fixture_app_dir}]])
+${_fixture_ios}
 include([[${CMAKE_CURRENT_SOURCE_DIR}/SyncTestAssets.cmake]])
 "
 )
@@ -702,6 +719,13 @@ if(Python3_EXECUTABLE)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
 
+    if(TARGET CaesuraPlayer)
+        add_test(NAME CaesuraApplePlayerBundle
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/scripts/verify_apple_player.py"
+                    --platform macos "$<TARGET_BUNDLE_DIR:CaesuraPlayer>")
+        set_tests_properties(CaesuraApplePlayerBundle PROPERTIES LABELS "qa;package;apple")
+    endif()
+
     # Filesystem/protocol contract tests are separate from final package
     # runtime acceptance. Host Lua and generator are explicitly this build's.
     foreach(_package_contract release_package_contract native_package_contract studio_packaging_driver
@@ -709,7 +733,7 @@ if(Python3_EXECUTABLE)
                               package_validation_runner native_package_runtime
                               web_package_runtime package_containers appimage_build_contract ci_package_lane
                               package_runtime_install macos_runtime_install macos_openssl_metadata
-                              macos_runtime_coordinator android_package_contract android_validation android_output_copy)
+                              macos_runtime_coordinator apple_player android_package_contract android_validation android_output_copy)
         add_test(
             NAME CaesuraPackage_${_package_contract}
             COMMAND ${CMAKE_COMMAND} -E env
@@ -890,7 +914,7 @@ add_dependencies(CaesuraTestAssets CaesuraAmeKAG)
 # CaesuraTests links production modules, including the SDL-backed platform
 # implementation. Keep the runtime beside the fresh test binary instead of
 # relying on a DLL left behind by another build directory.
-if(TARGET SDL3::SDL3)
+if(TARGET SDL3::SDL3 AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     get_target_property(_sdl3_tests_type SDL3::SDL3 TYPE)
     if(_sdl3_tests_type MATCHES "SHARED_LIBRARY|STATIC_LIBRARY|MODULE_LIBRARY")
         add_custom_command(TARGET CaesuraTests POST_BUILD

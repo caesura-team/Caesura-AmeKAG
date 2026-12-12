@@ -60,6 +60,8 @@ struct EngineConfig {
         , title(other.title)
         , width(other.width)
         , height(other.height)
+        , assetRoot(std::move(other.assetRoot))
+        , fixedCanvas(other.fixedCanvas)
         , headless(other.headless)
         , editorMode(other.editorMode)
         , enableDebugger(other.enableDebugger)
@@ -109,6 +111,11 @@ struct EngineConfig {
     const char*       title           = "Caesura (AmeKAG)";
     int               width           = 1280;
     int               height          = 720;
+    // Optional UTF-8 root for read-only content when CWD holds player data.
+    std::string       assetRoot;
+    // Mobile window sizes are measured in points. Keep the authored scene
+    // dimensions independent of the drawable and the input surface.
+    bool              fixedCanvas     = false;
     bool              headless        = false;
     bool              editorMode      = false;
     bool              enableDebugger  = false;

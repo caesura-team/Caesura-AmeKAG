@@ -1311,6 +1311,131 @@ TEST_CASE("U17 Entry: queued click keeps its event coordinates after resize and 
     checkEngineRegistryCleared();
 }
 
+TEST_CASE("Apple player: window points must not replace the story canvas during a touch") {
+    U17ScopedSDLHint video(SDL_HINT_VIDEO_DRIVER, "dummy");
+    U17ScopedSDLHint audioDriver(SDL_HINT_AUDIO_DRIVER, "dummy");
+    Caesura::Test::LifecycleProbe render, audio;
+    EngineConfig cfg;
+    cfg.width = 1280; cfg.height = 720; cfg.frameLimit = 8;
+    int width = 844, height = 390;
+    SUBCASE("phone landscape keeps its canvas") { cfg.fixedCanvas = true; }
+    SUBCASE("tablet landscape keeps its canvas") {
+        cfg.fixedCanvas = true;
+        width = 1024; height = 768;
+    }
+    SUBCASE("desktop still follows its window") { cfg.fixedCanvas = false; }
+    const bool fixed = cfg.fixedCanvas;
+    auto* platform = new SDL3PlatformBackend;
+    auto* renderer = new Caesura::Test::RenderDevice(render);
+    cfg.platform = platform;
+    cfg.render = renderer;
+    cfg.audio = new Caesura::Test::AudioBackend(audio);
+    cfg.gpuMonitor = new TestGpuMonitor;
+    Engine engine(std::move(cfg));
+    REQUIRE(engine.init());
+    lua_State* L = engine.lua().state();
+    REQUIRE(luaL_dostring(L, "clicks=0; function _KAG_onClick() clicks=clicks+1; cx=_GAME_MOUSE_X; cy=_GAME_MOUSE_Y end") == LUA_OK);
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    int tick = 0;
+    engine.run([&] {
+        if (++tick > 6) { engine.quit(); return; }
+        if (tick == 1) {
+            REQUIRE(SDL_SetWindowSize(platform->window(), width, height));
+            REQUIRE(SDL_SyncWindow(platform->window()));
+        }
+        SDL_Event event{};
+        if (tick >= 5) {
+            if (!fixed) return;
+            // Start just outside the image. A short move into the scene
+            // must not be interpreted as a tap at the release point.
+            event.type = tick == 5 ? SDL_EVENT_FINGER_DOWN : SDL_EVENT_FINGER_UP;
+            event.tfinger.windowID = SDL_GetWindowID(platform->window());
+            event.tfinger.touchID = 42; event.tfinger.fingerID = 8;
+            event.tfinger.x = height == 768 ? 0.25f : (tick == 5 ? 71.0f : 79.0f) / width;
+            event.tfinger.y = height == 768 ? (tick == 5 ? 92.0f : 100.0f) / height : 0.625f;
+            REQUIRE(SDL_PushEvent(&event));
+            return;
+        }
+        if (tick >= 3) {
+            if (!fixed) return;
+            // A click in the side (phone) or top (tablet) bar cannot advance a story.
+            event.type = tick == 3 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+            event.button.windowID = SDL_GetWindowID(platform->window());
+            event.button.button = SDL_BUTTON_LEFT;
+            event.button.x = 12.0f; event.button.y = 12.0f;
+            REQUIRE(SDL_PushEvent(&event));
+            return;
+        }
+        event.type = tick == 1 ? SDL_EVENT_FINGER_DOWN : SDL_EVENT_FINGER_UP;
+        event.tfinger.windowID = SDL_GetWindowID(platform->window());
+        event.tfinger.touchID = 42; event.tfinger.fingerID = 7;
+        event.tfinger.x = 0.25f; event.tfinger.y = 0.625f;
+        REQUIRE(SDL_PushEvent(&event));
+    });
+    CHECK(renderer->getBackbufferWidth() == (fixed ? 1280 : width));
+    CHECK(renderer->getBackbufferHeight() == (fixed ? 720 : height));
+    lua_getglobal(L, "clicks");
+    CHECK(lua_tointeger(L, -1) == 1);
+    lua_pop(L, 1);
+    // 844x390 has a centered 693x390 viewport, 1024x768 has a 1024x576 one.
+    const bool tablet = height == 768;
+    const double expectedX = !fixed ? 211.0 : (tablet ? 320.0 : 136.0 * 1280 / 693);
+    const double expectedY = !fixed ? 243.75 : (tablet ? 480.0 : 450.0);
+    lua_getglobal(L, "cx");
+    CHECK(lua_tonumber(L, -1) == doctest::Approx(expectedX).epsilon(0.005));
+    lua_pop(L, 1);
+    lua_getglobal(L, "cy");
+    CHECK(lua_tonumber(L, -1) == doctest::Approx(expectedY).epsilon(0.005));
+    lua_pop(L, 1);
+    engine.shutdown();
+    checkEngineRegistryCleared();
+}
+
+TEST_CASE("Apple player: recovering a resized story restores the drawable separately") {
+    U17ScopedSDLHint video(SDL_HINT_VIDEO_DRIVER, "dummy");
+    U17ScopedSDLHint audioDriver(SDL_HINT_AUDIO_DRIVER, "dummy");
+    struct RecoveryRenderer final : Caesura::Test::RenderDevice {
+        using Caesura::Test::RenderDevice::RenderDevice;
+        bool lost = false;
+        unsigned surfaceWidth = 0, surfaceHeight = 0;
+        void setPresentSize(uint32_t width, uint32_t height) override {
+            if (lost) return;
+            surfaceWidth = width; surfaceHeight = height;
+        }
+        bool consumeDeviceLost() override { return lost; }
+        bool recoverDevice(void* handle, int width, int height) override {
+            lost = false;
+            surfaceWidth = surfaceHeight = 0;
+            return RenderDevice::recoverDevice(handle, width, height);
+        }
+    };
+    Caesura::Test::LifecycleProbe render, audio;
+    auto* platform = new SDL3PlatformBackend;
+    auto* renderer = new RecoveryRenderer(render);
+    EngineConfig cfg;
+    cfg.width = 1280; cfg.height = 720; cfg.frameLimit = 2;
+    cfg.fixedCanvas = true;
+    cfg.platform = platform;
+    cfg.render = renderer;
+    cfg.audio = new Caesura::Test::AudioBackend(audio);
+    cfg.gpuMonitor = new TestGpuMonitor;
+    Engine engine(std::move(cfg));
+    REQUIRE(engine.init());
+    renderer->resize(960, 540);
+    renderer->lost = true;
+    REQUIRE(SDL_SetWindowSize(platform->window(), 1024, 768));
+    REQUIRE(SDL_SyncWindow(platform->window()));
+    int ticks = 0;
+    engine.run([&] { if (++ticks > 2) engine.quit(); });
+    CHECK_FALSE(renderer->lost);
+    CHECK(renderer->getBackbufferWidth() == 960);
+    CHECK(renderer->getBackbufferHeight() == 540);
+    CHECK(renderer->surfaceWidth == 1024);
+    CHECK(renderer->surfaceHeight == 768);
+    engine.shutdown();
+    checkEngineRegistryCleared();
+}
+
 namespace {
 // Real SDL queue and Engine event loop; only the GPU/audio devices are replaced.
 struct U17InputHarness {
@@ -1365,6 +1490,21 @@ struct U17InputHarness {
         REQUIRE(SDL_PushEvent(&event));
     }
 };
+}
+
+TEST_CASE("Apple player: orientation follows the display event rather than display zero") {
+    U17InputHarness h;
+    REQUIRE(luaL_dostring(h.L,
+        "function onOrientationChanged(name) orientation_name=name end") == LUA_OK);
+    SDL_Event change{};
+    change.type = SDL_EVENT_DISPLAY_ORIENTATION;
+    change.display.displayID = SDL_GetDisplayForWindow(h.platform->window());
+    change.display.data1 = SDL_ORIENTATION_LANDSCAPE_FLIPPED;
+    REQUIRE(SDL_PushEvent(&change));
+    lua_getglobal(h.L, "orientation_name");
+    REQUIRE(lua_isstring(h.L, -1));
+    CHECK(std::string(lua_tostring(h.L, -1)) == "landscape_flipped");
+    lua_pop(h.L, 1);
 }
 
 TEST_CASE("U17 SDL route: full touch identifiers retain a short tap until release") {

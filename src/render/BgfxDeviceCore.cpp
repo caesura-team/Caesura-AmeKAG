@@ -171,9 +171,13 @@ bool BgfxDeviceCore::init(void* nativeWindowHandle, int width, int height) {
     // Snapshot copies consume the preceding scene before MAIN overwrites it.
     // Each postfx pass has its own framebuffer/view; final transition cannot
     // be overwritten by subsequent scene draws or post-processing.
-    std::vector<bgfx::ViewId> viewOrder{VIEW_SNAPSHOT_A, VIEW_SNAPSHOT_B, VIEW_RTT, VIEW_MAIN};
+    std::vector<bgfx::ViewId> viewOrder{VIEW_SNAPSHOT_A, VIEW_SNAPSHOT_B, VIEW_RTT};
+    // A fixed canvas can fall back to drawing MAIN straight to the surface.
+    // In that case its letterbox clear must precede the direct scene.
+    if (m_fixedCanvas) viewOrder.push_back(VIEW_PRESENT_CLEAR);
+    viewOrder.push_back(VIEW_MAIN);
     for (uint16_t v = VIEW_POSTFX; v <= VIEW_POSTFX_LAST; ++v) viewOrder.push_back(v);
-    viewOrder.push_back(VIEW_PRESENT_CLEAR);
+    if (!m_fixedCanvas) viewOrder.push_back(VIEW_PRESENT_CLEAR);
     viewOrder.push_back(VIEW_PRESENT);
     viewOrder.push_back(VIEW_TRANSITION);
     viewOrder.push_back(VIEW_DEBUG);
@@ -277,6 +281,13 @@ void BgfxDeviceCore::beginFrame() {
     updateBackbufferSize();
     const uint16_t bw = m_backbufferW > 0 ? m_backbufferW : static_cast<uint16_t>(m_width);
     const uint16_t bh = m_backbufferH > 0 ? m_backbufferH : static_cast<uint16_t>(m_height);
+    if (m_fixedCanvas) {
+        // beginFrame replaces this with a logical RTT when one is available.
+        const auto rect = presentationViewport();
+        bgfx::setViewRect(VIEW_MAIN, uint16_t(rect.x), uint16_t(rect.y),
+                          uint16_t(rect.width), uint16_t(rect.height));
+        return;
+    }
     // Screen-offset pan: shift VIEW_MAIN's rect by the camera/quakes offset
     // (clamped so the view never leaves the backbuffer entirely).
     if (m_screenOffsetX != 0 || m_screenOffsetY != 0) {
@@ -377,16 +388,18 @@ void BgfxDeviceCore::setViewClear(uint16_t viewId, uint16_t flags,
 void BgfxDeviceCore::configurePresentationView(uint16_t viewId) {
     if (!m_bgfxInitialized || m_callback.deviceLost()) return;
     bgfx::setViewFrameBuffer(viewId, BGFX_INVALID_HANDLE);
-    // bgfx intersects view rectangles with the surface before viewport setup.
-    // Offsetting this rectangle would shrink the viewport and rescale content.
-    // Translate the final quad instead, retaining the full viewport transform.
-    bgfx::setViewRect(viewId, 0, 0, static_cast<uint16_t>(presentWidth()), static_cast<uint16_t>(presentHeight()));
+    // Keep camera movement on the quad. The viewport itself must always
+    // stay inside the drawable, otherwise bgfx clips and rescales it.
+    const auto rect = presentationViewport();
+    bgfx::setViewRect(viewId, uint16_t(rect.x), uint16_t(rect.y),
+                      uint16_t(rect.width), uint16_t(rect.height));
     bgfx::setViewClear(viewId, BGFX_CLEAR_NONE);
 }
 
 void BgfxDeviceCore::presentationOffsetNdc(float& x, float& y) const {
-    x = 2.0f * float(std::clamp(m_screenOffsetX, 0, m_width - 1)) / float(presentWidth());
-    y = -2.0f * float(std::clamp(m_screenOffsetY, 0, m_height - 1)) / float(presentHeight());
+    const auto rect = presentationViewport();
+    x = 2.0f * float(std::clamp(m_screenOffsetX, 0, m_width - 1)) / float(rect.width);
+    y = -2.0f * float(std::clamp(m_screenOffsetY, 0, m_height - 1)) / float(rect.height);
 }
 
 void BgfxDeviceCore::clearPresentationSurface() {
@@ -396,7 +409,8 @@ void BgfxDeviceCore::clearPresentationSurface() {
     bgfx::setViewFrameBuffer(VIEW_PRESENT_CLEAR, BGFX_INVALID_HANDLE);
     bgfx::setViewRect(VIEW_PRESENT_CLEAR, 0, 0,
         static_cast<uint16_t>(presentWidth()), static_cast<uint16_t>(presentHeight()));
-    bgfx::setViewClear(VIEW_PRESENT_CLEAR, BGFX_CLEAR_COLOR, m_mainClearRgba);
+    bgfx::setViewClear(VIEW_PRESENT_CLEAR, BGFX_CLEAR_COLOR,
+                       m_fixedCanvas ? 0x000000ffu : m_mainClearRgba);
     bgfx::touch(VIEW_PRESENT_CLEAR);
 }
 
