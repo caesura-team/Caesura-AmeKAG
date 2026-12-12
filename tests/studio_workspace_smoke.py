@@ -21,6 +21,56 @@ def digest(text):
 
 
 class StudioWorkspaceTest(unittest.TestCase):
+    def test_save_with_short_lived_reader_checks_disk_again_before_publication(self):
+        params = {"path": "scenes/第二幕.ks", "text": self.text + "编辑器的内容\r\n",
+                  "expectedRevision": digest(self.text)}
+        if os.name != "nt":
+            with self.story.open("rb") as reader:
+                saved, = self.requests(("document.save", params))
+                self.assertEqual(reader.read(), self.text.encode("utf-8"))
+            self.assertEqual(saved.get("result", {}).get("revision"), digest(params["text"]), saved)
+            self.assertEqual(self.story.read_bytes(), params["text"].encode("utf-8"))
+            return
+
+        import ctypes
+        from ctypes import wintypes
+        import time
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        change = kernel.FindFirstChangeNotificationW
+        change.argtypes = (wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD)
+        change.restype = wintypes.HANDLE
+        wait = kernel.WaitForSingleObject
+        wait.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        wait.restype = wintypes.DWORD
+        close = kernel.FindCloseChangeNotification
+        close.argtypes = (wintypes.HANDLE,)
+        close.restype = wintypes.BOOL
+
+        for competing in (False, True):
+            with self.subTest(competing=competing), ThreadPoolExecutor(max_workers=1) as pool:
+                self.story.write_bytes(self.text.encode("utf-8"))
+                # Wait for the actual staging path, not a guess about engine startup time.
+                notice = change(str(self.story.parent), False, 1)
+                self.assertNotIn(notice, (None, ctypes.c_void_p(-1).value))
+                try:
+                    with self.story.open("rb"):
+                        pending = pool.submit(self.requests, ("document.save", params))
+                        self.assertEqual(wait(notice, 5000), 0)
+                        time.sleep(0.035)
+                        if competing:
+                            self.story.write_bytes(b"external revision")
+                    reply, = pending.result(timeout=10)
+                finally:
+                    close(notice)
+                if competing:
+                    self.assertEqual(reply.get("error", {}).get("code"), "REVISION_CONFLICT", reply)
+                    self.assertEqual(self.story.read_bytes(), b"external revision")
+                else:
+                    self.assertEqual(reply.get("result", {}).get("revision"), digest(params["text"]), reply)
+                    self.assertEqual(self.story.read_bytes(), params["text"].encode("utf-8"))
+                self.assertEqual(list(self.story.parent.iterdir()), [self.story])
+
     def setUp(self):
         self.external = tempfile.TemporaryDirectory(prefix="caesura-studio-")
         self.addCleanup(self.external.cleanup)

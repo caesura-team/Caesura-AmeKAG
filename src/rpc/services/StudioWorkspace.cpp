@@ -46,6 +46,8 @@ struct Failure : std::runtime_error {
     const char* code;
 };
 
+enum class ReplaceResult { Published, Busy, Failed };
+
 [[noreturn]] void badPath() {
     throw Failure("INVALID_PATH", "Use a regular project-relative path with forward slashes.");
 }
@@ -295,13 +297,22 @@ public:
 #endif
     }
 
-    bool replace(const fs::path& staged, const fs::path& destination) const {
+    ReplaceResult replace(const fs::path& staged, const fs::path& destination) const {
 #if defined(_WIN32)
-        return MoveFileExW((m_path / staged).c_str(), (m_path / destination).c_str(),
-                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        const auto source = m_path / staged;
+        const auto target = m_path / destination;
+        if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return ReplaceResult::Published;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED) {
+            return ReplaceResult::Busy;
+        }
+        return ReplaceResult::Failed;
 #else
         const auto parent = descriptor();
-        return ::renameat(parent, staged.c_str(), parent, destination.c_str()) == 0;
+        return ::renameat(parent, staged.c_str(), parent, destination.c_str()) == 0
+            ? ReplaceResult::Published : ReplaceResult::Failed;
 #endif
     }
 
@@ -564,10 +575,11 @@ public:
         return true;
     }
 
-    bool publish(const fs::path& destination) {
-        if (!m_owned || !m_folder.replace(m_leaf, destination)) return false;
-        m_owned = false;
-        return true;
+    ReplaceResult publish(const fs::path& destination) {
+        if (!m_owned) return ReplaceResult::Failed;
+        const auto result = m_folder.replace(m_leaf, destination);
+        if (result == ReplaceResult::Published) m_owned = false;
+        return result;
     }
 
 private:
@@ -974,14 +986,26 @@ private:
         };
         checkRevision(current);
 
-        StagedFile staged(folder, stagingName());
-        if (!staged.append(text) || !staged.finish(current.info.permissions)) {
-            throw Failure("WRITE_FAILED", "The staged document could not be written.");
+        const auto publish = [&] {
+            StagedFile staged(folder, stagingName());
+            if (!staged.append(text) || !staged.finish(current.info.permissions)) {
+                throw Failure("WRITE_FAILED", "The staged document could not be written.");
+            }
+            checkRevision(readFile(folder, leaf));
+            return staged.publish(leaf);
+        };
+        auto outcome = publish();
+#if defined(_WIN32)
+        // Scanners and other readers can briefly deny FILE_SHARE_DELETE.
+        // Never wait with a closed staging path outstanding. Every retry
+        // validates the current destination again just before replacement.
+        for (const DWORD delay : {15u, 30u, 60u, 120u, 200u}) {
+            if (outcome != ReplaceResult::Busy) break;
+            Sleep(delay);
+            outcome = publish();
         }
-        checkRevision(readFile(folder, leaf));
-        if (!staged.publish(leaf)) {
-            throw Failure("WRITE_FAILED", "The document could not be replaced.");
-        }
+#endif
+        if (outcome != ReplaceResult::Published) throw Failure("WRITE_FAILED", "The document could not be replaced.");
         return result;
     }
 
