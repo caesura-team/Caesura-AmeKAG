@@ -40,412 +40,163 @@ local DUMP_CACHE_MAX = 128
 -- Character-level scanner helpers (string-literal aware)
 -- ---------------------------------------------------------------------------
 
--- Skip a Lua long bracket [=*[ ... ]=*] starting at j (src:sub(j,j) == '[').
--- Returns the index AFTER the closer, or nil when not a long string or
--- unterminated. Round 70 review C2: bracket/paren scanners must not let
--- a ']' inside a long string close the group early.
-local function skip_long_string(src, j)
-    local eqs = src:match("^=*", j + 1) or ""
-    if src:sub(j + 1 + #eqs, j + 1 + #eqs) ~= "[" then return nil end
+-- Leave unterminated literals to the Lua parser and avoid searching again
+-- for every subsequent opener in their contents.
+local function skip_long_string(src, at)
+    local eqs = src:match("^=*", at + 1) or ""
+    if src:sub(at + #eqs + 1, at + #eqs + 1) ~= "[" then return nil end
     local closer = "]" .. eqs .. "]"
-    local k = src:find(closer, j + 2 + #eqs, true)
-    if not k then return nil end
-    return k + #closer
+    local last = src:find(closer, at + #eqs + 2, true)
+    return last and last + #closer or #src + 1
 end
 
--- Find the first occurrence of ch at paren-depth 0, outside string literals.
--- Returns byte index or nil.
-local function find_top(src, ch, from)
-    local depth = 0
-    local i = from or 1
-    local n = #src
-    local quote = nil
-    while i <= n do
-        local c = src:sub(i, i)
-        if quote then
-            if c == "\\" then
-                i = i + 2
-            elseif c == quote then
-                quote = nil
-                i = i + 1
-            else
-                i = i + 1
-            end
-        else
-            if c == '"' or c == "'" then
-                quote = c
-                i = i + 1
-            elseif c == "[" then
-                local ls = skip_long_string(src, i)
-                if ls then
-                    i = ls  -- next iteration starts right after the literal
-                else
-                    depth = depth + 1
-                    i = i + 1
-                end
-            elseif c == "(" then
-                depth = depth + 1
-                i = i + 1
-            elseif c == ")" or c == "]" then
-                depth = depth - 1
-                i = i + 1
-            elseif c == ch and depth == 0 then
-                return i
-            else
-                i = i + 1
-            end
+local function skip_literal(src, at, quote)
+    if quote == "[" then return skip_long_string(src, at) end
+    if quote == "-" and src:byte(at + 1) == 45 then
+        if src:byte(at + 2) == 91 then
+            local last = skip_long_string(src, at + 2)
+            if last then return last end
         end
+        return src:find("[\r\n]", at + 2) or #src + 1, true
     end
-    return nil
+    if quote ~= '"' and quote ~= "'" then return nil end
+    local pattern = quote == '"' and '[\\"]' or "[\\']"
+    local cursor = at + 1
+    while true do
+        local pos = src:find(pattern, cursor)
+        if not pos then return #src + 1 end
+        if src:sub(pos, pos) == quote then return pos + 1 end
+        cursor = pos + 2
+    end
 end
 
--- Find the top-level ':' that pairs with a '?' at position q_pos, tolerating
--- nested ternaries (a ? b ? c : d : e -> the LAST top-level ':').
-local function match_colon(src, q_pos)
-    local depth = 0
-    local nested = 0
-    local i = q_pos + 1
-    local n = #src
-    local quote = nil
-    while i <= n do
-        local c = src:sub(i, i)
-        if quote then
-            if c == "\\" then
-                i = i + 2
-            elseif c == quote then
-                quote = nil
-                i = i + 1
-            else
-                i = i + 1
-            end
+-- Consume ?? as a single operator before looking for ternary boundaries.
+-- Copy ordinary spans in bulk and keep quoted text completely opaque.
+local operators = { ["&&"]="and", ["||"]="or", ["!="]="~=", ["??"]="or" }
+local function translate_operators(src, grouped)
+    if not src:find("[&|!]") and not src:find("??", 1, true) then return src end
+    local out, start, cursor = {}, 1, 1
+    while true do
+        local pos = src:find("[&|!?'\"%[%-]", cursor)
+        if not pos then break end
+        local ch = src:sub(pos, pos)
+        local literal = skip_literal(src, pos, ch)
+        if literal then
+            cursor = literal
         else
-            if c == '"' or c == "'" then
-                quote = c
-                i = i + 1
-            elseif c == "[" then
-                local ls = skip_long_string(src, i)
-                if ls then
-                    i = ls  -- next iteration starts right after the literal
-                else
-                    depth = depth + 1
-                    i = i + 1
+            local op = operators[src:sub(pos, pos + 1)]
+            local length = 2
+            if not op and ch == "!" then op, length = "not", 1 end
+            if op then
+                if pos > start then
+                    local chunk = src:sub(start, pos - 1)
+                    out[#out + 1] = chunk
+                    if not chunk:find("%s$") and
+                            not (grouped and op == "not" and chunk:find("[%(%[]$")) then
+                        out[#out + 1] = " "
+                    end
                 end
-            elseif c == "(" then
-                depth = depth + 1
-                i = i + 1
-            elseif c == ")" or c == "]" then
-                depth = depth - 1
-                i = i + 1
-            elseif c == "?" and depth == 0 then
-                nested = nested + 1
-                i = i + 1
-            elseif c == ":" and depth == 0 then
-                if nested == 0 then
-                    return i
-                end
-                nested = nested - 1
-                i = i + 1
+                out[#out + 1] = op .. " "
+                local _, space = src:find("^%s*", pos + length)
+                start, cursor = space + 1, space + 1
             else
-                i = i + 1
+                cursor = pos + 1
             end
         end
     end
-    return nil
-end
-
--- ---------------------------------------------------------------------------
--- Operator translation (TJS -> Lua), string-literal aware
--- ---------------------------------------------------------------------------
-
-local function translate_operators(src)
-    local out = {}
-    local i = 1
-    local n = #src
-    local quote = nil
-
-    -- Trim trailing whitespace of the last emitted chunk, then append the
-    -- operator with single surrounding spaces, skipping whitespace that
-    -- follows the operator in the source. "a && b" / "a&&b" both -> "a and b".
-    local function emit_op(op)
-        -- Trim trailing whitespace of the last emitted chunk (and a leading
-        -- space when nothing was emitted yet, e.g. "!a"), then append the
-        -- operator with single surrounding spaces, skipping whitespace that
-        -- follows the operator in the source.
-        if #out > 0 and out[#out]:match("%s$") then
-            out[#out] = out[#out]:gsub("%s+$", "")
-        elseif #out == 0 and op:match("^%s") then
-            op = op:gsub("^%s+", "")
-        end
-        out[#out + 1] = op
-        while i <= n and src:sub(i, i):match("%s") do
-            i = i + 1
-        end
-    end
-
-    while i <= n do
-        local c = src:sub(i, i)
-        if quote then
-            out[#out + 1] = c
-            if c == "\\" then
-                out[#out + 1] = src:sub(i + 1, i + 1)
-                i = i + 2
-            else
-                if c == quote then quote = nil end
-                i = i + 1
-            end
-        else
-            if c == '"' or c == "'" then
-                quote = c
-                out[#out + 1] = c
-                i = i + 1
-            elseif c == "[" then
-                local ls = skip_long_string(src, i)
-                if ls then
-                    out[#out + 1] = src:sub(i, ls - 1)  -- verbatim literal
-                    i = ls
-                else
-                    out[#out + 1] = c
-                    i = i + 1
-                end
-            elseif c == "&" and src:sub(i + 1, i + 1) == "&" then
-                i = i + 2
-                emit_op(" and ")
-            elseif c == "|" and src:sub(i + 1, i + 1) == "|" then
-                i = i + 2
-                emit_op(" or ")
-            elseif c == "!" and src:sub(i + 1, i + 1) == "=" then
-                i = i + 2
-                emit_op(" ~= ")
-            elseif c == "!" then
-                i = i + 1
-                emit_op(" not ")
-            elseif c == "?" and src:sub(i + 1, i + 1) == "?" then
-                -- TJS null-coalescing: a ?? b keeps a when it is not
-                -- nil/false, else b. Lua 'or' is exactly this value
-                -- fallback (0 and "" are truthy, so numbers and empty
-                -- strings survive; only nil/false fall through).
-                -- (round 53: the doc mentioned ?? but it never translated)
-                i = i + 2
-                emit_op(" or ")
-            else
-                out[#out + 1] = c
-                i = i + 1
-            end
-        end
-    end
+    if start == 1 then return src end
+    out[#out + 1] = src:sub(start)
     return table.concat(out)
 end
 
--- ---------------------------------------------------------------------------
--- Full translation: ternary first (recursive), then operators
--- ---------------------------------------------------------------------------
-
-local translate
-
-local function trim(s)
-    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+local function trim_end(src, start, last)
+    while last >= start do
+        local byte = src:byte(last)
+        if byte ~= 32 and (byte < 9 or byte > 13) then break end
+        last = last - 1
+    end
+    return last
 end
 
--- Translate ternary expressions INSIDE [...] index brackets before the
--- outer ternary pass (round 61): find_top/match_colon treat [ ] as depth,
--- so `f.arr[flag ? 1 : 2]` was never translated and the raw '?' broke
--- Lua load(). Flatten bracket contents innermost-out; the outer pass then
--- sees already-valid Lua inside the brackets.
--- Forward declaration: translate_ternary is defined later and assigned
--- here so the bracket/paren passes can call back into the full pipeline.
-local translate
-
-local function translate_brackets(src, depth)
-    local out = {}
-    local i, n = 1, #src
-    local quote = nil
-    while i <= n do
-        local c = src:sub(i, i)
-        if quote then
-            out[#out + 1] = c
-            if c == "\\" then
-                out[#out + 1] = src:sub(i + 1, i + 1)
-                i = i + 2
-            else
-                if c == quote then quote = nil end
-                i = i + 1
-            end
-        else
-            if c == '"' or c == "'" then
-                quote = c
-                out[#out + 1] = c
-                i = i + 1
-            elseif c == "[" then
-                local ls = skip_long_string(src, i)
-                if ls then
-                    out[#out + 1] = src:sub(i, ls - 1)  -- verbatim literal
-                    i = ls
-                else
-                -- find the matching ] (bracket depth, quote-aware; a
-                -- long string inside does not count)
-                local j, depth, q2 = i + 1, 1, nil
-                while j <= n do
-                    local d = src:sub(j, j)
-                    if q2 then
-                        if d == "\\" then j = j + 1
-                        elseif d == q2 then q2 = nil end
-                    elseif d == '"' or d == "'" then
-                        q2 = d
-                    elseif d == "[" then
-                        local ls2 = skip_long_string(src, j)
-                        if ls2 then
-                            j = ls2 - 1  -- loop advance lands after it
-                        else
-                            depth = depth + 1
-                        end
-                    elseif d == "]" then
-                        depth = depth - 1
-                        if depth == 0 then break end
-                    end
-                    j = j + 1
-                end
-                if depth == 0 then
-                    out[#out + 1] = "[" .. translate(src:sub(i + 1, j - 1), depth) .. "]"
-                    i = j + 1
-                else
-                    out[#out + 1] = c
-                    i = i + 1
-                end
-                end  -- if ls (long-string literal emitted verbatim)
-            else
-                out[#out + 1] = c
-                i = i + 1
-            end
-        end
-    end
-    return table.concat(out)
-end
-
--- Same flattening for (...) parenthesised groups (round 68): a ternary
--- inside parens — f.arr[1] + (f.flag ? f.arr[2] : f.arr[3]) — was never
--- translated because find_top only matches '?' at paren-depth 0.
-local function translate_parens(src, depth)
-    local out = {}
-    local i, n = 1, #src
-    local quote = nil
-    while i <= n do
-        local c = src:sub(i, i)
-        if quote then
-            out[#out + 1] = c
-            if c == "\\" then
-                out[#out + 1] = src:sub(i + 1, i + 1)
-                i = i + 2
-            else
-                if c == quote then quote = nil end
-                i = i + 1
-            end
-        else
-            if c == '"' or c == "'" then
-                quote = c
-                out[#out + 1] = c
-                i = i + 1
-            elseif c == "(" then
-                local j, depth, q2 = i + 1, 1, nil
-                while j <= n do
-                    local d = src:sub(j, j)
-                    if q2 then
-                        if d == "\\" then j = j + 1
-                        elseif d == q2 then q2 = nil end
-                    elseif d == '"' or d == "'" then
-                        q2 = d
-                    elseif d == "(" then
-                        depth = depth + 1
-                        if depth > 48 then
-                            -- [round 97] nesting budget: leave this whole
-                            -- group untranslated (runtime parser reports it)
-                            out[#out + 1] = src:sub(i, j - 1)
-                            i = j
-                            break
-                        end
-                    elseif d == ")" then
-                        depth = depth - 1
-                        if depth == 0 then break end
-                    elseif d == "[" then
-                        local ls2 = skip_long_string(src, j)
-                        if ls2 then
-                            j = ls2 - 1  -- a ')' inside a long string
-                        end               -- must not close the group
-                    end
-                    j = j + 1
-                end
-                if depth == 0 then
-                    -- [round 84] A parenthesized function call carries a
-                    -- comma-separated argument list: translating the whole
-                    -- inner text as ONE expression lets a ternary swallow the
-                    -- commas (f.calc(f.flag ? 1 : 2, 3) -> (2, 3) folded
-                    -- into the else branch). Split top-level commas and
-                    -- translate each argument independently, then rejoin.
-                    local inner = src:sub(i + 1, j - 1)
-                    local segs = {}
-                    local cur = 1
-                    local comma = find_top(inner, ",", 1)
-                    if comma then
-                        while comma do
-                            segs[#segs + 1] = inner:sub(cur, comma - 1)
-                            cur = comma + 1
-                            comma = find_top(inner, ",", cur)
-                        end
-                        segs[#segs + 1] = inner:sub(cur)
-                        for k = 1, #segs do segs[k] = translate(segs[k], depth) end
-                        -- trim each segment: a trailing space before the
-                        -- comma (f.calc(a, b ? 1 : 2, 3)) would otherwise
-                        -- survive into the rejoined argument list
-                        for k = 1, #segs do segs[k] = segs[k]:gsub("^%s+", ""):gsub("%s+$", "") end
-                        out[#out + 1] = "(" .. table.concat(segs, ", ") .. ")"
-                    else
-                        out[#out + 1] = "(" .. translate(inner, depth) .. ")"
-                    end
-                    i = j + 1
-                else
-                    out[#out + 1] = c
-                    i = i + 1
-                end
-            else
-                out[#out + 1] = c
-                i = i + 1
-            end
-        end
-    end
-    return table.concat(out)
-end
-
-local function translate_ternary(src, depth)
-    -- [round 97] Complexity budget: deep nested ternaries make the
-    -- recursive scan O(n^3) (each level re-scans its whole substring),
-    -- and ~100 nested levels already take seconds. Beyond the budget the
-    -- expression is left untranslated (the runtime Lua parser reports the
-    -- syntax), so a hostile/accidental deep nest can never hang the
-    -- translator. Normal scripts stay well below 30 levels.
-    src = translate_parens(src, depth)
-    src = translate_brackets(src, depth)
-    local q = find_top(src, "?", 1)
-    if not q then
-        return translate_operators(src)
-    end
-    local colon = match_colon(src, q)
-    if not colon then
-        -- Unbalanced '?' -- leave as-is; the compile error below will be
-        -- reported visibly by expr.evaluate.
-        return translate_operators(src)
-    end
-    local cond = trim(src:sub(1, q - 1))
-    local then_part = trim(src:sub(q + 1, colon - 1))
-    local else_part = trim(src:sub(colon + 1))
-    return "((" .. translate(cond, depth) .. ") and (" .. translate(then_part, depth)
-        .. ") or (" .. translate(else_part, depth) .. "))"
-end
-
-translate = function(input, depth)
+-- Compile each source span once. A group owns its unmatched question marks
+-- and the number of else branches to close at the next boundary. The first
+-- chunk of each operand reserves the slot for a possible "((" prefix.
+-- This avoids scanning generated Lua or recursing down a long ?: chain.
+local closers = { ["("]=")", ["["]="]", ["{"]="}" }
+local function translate(input)
     if type(input) ~= "string" then return tostring(input) end
-    return translate_ternary(input, depth)
-end
+    local src = translate_operators(input, true)
+    if not src:find("?", 1, true) and not src:find(",", 1, true) then return src end
 
--- translate now defined above with the depth budget
+    local out, parents = {}, {}
+    local group = { closing=0 }
+    local first, line_end = 1, 0
+    local function begin(at, strip)
+        local _, space = src:find("^%s*", at)
+        first = space + 1
+        group.head = #out + 1
+        out[group.head] = strip and "" or src:sub(at, space)
+    end
+    local function emit(at, strip)
+        local last = strip and trim_end(src, first, at - 1) or at - 1
+        out[#out + 1] = src:sub(first, last)
+        -- A newly emitted suffix must not become part of a line comment.
+        if strip and last >= first and last < line_end then out[#out + 1] = "\n" end
+    end
+    local function finish(at, strip)
+        strip = strip or group.closing > 0 or group.comma
+        if strip then out[group.head] = "" end
+        emit(at, strip)
+        if group.closing > 0 then out[#out + 1] = string.rep("))", group.closing) end
+    end
+
+    begin(1, false)
+    local cursor = first
+    while true do
+        local pos = src:find("['\"%[%]%(%){}?:,%-]", cursor)
+        if not pos then break end
+        local ch = src:sub(pos, pos)
+        local literal, comment = skip_literal(src, pos, ch)
+        cursor = pos + 1
+        if literal then
+            cursor = literal
+            if comment then line_end = literal end
+        elseif closers[ch] then
+            out[#out + 1] = src:sub(first, pos)
+            parents[#parents + 1] = group
+            group = { closing=0, closer=closers[ch] }
+            begin(pos + 1, false)
+        elseif ch == ")" or ch == "]" or ch == "}" then
+            if ch ~= group.closer or #group > 0 then return src end
+            finish(pos, false)
+            out[#out + 1] = ch
+            group = table.remove(parents)
+            first = pos + 1
+        elseif ch == "," and group.closer == ")" then
+            if #group > 0 then return src end
+            finish(pos, true)
+            out[#out + 1] = ", "
+            group.comma, group.closing = true, 0
+            begin(pos + 1, true)
+        elseif ch == "?" then
+            out[group.head] = "(("
+            emit(pos, true)
+            out[#out + 1] = ") and ("
+            group[#group + 1] = group.closing
+            group.closing = 0
+            begin(pos + 1, true)
+        elseif ch == ":" and #group > 0 then
+            finish(pos, true)
+            out[#out + 1] = ") or ("
+            group.closing = table.remove(group) + 1
+            begin(pos + 1, true)
+        end
+    end
+    -- Leave unbalanced input intact so diagnostics still report bad syntax.
+    if #parents > 0 or #group > 0 then return src end
+    finish(#src + 1, false)
+    return table.concat(out)
+end
 
 -- ---------------------------------------------------------------------------
 -- Public API
@@ -473,45 +224,29 @@ end
 --  With no assignment, falls back to operators-only translation.
 function expr.translateAssignment(source)
     if type(source) ~= "string" then return tostring(source) end
-    local depth, quote = 0, nil
-    local i = 1
-    local n = #source
-    while i <= n do
-        local c = source:sub(i, i)
-        if quote then
-            if c == "\\" then
-                -- skip escaped char
-            elseif c == quote then
-                quote = nil
-            end
-        elseif c == '"' or c == "'" then
-            quote = c
-        elseif c == "[" then
-            local ls = skip_long_string(source, i)
-            if ls then
-                i = ls - 1  -- skip [[...]] literals: '=' inside is content
-            end
-        elseif c == "(" then
+    local depth, cursor, line_end = 0, 1, 0
+    while true do
+        local pos = source:find("['\"%[%]%(%){}=%-]", cursor)
+        if not pos then break end
+        local ch = source:sub(pos, pos)
+        local literal, comment = skip_literal(source, pos, ch)
+        cursor = pos + 1
+        if literal then
+            cursor = literal
+            if comment then line_end = literal end
+        elseif closers[ch] then
             depth = depth + 1
-        elseif c == ")" then
+        elseif ch == ")" or ch == "]" or ch == "}" then
             depth = math.max(0, depth - 1)
-        elseif c == "=" then
-            if source:sub(i + 1, i + 1) == "=" then
-                i = i + 1  -- skip == comparisons entirely
-            elseif depth == 0 then
-                local prev = source:sub(i - 1, i - 1)
-                if prev == ">" or prev == "<" or prev == "!"
-                        or prev == "~" then
-                    -- part of >= <= != ~= — not an assignment (round 70
-                    -- review C1: f.x = f.lv >= 5 ? 1 : 0 broke here)
-                else
-                    -- first top-level single '=': translate the RHS fully
-                    return source:sub(1, i - 1):gsub("%s+$", "")
-                        .. " = " .. translate(source:sub(i + 1):gsub("^%s+", ""))
-                end
+        elseif ch == "=" then
+            if source:sub(pos + 1, pos + 1) == "=" then
+                cursor = pos + 2
+            elseif depth == 0 and not source:sub(pos - 1, pos - 1):find("[><!~]") then
+                local last = trim_end(source, 1, pos - 1)
+                local separator = last < line_end and "\n= " or " = "
+                return source:sub(1, last) .. separator .. translate(source:sub(pos + 1):gsub("^%s+", ""))
             end
         end
-        i = i + 1
     end
     return translate_operators(source)
 end

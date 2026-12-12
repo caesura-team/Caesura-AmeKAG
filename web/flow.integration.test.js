@@ -1465,6 +1465,23 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
   // the REAL scheduler.lua + kag command tables, so each of these must behave
   // identically under wasmoon (all verified against desktop semantics below).
 
+  it('keeps coalescing separate from ternary branches in assignments, conditions and dialogue', async () => {
+    const source = [
+      '[set f.score 7]',
+      '[eval exp="f.bonus = f.score > 5 ? f.missing ?? 11 : 1"]',
+      '[if exp="f.missing ?? f.bonus == 11 ? true : false"]',
+      '[ch text="score=${f.bonus ? f.missing ?? f.score : 0}"]',
+      '[endif]',
+      '[end]',
+    ]
+    player.core.events.length = 0
+    player.core.backlog.length = 0
+    const result = await player.runScene(source.join('\n'), 'coalescing.ks', { maxFrames: 2000, autoClick: true })
+    expect(result.startsWith('DONE:'), result).toBe(true)
+    expect(await player.lua.doString('return __LAST_CTX.f.bonus')).toBe(11)
+    expect(JSON.stringify(player.core.backlog)).toContain('score=7')
+  }, 30000)
+
   it('[eval exp=] bare expression stores tf.eval_result; assignment is a no-result statement (round 82 parity)', async () => {
     const readTF = async () => {
       await player.lua.doString('_G.__R = _G.__LAST_CTX and _G.__LAST_CTX.tf and _G.__LAST_CTX.tf.eval_result or nil')

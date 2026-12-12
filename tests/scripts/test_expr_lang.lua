@@ -4,7 +4,7 @@ package.path = "scripts/?.lua;scripts/kag/?.lua;" .. package.path
 local results = {}
 local function check(name, cond, detail)
     if cond then print("PASS " .. name) else print("FAIL " .. name .. " -- " .. tostring(detail)) end
-    results[#results + 1] = cond
+    results[#results + 1] = not not cond
 end
 
 local expr = require("kag.expr")
