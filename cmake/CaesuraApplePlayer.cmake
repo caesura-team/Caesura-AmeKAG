@@ -29,18 +29,12 @@ function(caesura_apple_player target)
 
     # Xcode resolves the effective platform at build time. Declaring resources
     # lets it copy into the real product, track edits and sign the finished app.
-    file(GLOB_RECURSE player_files CONFIGURE_DEPENDS RELATIVE "${CMAKE_SOURCE_DIR}"
-        "assets/*.png" "assets/*.jpg" "assets/*.wav" "assets/*.ogg" "assets/*.otf"
-        "assets/*.ttf" "assets/*.txt" "assets/*.lua" "assets/*.ks" "assets/*.json"
-        "demo/*.ks" "demo/*.lua" "demo/*.json"
-        "scripts/*.lua" "scripts/*.ks")
+    # A checkout may contain private or generated files. Only package the
+    # checked-in manifest, including when building from a source archive.
+    set(manifest "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ApplePlayerResources.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+    file(STRINGS "${manifest}" player_files ENCODING UTF-8)
     foreach(file IN LISTS player_files)
-        if(file MATCHES "(^|/)(\\.|saves/|settings/|logs/|cache/|__pycache__/)")
-            continue()
-        endif()
-        if(file MATCHES "[.]project[.]json$")
-            continue()
-        endif()
         if(IS_SYMLINK "${CMAKE_SOURCE_DIR}/${file}")
             message(FATAL_ERROR "Unexpected symlink in Apple player resources: ${file}")
         endif()

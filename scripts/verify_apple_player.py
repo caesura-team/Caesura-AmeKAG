@@ -6,6 +6,9 @@ import plistlib
 import sys
 
 
+RESOURCE_MANIFEST = Path(__file__).resolve().parents[1] / "cmake/ApplePlayerResources.txt"
+
+
 def verify(app: Path, ios: bool) -> None:
     root = app if ios else app / "Contents"
     base = root if ios else root / "Resources"
@@ -44,11 +47,19 @@ def verify(app: Path, ios: bool) -> None:
         raise ValueError("Redirected player resource root")
     if any((base / name).exists() for name in ("assets", "demo", "scripts", "tests")):
         raise ValueError("Unexpected test fixture tree outside CaesuraContent")
+    expected_resources = set(RESOURCE_MANIFEST.read_text(encoding="utf-8").splitlines())
+    actual_resources = set()
     for path in app.rglob("*"):
         signed_profile = ios and path == app / "embedded.mobileprovision" and path.is_file()
         sensitive = path.suffix.lower() in {".p12", ".pfx", ".mobileprovision", ".provisionprofile", ".pem", ".key"}
         if path.is_symlink() or (sensitive and not signed_profile):
             raise ValueError(f"Unsafe player resource: {path.name}")
+        if path.is_file() and path.is_relative_to(resources):
+            actual_resources.add(path.relative_to(resources).as_posix())
+    unexpected = actual_resources - expected_resources
+    if unexpected:
+        raise ValueError("Unlisted player resources: " + ", ".join(sorted(unexpected)))
+    missing.extend(sorted(expected_resources - actual_resources))
     for name in ("scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua", "scripts/layers.lua",
                  "demo/entry.lua", "demo/galgame_demo.ks", "assets/fonts/NotoSansCJKsc-Regular.otf",
                  "assets/bg/classroom.png", "assets/bg/hana.png", "assets/bgm/daily.wav",
@@ -57,7 +68,7 @@ def verify(app: Path, ios: bool) -> None:
         if not path.is_file() or path.stat().st_size == 0 or not path.resolve().is_relative_to(app.resolve()):
             missing.append(name)
     if missing:
-        raise ValueError("Incomplete player bundle: " + ", ".join(missing))
+        raise ValueError("Incomplete player bundle: " + ", ".join(dict.fromkeys(missing)))
     if any((directory / name).exists() for directory in (base, resources)
            for name in ("projects", "libSDL3.a")):
         raise ValueError("The player must not contain author projects or the SDL static archive")

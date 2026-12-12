@@ -8,7 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from apple_ios_target import deployment_target
-from verify_apple_player import verify
+from verify_apple_player import RESOURCE_MANIFEST, verify
 
 
 class ApplePlayerTest(unittest.TestCase):
@@ -44,10 +44,7 @@ class ApplePlayerTest(unittest.TestCase):
                         UISupportedInterfaceOrientations=[
                 "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"])
         (root / "Info.plist").write_bytes(plistlib.dumps(info))
-        for name in ("scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua",
-                     "demo/entry.lua", "demo/galgame_demo.ks", "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/bg/classroom.png",
-                     "scripts/layers.lua", "assets/bg/hana.png", "assets/se/click.wav",
-                     "assets/fg/girl_uniform.png", "assets/voice/line01.wav", "assets/bgm/daily.wav"):
+        for name in RESOURCE_MANIFEST.read_text(encoding="utf-8").splitlines():
             file = resources / name
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(b"fixture")
@@ -72,6 +69,12 @@ class ApplePlayerTest(unittest.TestCase):
         app, resources = self.make_bundle(False)
         (resources / "demo/galgame_demo.ks").unlink()
         with self.assertRaisesRegex(ValueError, "demo/galgame_demo.ks"):
+            verify(app, False)
+
+    def test_unlisted_resource_cannot_pass_the_check(self):
+        app, resources = self.make_bundle(False)
+        (resources / "assets/local-debug.json").write_text("{}", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "assets/local-debug.json"):
             verify(app, False)
 
     def test_ios_input_and_executable_must_belong_to_the_player(self):

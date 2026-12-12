@@ -1521,8 +1521,11 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
         if (!mapWindowToCanvas(mx, my) && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) return;
 
         m_pointerX = mx; m_pointerY = my;
-        if (motion) m_pointerLeftDown = (event.motion.state & SDL_BUTTON_LMASK) != 0;
-        else if (event.button.button == SDL_BUTTON_LEFT)
+        if (motion) {
+            const bool held = (event.motion.state & SDL_BUTTON_LMASK) != 0;
+            // Motion may clear a hold, but only an accepted canvas press can start one.
+            m_pointerLeftDown = held && (!m_config.fixedCanvas || m_pointerLeftDown);
+        } else if (event.button.button == SDL_BUTTON_LEFT)
             m_pointerLeftDown = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         lua_pushnumber(L, mx); lua_setglobal(L, "_GAME_MOUSE_X");
         lua_pushnumber(L, my); lua_setglobal(L, "_GAME_MOUSE_Y");

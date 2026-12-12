@@ -1445,10 +1445,11 @@ struct U17InputHarness {
     SDL3PlatformBackend* platform = nullptr;
     std::unique_ptr<Engine> engine;
     lua_State* L = nullptr;
-    U17InputHarness() {
+    explicit U17InputHarness(bool fixedCanvas = false) {
         REQUIRE((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0);
         EngineConfig cfg;
         cfg.width = 400; cfg.height = 200; cfg.frameLimit = 16;
+        cfg.fixedCanvas = fixedCanvas;
         cfg.platform = platform = new SDL3PlatformBackend;
         cfg.render = new U17LogicalRender(renderProbe);
         cfg.audio = new Caesura::Test::AudioBackend(audioProbe);
@@ -1490,6 +1491,51 @@ struct U17InputHarness {
         REQUIRE(SDL_PushEvent(&event));
     }
 };
+}
+
+TEST_CASE("Apple player: a mouse drag must start inside the fixed canvas") {
+    U17InputHarness h(true);
+    REQUIRE(SDL_SetWindowSize(h.platform->window(), 400, 300));
+    REQUIRE(SDL_SyncWindow(h.platform->window()));
+    const auto window = SDL_GetWindowID(h.platform->window());
+    auto button = [&](Uint32 type, float y) {
+        SDL_Event event{};
+        event.type = type;
+        event.button.windowID = window;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        event.button.x = 200; event.button.y = y;
+        REQUIRE(SDL_PushEvent(&event));
+    };
+    auto drag = [&](float y) {
+        SDL_Event event{};
+        event.type = SDL_EVENT_MOUSE_MOTION;
+        event.motion.windowID = window;
+        event.motion.state = SDL_BUTTON_LMASK;
+        event.motion.x = 200; event.motion.y = y;
+        REQUIRE(SDL_PushEvent(&event));
+    };
+    auto held = [&] {
+        lua_getglobal(h.L, "_GAME_MOUSE_DOWN");
+        const bool down = lua_toboolean(h.L, -1);
+        lua_pop(h.L, 1);
+        return down;
+    };
+    int tick = 0;
+    h.engine->run([&] {
+        switch (++tick) {
+        case 1: button(SDL_EVENT_MOUSE_BUTTON_DOWN, 20); drag(100); break;
+        case 2:
+            CHECK_FALSE(held()); CHECK(h.number("clicks") == 0);
+            button(SDL_EVENT_MOUSE_BUTTON_UP, 100); break;
+        case 3: button(SDL_EVENT_MOUSE_BUTTON_DOWN, 100); drag(20); break;
+        case 4:
+            CHECK(held()); CHECK(h.number("clicks") == 1);
+            button(SDL_EVENT_MOUSE_BUTTON_UP, 20); break;
+        case 5: CHECK_FALSE(held()); h.engine->quit(); break;
+        }
+    });
+    CHECK(tick == 5);
 }
 
 TEST_CASE("Apple player: orientation follows the display event rather than display zero") {
