@@ -45,8 +45,8 @@ target_compile_definitions(CaesuraBuildOptions INTERFACE
     # Track M A2: Android's SDLActivity glue calls the app's `SDL_main`
     # entry (getMainFunction()=SDL_main); defining SDL_MAIN_HANDLED there
     # would keep a plain `main` and the JNI glue could never start the app.
-    # Desktop platforms keep SDL_MAIN_HANDLED (their wrappers are ours).
-    $<$<NOT:$<PLATFORM_ID:Android>>:SDL_MAIN_HANDLED>
+    # SDL_main.h supplies the UIApplicationMain entry for the iOS player.
+    $<$<NOT:$<PLATFORM_ID:Android,iOS>>:SDL_MAIN_HANDLED>
     $<$<CONFIG:Debug>:BX_CONFIG_DEBUG=1>
     $<$<NOT:$<CONFIG:Debug>>:BX_CONFIG_DEBUG=0>
 )

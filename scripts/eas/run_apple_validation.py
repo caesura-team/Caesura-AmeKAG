@@ -25,8 +25,6 @@ from validation_process import run_owned_command
 SOURCE_URL = "https://github.com/caesura-team/Caesura-AmeKAG.git"
 SDL_SHA = "b5c3eab6b447111d3c7879bb547b80fb4abd9063"  # release-3.2.4
 OPENSSL_SHA = "fb7fab9fa6f4869eaa8fbb97e0d593159f03ffe4"  # openssl-3.3.2
-# Match the effective engine minimum recorded by the Xcode 26.6 native builds.
-IOS_DEPLOYMENT_TARGET = "14.0"
 
 
 def now():
@@ -194,7 +192,7 @@ class Lane:
         self.run("sdk-inventory", ["xcodebuild", "-showsdks"])
         host_dependencies = ["cmake", "pkg-config", "python@3.12"]
         if self.name == "macos":
-            host_dependencies += ["openssl@3", "sdl3"]
+            host_dependencies += ["openssl@3", "sdl3", "ninja", "node@22"]
         # iOS SDL/OpenSSL are separate pinned target builds, never host bottles.
         self.run("brew-dependencies", ["brew", "install", *host_dependencies], timeout=1200)
         self.run("brew-versions", ["brew", "list", "--versions", *host_dependencies])
@@ -209,14 +207,20 @@ class Lane:
 
     def macos(self):
         _, openssl = self.run("macos-openssl-prefix", ["brew", "--prefix", "openssl@3"])
+        _, node = self.run("macos-node-prefix", ["brew", "--prefix", "node@22"])
+        _, git = self.run("macos-git", ["xcrun", "--find", "git"])
+        # Use the same Node major as CI and the real Git binary instead of
+        # Apple's hard-linked tool dispatcher for the validation fixtures.
+        tools = {"PATH": os.pathsep.join([str(Path(node) / "bin"), str(Path(git).parent), os.environ["PATH"]])}
+        self.run("macos-node-version", ["node", "--version"], env=tools)
         build = self.source / "build/presets/macos-foundation"
         self.run("configure", ["cmake", "--preset", "macos-foundation", "-DBX_CONFIG_DEBUG=1",
-                 f"-DCMAKE_PREFIX_PATH={openssl}", f"-DPython3_EXECUTABLE={self.python}"], timeout=600)
+                 f"-DCMAKE_PREFIX_PATH={openssl}", f"-DPython3_EXECUTABLE={self.python}"], timeout=600, env=tools)
         profile = self.source / "scripts/validation_profiles.json"
         raw = self.evidence / "native-run"
         runner_exit, _ = self.run("native-executor", [self.python, "scripts/run_validation.py",
             "--profile", profile, "--profile-name", "macos-debug", "--build-dir", build,
-            "--configuration", "Debug", "--run-dir", raw], timeout=7200, allow_failure=True)
+            "--configuration", "Debug", "--run-dir", raw], timeout=7200, allow_failure=True, env=tools)
         if not (raw / "run.json").is_file():
             raise RuntimeError("Native executor did not produce a receipt")
         receipt = json.loads((raw / "run.json").read_text(encoding="utf-8"))
@@ -249,13 +253,17 @@ class Lane:
     def ios(self):
         simulator = self.name == "ios-simulator"
         sdk = "iphonesimulator" if simulator else "iphoneos"
-        target_triple = f"arm64-apple-ios{IOS_DEPLOYMENT_TARGET}" + ("-simulator" if simulator else "")
+        _, self.ios_deployment_target = self.run("ios-deployment-target",
+            [self.python, "scripts/apple_ios_target.py", sdk])
+        if not re.fullmatch(r"[0-9]+[.][0-9]+", self.ios_deployment_target):
+            raise RuntimeError("Invalid deployment target from the selected iOS SDK")
+        target_triple = f"arm64-apple-ios{self.ios_deployment_target}" + ("-simulator" if simulator else "")
         self.run("simulator-inventory", ["xcrun", "simctl", "list", "--json"], allow_failure=not simulator)
         sdl = self.dependency_checkout("sdl", "https://github.com/libsdl-org/SDL.git", SDL_SHA)
         ssl = self.dependency_checkout("openssl", "https://github.com/openssl/openssl.git", OPENSSL_SHA)
         sdl_install, ssl_install = self.root / "sdl-install", self.root / "openssl-install"
         flags = ["-G", "Xcode", "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
-                 "-DCMAKE_OSX_ARCHITECTURES=arm64", f"-DCMAKE_OSX_DEPLOYMENT_TARGET={IOS_DEPLOYMENT_TARGET}",
+                 "-DCMAKE_OSX_ARCHITECTURES=arm64", f"-DCMAKE_OSX_DEPLOYMENT_TARGET={self.ios_deployment_target}",
                  "-DCMAKE_BUILD_TYPE=Debug", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO",
                  "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO"]
         self.run("sdl-configure", ["cmake", "-S", sdl, "-B", sdl / "build", *flags,
@@ -287,13 +295,15 @@ class Lane:
             binary = found[0].resolve()
             self.identify_binary(name, binary, "IOSSIMULATOR" if simulator else "IOS")
             binaries[name] = binary
+        self.run("ios-player-contents", [self.python, "scripts/verify_apple_player.py",
+                 "--platform", "ios", binaries["CaesuraAmeKAG"].parent])
         test_fixtures = self.prepare_ios_fixtures(build, binaries)
         # Store the actual .app products and the fixture trees beside the C++ binary.
         with tarfile.open(self.evidence / "native-products.tar.gz", "w:gz") as archive:
             for name, binary in binaries.items():
                 archive.add(binary.parent, arcname=name)
         self.receipt["compile"] = {"status": "PASS", "sdk": sdk, "configuration": "Debug",
-            "deployment_target": IOS_DEPLOYMENT_TARGET, "openssl_target_triple": target_triple,
+            "deployment_target": self.ios_deployment_target, "openssl_target_triple": target_triple,
             "code_signing_allowed": False, "sdl_sha": SDL_SHA, "openssl_sha": OPENSSL_SHA}
         self.save()
         if simulator:
@@ -313,8 +323,8 @@ class Lane:
         return names
 
     def prepare_ios_fixtures(self, build, binaries):
-        # Xcode leaves ${EFFECTIVE_PLATFORM_NAME} in file(GENERATE) output.
-        # Use the verified, newly built target paths with the existing sync routine.
+        # Inspect the build in place. A second copy here could conceal a
+        # missing or incorrectly resolved Xcode fixture destination.
         build = build.resolve()
         test_output, app_output = (binaries[name].parent.resolve() for name in ("CaesuraTests", "CaesuraAmeKAG"))
         for output in (test_output, app_output):
@@ -324,12 +334,12 @@ class Lane:
         match = re.search(r"set\(CAESURA_FIXTURE_TEST_OUTPUT \[\[(.*?)\]\]\)", generated.read_text(encoding="utf-8"))
         if not match:
             raise ValueError("CMake did not declare its generated test fixture output")
+        suffix = "-iphonesimulator" if self.name == "ios-simulator" else "-iphoneos"
+        if Path(match[1].replace("${EFFECTIVE_PLATFORM_NAME}", suffix)) != test_output:
+            raise ValueError("CMake's declared fixture directory differs from the test product")
         script = self.source / "tests/SyncTestAssets.cmake"
         names = self.fixture_paths()
         source_inventory = fixture_inventory(self.source, names)
-        self.run("sync-ios-fixtures", ["cmake", f"-DCAESURA_FIXTURE_SOURCE_ROOT={self.source}",
-            f"-DCAESURA_FIXTURE_BUILD_ROOT={build}", f"-DCAESURA_FIXTURE_TEST_OUTPUT={test_output}",
-            f"-DCAESURA_FIXTURE_APP_OUTPUT={app_output}", "-P", script])
         synchronized = fixture_inventory(test_output, names)
         if synchronized != source_inventory:
             raise ValueError("Synchronized iOS test fixture content differs from source")
@@ -337,7 +347,7 @@ class Lane:
             "directory": str(test_output), "app_directory": str(app_output), "paths": names,
             "source_inventory": source_inventory, "synchronized_inventory": synchronized,
             "generated_script_sha256": sha256(generated), "generated_directory": match[1],
-            "scope": "EAS adaptation using actual products; production Xcode fixture generation is unchanged"}
+            "scope": "EAS validates the actual test product separately from player resources"}
         self.save()
         return test_output
 
@@ -390,8 +400,8 @@ class Lane:
         if arch != "arm64" or not re.search(rf"\bplatform\s+{expected_platform}\b", build):
             raise RuntimeError(f"{name} is not an arm64 {expected_platform} binary")
         minimum = re.search(r"\bminos\s+([0-9.]+)\b", build)
-        if not minimum or tuple(int(n) for n in minimum[1].split(".")[:2]) != tuple(int(n) for n in IOS_DEPLOYMENT_TARGET.split(".")):
-            raise RuntimeError(f"{name} does not preserve the iOS {IOS_DEPLOYMENT_TARGET} deployment target")
+        if not minimum or tuple(int(n) for n in minimum[1].split(".")[:2]) != tuple(int(n) for n in self.ios_deployment_target.split(".")):
+            raise RuntimeError(f"{name} does not preserve the iOS {self.ios_deployment_target} deployment target")
         self.receipt.setdefault("binaries", {})[name] = {
             "path": str(binary), "sha256": sha256(binary), "architecture": arch,
             "platform": expected_platform, "minimum_os": minimum[1]}
@@ -433,7 +443,7 @@ class Lane:
         probe = self.root / "simulator-cwd-probe"
         self.receipt["uploaded_cwd_probe_sha256"] = sha256(probe_source)
         self.run("cwd-probe-compile", ["xcrun", "--sdk", "iphonesimulator", "clang", "-target",
-            f"arm64-apple-ios{IOS_DEPLOYMENT_TARGET}-simulator", "-isysroot", sdk, probe_source, "-o", probe])
+            f"arm64-apple-ios{self.ios_deployment_target}-simulator", "-isysroot", sdk, probe_source, "-o", probe])
         self.identify_binary("cwd-probe", probe, "IOSSIMULATOR")
         self.run("simulator-cwd-proof", ["xcrun", "simctl", "spawn", udid, probe, test_cwd], cwd=test_cwd)
         before = sha256(binary)

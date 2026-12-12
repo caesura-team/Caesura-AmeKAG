@@ -170,8 +170,7 @@ end
 
 -- U14: the actual CLI verifies the finished Web artifact against this runtime.
 do
-    local bin=arg and arg[-1] or 'lua'
-    if IS_WINDOWS then bin='call "'..bin:gsub('/','\\')..'"' else bin='"'..bin..'"' end
+    local bin=require("tests.scripts.lua_cli_path").interpreter(arg and arg[-1] or 'lua')
     local function cli(args)
         local process=assert(io.popen(bin..' scripts/ks_bake.lua '..args..' 2>&1'))
         local output=process:read('*a');local ok=process:close()

@@ -62,6 +62,8 @@ local tests = {
     "test_i18n",
     "test_i18n_cmd",
     "test_ks_i18n_flow",
+    -- The alias check launches ks_check on two real files before sandbox lockdown.
+    "test_elsif_alias",
     "test_sma",
     "test_sma_check",
     "test_sma_demo",
@@ -104,7 +106,6 @@ local tests = {
     "test_macro_deep2",
     "test_scene_restore",
     "test_elseif",
-    "test_elsif_alias",
     "test_if_nested",
     "test_switch",
     "test_switch_exotic",

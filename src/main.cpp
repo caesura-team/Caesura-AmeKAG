@@ -21,6 +21,13 @@ extern "C" {
 #include "script/vm/LuaManager.h"
 #include "script/vm/ManagedCoroutine.h"
 #include "entry/Engine.h"
+#if defined(CAESURA_APPLE_PLAYER_ID)
+#include "entry/ApplePlayerPaths.h"
+#include <memory>
+#endif
+#if defined(SDL_PLATFORM_IOS)
+#include <SDL3/SDL_main.h>
+#endif
 #include "entry/RuntimeStats.h"
 #include "rpc/OwnerRpcQueue.h"
 #include "CaesuraCapabilityBuild.h"
@@ -1258,6 +1265,9 @@ extern "C" int main(int argc, char* argv[]) {
     bool editorStdio = false;
     bool studioPreviewStdio = false;
     std::string resourceRoot;
+#if defined(CAESURA_APPLE_PLAYER_ID)
+    std::string bundledAssets;
+#endif
     bool rootExplicit = false;
     Caesura::ArchiveTrustMode archiveTrustMode = Caesura::ArchiveTrustMode::Compatible;
     bool archiveTrustExplicit = false;
@@ -1471,11 +1481,9 @@ extern "C" int main(int argc, char* argv[]) {
     }
 
     // Resource root resolution (Track I3 / Android R6):
-    //   1. --resource-root <dir>  (explicit; iOS launcher passes
-    //      SDL_GetBasePath(), the Android JNI wrapper its install dir)
-    //   2. CAESURA_RESOURCE_ROOT env var
-    //   3. legacy walk-up: relative to CWD, walk parents until assets/ is
-    //      found and chdir there (unchanged backward-compatible behavior).
+    // Explicit CLI / environment roots win. Apple players must never scan
+    // the launcher's working directory for scripts. Other hosts retain
+    // the legacy walk up to the nearest assets/ directory.
     {
         namespace fs = std::filesystem;
         const char* envRoot = std::getenv("CAESURA_RESOURCE_ROOT");
@@ -1492,6 +1500,25 @@ extern "C" int main(int argc, char* argv[]) {
                         resourceRoot.c_str());
                 return 1;
             }
+#if defined(CAESURA_APPLE_PLAYER_ID)
+        } else {
+            const char* resources = SDL_GetBasePath();
+            std::unique_ptr<char, decltype(&SDL_free)> prefs(
+                SDL_GetPrefPath("Caesura", CAESURA_APPLE_PLAYER_ID), SDL_free);
+            if (!resources || !prefs) {
+                fprintf(stderr, "[main] Cannot locate Apple player paths: %s\n", SDL_GetError());
+                return 1;
+            }
+            try {
+                target = prefs.get();
+                const auto content = fs::path(resources) / "CaesuraContent";
+                Caesura::prepareApplePlayerRoot(content, target);
+                bundledAssets = fs::canonical(content).string();
+            } catch (const fs::filesystem_error& e) {
+                fprintf(stderr, "[main] Cannot prepare Apple player: %s\n", e.what());
+                return 1;
+            }
+#else
         } else {
             fs::path probe = fs::current_path();
             for (int i = 0; i < 6; ++i) {
@@ -1502,11 +1529,15 @@ extern "C" int main(int argc, char* argv[]) {
                 probe = probe.parent_path();
             }
             if (target.empty()) target = fs::current_path();
+#endif
         }
 
         std::error_code ec;
         fs::current_path(target, ec);
-        if (!ec) {
+        if (ec) {
+            fprintf(stderr, "[main] Cannot use resource root: %s\n", ec.message().c_str());
+            return 1;
+        } else {
             // path.string() uses the Windows ANSI code page and can throw for
             // a valid native directory. Logging must not abort game startup.
             fprintf(stderr, "[main] Working directory: %s\n", nativePathLabel(target).c_str());
@@ -1536,6 +1567,10 @@ extern "C" int main(int argc, char* argv[]) {
 
     Caesura::EngineConfig config;
     config.title      = "Caesura (AmeKAG)";
+#if defined(CAESURA_APPLE_PLAYER_ID)
+    config.assetRoot = std::move(bundledAssets);
+    config.fixedCanvas = true;
+#endif
     config.width      = resW;
     config.height     = resH;
     config.headless   = headless;
@@ -1552,7 +1587,7 @@ extern "C" int main(int argc, char* argv[]) {
     // Create GPU-mode implementations here; Engine supplies safe defaults otherwise.
     if (!headless || editorMode) {
         config.platform = new Caesura::SDL3PlatformBackend();
-        config.render   = new Caesura::BgfxRenderDevice();
+        config.render   = new Caesura::BgfxRenderDevice(config.fixedCanvas);
         config.miniGame = new Caesura::BgfxMiniGameBackend();
     }
     // Explicit audio output also applies to a headless host. Its default remains

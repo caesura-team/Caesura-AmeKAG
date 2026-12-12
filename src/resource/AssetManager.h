@@ -20,7 +20,7 @@ public:
     AssetManager(const AssetManager&) = delete;
     AssetManager& operator=(const AssetManager&) = delete;
 
-    void init();
+    void init(const std::string& root = {});
     void shutdown();
 
     // Inject a pre-built asset provider (e.g. CARC from Engine)

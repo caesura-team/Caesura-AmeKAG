@@ -42,8 +42,14 @@ DisplayMetrics SDL3DisplayService::currentMetrics() const {
             case SDL_ORIENTATION_UNKNOWN:         m.orientation = Orientation::Unknown; break;
         }
     }
-    // Desktop has no notch/rounded-corner insets.
-    m.safeArea = Insets{};
+#if defined(SDL_PLATFORM_IOS)
+    SDL_Rect safe{};
+    if (SDL_GetWindowSafeArea(m_window, &safe) && safe.w > 0 && safe.h > 0 &&
+        safe.x >= 0 && safe.y >= 0 && safe.x + safe.w <= w && safe.y + safe.h <= h) {
+        m.safeArea = {double(safe.x), double(safe.y),
+                      double(w - safe.x - safe.w), double(h - safe.y - safe.h)};
+    }
+#endif
     return m;
 }
 

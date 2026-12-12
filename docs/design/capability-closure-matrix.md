@@ -2,9 +2,9 @@
 
 > 由 python scripts/capability_closure.py 生成；勿手动编辑。
 > **证据边界：CLOSED / Tested 仅为静态源码扫描与历史人工覆写；本生成器不运行引擎、不读取本轮执行终态，不代表本轮 runtime PASS，也不代表测试覆盖率。**
-> 生成时间（输入源最新 mtime）：2026-12-08T10:02:19Z
+> 生成时间（输入源最新 mtime）：2026-12-12T04:23:37Z
 > 生成命令：python scripts/capability_closure.py
-> 源指纹（输入内容 sha256 前 16 hex）：f09971748dbc6afb
+> 源指纹（输入内容 sha256 前 16 hex）：599a66c7b6d9e46c
 > 输出确定性：同源指纹同字节（generated_at 为输入源最新 mtime；跨机 checkout 的 mtime 差异属 by-design，确定性以指纹为准）
 
 ## 概述
@@ -109,7 +109,7 @@
 | camera | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/transition.lua:503 |
 | cancel | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag.lua:222 |
 | capture_state | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/save.lua:261 |
-| ch | Y | Y | Y | CLOSED | 712 | - | - | ? | scripts/kag/commands/text.lua:651 |
+| ch | Y | Y | Y | CLOSED | 713 | - | - | ? | scripts/kag/commands/text.lua:651 |
 | chapter | Y | Y | Y | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:323 |
 | cl | Y | Y | Y | CLOSED | 14 | - | - | ? | scripts/kag/commands/layer.lua:185 |
 | clear | n | Y | Y | EXTRA | 3 | - | - | ? | scripts/kag.lua:352 |

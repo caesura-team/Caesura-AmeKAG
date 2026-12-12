@@ -216,16 +216,16 @@ if(WIN32)
     target_link_libraries(${PROJECT_NAME} PRIVATE shell32)
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set_target_properties(${PROJECT_NAME} PROPERTIES
-        MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_GUI_IDENTIFIER "com.caesura.amekag"
-        MACOSX_BUNDLE_BUNDLE_NAME "CaesuraAmeKAG"
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.caesura.amekag"
-        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
-        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
-        XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED "NO"
-    )
+if(APPLE)
+    include(cmake/CaesuraApplePlayer.cmake)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        caesura_apple_player(${PROJECT_NAME})
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        add_executable(CaesuraPlayer MACOSX_BUNDLE src/main.cpp)
+        target_include_directories(CaesuraPlayer PRIVATE "${CMAKE_BINARY_DIR}/generated")
+        target_link_libraries(CaesuraPlayer PRIVATE Caesura::Engine Caesura::Rpc)
+        caesura_apple_player(CaesuraPlayer)
+    endif()
 endif()
 
 # -- FFmpeg (apply if found above) -----------------------------------------
@@ -255,7 +255,7 @@ endif()
 # Copy SDL3 DLL to output directory for runtime. Only meaningful when the
 # target resolves to a real library file (bundled SDL3); package-manager
 # SDL3 (vcpkg) already installs the DLL alongside the build outputs.
-if(TARGET SDL3::SDL3)
+if(TARGET SDL3::SDL3 AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     get_target_property(_sdl3_type SDL3::SDL3 TYPE)
     if(_sdl3_type MATCHES "SHARED_LIBRARY|STATIC_LIBRARY|MODULE_LIBRARY")
         add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -278,7 +278,7 @@ endif()
 # Copy scripts to each config output directory
 # Android assets are selected and staged by the packaging driver. Desktop
 # output copies must not consume ignored web builds or local projects.
-if(NOT ANDROID)
+if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/scripts"
@@ -742,6 +742,9 @@ include(cmake/CaesuraPackageRequirements.cmake)
 # Finalize every desktop Mac install after Engine and SDL.
 include(cmake/CaesuraMacOSInstall.cmake)
 caesura_install_macos_runtime(${PROJECT_NAME})
+if(CMAKE_HOST_APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    list(APPEND CPACK_POST_BUILD_SCRIPTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CaesuraMacOSArchive.cmake")
+endif()
 include(CPack)
 
 # -- Tools ----------------------------------------------------------------

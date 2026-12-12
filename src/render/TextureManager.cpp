@@ -80,10 +80,11 @@ bool TextureManager::initialize(bool gpuAvailable) {
     m_gpuAvailable = gpuAvailable;
     if (m_gpuAvailable) {
         buildCheckerboardTexture();
+        // Only a bgfx-backed instance can recreate GPU objects on restore.
+        BackendRegistry::instance().registerDeviceLostListener(this);
     } else {
         printf("[TextureManager] Initialized without GPU placeholder.\n");
     }
-    BackendRegistry::instance().registerDeviceLostListener(this);
     m_initialized = true;
     printf("[TextureManager] Initialized.\n");
     return true;

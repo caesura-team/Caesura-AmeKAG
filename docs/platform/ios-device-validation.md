@@ -1,5 +1,7 @@
 # iOS Real-Device Track & Hardware Gate Audit (Track I)
 
+> This document records the original Windows-host audit. See the [Apple player guide](../guides/ios-build.md) for the 2026-12-12 iPhone boot check and the remaining physical iPad checks.
+
 > **Document Type**: Authoritative Platform Validation & Hardware Gate Audit  
 > **Target Platform**: Apple iOS (iPhone / iPad — arm64)  
 > **Engine**: Caesura (AmeKAG) Next-Gen Visual Novel Engine  

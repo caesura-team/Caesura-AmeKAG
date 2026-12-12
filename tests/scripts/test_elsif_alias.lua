@@ -78,6 +78,7 @@ check("A11: parse() and parse_with_offsets() agree",
 --    (production shape: parse_with_offsets -> array tokens -> scheduler.run;
 --    kag.compiler.to_array_tok performs the same record->array mapping).
 -- ---------------------------------------------------------------------------
+require("kag.commands.text") -- register [ch] when invoked as a standalone test
 local scheduler = require("scheduler")
 local function runScene(score)
     local recs = tokenizer.parse_with_offsets(src)
@@ -130,56 +131,23 @@ local okC = writeScene(CLEAN,
 local okB = writeScene(BAD,
     '*start\n[ch text="hi"]\n[wiat time="500"]\n[end]\n')
 
-if okC and okB then
-    -- locate the interpreter (vendored lua first), wrap Windows paths --
-    -- mirrors test_ks_i18n_flow.lua's wrapCmd (parens-safe call "...").
-    local SAVE_ARG = _G.arg
-    local cands = {}
-    if type(SAVE_ARG) == "table" and type(SAVE_ARG[-1]) == "string"
-        and #SAVE_ARG[-1] > 0 then cands[#cands + 1] = SAVE_ARG[-1] end
-    for _, c in ipairs({ "external" .. SEP .. "lua" .. SEP .. "lua.exe",
-                         "external" .. SEP .. "lua" .. SEP .. "lua" }) do
-        cands[#cands + 1] = c
-    end
-    cands[#cands + 1] = IS_WIN and "lua.exe" or "lua5.4"
-    local LUA = nil
-    for _, c in ipairs(cands) do
-        local pathLike = c:find(SEP, 1, true) or c:find("/", 1, true)
-        if not pathLike or io.open(c, "r") then LUA = c break end
-    end
-    local function wrapCmd(cmd)
-        if IS_WIN and LUA and (LUA:find("[ %(%)]") or LUA:find(SEP, 1, true)) then
-            return 'call "' .. LUA .. '" ' .. cmd
-        end
-        return LUA .. " " .. cmd
-    end
-
-    local rep = nil
-    local pf = io.popen(wrapCmd(' scripts/ks_check.lua "' .. CLEAN .. '"'))
-    if pf then rep = pf:read("*a"); local codeOK = pf:close(); rep = (rep or "") .. "\x01EXIT_" .. tostring(codeOK == true) end
-    _G.arg = SAVE_ARG
-    if rep then
-        check("C1: elsif scene: no unknown-command report",
-              not rep:find("unknown KAG command", 1, true))
-        check("C2: elsif scene: ks_check exit 0", rep:find("\x01EXIT_true", 1, true) ~= nil)
-    else
-        print("SKIP C1/C2: no LUA interpreter located")
-    end
-
-    local rep2 = nil
-    _G.arg = SAVE_ARG
-    local pf2 = io.popen(wrapCmd(' scripts/ks_check.lua "' .. BAD .. '"'))
-    if pf2 then rep2 = pf2:read("*a"); pf2:close() end
-    _G.arg = SAVE_ARG
-    if rep2 ~= nil then
-        check("C3: typo control [wiat] still flagged",
-              rep2:find("unknown KAG command 'wiat'", 1, true) ~= nil)
-    else
-        print("SKIP C3: no LUA interpreter located")
-    end
-else
-    print("SKIP C1-C3: temp scene dir unavailable")
+assert(okC and okB, "cannot write ks_check scene fixtures")
+local cli = require("tests.scripts.lua_cli_path")
+local function checkScene(path)
+    local bin = cli.interpreter(arg and arg[-1] or "lua")
+    local pipe = assert(io.popen(bin .. " scripts/ks_check.lua " .. cli.argument(path)))
+    local output = assert(pipe:read("*a"))
+    local ok = pipe:close()
+    return output, ok == true
 end
+
+local cleanReport, cleanExit = checkScene(CLEAN)
+check("C1: elsif scene: no unknown-command report",
+      not cleanReport:find("unknown KAG command", 1, true))
+check("C2: elsif scene: ks_check exit 0", cleanExit)
+local typoReport, typoExit = checkScene(BAD)
+check("C3: typo control [wiat] still flagged",
+      not typoExit and typoReport:find("unknown KAG command 'wiat'", 1, true) ~= nil)
 
 -- best-effort cleanup of the temp scenes (keep tmp/ dir; other suites use it too)
 os.remove(CLEAN)

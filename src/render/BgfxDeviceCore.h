@@ -14,8 +14,9 @@ public:
     static void setOverrideGLContext(void* ctx);
 #endif
 public:
-    explicit BgfxDeviceCore(std::shared_ptr<ScreenshotQueue> screenshots = std::make_shared<ScreenshotQueue>())
-        : m_callback(std::move(screenshots)) {}
+    explicit BgfxDeviceCore(std::shared_ptr<ScreenshotQueue> screenshots = std::make_shared<ScreenshotQueue>(),
+                            bool fixedCanvas = false)
+        : m_callback(std::move(screenshots)), m_fixedCanvas(fixedCanvas) {}
     ~BgfxDeviceCore();
 
     BgfxDeviceCore(const BgfxDeviceCore&) = delete;
@@ -102,6 +103,12 @@ public:
 private:
     // Owned through bgfx::shutdown(), including its final callback drain.
     BgfxDebugCallback m_callback;
+    const bool m_fixedCanvas;
+    PresentationViewport presentationViewport() const {
+        if (m_fixedCanvas)
+            return PresentationViewport::fit(presentWidth(), presentHeight(), m_width, m_height);
+        return {0, 0, presentWidth(), presentHeight()};
+    }
     float  m_colorFilter[9] = { 0.0f };
     bool   m_colorFilterActive = false;
 

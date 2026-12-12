@@ -21,4 +21,12 @@ local loader, message, stage = package.loadlib(
     arg[0] .. ".missing-native-module", "luaopen_caesura_missing")
 assert(loader == nil and type(message) == "string" and stage == "open",
        "package.loadlib must attempt the native loader instead of reporting absent")
-print("LUA POSIX BUILD TESTS: 5 passed")
+local cli = require("tests.scripts.lua_cli_path")
+local sample = [[Caesura(AmeKAG) / 测试 / it's "$HOME" \ path.lua]]
+local literal = assert(io.popen("printf '%s' " .. cli.argument(sample)))
+local actual = literal:read("*a")
+assert(literal:close() and actual == sample, "POSIX shell must preserve literal path bytes")
+local child = assert(io.popen(cli.interpreter(arg[-1]) .. " -e " .. cli.argument("io.write(_VERSION)")))
+local version = child:read("*a")
+assert(child:close() and version == _VERSION, "invoke the active CMake Lua in a child process")
+print("LUA POSIX BUILD TESTS: 7 passed")

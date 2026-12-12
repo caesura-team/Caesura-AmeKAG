@@ -11,11 +11,14 @@ AssetManager::~AssetManager() {
     shutdown();
 }
 
-void AssetManager::init() {
+void AssetManager::init(const std::string& root) {
     if (m_initialized) return;
 
-    m_chain.addProvider(std::make_unique<Caesura::DirAssetProvider>(""));
-    m_chain.addProvider(std::make_unique<Caesura::DirAssetProvider>("assets"));
+    // Root both aliases in the content tree. A link from the save directory
+    // would be rejected by DirAssetProvider's containment checks.
+    m_chain.addProvider(std::make_unique<Caesura::DirAssetProvider>(root));
+    m_chain.addProvider(std::make_unique<Caesura::DirAssetProvider>(
+        root.empty() ? "assets" : root + "/assets"));
 
     m_initialized = true;
     printf("[AssetManager] Initialized (dir providers).\n");

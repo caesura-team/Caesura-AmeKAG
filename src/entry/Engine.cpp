@@ -460,16 +460,9 @@ bool Engine::initPlatformPhase() {
         return false;
     }
     m_renderInitialized = true;
-    // Present surface: the drawable size differs from the configured engine
-    // resolution on Android (OS-imposed window), so the renderer maps the
-    // logical scene (1920x1080) to the real surface (e.g. 2320x956) and the
-    // game fills the display instead of clipping/letterboxing.
-    if (sdlWindow) {
-        int pw = 0, ph = 0;
-        if (SDL_GetWindowSizeInPixels(sdlWindow, &pw, &ph) && pw > 0 && ph > 0) {
-            m_renderDevice->setPresentSize(uint32_t(pw), uint32_t(ph));
-        }
-    }
+    // Drawable pixels, SDL window points and scene units may all differ.
+    // The renderer uses the full drawable even for a fixed logical canvas.
+    syncPresentationSize();
     BackendRegistry::instance().setRenderDevice(m_renderDevice.get());
     // GPU monitor may now query the render stats safely (round 39).
     if (m_gpuMonitor) m_gpuMonitor->setGpuAvailable(true);
@@ -647,10 +640,11 @@ bool Engine::initAssetPhase() {
     m_videoPlayer->setJobSystem(*m_jobSystem);
 
     // Asset management
-    m_assetManager->init();
+    m_assetManager->init(m_config.assetRoot);
     m_assetManagerInitialized = true;
     // Inject CARC providers (moved from AssetManager to break resource→archive cycle)
-    if (!registerDefaultAssetProviders(*m_assetManager, m_config, ".")) {
+    const auto& root = m_config.assetRoot;
+    if (!registerDefaultAssetProviders(*m_assetManager, m_config, root.empty() ? "." : root)) {
         return false;
     }
     BackendRegistry::instance().setAssetReader(m_assetManager.get());
@@ -763,6 +757,16 @@ void Engine::run(const OwnerPump& ownerPump) {
         publishDebugPauseState();
         processEvents();
         if (m_shutdownComplete) break;
+
+#if defined(SDL_PLATFORM_IOS)
+        // UIKit forbids submitting Metal commands while backgrounded. SDL's
+        // event pump must keep running to receive the foreground notification.
+        if (!m_config.headless && m_lifecycleBackground) {
+            SDL_Delay(16);
+            m_lastTick = m_platformBackend->getTicksMs();
+            continue;
+        }
+#endif
 
         // --- GPU device loss recovery check (before any per-frame rendering) ---
         if (m_renderDevice && m_renderDevice->consumeDeviceLost()) {
@@ -1242,6 +1246,37 @@ void Engine::cancelPointerInput() {
     if (m_mobileAdapter) m_mobileAdapter->cancelTouches();
 }
 
+void Engine::syncPresentationSize() {
+    if (!m_renderDevice || !m_platformBackend) return;
+    auto* window = getSDLWindow(m_platformBackend.get());
+    int width = 0, height = 0;
+    if (window && SDL_GetWindowSizeInPixels(window, &width, &height) && width > 0 && height > 0)
+        m_renderDevice->setPresentSize(uint32_t(width), uint32_t(height));
+}
+
+// Convert SDL points to scene coordinates, including out-of-bounds positions
+// for an in-flight drag. Only a down inside the viewport can start input.
+bool Engine::mapWindowToCanvas(float& x, float& y) const {
+    const int winW = m_platformBackend ? m_platformBackend->getWindowWidth() : 0;
+    const int winH = m_platformBackend ? m_platformBackend->getWindowHeight() : 0;
+    const int logW = m_renderDevice ? m_renderDevice->getBackbufferWidth() : m_config.width;
+    const int logH = m_renderDevice ? m_renderDevice->getBackbufferHeight() : m_config.height;
+    if (winW <= 0 || winH <= 0 || logW <= 0 || logH <= 0) return !m_config.fixedCanvas;
+    if (!m_config.fixedCanvas) {
+        x *= float(logW) / winW;
+        y *= float(logH) / winH;
+        return true;
+    }
+    int pw = 0, ph = 0;
+    auto* window = getSDLWindow(m_platformBackend.get());
+    if (!window || !SDL_GetWindowSizeInPixels(window, &pw, &ph) || pw <= 0 || ph <= 0)
+        return false;
+    const auto rect = PresentationViewport::fit(pw, ph, logW, logH);
+    x = (x * float(pw) / winW - rect.x) * logW / rect.width;
+    y = (y * float(ph) / winH - rect.y) * logH / rect.height;
+    return x >= 0 && y >= 0 && x < logW && y < logH;
+}
+
 void Engine::dispatchTouchEvent(const SDL_Event& event) {
     if (!m_mobileAdapter || !m_gestureDetector || isLuaExecutionPaused()) return;
     const auto& touch = event.tfinger;
@@ -1266,6 +1301,12 @@ void Engine::dispatchTouchEvent(const SDL_Event& event) {
     const auto generation = m_touchGeneration;
     if (event.type == SDL_EVENT_FINGER_DOWN) {
         if (slot < 0) {
+            // KAG defers its synthesized tap until release. Reject contacts
+            // starting outside the story before they can create a gesture.
+            if (m_config.fixedCanvas) {
+                float cx = x, cy = y;
+                if (!mapWindowToCanvas(cx, cy)) return;
+            }
             for (int i=0; i<GestureDetector::kMaxFingers; ++i) {
                 if (!m_touchContacts[i].active) { slot=i; break; }
             }
@@ -1416,18 +1457,13 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
          event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_TEXT_EDITING)) return;
     if (m_renderDevice && (event.type == SDL_EVENT_WINDOW_RESIZED
                            || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)) {
-        if (auto* window = SDL_GetWindowFromID(event.window.windowID)) {
-            int pixelWidth = 0, pixelHeight = 0;
-            if (SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight)
-                && pixelWidth > 0 && pixelHeight > 0)
-                m_renderDevice->setPresentSize(uint32_t(pixelWidth), uint32_t(pixelHeight));
-        }
+        if (event.window.windowID) syncPresentationSize();
     }
     // -- Window resize: propagate to registered callbacks (layer tree
     // rebuild + dirty marking). Was documented-but-unwired: the
     // InputRouter callback list never fired because no event handler
     // existed here.
-    if (event.type == SDL_EVENT_WINDOW_RESIZED) {
+    if (event.type == SDL_EVENT_WINDOW_RESIZED && !m_config.fixedCanvas) {
         static int s_resizeAll = 0;
         if (s_resizeAll++ < 24) {
             fprintf(stderr, "[RESIZE-ALL] %ux%u\n",
@@ -1482,18 +1518,14 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
         float my = motion ? event.motion.y : event.button.y;
         if (!std::isfinite(mx) || !std::isfinite(my)) return;
 
-        int winW = m_platformBackend ? m_platformBackend->getWindowWidth() : 0;
-        int winH = m_platformBackend ? m_platformBackend->getWindowHeight() : 0;
-        int logW = m_renderDevice ? m_renderDevice->getBackbufferWidth() : m_config.width;
-        int logH = m_renderDevice ? m_renderDevice->getBackbufferHeight() : m_config.height;
-        if (winW > 0 && winH > 0 && logW > 0 && logH > 0) {
-            mx = mx * ((float)logW / (float)winW);
-            my = my * ((float)logH / (float)winH);
-        }
+        if (!mapWindowToCanvas(mx, my) && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) return;
 
         m_pointerX = mx; m_pointerY = my;
-        if (motion) m_pointerLeftDown = (event.motion.state & SDL_BUTTON_LMASK) != 0;
-        else if (event.button.button == SDL_BUTTON_LEFT)
+        if (motion) {
+            const bool held = (event.motion.state & SDL_BUTTON_LMASK) != 0;
+            // Motion may clear a hold, but only an accepted canvas press can start one.
+            m_pointerLeftDown = held && (!m_config.fixedCanvas || m_pointerLeftDown);
+        } else if (event.button.button == SDL_BUTTON_LEFT)
             m_pointerLeftDown = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         lua_pushnumber(L, mx); lua_setglobal(L, "_GAME_MOUSE_X");
         lua_pushnumber(L, my); lua_setglobal(L, "_GAME_MOUSE_Y");
@@ -1980,7 +2012,8 @@ std::string Engine::captureFrameForRpc(int w, int h) {
 // lock -> theoretical self-deadlock (LOW, handoff 004 (d)). The engine
 // currently exposes no Lua binding that pushes SDL events, so the path is
 // unreachable; re-audit when a mobile input/marshalling layer lands.
-void Engine::handleAppLifecycle(IMobileAdapter* adapter, lua_State* L, Uint32 eventType) {
+void Engine::handleAppLifecycle(IMobileAdapter* adapter, lua_State* L, Uint32 eventType,
+                                Sint32 orientation) {
     if (!adapter) return;
     switch (eventType) {
         case SDL_EVENT_WILL_ENTER_BACKGROUND:
@@ -1993,7 +2026,9 @@ void Engine::handleAppLifecycle(IMobileAdapter* adapter, lua_State* L, Uint32 ev
             // P7: report orientation changes to scripts (portrait/landscape
             // etc.) so game UIs can reflow without a native plugin.
             const char* name = "unknown";
-            switch (SDL_GetCurrentDisplayOrientation(0)) {
+            // SDL supplies the new orientation in data1, even before a
+            // separate query of the display reflects the change.
+            switch (orientation) {
                 case SDL_ORIENTATION_LANDSCAPE:          name = "landscape"; break;
                 case SDL_ORIENTATION_LANDSCAPE_FLIPPED:  name = "landscape_flipped"; break;
                 case SDL_ORIENTATION_PORTRAIT:           name = "portrait"; break;
@@ -2030,7 +2065,7 @@ bool Engine::appLifecycleWatch(void* userdata, SDL_Event* event) {
         case SDL_EVENT_DISPLAY_ORIENTATION:
             handleAppLifecycle(engine->m_mobileAdapter.get(),
                                engine->m_lua ? engine->m_lua->state() : nullptr,
-                               event->type);
+                               event->type, event->display.data1);
             break;
         default:
             break;
@@ -2253,6 +2288,21 @@ void Engine::recoverFromDeviceLoss() {
     fprintf(stderr, "[Engine] === GPU device lost — starting recovery ===\n");
     m_deviceRecoveryPaused = true;
 
+    // A script may have changed the logical scene since startup. Snapshot
+    // it before listeners release GPU state. Drawable size is queried later.
+    int w = m_config.width, h = m_config.height;
+    if (m_config.fixedCanvas && m_renderDevice) {
+        const int currentW = m_renderDevice->getBackbufferWidth();
+        const int currentH = m_renderDevice->getBackbufferHeight();
+        if (currentW > 0 && currentH > 0) {
+            w = currentW;
+            h = currentH;
+        }
+    } else if (m_platformBackend) {
+        w = m_platformBackend->getWindowWidth();
+        h = m_platformBackend->getWindowHeight();
+    }
+
     // Phase 1: Notify all listeners to release GPU resources
     BackendRegistry::instance().notifyDeviceLost();
 
@@ -2261,8 +2311,6 @@ void Engine::recoverFromDeviceLoss() {
     if (m_platformBackend) {
         nwh = m_platformBackend->getNativeWindowHandle();
     }
-    int w = m_platformBackend ? m_platformBackend->getWindowWidth() : m_config.width;
-    int h = m_platformBackend ? m_platformBackend->getWindowHeight() : m_config.height;
 
     if (!m_renderDevice || !m_renderDevice->recoverDevice(nwh, w, h)) {
         fprintf(stderr, "[Engine] FATAL: renderer recovery failed after device loss\n");
@@ -2275,6 +2323,8 @@ void Engine::recoverFromDeviceLoss() {
         return;
     }
     fprintf(stderr, "[Engine] renderer recovery success (%dx%d)\n", w, h);
+
+    if (m_config.fixedCanvas) syncPresentationSize();
 
     // Phase 3: Notify all listeners to recreate GPU resources.
     BackendRegistry::instance().notifyDeviceRestored();
