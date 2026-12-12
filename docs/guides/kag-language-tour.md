@@ -473,6 +473,8 @@ config.ai = {
 真实 Ollama（gemma3:4b）同步/异步查询均返回真实回复；条件式 C++
 用例与 ctest `CaesuraHeadlessAiSmoke`（无 Ollama 时跳过）作为回归。
 
+通过编辑器或无窗口 RPC 测试本地模型时，首次加载可能超过 RPC 默认的 5 秒等待时间。先用 `AI.query_async` 发起请求，在回调里读取结果。`timeout_ms` 控制模型请求的等待时间，不会延长外层 RPC 的时限。若收到 `result_unknown`，原操作可能还在运行，请先核实结果再决定是否重试。
+
 ## 19. round 71-82 新命令速查
 
 > 本教程上文已覆盖多数命令的基本用法；这里集中给出 round 71-82 新增/变更
