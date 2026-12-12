@@ -61,8 +61,8 @@ try {
     revisions: [{ path: doc.path, revision: doc.revision }], breakOnError: true, stopOnEntry: false,
     breakpoints: [
       { path: doc.path, line: 5, condition: 'f.score == 1' },
-      { path: second, line: 2, logMessage: '奖励前 {f.score}' },
-      { path: second, line: 3, condition: 'lf.local == 7', hitCondition: '1' },
+      { path: second, line: 2, logMessage: '奖励前 {f.score > 0 ? f.missing ?? f.score : 0}' },
+      { path: second, line: 3, condition: 'lf.local == 7 ? f.score == 1 : false', hitCondition: '1' },
     ],
   }
   const take = async kind => {
@@ -127,7 +127,10 @@ try {
   assert.equal(vars.find(item => item.name === 'local').value, '7')
   await request('setVariable', { variablesReference: local.variablesReference, name: 'local', value: '21' })
   assert.equal((await request('evaluate', { frameId: pauseId, expression: 'lf.local * 2 + f.score' })).result, '43')
+  assert.equal((await request('evaluate', { frameId: pauseId,
+    expression: 'lf.local > 20 ? f.missing ?? 11 : 1' })).result, '11')
   await assert.rejects(request('evaluate', { frameId: pauseId, expression: 'f.score=42' }))
+  await assert.rejects(request('evaluate', { frameId: pauseId, expression: 'true ? 11 : os.clock()' }))
   await request('watchData', { frameId: pauseId, paths: ['f.score'] })
   await request('continue')
   await stop(4, 'data breakpoint', second)

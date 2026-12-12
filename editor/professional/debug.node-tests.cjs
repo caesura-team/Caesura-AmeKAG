@@ -3,6 +3,19 @@ const test = require('node:test')
 const path = require('node:path')
 const { tokenPositions, Snapshot, sourceFiles, breakpoints } = require('./debug-model.cjs')
 
+if (process.env.CAESURA_TEST_ENGINE) test('the real parser maps a large quoted dialogue and its adjacent cue within the service budget', async t => {
+  const fs = require('node:fs/promises')
+  const os = require('node:os')
+  const { positions } = require('./debug-model.cjs')
+  const game = await fs.mkdtemp(path.join(os.tmpdir(), 'caesura-long-dialogue-'))
+  t.after(() => fs.rm(game, { recursive: true, force: true }))
+  const file = { name: 'large.ks' }
+  const dialogue = '[ch text="' + '月🌙abc[scene]'.repeat(80000) + '\\"你好\\""]'
+  await fs.writeFile(path.join(game, file.name), dialogue + '[p]\n[end]\n')
+  const index = await positions({ game, engine: path.resolve(process.env.CAESURA_TEST_ENGINE) }, file)
+  assert.deepEqual(index, [{ line: 1, column: 1 }, { line: 1, column: dialogue.length + 1 }, { line: 2, column: 1 }])
+})
+
 test('validates advanced breakpoints independently, without executing user text', () => {
   const points = breakpoints([{ line: 1, column: 1 }], [
     { line: 1, condition: 'f.n > 1', hitCondition: '%2', logMessage: 'score {f.n}' },

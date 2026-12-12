@@ -9,6 +9,21 @@ const scopes = {
 const roundTrip = text => JSON.parse(JSON.stringify(compileExpression(text)))
 const evaluate = text => evaluateExpression(roundTrip(text), scopes)
 
+test('nested conditions use the runtime and/or rewrite without allowing calls or assignments', () => {
+  assert.deepEqual(roundTrip('f.score ? 1 : 2'), roundTrip('(f.score and 1) or 2'))
+  assert.equal(evaluate('f.missing ?? f.score == 7 ? "命中" : "未命中"'), '命中')
+  assert.equal(evaluate('f.score ? f.missing ?? 0 : 1 / 0'), 0)
+  assert.equal(evaluate('true ? false : "fallback"'), 'fallback')
+  assert.equal(evaluate('false ? 1 / 0 : f.score == 7 ? 2 : 3'), 2)
+  assert.equal(evaluate('(true ? false ? 1 : 2 : 3) * 5'), 10)
+  assert.equal(evaluateExpression(compileLog('{f.score > 5 ? "a:b" : "?"}')[1], scopes), 'a:b')
+  for (const bad of ['f.x ? 1', 'f.x : 1', 'f.x ? : 2', 'f.x ? f.y = 2 : 3',
+    'true ? 1 : os.clock()', 'f.x ? 1 : 2 : 3', '1?1:'.repeat(30) + '1']) {
+    assert.throws(() => compileExpression(bad))
+  }
+})
+
+
 test('conditions use JSON data, typed path segments and Lua precedence', () => {
   assert.deepEqual(roundTrip('f.items[1].name != "梨"'), {
     op: '~=', a: { op: 'path', parts: ['f', 'items', 1, 'name'] }, b: { op: 'literal', value: '梨' },

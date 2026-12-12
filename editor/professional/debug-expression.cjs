@@ -17,7 +17,7 @@ function bounded(text, length) {
 
 function compileExpression(text) {
   bounded(text, 512)
-  const lexer = /\s+|[\p{L}_][\p{L}\p{N}_]*|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|==|!=|~=|>=|<=|&&|\|\||\?\?|[!+\-*/.()[\]<>"']/uy
+  const lexer = /\s+|[\p{L}_][\p{L}\p{N}_]*|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|==|!=|~=|>=|<=|&&|\|\||\?\?|[!+\-*/.()[\]<>"'?:]/uy
   let cursor = 0, nodes = 0
   function fail() { throw new Error('Invalid read-only KAG expression at column ' + (cursor + 1) + '.') }
   function scan() {
@@ -93,10 +93,19 @@ function compileExpression(text) {
     for (;;) {
       const op = aliases.get(token) ?? token
       const rank = precedence.get(op)
-      if (!rank || rank < min) return a
+      if (!rank || rank < min) break
       next()
       a = { op, a, b: parse(rank + 1, depth + 1) }
     }
+    // Match kag.expr's right-associative and/or lowering, including its
+    // false/nil fallback. Both evaluators retain their short-circuit rules.
+    if (min === 1 && token === '?') {
+      next()
+      const yes = parse(1, depth + 1)
+      expect(':')
+      return { op: 'or', a: { op: 'and', a, b: yes }, b: parse(1, depth + 1) }
+    }
+    return a
   }
   // A long left-associative chain can be deep even with no parentheses.
   function check(ast, depth) {
