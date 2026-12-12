@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { buildIndex, serialize } from './gen-index.mjs'
 import { readFileSync, existsSync } from 'node:fs'
 import { copyDirectorySync } from '../scripts/copy_tree.mjs'
@@ -15,7 +15,7 @@ import { collectWebSourceFiles, createWebCapabilityProfile, verifyWebSourceFiles
 // instead copyPublicDir is off and a plugin copies exactly the runtime
 // directories the player needs.
 const REPO_ROOT = resolve(process.cwd(), '..')
-const RUNTIME_DIRS = ['scripts', 'demo', 'assets', 'cache/story']
+const RUNTIME_DIRS = ['demo', 'assets', 'cache/story']
 
 function copyRuntimeDirs() {
   let sourceFiles
@@ -36,6 +36,15 @@ function copyRuntimeDirs() {
     closeBundle() {
       if (!bundleWritten) return
       verifyWebSourceFiles(sourceFiles, REPO_ROOT)
+      // Use the verified Lua inventory. The same source directory also
+      // contains host tooling, validation fixtures and local Python caches.
+      const dist = resolve(process.cwd(), 'dist')
+      for (const file of Object.keys(sourceFiles)) {
+        if (!file.startsWith('scripts/') || !file.endsWith('.lua')) continue
+        const target = resolve(dist, file)
+        mkdirSync(dirname(target), { recursive: true })
+        copyFileSync(resolve(REPO_ROOT, file), target)
+      }
       for (const dir of RUNTIME_DIRS) {
         const from = resolve(REPO_ROOT, dir)
         const to = resolve(process.cwd(), 'dist', dir)
@@ -68,12 +77,7 @@ function copyRuntimeDirs() {
       // bridge.js hard-depends on scriptsBase + 'index.json'; generate it for
       // the copied scripts tree so web/dist is self-contained (W0: the bare
       // dist used to boot-fail on /scripts/index.json 404).
-      try {
-        writeFileSync(resolve(process.cwd(), 'dist', 'scripts', 'index.json'), serialize(buildIndex(resolve(REPO_ROOT, 'scripts'))))
-      } catch (e) {
-        console.error('[vite] WARN: dist scripts/index.json generation failed:', String(e))
-      }
-      const dist = resolve(process.cwd(), 'dist')
+      writeFileSync(resolve(dist, 'scripts', 'index.json'), serialize(buildIndex(resolve(REPO_ROOT, 'scripts'))))
       writeOfflineManifest(dist)
       writeFileSync(resolve(dist, 'capabilities-build.json'),
         JSON.stringify(createWebCapabilityProfile(dist, { sourceFiles, sourceRoot: REPO_ROOT }), null, 2) + '\n')

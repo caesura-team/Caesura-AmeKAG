@@ -968,6 +968,13 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
 # Developer-only files that live in scripts/ but are never loaded by the engine
 # runtime (build/CI helpers). A player package has no use for them.
 DEV_SCRIPT_SUFFIXES = {".py", ".sh", ".bat", ".mjs", ".vdf", ".bak", ".pyc", ".pyo"}
+# Match build-only inputs by engine-relative path. Other JSON and text
+# resources may be script data, including those shipped by a game.
+DEV_SCRIPT_PATHS = {
+    "release_input_policy.json", "validation_profiles.json",
+    "schemas/validation-evidence.schema.json", "eas/simulator_cwd_probe.c",
+    "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt",
+}
 
 
 def prune_dev_scripts(scripts_dir: Path) -> int:
@@ -975,7 +982,7 @@ def prune_dev_scripts(scripts_dir: Path) -> int:
     for p in sorted(scripts_dir.rglob("*")):
         if p.is_dir():
             continue
-        if p.suffix.lower() in DEV_SCRIPT_SUFFIXES:
+        if p.suffix.lower() in DEV_SCRIPT_SUFFIXES or p.relative_to(scripts_dir).as_posix() in DEV_SCRIPT_PATHS:
             p.unlink()
             removed += 1
     for d in sorted(scripts_dir.rglob("*"), reverse=True):
