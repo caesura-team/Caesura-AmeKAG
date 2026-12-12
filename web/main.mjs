@@ -1,12 +1,17 @@
 // Caesura Web Player entry — loads scripts via fetch, runs scenes in
 // wasmoon. Prefers the pre-baked story bundle (ks_bake --web) for
 // zero-parse scene starts; falls back to raw .ks sources.
+import { createTouchChoices, fitPlayerStage } from './stage-layout.js'
 import { createPlayer } from './bridge.js'
 import { buildSceneOptions } from './scene-options.js'
 import { createPlayerSettings, VOLUME_BUSSES } from './player-settings.js'
 import { TouchGestureDetector } from './touch-gestures.js'
 
 const stage = document.getElementById('stage')
+const releaseStage = fitPlayerStage(stage)
+if (releaseStage) window.addEventListener('pagehide', event => {
+  if (!event.persisted) releaseStage()
+})
 const logEl = document.getElementById('log')
 const statusEl = document.getElementById('status')
 const endingsEl = document.getElementById('endings')
@@ -462,8 +467,10 @@ document.getElementById('run').addEventListener('click', () => {
 document.getElementById('advance').addEventListener('click', () => {
   void advance()
 })
+const choose = point => advance(point).catch(error => log('input error: ' + String(error?.message || error).slice(0,120)))
+const touchChoices = createTouchChoices(stage, player.core, choose)
 stage.addEventListener('click', (event) => {
-  if (event.button !== 0 || event.defaultPrevented) return
+  if (event.button !== 0 || event.defaultPrevented || touchChoices?.active) return
   const rect = stage.getBoundingClientRect()
   if (!(rect.width > 0 && rect.height > 0)) return
   const width = stage.clientWidth || renderer.width
@@ -471,7 +478,7 @@ stage.addEventListener('click', (event) => {
   const x = (event.clientX - rect.left) * width / rect.width
   const y = (event.clientY - rect.top) * height / rect.height
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= width || y >= height) return
-  void advance({x,y}).catch(error => log('input error: ' + String(error?.message || error).slice(0,120)))
+  void choose({x,y})
 })
 document.getElementById('auto').addEventListener('click', () => {
   // persist the toggle through player settings (round 86); autoMode + UI
@@ -609,6 +616,7 @@ const scheduleAuto = () => {
 // rejection is reported instead of becoming an unhandled rejection (main.mjs
 // counts those as page errors via window.__caesuraErrors).
 const frame = () => {
+  touchChoices?.sync()
   if (player.isWaitingForAudio) {
     void player.tickAudio().then((out) => {
       if (out == null) return

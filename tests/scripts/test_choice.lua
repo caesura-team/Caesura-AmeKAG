@@ -49,6 +49,16 @@ do
     check("second choice ignores the dialogue reveal budget",
           lines[ctx._choiceButtonsActive[2].y] == "2. Go right")
     state.reveal_chars = nil
+    local menu, dialogue = {}, {}
+    TextScene.add_text(ctx, "1. Go left", 32, 600, nil, "page")
+    TextScene.render(ctx, {
+        render_choice = function(label) menu[#menu + 1] = label end,
+        render_text = function(label) dialogue[#dialogue + 1] = label end,
+    })
+    check("choice renderers can distinguish options from identical dialogue",
+          #menu == 2 and menu[1] == "1. Go left" and menu[2] == "2. Go right"
+          and #dialogue == 1 and dialogue[1] == "1. Go left")
+    TextScene.remove_group(ctx, "page")
 end
 
 -- The first visible pixel of the second row belongs to the second choice.

@@ -427,6 +427,7 @@ export class DomRenderer {
         for (const d of draws) {
           const span = document.createElement('span')
           span.textContent = d.t
+          if (d.choice) span.className = 'caesura-choice'
           span.style.position = 'absolute'
           span.style.left = d.x + 'px'
           span.style.top = d.y + 'px'

@@ -335,20 +335,16 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     // libc numbers or localized messages for transactional locale reads.
     is_file_missing_error: (errno) => errno === 44,
     // Logical resolution for the Lua layout stack (scripts/viewport.lua):
-    // the web player's #stage is the render target, so viewport-following
-    // layout defaults (bg/fg layer sizes, message box, dialogue positions)
-    // must resolve to the STAGE size, not the desktop 1920x1080 default.
-    // Call-time lookup (the stage element exists only after the DOM is
-    // mounted); jsdom tests report 0x0 and fall back to the classic
-    // 1280x720 stage (matching the hardcoded values the desktop engine
-    // used before the resolution change).
+    // Use the untransformed stage size for background, text and input. The
+    // standard player mounts a 1920x1080 surface. Custom hosts can supply
+    // another size, with the classic 1280x720 fallback for headless runs.
     get_resolution: () => {
       // NOTE: wasmoon marshals a JS ARRAY return as a single opaque value
       // (neither string nor indexable table). Return a STRING in the
       // engine's "<w>x<h>" shape; the Lua wrapper in the bootstrap parses
       // it back into two numeric returns for viewport.lua / rtt.lua.
       try {
-        const el = document.getElementById('stage')
+        const el = sceneStage ?? document.getElementById('stage')
         if (el) {
           const w = el.clientWidth, h = el.clientHeight
           if (w > 0 && h > 0) {
@@ -504,9 +500,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       -- wasmoon marshals a JS-array return as ONE value (observed: a
       -- "1280,720" string), but the engine contract (DevCore.get_resolution,
       -- scripts/viewport.lua / rtt.lua) is TWO numeric returns. Wrap the
-      -- JS call in real Lua so viewport-following layout resolves to the
-      -- stage size ((1280,720)) instead of falling back to the desktop
-      -- 1920x1080 default.
+      -- JS call in real Lua so the layout uses the logical stage size.
       local _jsRes = t.get_resolution
       local play_audio,crossfade_audio=t.audio_play,t.audio_xfade
       t.audio_play=function(...) return play_audio(...):await() end

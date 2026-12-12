@@ -819,8 +819,11 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
     const lines = [...stage.querySelectorAll('.caesura-message span')].map(row => row.textContent)
     expect(lines).toContain('1. 寄出')
     expect(lines).toContain('2. 留下')
+    expect([...stage.querySelectorAll('.caesura-choice')].map(row => row.textContent))
+      .toEqual(['1. 寄出', '2. 留下'])
     expect(await player.runScene(source, name, { ...next, choiceIndex: 2 })).toMatch(/^WAIT:/)
     await renderer.render()
+    expect(stage.querySelector('.caesura-choice')).toBeNull()
     expect(stage.querySelector('.caesura-message').textContent).toContain('保留在抽屉里')
   })
 

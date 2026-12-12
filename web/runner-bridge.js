@@ -49,17 +49,23 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       if not ctx then return end
       local function text(text,x,y,r,g,b,a,scale,bold,italic,strike)
         if type(text)=='string' and #text>0 then
-          __SCENE_DRAWS_TABLE[#__SCENE_DRAWS_TABLE+1] = {
+          local draw = {
             t=text,x=x or 0,y=y or 0,r=r or 255,g=g or 255,b=b or 255,a=a or 255,
             s=scale or 1,bd=bold and 1 or 0,it=italic and 1 or 0,st=strike and 1 or 0,
           }
+          __SCENE_DRAWS_TABLE[#__SCENE_DRAWS_TABLE+1] = draw
+          return draw
         end
       end
       require('kag.text_scene').render(ctx,{
         render_text=text,
+        render_choice=function(...)
+          local draw = text(...)
+          if draw then draw.choice = true end
+        end,
         render_ruby=function(base,ruby,x,y,r,g,b,a)
-          text(base,x,y,r,g,b,a)
-          if #__SCENE_DRAWS_TABLE>0 then __SCENE_DRAWS_TABLE[#__SCENE_DRAWS_TABLE].ruby=ruby end
+          local draw = text(base,x,y,r,g,b,a)
+          if draw then draw.ruby = ruby end
         end,
       })
     end

@@ -296,7 +296,11 @@ function TextScene.render(ctx, render_backend)
                     end
                     shown = draw._shown
                 end
-                render_backend.render_text(
+                -- Presentation hosts may provide contrast for interactive
+                -- choices without styling ordinary numbered dialogue.
+                local render = draw.group == "choices" and render_backend.render_choice
+                    or render_backend.render_text
+                render(
                     shown, draw.x, draw.y,
                     draw.r, draw.g, draw.b, alpha,
                     draw.scale or 1, draw.bold == true,
