@@ -3,6 +3,29 @@ const test = require('node:test')
 const path = require('node:path')
 const { tokenPositions, Snapshot, sourceFiles, breakpoints } = require('./debug-model.cjs')
 
+test('validates advanced breakpoints independently, without executing user text', () => {
+  const points = breakpoints([{ line: 1, column: 1 }], [
+    { line: 1, condition: 'f.n > 1', hitCondition: '%2', logMessage: 'score {f.n}' },
+    { line: 1, condition: 'f.n=3' }, { line: 1, hitCondition: '0' }, { line: 1, logMessage: '{os.exit()}' },
+  ])
+  assert.deepEqual(points.map(item => item.verified), [true, false, false, false])
+  assert.deepEqual(points[0].hit, { op: '%', count: 2 })
+})
+
+test('only a bound scalar leaf in the correct frame can be edited', () => {
+  let id = 0
+  const view = new Snapshot({ frames: [{ lf: { n: 42 } }, { lf: { n: 7 } }], f: { a: { n: 4 } } }, () => ++id)
+  const ref = view.scopes(2).find(item => item.name === 'lf').variablesReference
+  const binding = view.binding({ variablesReference: ref, name: 'n' })
+  assert.equal(binding.depth, 1)
+  assert.deepEqual(binding.parts, ['lf', 'n'])
+  assert.throws(() => view.binding({ variablesReference: ref, name: 'other' }))
+  for (const expression of ['f.a', 'f.a.n + 1', 'f.__proto__', 'f.a.missing']) {
+    assert.throws(() => view.binding({ expression, frameId: 1 }))
+  }
+  assert.equal(view.evaluate({ expression: 'lf.n + f.a.n', frameId: 2 }).result, '11')
+})
+
 test('integer watch values preserve the native 64-bit decimal digits', () => {
   const { parseSnapshot } = require('./debug-model.cjs')
   const data = parseSnapshot('{"frames":[{}],"f":{"score":9007199254740993}}')

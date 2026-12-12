@@ -63,8 +63,10 @@ and runs a Node task and debug session. Use `--kag-debug` to exercise the
 inline `caesura-kag` adapter against the packaged native player. It starts
 an isolated Studio preview over stdio, uses the built scene list and tokenizer
 to bind breakpoints, and reads frame-specific snapshots in the extension.
-The restricted run retains Workspace
-Trust. The desktop launch check opens a separate interactive workbench window.
+The separate `--kag-advanced` run checks conditional hits, logpoints, data
+breakpoints, caller edits, exception handling, macro source locations and
+native rollback followed by re-execution. The restricted run retains
+Workspace Trust. The desktop launch check opens a separate interactive workbench window.
 Use `--authoring` on a separate host smoke run to verify the reverse handoff
 and leave its visual authoring window open for inspection.
 
@@ -72,6 +74,7 @@ and leave its visual authoring window open for inspection.
 npm run --prefix editor test:electron
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/host"
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug" --kag-debug
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug-advanced" --kag-advanced
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/restricted" --restricted
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/desktop" --workbench-launch --workbench
 ```

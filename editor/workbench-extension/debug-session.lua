@@ -13,6 +13,18 @@ local function remember(tokens)
     for i, token in ipairs(tokens) do origins[token] = i end
 end
 remember(first.tokens)
+-- Recompiling after a dynamic macro splice replaces *every* token table.
+-- Carry over the remaining source identities, leaving generated code unmapped.
+local compiler = require("kag.compiler")
+local compile = compiler.compile
+function compiler.compile(tokens)
+    if not tokens or not tokens._runtime_rewritten or tokens._compiled then return compile(tokens) end
+    local positions = {}
+    for i, token in ipairs(tokens) do positions[i] = origins[token] end
+    local result = compile(tokens)
+    for i, index in pairs(positions) do origins[tokens[i]] = index end
+    return result
+end
 local original = preview.remember
 function preview.remember(path, tokens)
     original(path, tokens)
@@ -21,18 +33,67 @@ end
 
 local control = {}
 kd.studio = control
+-- #include debug-history
+-- #include debug-breakpoints
+control.bind, control.watch = rules.bind, rules.watch
+function control.edit(payload)
+    rules.edit(payload)
+    history.edited(runner.get_ctx(), rules.counters())
+    return true
+end
 local reason, limit, pending = "entry", nil, nil
-local check = kd.check
+local hit, description, exception, restoring
+local function trap(_, message)
+    exception = type(message) == "string" and message or "KAG command failed"
+    if #exception > 4096 or (utf8 and not utf8.len(exception)) then exception = "KAG command failed (invalid or long message)" end
+    reason, limit, hit, description = "exception", nil, nil, exception
+    coroutine.yield("__kag_pause")
+    local ctx = runner.get_ctx()
+    ctx._command_error, ctx.stop_flag = true, true
+end
+
+local function arm_error(ctx)
+    if ctx.handle_error == ctx._default_error_handler then
+        ctx.handle_error = trap
+    end
+end
+arm_error(first)
+function control.begin(stop)
+    hit = rules.check(first, 1)
+    if hit then reason = "breakpoint" end
+    history.record(first, stop or hit ~= nil, rules.counters())
+    return control.events()
+end
+
+function control.rewind(previous)
+    local ctx = assert(runner.get_ctx())
+    local counts, why = history.restore(ctx, previous, exception ~= nil or ctx.waiting_input)
+    if not counts then return why end
+    exception, limit, restoring = nil, nil, true
+    rules.reset(ctx, counts)
+    return "ok"
+end
+
 function kd.check(ctx, command, index)
+    arm_error(ctx)
     local position = origins[ctx.tokens[index]]
     if not position then return end
-    if check(ctx, command, position) then
-        reason = "breakpoint"
+    if restoring then
+        restoring, hit, description, reason = nil, nil, nil, "step"
+        return "pause"
+    end
+    hit, description = rules.changed(ctx)
+    local point = rules.check(ctx, position)
+    if hit then reason = "data breakpoint"
+    elseif point then
+        reason, hit = "breakpoint", point
     elseif limit and #(ctx.call_stack or {}) <= limit then
         reason = pending
     else
+        history.record(ctx, false, rules.counters())
         return
     end
+    history.record(ctx, true, rules.counters())
     limit = nil
     return "pause"
 end
@@ -67,7 +128,7 @@ function control.pause()
         -- continue, without re-executing the dialogue or consuming a choice.
         ctx._kag_debug_paused = true
         kd.set_paused(true)
-        reason, limit = "pause", nil
+        reason, limit, hit, description = "pause", nil, nil, nil
     else
         limit, pending = math.huge, "pause"
     end
@@ -127,7 +188,7 @@ local function snapshot(ctx)
     for i = #stack, 1, -1 do
         frame(stack[i], stack[i].index - 1, "call")
     end
-    return assert(json.encode({reason = reason, frames = frames,
+    return assert(json.encode({reason = reason, frames = frames, hit = hit, description = description,
         f = copy(ctx.f, 0), sf = copy(ctx.sf, 0), tf = copy(ctx.tf, 0)}))
 end
 
@@ -137,6 +198,13 @@ function control.state()
     if ctx._session_active == false then return "ended" end
     if ctx._kag_debug_paused then return snapshot(ctx) end
     if ctx.waiting_input then
+        hit, description = rules.changed(ctx)
+        if hit then
+            reason, limit = "data breakpoint", nil
+            ctx._kag_debug_paused = true
+            kd.set_paused(true)
+            return snapshot(ctx)
+        end
         -- The panel shows one still per wait. Finish revealing the line
         -- before capture, without consuming the page or making a choice.
         if not ctx._choiceMode and ctx.reveal and
@@ -147,4 +215,7 @@ function control.state()
     end
     return "running"
 end
-return control.state()
+function control.events()
+    return rules.flush() .. "\n" .. control.state()
+end
+return "ready"

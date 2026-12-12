@@ -1,6 +1,7 @@
 const { execFile } = require('node:child_process')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { compileExpression, evaluateExpression, compileHit, compileLog } = require('./debug-expression.cjs')
 
 function tokenPositions(source, offsets) {
   const bytes = Buffer.from(source)
@@ -50,10 +51,15 @@ async function positions(session, file, signal) {
 
 function breakpoints(positions, requested) {
   return requested.map(({ line, column, condition, hitCondition, logMessage }) => {
-    if (condition || hitCondition || logMessage) return { verified: false, message: 'Only unconditional KAG breakpoints are supported.' }
     const index = positions.findIndex(p => p?.line === line && (!column || p.column >= column))
     if (index < 0) return { verified: false, message: 'No KAG command starts here.' }
-    return { verified: true, ...positions[index], index: index + 1 }
+    try {
+      return { verified: true, ...positions[index], index: index + 1,
+        condition: condition ? compileExpression(condition) : undefined,
+        hit: compileHit(hitCondition), log: logMessage ? compileLog(logMessage) : undefined }
+    } catch (error) {
+      return { verified: false, message: error.message }
+    }
   })
 }
 
@@ -84,19 +90,19 @@ class Snapshot {
     return frame
   }
 
-  describe(value, path) {
+  describe(value, path, frameId) {
     if (typeof value === 'bigint') return { result: String(value), type: 'number', variablesReference: 0 }
     if (!table(value)) return { result: JSON.stringify(value) ?? 'nil',
       type: value === undefined ? 'nil' : typeof value, variablesReference: 0 }
     const variablesReference = this.allocate()
-    this.references.set(variablesReference, { value, path })
+    this.references.set(variablesReference, { value, path, frameId })
     return { result: 'table (' + Object.keys(value).length + ')', type: 'table', variablesReference }
   }
 
   scopes(id) {
     const { scopes } = this.frame(id)
     return scopeNames.map(name => ({
-      name, expensive: false, variablesReference: this.describe(scopes[name], name).variablesReference,
+      name, expensive: false, variablesReference: this.describe(scopes[name], name, id).variablesReference,
     }))
   }
 
@@ -106,21 +112,40 @@ class Snapshot {
     return Object.entries(entry.value).map(([name, item]) => {
       const suffix = identifier.test(name) ? '.' + name : /^\d+$/.test(name) ? '[' + name + ']' : null
       const evaluateName = entry.path && suffix ? entry.path + suffix : undefined
-      const { result, type, variablesReference } = this.describe(item, evaluateName)
+      const { result, type, variablesReference } = this.describe(item, evaluateName, entry.frameId)
       return { name, value: result, type, variablesReference, evaluateName }
     })
   }
 
   evaluate({ frameId, expression }) {
-    const input = expression.trim()
-    const parts = input.replace(/\[(\d+)\]/g, '.$1').split('.')
-    if (input.length > 512 || !scopeNames.includes(parts[0]) ||
-        parts.slice(1).some(name => !identifier.test(name) && !/^\d+$/.test(name))) {
-      throw new Error('Use a read-only KAG variable path such as f.score or lf.items[1].')
+    const frame = this.frame(frameId)
+    const ast = compileExpression(expression)
+    const value = evaluateExpression(ast, frame.scopes)
+    return this.describe(value, ast.op === 'path' ? expression : undefined, frame.id)
+  }
+
+  binding({ frameId, expression, variablesReference, name }) {
+    if (variablesReference !== undefined) {
+      const entry = this.references.get(variablesReference)
+      if (!entry?.path || typeof name !== 'string' || !Object.hasOwn(entry.value, name) ||
+          !(identifier.test(name) || /^\d+$/.test(name))) throw new Error('Select a named KAG variable.')
+      frameId = entry.frameId
+      expression = entry.path + (identifier.test(name) ? '.' + name : '[' + name + ']')
     }
-    let value = this.frame(frameId).scopes
-    for (const name of parts) value = table(value) && Object.hasOwn(value, name) ? value[name] : undefined
-    return this.describe(value, input)
+    const frame = this.frame(frameId)
+    const ast = compileExpression(expression)
+    if (ast.op !== 'path' || ast.parts.length < 2) throw new Error('Select a KAG variable path.')
+    const parts = ast.parts
+    let parent = frame.scopes
+    for (const key of parts.slice(0, -1)) {
+      if (!table(parent) || !Object.hasOwn(parent, key)) throw new Error('Unknown KAG table.')
+      parent = parent[key]
+    }
+    const key = parts.at(-1)
+    if (!table(parent) || !Object.hasOwn(parent, key) || table(parent[key])) {
+      throw new Error('Only existing scalar KAG variables are supported.')
+    }
+    return { depth: this.frames.indexOf(frame), parts, expression, parent, key }
   }
 }
 

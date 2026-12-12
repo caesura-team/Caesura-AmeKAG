@@ -2,10 +2,21 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { Snapshot, breakpoints, sourceFiles, positions, parseSnapshot } = require('./debug-model.cjs')
 const { createDebugPreview } = require('./debug-preview.cjs')
+const { compileExpression, evaluateExpression } = require('./debug-expression.cjs')
 
 const type = 'caesura-kag'
 const defaultLaunch = { type, request: 'launch', name: 'Debug KAG' }
 const control = "return require('kag_debug').studio."
+
+async function sessionCode() {
+  const read = name => fs.readFile(path.join(__dirname, name + '.lua'), 'utf8')
+  let code = await read('debug-session')
+  for (const [name, variable] of [['debug-history', 'history'], ['debug-breakpoints', 'rules']]) {
+    const body = await read(name)
+    code = code.replace('-- #include ' + name, () => 'local ' + variable + ' = (function()\n' + body + '\nend)()')
+  }
+  return code
+}
 
 function registerDebugger(vscode, context, active, tools) {
   context.subscriptions.push(
@@ -66,6 +77,8 @@ class DebugAdapter {
     this.queue = Promise.resolve()
     this.cancel = new AbortController()
     this.bound = new Map()
+    this.dataPaths = new Map()
+    this.breakOnError = true
     this.preview = createDebugPreview(vscode, (x, y) => this.enqueue(() => this.input(x, y)), () => this.finish())
   }
 
@@ -97,14 +110,17 @@ class DebugAdapter {
         switch (command) {
           case 'initialize':
             return respond({ supportsConfigurationDoneRequest: true, supportsTerminateRequest: true,
+              supportsConditionalBreakpoints: true, supportsHitConditionalBreakpoints: true,
+              supportsLogPoints: true, supportsDataBreakpoints: true, supportsStepBack: true,
+              supportsSetVariable: true, supportsSetExpression: true, supportsExceptionInfoRequest: true,
+              exceptionBreakpointFilters: [{ filter: 'kag', label: 'KAG 指令异常', default: true }],
               supportsEvaluateForHovers: true })
           case 'launch': {
             if (this.starting) throw new Error('KAG debugger already started.')
             this.starting = this.tools.launch(this.folder, this.cancel.signal)
             this.session = await this.starting
             this.files = sourceFiles(this.session.root, this.session.info)
-            const code = await fs.readFile(path.join(__dirname, 'debug-session.lua'), 'utf8')
-            this.entry = parseSnapshot(await this.evaluateLua(code))
+            if (await this.evaluateLua(await sessionCode()) !== 'ready') throw new Error('KAG debugger startup failed.')
             this.stopOnEntry = args.stopOnEntry === true
             this.session.worker.closed.then(() => {
               if (!this.closing) void this.finish(new Error('KAG preview exited unexpectedly.'))
@@ -116,14 +132,17 @@ class DebugAdapter {
           case 'setBreakpoints':
             return respond({ breakpoints: await this.bind(args.source?.path, args.breakpoints ?? []) })
           case 'setExceptionBreakpoints':
-            return respond({ breakpoints: [] })
+            this.breakOnError = args.filters.includes('kag')
+            return respond({ breakpoints: args.filters.map(filter => ({ verified: filter === 'kag' })) })
+          case 'exceptionInfo':
+            if (!this.exception) throw new Error('No current KAG exception.')
+            return respond({ exceptionId: 'KAG.' + this.snapshot.frames[0].command,
+              description: this.exception, breakMode: 'always' })
           case 'configurationDone': {
-            const top = this.entry.frames[0]
-            const hit = this.bound.get(top.scene)?.has(top.index)
+            const entry = parseSnapshot(await this.readEvents('begin(' + this.stopOnEntry + ')'))
             respond()
-            if (this.stopOnEntry || hit) await this.stop(this.entry, hit ? 'breakpoint' : 'entry')
+            if (this.stopOnEntry || entry.hit) await this.stop(entry, entry.reason)
             else await this.resume('continue')
-            this.entry = undefined
             return
           }
           case 'threads':
@@ -136,6 +155,32 @@ class DebugAdapter {
             return respond({ variables: this.paused().variables(args.variablesReference) })
           case 'evaluate':
             return respond(this.paused().evaluate(args))
+          case 'setVariable':
+          case 'setExpression': {
+            const result = await this.edit(args)
+            respond(result)
+            this.event('invalidated', { areas: ['variables'], threadId: 1 })
+            return
+          }
+          case 'dataBreakpointInfo':
+            return respond(this.dataInfo(args))
+          case 'setDataBreakpoints':
+            return respond({ breakpoints: await this.watch(args.breakpoints) })
+          case 'stepBack':
+          case 'reverseContinue': {
+            this.paused()
+            let status
+            try { status = await this.evaluateLua(control + 'rewind(' + (command === 'reverseContinue') + ')') }
+            catch (error) {
+              respond(undefined, error.message)
+              return this.finish(error)
+            }
+            if (status !== 'ok') throw new Error(status)
+            this.snapshot = this.exception = undefined
+            respond()
+            this.event('continued', { threadId: 1, allThreadsContinued: true })
+            return this.poll()
+          }
           case 'pause':
             if (!this.snapshot) await this.evaluateLua(control + 'pause()')
             return respond()
@@ -147,6 +192,10 @@ class DebugAdapter {
           case 'stepOut':
           case 'next':
             this.paused()
+            if (this.exception) {
+              respond({ allThreadsContinued: true })
+              return this.finish()
+            }
             await this.resume(command)
             respond({ allThreadsContinued: true })
             return this.event('continued', { threadId: 1, allThreadsContinued: true })
@@ -175,18 +224,75 @@ class DebugAdapter {
     if (!sources.length) return requested.map(() => ({ verified: false, message: 'Not a scene in this build.' }))
     const file = sources[0][1]
     const points = breakpoints(await positions(this.session, file, this.cancel.signal), requested)
-    const indexes = new Set(points.filter(p => p.verified).map(p => p.index))
+    const previous = this.bound.get(file)
+    const stable = new Map()
+    const bound = points.map(point => {
+      if (!point.verified) return point
+      const identity = JSON.stringify(point)
+      const id = previous?.get(identity) ?? ++this.nextId
+      stable.set(identity, id)
+      return { ...point, id }
+    })
     // Replace the whole source set in one owner-thread operation, including
     // its assets/script alias. Names come only from the validated build list.
-    const code = ["local kd = require('kag_debug')"]
-    for (const [name] of sources) {
-      code.push('do local scene = ' + JSON.stringify(name), 'kd.clear_breakpoints(scene)')
-      for (const index of indexes) code.push('kd.set_breakpoint(scene,' + index + ')')
-      code.push('end')
+    await this.sendData('bind', { scenes: sources.map(([name]) => name),
+      keep: Object.fromEntries([...stable.values()].map(id => [id, true])),
+      points: bound.filter(point => point.verified) })
+    this.bound.set(file, stable)
+    return bound.map(({ id, verified, line, column, message }) => ({ id, verified, line, column, message }))
+  }
+
+  async sendData(method, data) {
+    // A JSON document inside a quoted string, decoded as data in the VM.
+    const text = JSON.stringify(data)
+    if (Buffer.byteLength(text) > 512 * 1024) throw new Error('KAG debugger request too large.')
+    return this.evaluateLua(control + method + '(' + JSON.stringify(text) + ')')
+  }
+
+  async readEvents(action) {
+    const packet = await this.evaluateLua(control + action)
+    const split = packet.indexOf('\n')
+    for (const line of JSON.parse(packet.slice(0, split))) this.event('output', { category: 'console', output: line + '\n' })
+    return packet.slice(split + 1)
+  }
+
+  async edit(args) {
+    if (this.exception) throw new Error('Step back before editing a failed command.')
+    const view = this.paused()
+    const { depth, parts, parent, key } = view.binding(args)
+    const ast = compileExpression(args.value)
+    if (ast.op !== 'literal' && !(ast.op === 'neg' && ast.a.op === 'literal')) {
+      throw new Error('Enter a number, true, false or a quoted string.')
     }
-    await this.evaluateLua(code.join('\n') + '\nreturn true')
-    for (const [name] of sources) this.bound.set(name, indexes)
-    return points.map(({ index, ...point }) => ({ ...point, id: ++this.nextId }))
+    const value = evaluateExpression(ast, {})
+    if (typeof value === 'bigint') throw new Error('Integer exceeds the editable range.')
+    await this.sendData('edit', { depth, parts, value })
+    parent[key] = value
+    const item = view.describe(value)
+    return { value: item.result, type: item.type, variablesReference: 0 }
+  }
+
+  dataInfo(args) {
+    try {
+      const { parts, expression } = this.paused().binding({ ...args, expression: args.name })
+      if (!['f', 'sf', 'tf'].includes(parts[0])) throw new Error('Choose a shared f, sf or tf variable.')
+      this.dataPaths.set(expression, parts)
+      return { dataId: expression, description: expression, accessTypes: ['write'], canPersist: false }
+    } catch (error) { return { dataId: null, description: error.message } }
+  }
+
+  async watch(requested) {
+    const watches = []
+    const replies = requested.map(({ dataId, accessType, condition, hitCondition }) => {
+      if (!this.dataPaths.has(dataId) || (accessType && accessType !== 'write') || condition || hitCondition) {
+        return { verified: false, message: 'Select a shared variable and break on value change.' }
+      }
+      const id = ++this.nextId
+      watches.push({ id, name: dataId, parts: this.dataPaths.get(dataId) })
+      return { verified: true, id }
+    })
+    await this.sendData('watch', watches)
+    return replies
   }
 
   paused() {
@@ -221,7 +327,23 @@ class DebugAdapter {
   async stop(state, reason) {
     this.waiting = false
     this.snapshot = new Snapshot(state, () => ++this.nextId)
-    this.event('stopped', { reason, threadId: 1, allThreadsStopped: true })
+    if (reason === 'exception') {
+      // [assert] appends the last completed token index. Show the current
+      // source line instead, and make the console entry navigable.
+      const [frame] = (await this.stack({ levels: 1 })).stackFrames
+      const top = this.snapshot.frames[0]
+      if (frame.source) {
+        const suffix = state.description.lastIndexOf(' at ' + top.scene + ':')
+        const text = top.command === 'assert' && suffix >= 0 ? state.description.slice(0, suffix) : state.description
+        state.description = text + ' at ' + frame.source.name + ':' + frame.line
+      }
+      this.exception = state.description
+      if (!this.breakOnError) return this.finish(new Error(this.exception))
+      this.event('output', { category: 'stderr', output: this.exception + '\n',
+        source: frame.source, line: frame.line, column: frame.column })
+    }
+    this.event('stopped', { reason, threadId: 1, allThreadsStopped: true,
+      description: state.description, text: state.description, hitBreakpointIds: state.hit ? [state.hit] : undefined })
     await this.render(false)
   }
 
@@ -235,7 +357,7 @@ class DebugAdapter {
   poll() {
     if (this.closing) return
     this.timer = setTimeout(() => this.enqueue(async () => {
-      const state = await this.evaluateLua(control + 'state()')
+      const state = await this.readEvents('events()')
       if (state === 'ended') return this.finish()
       if (state === 'error') throw new Error('The KAG scene stopped with a runtime error.')
       if (state !== 'running' && state !== 'waiting') {

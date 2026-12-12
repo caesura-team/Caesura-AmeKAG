@@ -6,8 +6,8 @@ import { workbenchEnvironment, workbenchExecutable } from '../editor/electron/ad
 
 const [studio, resources, evidence, mode] = process.argv.slice(2)
 if (!evidence || ![studio, resources, evidence].every(value => path.isAbsolute(value)) ||
-    (mode && !['--restricted', '--authoring', '--kag-debug'].includes(mode))) {
-  throw new Error('Supply absolute Studio executable, resources and new evidence directory paths, optionally --restricted, --authoring or --kag-debug.')
+    (mode && !['--restricted', '--authoring', '--kag-debug', '--kag-advanced'].includes(mode))) {
+  throw new Error('Supply absolute Studio executable, resources and new evidence directory paths, optionally --restricted, --authoring, --kag-debug or --kag-advanced.')
 }
 await mkdir(evidence)
 const project = path.join(evidence, '双结局 工程')
@@ -32,6 +32,14 @@ if (mode === '--kag-debug') {
   ].join('\r\n') + '\r\n')
   await writeFile(path.join(project, 'assets/script/other.ks'), '"""   """\n[set var=f.score value=3]\n[return]\n')
 }
+if (mode === '--kag-advanced') {
+  await writeFile(path.join(project, 'story.ks'), [
+    '*start', '[set var=f.score value=0]', '[set var=lf.value value=7]',
+    '[call target=*bonus]', '[call target=*bonus]', '[call target=*bonus]',
+    '[set var=f.done value=true]', '[assert exp="f.score == 99" msg="积分不符"]', '[end]',
+    '*bonus', '[set var=lf.value value=42]', '[inc var=f.score by=1]', '[return]',
+  ].join('\n') + '\n')
+}
 execFileSync('git', ['init', '--quiet', project], { windowsHide: true })
 
 const engine = path.join(resources, 'engine')
@@ -49,6 +57,7 @@ const env = {
   CAESURA_TEST_PROJECT: project, CAESURA_TEST_RECEIPT: receipt,
   CAESURA_TEST_RESTRICTED: mode === '--restricted' ? '1' : '0',
   CAESURA_TEST_DEBUG: mode === '--kag-debug' ? '1' : '0',
+  CAESURA_TEST_ADVANCED: mode === '--kag-advanced' ? '1' : '0',
   CAESURA_TEST_AUTHORING: mode === '--authoring' ? '1' : '0',
 }
 const application = spawn(host, [
