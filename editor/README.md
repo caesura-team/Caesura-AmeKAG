@@ -1,162 +1,167 @@
-# Caesura Editor — Web IDE for the Caesura (AmeKAG) engine
+# Caesura Studio and the browser editor
 
-VS Code-style web IDE for the engine, built with Vite + React + TypeScript
-and **Monaco Editor** (the VS Code editor core). It combines a powerful
-code editor with visual editing (live frame preview, Live2D model loading)
-against the engine's HTTP RPC server (`127.0.0.1:9876`, 36 routes — 34 `/api/*` + `GET /` and `GET /index.html` static).
+[Studio author guide](../docs/guides/studio-getting-started.md) · [Engine setup](../docs/guides/getting-started.md) · [Candidate validation](../docs/plans/README.md)
 
-> Roadmap: market-analysis P2-7 (visual editor front-end). The RPC backend
-> was already complete; this front-end adds the IDE shell around it.
+Desktop Studio runs its own React and Monaco workbench in Electron. It provides KAG language tools, a native player debugger, a linked visual stage, authoring tools, Git controls and a local terminal in the same window. You can open and debug a project without installing VS Code or running a separate HTTP server.
 
-## Features
+The same renderer build also serves a browser IDE for an engine started with `--editor`. The desktop preload supplies `window.caesuraStudio`. Without that bridge, `src/main.tsx` selects the browser IDE.
 
-- **Workbench layout** (VS Code model): activity bar → sidebar
-  (Explorer / Run-and-Debug / Visual Preview) → editor area with tabs →
-  output panel → status bar
-- **Monaco editor** with a custom **KAG Neo-Genesis** language definition
-  (`.ks`): tag/param/comment/label highlighting, bracket matching,
-  auto-closing pairs
-- **Explorer**: live asset tree (scripts / images / audio) from
-  `/api/assets`; double-click a `.ks` to open it in the editor
-- **Run and Debug**: run Lua snippets, stop, KAG breakpoints
-  (`/api/debug/*`), live scene/token/paused state, Continue
-- **Visual Preview**: periodic frame capture (`/api/debug/getFrame`) and
-  Live2D model listing/loading (`/api/live2d/*`)
-- **Output panel**: engine log tail (polled `/api/logs`)
-- **Status bar**: engine connection, current scene, token index, pause state
+## Run desktop Studio from source
 
-## Usage
+Run the commands below from the repository root. The shell examples use Bash and absolute paths. Use Node 22.22.2+ on the 22.x line or Node 24.15+ on the 24.x line with npm, Python 3.12 and a native [engine build](../docs/guides/getting-started.md). On Linux, install the compiler, make, Python and matching Node headers required by `node-pty`. Git is needed for the source control view and its tests.
 
-### Desktop Studio with the Code-OSS workbench
-
-The **专业工作区** action opens the saved Studio project in a dedicated VSCodium
-window with its own profile and extension directory. The built-in
-`caesura.studio-workbench` extension contributes KAG language support, an
-Explorer view, native KAG debugging, native and Web checks, preview and export commands. Studio
-uses the selected workspace session, and VSCodium asks the user to decide
-whether to trust the project. See the [author guide](../docs/guides/studio-getting-started.md).
-
-To include the host, obtain the appropriate [VSCodium 1.143.17232 archive](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232)
-for the target machine. The staging tool pins the archive digest for each
-target. Windows x64 and macOS arm64 use ZIP, and Linux x64 uses tar.gz.
-From the repository root, supply the flat engine installation, relocatable
-Python and Node distributions and prebuilt Web player for the same build.
+Set `ENGINE_BUILD` to a configured desktop CMake build directory and `STUDIO_ENGINE_ROOT` to a fresh install location outside the author project. Use a Release build for the distributable. Include the engine executable, SDL, Lua CLI, scripts, project templates, fonts and other installed resources together in the same tree. On macOS, use the flat desktop engine install. The Apple game player bundle is a separate target.
 
 ```bash
-npm ci --prefix editor
-python -I scripts/package_studio.py --engine "$STUDIO_ENGINE_ROOT" \
+cmake --build "$ENGINE_BUILD" --config Release
+cmake --install "$ENGINE_BUILD" --config Release --prefix "$STUDIO_ENGINE_ROOT"
+
+npm --prefix editor ci
+npm --prefix editor run typecheck
+npm --prefix editor test
+export CAESURA_TEST_ENGINE="$STUDIO_ENGINE_ROOT"
+npm --prefix editor run test:electron
+```
+
+Set the following variables to **executables**. The example assumes macOS or Linux. On Windows, use the absolute paths to `CaesuraAmeKAG.exe`, `python.exe` and `node.exe`.
+
+```bash
+export CAESURA_ENGINE_EXE="$STUDIO_ENGINE_ROOT/CaesuraAmeKAG"
+export CAESURA_STUDIO_PYTHON="$(command -v python3)"
+export CAESURA_NODE="$(command -v node)"
+npm --prefix editor run electron:dev
+```
+
+`electron:dev` builds `editor/dist` and launches Electron. To reopen the current build against a selected folder, close Studio and run `npm --prefix editor run electron -- --project "$PROJECT_ROOT"` with an absolute project path. The packaged application resolves its own engine and tools from its resources directory. Test offline Web export with the complete package below.
+
+## Work on a project
+
+The [author guide](../docs/guides/studio-getting-started.md) includes two runnable KAG debugging exercises. It also ships as `engine/Studio-Guide.txt`, opened by **帮助**. On macOS, the Studio commands below also accept Command for Control and Option for Alt. The command palette gives access to actions when a system shortcut takes precedence.
+
+| Action | Desktop behavior |
+|---|---|
+| **剧本** | `Ctrl+N` creates a chapter, blank script or Lua module. `Ctrl+P` opens files, `Ctrl+G` goes to a line and column, and `Ctrl+Shift+P` opens commands. |
+| Editor groups | Use `Ctrl+\` to split or merge the view and `Ctrl+1` or `Ctrl+2` to focus a group. Open another file from the second group to compare two chapters. Views of the same file share undo and drafts. The command palette accepts built-in editor actions by their English label or command ID. |
+| **搜索** | `Ctrl+Shift+F` searches opened buffers and other saved scripts. `Ctrl+Shift+H` previews literal replacements. Selected edits go to Monaco for review and undo. Use `Ctrl+Shift+S` to save all. |
+| KAG in `.ks` | Use bracket and space completions, command hover, `F12` definitions, `Shift+F12` references and `F2` rename. Rename covers unambiguous static labels in one script. A static chapter target can open a project file under `assets/script/`. |
+| **问题** and **问题检查** | `Ctrl+Shift+M` opens the bottom panel with source filters. `Ctrl+Shift+B` checks the saved native project. The command palette offers **检查工程 · 本机游戏** and **检查工程 · Web 游戏**. Rerun the check after saving changes to refresh its report. |
+| **调试** | `F9` toggles a breakpoint. `Shift+F9` edits conditions, hit counts and logs. Place the cursor on a command's opening bracket and use `Alt+F9` or `Alt+Shift+F9` for an inline breakpoint on a multi-command line. `F5` starts at the project entry or continues, `F6` pauses and `Shift+F5` stops. `Ctrl+F5` runs the standalone preview. |
+| **运行和调试** | `F10` steps over, `F11` steps in and `Shift+F11` steps out. `Alt+F10` steps back and `Alt+F5` reverses to a previous stop when a checkpoint is available. Select a stack frame to inspect variables, watches and console expressions. |
+| **调试舞台** | Select graph nodes, timeline events and actors to navigate source. While paused, adjust an editable actor. Review position changes before stopping and applying them as an undoable editor edit. Save explicitly. |
+| **版本** | `Ctrl+Shift+G` opens local Git status, diff, stage, unstage and reviewed local commits for `.ks` and `.lua`. The project must be the root of an ordinary Git repository. Resolve hidden staged files, custom hooks, signing and unsupported layouts in an external Git client. |
+| **终端** | Toggle the panel with Control and backtick. Starting a shell requires confirmation in a native dialog. It runs with the author's account in the project directory. Paste requires a separate preview and confirmation. Hiding the panel keeps the session, switching projects closes it. |
+
+## Build a standalone offline package
+
+Build on the target host. Use a relocatable CPython distribution with its license and a Node distribution with its `LICENSE`, both for that architecture. `STUDIO_PYTHON_ROOT` and `STUDIO_NODE_ROOT` name **distribution directories**. Choose a fresh `STUDIO_BUILD_DIR`. The following produces an unsigned test artifact. On Windows, add `.exe` to the Lua path.
+
+```bash
+npm --prefix web ci
+"$STUDIO_ENGINE_ROOT/external/lua/lua" scripts/ks_bake.lua --dir demo --web cache/story
+npm --prefix web run build
+python3 -I scripts/package_studio.py --engine "$STUDIO_ENGINE_ROOT" \
   --python "$STUDIO_PYTHON_ROOT" --node "$STUDIO_NODE_ROOT" \
-  --web-dist "$STUDIO_WEB_DIST" --workbench-dist "$VSCODIUM_ARCHIVE" \
-  --out "$STUDIO_BUILD_DIR" --unsigned
+  --web-dist web/dist --out "$STUDIO_BUILD_DIR" --unsigned
 ```
 
-Use a fresh output directory. Omit `--workbench-dist` to build the lightweight
-authoring app. Signing and notarization require separate platform validation.
-For a development launch, stage the archive with
-`python -I scripts/stage_studio_workbench.py --archive "$VSCODIUM_ARCHIVE" --target windows-x64 --out "$CAESURA_STUDIO_WORKBENCH_ROOT"`
-and export the absolute staging path in the development environment.
+The packaging driver builds the renderer, checks the Web player's source inventory, stages the KAG services and platform-specific PTY binaries, and checks the installed resources against `engine/STUDIO-TOOLCHAIN.json`. Keep the installed scripts and the Web player on the same source revision. Supply `--node` and `--web-dist` together for the Web player and local terminal. Use `--unpacked` to build just the launchable directory or `--electron-dist` to use an existing Electron distribution.
 
-Run the packaged host tests with absolute paths to the Studio executable,
-its resources folder and a new evidence directory. The host smoke creates
-its own local Git project, exercises the extension against the real engine,
-and runs a Node task and debug session. Use `--kag-debug` to exercise the
-inline `caesura-kag` adapter against the packaged native player. It starts
-an isolated Studio preview over stdio, uses the built scene list and tokenizer
-to bind breakpoints, and reads frame-specific snapshots in the extension.
-The separate `--kag-advanced` run checks conditional hits, logpoints, data
-breakpoints, caller edits, exception handling, macro source locations and
-native rollback followed by re-execution. The restricted run retains
-Workspace Trust. The desktop launch check opens a separate interactive workbench window.
-Use `--kag-visual` to exercise the live scene graph, source navigation,
-timeline breakpoints, temporary character transforms, actor rollback,
-timed cues and consecutive automatic dialogue against the native player.
-Use `--authoring` on a separate host smoke run to verify the reverse handoff
-and leave its visual authoring window open for inspection.
+| Host | Artifact | Studio resources relative to the unpacked app |
+|---|---|---|
+| Windows x64 | NSIS installer | `resources` next to `Caesura Studio.exe` |
+| Linux x86_64 | AppImage | `resources` next to `caesura-editor` |
+| macOS arm64 | DMG | `Caesura Studio.app/Contents/Resources` |
+
+An unsigned build is suitable for controlled development checks. Record signing, notarization, clean-machine playback and first-author trials separately. Current acceptance records are in the [project plan index](../docs/plans/README.md).
+
+## Verify the packaged desktop
+
+Use the matching checkout and a graphical session. Set `STUDIO_EXE` to the installed or unpacked **application executable**, `STUDIO_RESOURCES` to its resources directory, and `QA` to an existing absolute directory. Each test creates its own named subdirectory, so choose new names on each run. Set `PACKAGED_PYTHON` and `PACKAGED_NODE` to the executables under `toolchain/python` and `toolchain/node`. On Unix these end in `bin/python3` and `bin/node`, on Windows in `python.exe` and `node.exe`.
 
 ```bash
-npm run --prefix editor test:electron
-node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/host"
-node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug" --kag-debug
-node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug-advanced" --kag-advanced
-node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug-visual" --kag-visual
-node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/restricted" --restricted
-node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/desktop" --workbench-launch --workbench
+R="$STUDIO_RESOURCES"
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/editor" --workbench
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/authoring" --tasks --split --authoring
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/inline" --inline
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/debug-ui" --language --integrated
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/visual" --visual --canvas --assets --timeline --graph
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/recovery" --recovery
+node scripts/studio_debug_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/debug-service" "$R/professional"
+node scripts/studio_terminal_smoke.mjs "$R" "$QA/terminal"
+node scripts/studio_game_tasks_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$QA/preview" --frame
+node scripts/studio_translation_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/translation"
 ```
 
-### 1. Start the engine in editor mode
+The desktop tests drive the actual Electron window. `--workbench` checks navigation and layout. `--tasks` checks native and Web diagnostics and the preview controls. `--split` verifies that two editor groups share undo for a single file and keep different files independent. `--authoring` creates a chapter, reviews replacements and makes a local commit in a temporary Git repository. `--inline` binds two breakpoints on a single line. `--language` exercises Monaco providers. `--integrated` exercises native stops, nested calls, watches, the stage and reviewed source edits.
+
+The separate service tests load the JavaScript drivers from the checkout and use the supplied package resources. The terminal service test supplies a fixture-only authorization callback and launches the real packaged worker and system shell. On Windows, run the desktop test with `--win-terminal` to exercise both choices of the native permission dialog for the newly created fixture. None of these commands runs the application's installer.
+
+On Windows, also exercise Windows and Web archive export, cancellation and output protection with the platform-specific driver.
 
 ```bash
-./build/Debug/CaesuraAmeKAG.exe --editor          # HTTP on 127.0.0.1:9876 (hidden GPU window)
-# optional bearer auth:
-#   CAESURA_EDITOR_TOKEN=secret ./build/Debug/CaesuraAmeKAG.exe --editor
+node scripts/studio_export_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/export"
 ```
 
-### 2. Run the editor front-end
+## Optional VSCodium integration
+
+For an external Code-OSS window, add `--workbench-dist "$VSCODIUM_ARCHIVE"` to the packaging command. Use the matching [VSCodium 1.143.17232 archive](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232). The staging script pins a SHA-256 digest for each target. Windows x64 and macOS arm64 use ZIP, Linux x64 uses tar.gz. To stage just the optional host for development, set the target to `windows-x64`, `linux-x64` or `macos-arm64` and supply a fresh absolute destination.
 
 ```bash
-cd editor
-npm install
-npm run dev        # http://127.0.0.1:5173  (dev proxy → engine 127.0.0.1:9876)
+export CAESURA_STUDIO_WORKBENCH_ROOT="$WORKBENCH_DESTINATION"
+python3 -I scripts/stage_studio_workbench.py --archive "$VSCODIUM_ARCHIVE" \
+  --target "$STUDIO_TARGET" --out "$CAESURA_STUDIO_WORKBENCH_ROOT"
 ```
 
-Production build:
+When the host is available, **外部编辑器** opens the saved project in VSCodium using dedicated profile and extension directories. The `caesura.studio-workbench` extension exposes Studio commands and a `caesura-kag` debug adapter. Restricted mode retains KAG highlighting. The tools require a trusted local folder. **Studio: Open Authoring Workspace** opens a separate authoring window. Set `R="$STUDIO_RESOURCES"` in this shell to point at the package that includes the optional host.
+
+Run the optional host tests against the package that includes VSCodium. The default run creates a temporary Git project and exercises the extension, a Node task and a debug session. Use `--kag-debug` for basic execution, `--kag-advanced` for data breakpoints, macro locations and rollback, `--kag-visual` for source and stage interactions, and `--restricted` for Workspace Trust. The host script's `--authoring` option checks the handoff to Studio and leaves an authoring window open for inspection. The desktop script's `--workbench-launch` opens a separate interactive VSCodium window.
 
 ```bash
-npm run build      # static bundle in editor/dist/
-npm run preview    # serve the bundle (same /api proxy in dev only;
-                   # deploy behind the engine origin for same-origin API)
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$R" "$QA/host"
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$R" "$QA/host-debug" --kag-debug
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$R" "$QA/host-advanced" --kag-advanced
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$R" "$QA/host-visual" --kag-visual
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$R" "$QA/host-restricted" --restricted
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/host-launch" --workbench-launch
 ```
 
-### 2b. Serve the production build from the engine
+## Browser IDE and engine RPC
 
-`CAESURA_EDITOR_WEBROOT` points `--editor` at a static root — the whole
-multi-file SPA (index.html + assets/*.js/*.css, correct Content-Type via
-httplib mount):
+Use this entry point to work on the HTTP editor. Start the engine from its resource root with `--editor`. In a second shell at the repository root, start Vite.
 
 ```bash
-npm run build                                # static bundle in editor/dist/
-CAESURA_EDITOR_WEBROOT=editor/dist ./build/Debug/CaesuraAmeKAG.exe --editor
-# -> the IDE on http://127.0.0.1:9876/ (startup logs
-#    '[EDITOR] webroot override active: editor/dist')
+# First shell, use CaesuraAmeKAG.exe on Windows
+cd "$STUDIO_ENGINE_ROOT"
+./CaesuraAmeKAG --editor
 ```
 
-Without the env var (or when it points at a directory without `index.html`),
-`--editor` falls back byte-for-byte to the packaged single-file debug panel
-(`web-editor/dist/index.html`, tracked, shipped by the CMake install). The two
-frontends coexist: `web-editor/` is the release-package debug panel, `editor/`
-is the full React/Monaco IDE; the route count (36) is unchanged in both modes.
-
-### 3. Connect
-
-The header shows the engine state; enter the bearer token if the engine
-was started with `CAESURA_EDITOR_TOKEN`. Double-click a `.ks` in the
-Explorer to edit; use Run and Debug to drive the engine.
-
-## Project layout
-
-```
-editor/
-├── index.html
-├── vite.config.ts          # /api proxy → 127.0.0.1:9876
-├── package.json
-└── src/
-    ├── App.tsx             # workbench shell
-    ├── store.ts            # zustand IDE state (tabs/views/engine)
-    ├── lib/rpc.ts          # typed engine RPC client (36 routes: 34 /api/* + 2 static)
-    ├── ide/
-    │   ├── ActivityBar.tsx # left activity bar
-    │   ├── StatusBar.tsx   # bottom status line
-    │   ├── ExplorerView.tsx
-    │   ├── DebugView.tsx   # run/stop/breakpoints/continue
-    │   ├── VisualView.tsx  # frame preview + Live2D
-    │   ├── EditorArea.tsx  # Monaco multi-tab editor
-    │   ├── OutputPanel.tsx # engine log tail
-    │   └── kagLanguage.ts  # KAG .ks Monaco language definition
-    └── components/ConnectionPanel.tsx
+```bash
+# Second shell, after npm --prefix editor ci
+npm --prefix editor run dev
 ```
 
-## API contract
+The dev server proxies `/api` to `127.0.0.1:9876`. Open the local Vite address, normally `http://127.0.0.1:5173/`. Enter the engine's bearer token in the connection panel and choose **Connect**. The engine generates a token by default and prints the local editor URL at startup. A process-local `CAESURA_EDITOR_TOKEN` can supply it instead. Keep the token and startup URL private. If you set `CAESURA_EDITOR_PORT` to another port, point the client or proxy to the matching API.
 
-The front-end mirrors `docs/api/editor-api-reference.md` — see
-`src/lib/rpc.ts` for the typed client and `src/rpc/EditorServer.cpp` for
-the engine side.
+The browser IDE provides an asset explorer, tabbed KAG editing, Lua execution, engine debug controls, a frame viewer, Live2D controls for supported builds, logs and connection state. To serve its production build from the same engine origin, run the following from the repository root.
+
+```bash
+npm --prefix editor run build
+export CAESURA_EDITOR_WEBROOT="$PWD/editor/dist"
+cd "$STUDIO_ENGINE_ROOT"
+./CaesuraAmeKAG --editor
+```
+
+The engine checks for `index.html` in the configured web root. Without a valid override it serves the packaged `web-editor/dist/index.html` debug panel. See the [RPC reference](../docs/api/editor-api-reference.md), [typed client](src/lib/rpc.ts) and [engine routes](../src/rpc/EditorServer.cpp).
+
+## Where changes belong
+
+| Path under `editor/` | Responsibility |
+|---|---|
+| `src/studio/` | Desktop project state, Monaco edits, scene authoring, search, version control, terminal, debug sidebar, visual stage and review dialogs. |
+| `electron/main.cjs`, `electron/preload.cjs` | Window, trusted frame checks, dialogs, constrained IPC and per-project service lifetime. |
+| `electron/projects.cjs`, `electron/workspace.cjs` | Session ownership, drafts and communication with the native `--studio-workspace` process. |
+| `electron/game-tasks.cjs`, `electron/studio-tools.cjs` | Checks, previews, exports and native debug runs using `--studio-preview-stdio`. |
+| `professional/` | Shared KAG language, debug session, expression, rollback and placement logic. Keep this layer independent of the `vscode` module. |
+| `electron/source-control.cjs`, `electron/terminal.cjs` | Reviewed local Git operations and the authorized terminal worker. The package stages the PTY separately for its own Node executable. |
+| `workbench-extension/` | Optional VSCodium commands, language and debug adapters. |
+| `src/App.tsx`, `src/ide/`, `src/lib/rpc.ts` | Browser workbench, editor components and the HTTP client. |
