@@ -241,11 +241,9 @@ for _, c in ipairs(cands) do
     local pathLike = c:find(SEP, 1, true) or c:find("/", 1, true)
     if not pathLike or io.open(c, "r") then LUA = c break end
 end
+local cli = require("tests.scripts.lua_cli_path")
 local function wrapCmd(cmd)
-    if IS_WIN and LUA and (LUA:find("[ %(%)]") or LUA:find(SEP, 1, true)) then
-        return 'call "' .. LUA .. '" ' .. cmd
-    end
-    return LUA .. " " .. cmd
+    return cli.interpreter(LUA) .. " " .. cmd
 end
 local base = ' scripts/ks_i18n.lua --dir "' .. CLI_DIR .. '" --out "' .. cliLang .. '"'
 

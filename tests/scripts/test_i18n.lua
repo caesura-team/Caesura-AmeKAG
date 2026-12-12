@@ -637,15 +637,8 @@ for _, c in ipairs(cands) do
     local pathLike = c:find(SEP2, 1, true) or c:find("/", 1, true)
     if not pathLike or io.open(c, "r") then LUA = c break end
 end
--- The interpreter may be an absolute path containing spaces or
--- parentheses (local checkouts under "Caesura(AmeKAG)"); Windows cmd
--- splits on those, so wrap the binary in call "..." exactly like the
--- orphan runner does. POSIX shells quote paths natively -- wrapper is
--- Windows-only.
-local cmdline = LUA
-if IS_WIN2 and LUA and (LUA:find("[ %(%)]") or LUA:find(SEP2, 1, true)) then
-    cmdline = 'call "' .. LUA .. '"'
-end
+local cli = require("tests.scripts.lua_cli_path")
+local cmdline = LUA and cli.interpreter(LUA)
 local fff = io.popen(cmdline and (cmdline .. ' scripts/ks_i18n.lua --dir "'
     .. cli_dir .. '" --out "' .. cli_lang .. '" --missing') or "")
 if fff then

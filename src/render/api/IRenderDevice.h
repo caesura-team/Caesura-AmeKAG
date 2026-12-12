@@ -8,6 +8,27 @@
 
 namespace Caesura {
 
+// Final scene bounds in drawable pixels. The input path uses the same
+// integer rounding as the GPU viewport, including on high-density displays.
+struct PresentationViewport {
+    uint32_t x, y, width, height;
+
+    static PresentationViewport fit(uint32_t width, uint32_t height,
+                                    uint32_t sceneWidth, uint32_t sceneHeight) {
+        if (!width || !height || !sceneWidth || !sceneHeight) return {};
+        const uint64_t scaledWidth = uint64_t(height) * sceneWidth;
+        const uint64_t scaledHeight = uint64_t(width) * sceneHeight;
+        if (scaledWidth < scaledHeight) {
+            auto w = uint32_t((scaledWidth + sceneHeight / 2) / sceneHeight);
+            if (!w) w = 1;
+            return {(width - w) / 2, 0, w, height};
+        }
+        auto h = uint32_t((scaledHeight + sceneWidth / 2) / sceneWidth);
+        if (!h) h = 1;
+        return {0, (height - h) / 2, width, h};
+    }
+};
+
 struct ScreenshotTicket {
     uint64_t requestId = 0;
     uint64_t generation = 0;
@@ -151,7 +172,7 @@ public:
     // on Android the OS-imposed surface (e.g. 2320x956) can differ from the
     // configured engine resolution (1920x1080). The renderer keeps LOGICAL
     // coordinates for the scene while the presentation scales to this size,
-    // so the game content fills the display (no clipping/letterbox).
+    // filling the display by default. Fixed canvases use a centered viewport.
     virtual void setPresentSize(uint32_t width, uint32_t height) = 0;
     virtual bool isInitialized() const = 0;
     virtual void beginShutdown() = 0;

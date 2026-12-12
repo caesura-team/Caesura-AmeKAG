@@ -129,7 +129,7 @@ bool BgfxRenderDevice::init(void* nativeWindowHandle, int width, int height) {
     m_shutdownComplete = false;
     m_shaders = std::make_unique<BgfxShaderManager>();
     if (!m_shaders->setTestFault(m_shaderTestFault)) return false;
-    m_deviceCore = std::make_unique<BgfxDeviceCore>(m_screenshots);
+    m_deviceCore = std::make_unique<BgfxDeviceCore>(m_screenshots, m_fixedCanvas);
     if (!m_deviceCore->init(nativeWindowHandle, width, height)) {
         m_deviceCore.reset();
         m_shaders.reset();
@@ -278,6 +278,8 @@ void BgfxRenderDevice::beginFrame() {
         m_chainRetargeted ? m_sceneRtt : bgfx::FrameBufferHandle{bgfx::kInvalidHandle});
     if (m_chainRetargeted)
         bgfx::setViewRect(BgfxDeviceCore::VIEW_MAIN, 0, 0, uint16_t(m_sceneRttW), uint16_t(m_sceneRttH));
+    else if (m_fixedCanvas)
+        m_deviceCore->clearPresentationSurface();
     // bgfx executes a view clear only when the view has a submission. Empty
     // scenes must clear too before finalScene can publish a new source frame.
     bgfx::touch(BgfxDeviceCore::VIEW_MAIN);

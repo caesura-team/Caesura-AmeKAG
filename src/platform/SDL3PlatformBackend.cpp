@@ -13,6 +13,9 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
     m_width  = width;
     m_height = height;
 
+#if defined(SDL_PLATFORM_IOS)
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS)) {
         fprintf(stderr, "[SDL3] SDL_Init failed: %s\n", SDL_GetError());
         return false;
@@ -22,7 +25,20 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+#if defined(SDL_PLATFORM_IOS)
+    const bool useUIKit = SDL_strcmp(SDL_GetCurrentVideoDriver(), "uikit") == 0;
+    if (useUIKit) {
+        // Attaching the Metal view replaces UIKit's initial view controller.
+        // Do this before the first presentation, while the window is hidden.
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_METAL_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
+    } else
+#endif
+    {
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    }
 #if defined(__ANDROID__)
     // Device-day: bgfx GLES uses the SDL-owned EGL context; the window must
     // be created OpenGL-capable or SDL_GL_CreateContext refuses it.
@@ -44,6 +60,22 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
         return false;
     }
 
+#if defined(SDL_PLATFORM_IOS)
+    if (useUIKit) {
+        // bgfx requires a CAMetalLayer on UIKit. SDL owns the view's integration
+        // with touch and drawable resizing until the renderer has shut down.
+        m_metalView = SDL_Metal_CreateView(m_window);
+        if (!m_metalView || !SDL_Metal_GetLayer(m_metalView)) {
+            fprintf(stderr, "[SDL3] Metal view creation failed: %s\n", SDL_GetError());
+            if (m_metalView) SDL_Metal_DestroyView(m_metalView);
+            m_metalView = nullptr;
+            SDL_DestroyWindow(m_window);
+            m_window = nullptr;
+            SDL_Quit();
+            return false;
+        }
+    }
+#endif
     SDL_ShowWindow(m_window);
     m_initialized = true;
     printf("[SDL3] Platform backend initialized: %dx%d \"%s\"\n", width, height, title);
@@ -52,6 +84,13 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
 
 void SDL3PlatformBackend::shutdown() {
     if (!m_initialized) return;
+#if defined(SDL_PLATFORM_IOS)
+    if (m_metalView) {
+        SDL_HideWindow(m_window);
+        SDL_Metal_DestroyView(m_metalView);
+        m_metalView = nullptr;
+    }
+#endif
     if (m_window) {
         SDL_DestroyWindow(m_window);
         m_window = nullptr;
@@ -134,6 +173,9 @@ bool SDL3PlatformBackend::createGLContext() {
 void* SDL3PlatformBackend::getNativeWindowHandle() const {
     if (!m_window) return nullptr;
 
+#if defined(SDL_PLATFORM_IOS)
+    return m_metalView ? SDL_Metal_GetLayer(m_metalView) : nullptr;
+#else
     SDL_PropertiesID props = SDL_GetWindowProperties(m_window);
 
     void* nwh = SDL_GetPointerProperty(props,
@@ -158,6 +200,7 @@ void* SDL3PlatformBackend::getNativeWindowHandle() const {
 #endif
 
     return nwh;
+#endif
 }
 
 bool SDL3PlatformBackend::startTextInput() {

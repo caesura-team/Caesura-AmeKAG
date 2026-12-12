@@ -14,7 +14,9 @@ namespace Caesura {
 
 class BgfxRenderDevice final : public IRenderDevice {
 public:
-    BgfxRenderDevice() = default;    ~BgfxRenderDevice() override;
+    BgfxRenderDevice() = default;
+    explicit BgfxRenderDevice(bool fixedCanvas) : m_fixedCanvas(fixedCanvas) {}
+    ~BgfxRenderDevice() override;
 
     BgfxRenderDevice(const BgfxRenderDevice&) = delete;
     BgfxRenderDevice& operator=(const BgfxRenderDevice&) = delete;
@@ -217,6 +219,7 @@ private:
                               bgfx::TextureHandle tex, bgfx::UniformHandle sampler, bool renderTargetOrigin = true,
                               float offsetX = 0, float offsetY = 0);
 
+    const bool m_fixedCanvas = false;
     std::unique_ptr<BgfxShaderManager> m_shaders;
     std::unique_ptr<BgfxDeviceCore>   m_deviceCore;
     DrawState m_drawState;

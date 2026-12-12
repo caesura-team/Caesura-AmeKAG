@@ -2,6 +2,13 @@
 #include "entry/Engine.h"
 #include "entry/EngineConfig.h"
 #include "script/vm/LuaManager.h"
+#if defined(__APPLE__)
+#include "entry/ApplePlayerPaths.h"
+#include "di/BackendRegistry.h"
+#include "resource/api/IAssetReader.h"
+#include "TestPaths.h"
+#include <fstream>
+#endif
 
 #include <string>
 #include <utility>
@@ -136,3 +143,101 @@ TEST_CASE("Galgame startup smoke: headless loads config, KAG init, and configure
     }
     CHECK(status == LUA_OK);
 }
+
+#if defined(__APPLE__)
+TEST_CASE("Apple player: restore reads both asset aliases without exposing the profile or the executable") {
+    namespace fs = std::filesystem;
+    TestPaths::ScopedTempDir scope("apple-restore");
+    const auto profile = scope.path() / "Application Support";
+    const auto content = scope.path() / "Player.app" / "CaesuraContent";
+    fs::create_directories(profile);
+    for (auto name : {"scripts", "demo", "assets/bg"}) fs::create_directories(content / name);
+    std::ofstream(content / "assets/bg/example.png") << "image";
+    std::ofstream(content.parent_path() / "private.dat") << "outside";
+    std::ofstream(profile / "private.dat") << "private";
+    prepareApplePlayerRoot(content, profile);
+
+    struct RestoreWorkingDirectory {
+        fs::path previous = fs::current_path();
+        ~RestoreWorkingDirectory() {
+            std::error_code ignored;
+            fs::current_path(previous, ignored);
+        }
+    } restore;
+    fs::current_path(profile);
+    EngineConfig cfg;
+    cfg.headless = true;
+    cfg.assetRoot = fs::canonical(content).string();
+    Engine engine(std::move(cfg));
+    REQUIRE(engine.init());
+    auto* reader = BackendRegistry::instance().getAssetReader();
+    REQUIRE(reader);
+    for (const auto& dir : {std::string("assets/bg"), std::string("bg")}) {
+        const auto bytes = reader->readAsset(dir + "/example.png", 32);
+        CHECK(std::string(bytes.begin(), bytes.end()) == "image");
+        const auto list = reader->listDirectory(dir, 16, 256);
+        CHECK(list.status == AssetDirectoryStatus::Complete);
+        CHECK(list.files == std::vector<std::string>{"example.png"});
+    }
+    CHECK(reader->readAsset("private.dat", 32).empty());
+    CHECK(reader->readAsset("../private.dat", 32).empty());
+    CHECK(reader->readAsset("assets/bg/example.png", 4).empty());
+}
+
+TEST_CASE("Apple player: upgraded bundles replace only resource links and preserve saves") {
+    namespace fs = std::filesystem;
+    TestPaths::ScopedTempDir scope("apple-player");
+    const auto profile = scope.path() / "Application Support";
+    const auto oldRoot = scope.path() / "A.app";
+    const auto newRoot = scope.path() / "B.app";
+    for (const auto& root : {oldRoot, newRoot}) {
+        for (auto name : {"scripts", "demo", "assets"}) fs::create_directories(root / name);
+    }
+    fs::create_directories(profile / "saves");
+    const auto save = profile / "saves/save_1.json";
+    std::ofstream(save) << "retained";
+
+    SUBCASE("app update with a dangling prior bundle path") {
+        prepareApplePlayerRoot(oldRoot, profile);
+        fs::rename(oldRoot, scope.path() / "relocated.app");
+        prepareApplePlayerRoot(newRoot, profile);
+        prepareApplePlayerRoot(newRoot, profile);
+        for (auto name : {"scripts", "demo", "assets"})
+            CHECK(fs::equivalent(profile / name, newRoot / name));
+        CHECK_FALSE(fs::exists(newRoot / "saves"));
+        for (auto name : {"settings", "saves", "logs", "mods", "cache/ksc"})
+            CHECK(fs::is_directory(profile / name));
+        CHECK_FALSE(fs::exists(newRoot / "mods"));
+    }
+    SUBCASE("a redirected cache parent cannot create folders elsewhere") {
+        const auto other = scope.path() / "outside";
+        fs::create_directory(other);
+        fs::create_directory_symlink(other, profile / "cache");
+        CHECK_THROWS_AS(prepareApplePlayerRoot(oldRoot, profile), fs::filesystem_error);
+        CHECK(fs::is_empty(other));
+        CHECK_FALSE(fs::is_symlink(profile / "scripts"));
+    }
+    SUBCASE("a redirected writable root cannot overwrite another directory") {
+        const auto other = scope.path() / "author";
+        fs::create_directory(other);
+        const auto alias = scope.path() / "alias";
+        fs::create_directory_symlink(other, alias);
+        CHECK_THROWS_AS(prepareApplePlayerRoot(oldRoot, alias / ""), fs::filesystem_error);
+        CHECK(fs::is_empty(other));
+    }
+    SUBCASE("fail closed before a conflicting directory or incomplete bundle") {
+        fs::create_directory(profile / "assets");
+        CHECK_THROWS_AS(prepareApplePlayerRoot(oldRoot, profile), fs::filesystem_error);
+        CHECK_FALSE(fs::exists(profile / "scripts"));
+        CHECK_FALSE(fs::is_symlink(profile / "assets"));
+        fs::rename(profile / "assets", profile / "keep");
+        fs::rename(newRoot / "demo", newRoot / "missing");
+        CHECK_THROWS_AS(prepareApplePlayerRoot(newRoot, profile), fs::filesystem_error);
+        CHECK_FALSE(fs::exists(profile / "scripts"));
+        CHECK(fs::is_directory(profile / "keep"));
+    }
+    std::string saved;
+    std::ifstream(save) >> saved;
+    CHECK(saved == "retained");
+}
+#endif

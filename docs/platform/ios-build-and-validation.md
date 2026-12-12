@@ -1,5 +1,7 @@
 # iOS Build, Architecture & Validation Guide (Track I)
 
+> 这是 Track I 的历史构建记录。当前的 macOS 播放器、iOS 构建、免费签名和真机限帧检查见[在 Apple 平台上运行 Caesura](../guides/ios-build.md)。
+
 本文档定义 Caesura (AmeKAG) 引擎在 Apple iOS 平台（Track I: I0-I3）上的架构设计、构建流程、着色器管线与 CI 探针规范。
 
 ---

@@ -1,5 +1,7 @@
 # Caesura (AmeKAG) 平台支持矩阵（七级阶梯）
 
+> **2026-12-12 本地 Apple 播放器**　Mac 和 iPhone 的启动证据见[限帧验收](../guides/ios-build.md#限帧验收)。仅更新本地 [M-C]、[I-C]，保留下方托管候选的历史结论。
+>
 > **2026-10-26 当前源码同步边界**：候选代码身份为 `e4e40be2f1a0bc001258d4cd30dd449e604ba5e8`（PR #27 head；其最后一个代码提交为 `0ae83992`，`e4e40be2` 只更新文档/生成状态），托管 CI [run 37195162558 attempt 1](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/37195162558) 的 12 个 job 全部成功，PR #27 合并 `b994cfe6`。逐项 job/artifact 与 NOT_RUN 条件见 [I8 候选范围验收记录](../plans/2026-10-26-002-i8-candidate-scope-acceptance.md)：该记录 `release_ready=false`，本次同步不增加平台、设备、商店或发布批准。
 >
 > **历史同步边界（2026-09-27）**：`a4fdaab98181aad3acaf0ab470d9208ef29c1dfd` 是当时代码审查锚；历史能力字段及 `NOT_REVERIFIED` 不变。a6已恢复门禁与加密加载RED、当前Lua修复和单文件原生诊断的范围见[U29执行记录](../plans/2026-09-24-017-foundation-integration-execution.md#2026-09-27-回放加载事务修复与已恢复终态)；新候选完整门禁/包仍待验。
@@ -16,13 +18,13 @@
 |---|---|---|---|---|---|---|
 | **Support**（平台受支持） | ✓ [W-A] | ✓ [L-A] | ✓ [M-A] | ✓ [B-A] | ✓ [D-A] | ✓ [I-A] |
 | **Build**（构建通过） | ✓ [W-B] | ✓ [L-B] | ✓ [M-B] | ✓ [B-B] | ✓ [D-B] | ✓ [I-B] |
-| **Boot**（引擎启动/跑帧） | ✓ [W-C] | ✓ [L-C] | ⏳ [M-C] | ✓ [B-C] | ✓ [D-C] | ⏳ [I-C] |
+| **Boot**（引擎启动/跑帧） | ✓ [W-C] | ✓ [L-C] | ✓ [M-C] | ✓ [B-C] | ✓ [D-C] | ✓ [I-C] |
 | **Gameplay**（游戏可玩） | ✓ [W-D] | ✓ [L-D] | ⏳ [M-D] | ✓ [B-D] | ✓ [D-D] | ⏳ [I-D] |
 | **First-VN**（官方示例完整跑） | ✓ [W-E] | ✓ [L-E] | ⏳ [M-E] | ✓ [B-E] | ✓ [D-E] | ⏳ [I-E] |
 | **Package**（发布包） | ✓ [W-F] | ✓ [L-F] | ✓ [M-F] | ✓ [B-F] | ✓ [D-F] | ⏳ [I-F] |
 | **Store**（商店分发） | ? [S] | ? [S] | ? [S] | ? [S] | ? [S] | ? [S] |
 
-Android 的 [D-C/D-D/D-E] 来自 K40 历史真机记录，不代表当前候选 `e4e40be2` 已在设备运行（当前候选真机 NOT_RUN，见 §2 与 §4）。macOS [M-C/M-D/M-E] 与 iOS [I-C–I-F] 保持硬件/凭据门，不因本次托管 run 改变。
+Android 的 [D-C/D-D/D-E] 来自 K40 历史真机记录，不代表当前候选 `e4e40be2` 已在设备运行（当前候选真机 NOT_RUN，见 §2 与 §4）。macOS [M-C] 与 iOS [I-C] 来自单独的本地运行。托管候选仍缺这些设备证据。macOS [M-D/M-E] 与 iOS [I-D–I-F] 待独立验证。
 
 ## 2. 证据注记
 
@@ -31,10 +33,10 @@ Android 的 [D-C/D-D/D-E] 来自 K40 历史真机记录，不代表当前候选 
 - [S] 全部平台 Store=?：商店/正式分发管线（Steam 等）属 Sprint7，未启动——无证据不推测（Web 虽有手动 GitHub Pages 部署 deploy-web.yml，定义为手动物流，不计入 Store 级）。
 - **Windows**：[W-A] CI build-windows（Debug+Release）。[W-B] 同上（Configure+Build 步骤）。[W-C] 同 job「Smoke Test」步骤。[W-D] 本地 demo/editor 运行 + doctest 385877+ 断言门禁（本机，docs/guides/getting-started.md）。[W-E] 本地 verify_first_vn.sh（docs/guides/getting-started.md 快速开始同源命令）。[W-F] Release · Package（CPack ZIP 产物上传，run 33245271845）。2026-10-04 候选 run 37195162558 的 Windows Debug 与 Release&Package 两个 job success；windows-debug/release 执行 manifest 记录 C++ 1,626/1,626、Lua 153/153 + 60/60、CTest 73 通过 + 1 项预声明 AI 跳过，ZIP 包收据 PASS/RUNTIME_PASS（U31 记录；托管范围，不含发布批准）。
 - **Linux**：[L-A/B] Linux · GCC（SDL3 源码构建+Configure+Build）。[L-C] 同 job「Bundled layout boot smoke (xvfb; A3/R6 contract)」。[L-D/E/F] **Linux · Package「Verify release package (30 assertions, serial)」30/30 通过，含 renderdisabled=0（M1：Linux 发布包真渲染首证；五层链 platformDefaultBackend→BGFX_CONFIG_RENDERER_OPENGL=43→gl_FragColor substitute→-msse4.1→libegl1，见 §3）。2026-10-04 候选 run 的 Linux Debug 与 Release&Package 两个 job success；执行 manifest 记录 C++ 1,601/1,601、Lua 153/153 + 60/60、CTest 73 通过 + 1 项预声明 AI 跳过，TGZ 与 AppImage 收据 PASS/RUNTIME_PASS（U31 记录）。
-- **macOS**：[M-A/B] macOS · Clang（Configure+Build+Lua+Test）。[M-C/D/E] ⏳ windowed Metal 运行 hardware-gated（本机无 Mac 桌面窗口证据；CI 无窗口桌面验证）。[M-F] macOS · Package（CPack TGZ 产物上传 ✓；verify 30/30 ✓ @ round-8 run 33248475888——round-7 §3 红定性为 verify 脚本 ps 探测误报（活进程 ps -args 空返回→活判死；无 .ips、demo 探针 rc=0、GPU degrade WARN 证明帧循环长期运行），修复=launcher 直记 pid/rc（0422c17c，§3/§4 对称；mac 实测 editor ready 3s/token 1s），自 round-9 起 verify 为硬门。2026-10-04 候选 run 的 macOS Debug 与 Release&Package 两个 job success，TGZ/DMG 包收据 PASS/RUNTIME_PASS（U31 记录）；这些 job 是 headless 构建/测试/包校验，不构成 [M-C/D/E] 窗口化 Metal 桌面证据。
+- **macOS**：[M-A/B] macOS · Clang（Configure+Build+Lua+Test）。[M-C] 2026-12-12 在 Apple Silicon Mac 上从独立工作目录启动 CaesuraPlayer.app，Metal 完成 60 帧并清理。[M-D/E] ⏳ 仍需完整交互验收。[M-F] macOS · Package（CPack TGZ 产物上传 ✓；verify 30/30 ✓ @ round-8 run 33248475888——round-7 §3 红定性为 verify 脚本 ps 探测误报（活进程 ps -args 空返回→活判死；无 .ips、demo 探针 rc=0、GPU degrade WARN 证明帧循环长期运行），修复=launcher 直记 pid/rc（0422c17c，§3/§4 对称；mac 实测 editor ready 3s/token 1s），自 round-9 起 verify 为硬门。2026-10-04 候选 run 的 macOS Debug 与 Release&Package 两个 job success，TGZ/DMG 包收据 PASS/RUNTIME_PASS（U31 记录）；这些 job 是 headless 构建/测试/包校验，不构成 [M-C/D/E] 窗口化 Metal 桌面证据。
 - **Web**：[B-A/B/C/D/E] CI「Web Player unit & integration tests (vitest)」+ web vitest 全量（工件齐备 368/368 基线）+ web_browser_smoke.mjs（first_vn 浏览器冒烟，subpath/jsdom 等断言）+（本地 W0-W7 轮记录）。[B-F] ✓ **Linux CI 硬门**（r26 run 33704740139@a7ff1ce9：bake demo→vite build→package first_vn→`scripts/verify_web_package.sh dist/first_vn` 25/25 文件断言，vitest dist 用例实跑）+ `deploy-web.yml` 发布前 verify 25/25 + headless Chrome smoke（root + `/<repo>/` 子路径）双硬门；ks_bake --dir/--web 自 2026-09-03 起 POSIX 可移植（此前 cmd.exe `dir /s /b` 在 Linux 静默产出 0 场景）。2026-10-04 候选 run 的 Web Final Package job success，Web ZIP 与 Pages tar 收据 PASS/RUNTIME_PASS，Pages artifact 为 `PAGES_ARTIFACT_VERIFIED` 且 deployment=`NOT_RUN`（U31 记录）；历史 Chrome 根/子路径、缓存与离线记录保留独立范围。
 - **Android**：[D-A/B] Android CMake probe (gate) + Android static contract (no NDK)。原 `continue-on-error` 审计已按 2026-09-30 记录改为必需门禁（与 release-input 的 required_jobs 同步）；2026-10-04 候选 run 的两个 Android job 均 success。[D-C/D/E] K40 真机记录 docs/plans/2026-08-24-028-android-full-closure.md（全链路闭环：启动、渲染、字形、分支、存档、生命周期；另见 project-memory §5.2）。**当前候选 `e4e40be2` 的真机运行 NOT_RUN**（无设备可达，U31 记录）；K40 历史证据保留但不迁移到本候选。[D-F] ✓ APK 发布链路已落地（2026-09-04 核实）：android/ gradle 工程（SDLActivity + MainActivity + HID/audio 模块 + AndroidManifest + assets 预置）已提交（feat(android) 系列：IME 输入桥、audio-focus JNI、Release 签名管线、A5 E2E 设备入口 + verification zipalign/apksigner CI step + APK/AAB upload artifacts）；引擎侧 R1 MODULE 出 libCaesuraAmeKAG.so + CMake ANDROID 分支 + OpenSSL 路径已落地。2026-10-04 候选 run 的“Build controlled unsigned packages and verify final TEST-signed bytes”与 android-package-contract-evidence 收据通过（U31 记录）；真机安装/运行证据仍只保留在 K40 历史记录。
-- **iOS**：[I-A/B] iOS CMake probe (gate)（2026-09-04 起硬门：`continue-on-error` 移除，job 名 audit→gate；修复链含 SDL3-iOS、OpenSSL、CODE_SIGNING_ALLOWED=NO、BUNDLE DESTINATION、Metal shader 数组）。2026-10-04 候选 run 的 iOS CMake probe job success（含 Metal shader/fallback 校验与模块图构建），仍只是编译探针（U31 记录）。[I-C/D/E/F] ⏳ 其余全部 hardware/credential-gated（真机/模拟器未验，签名与真机部署属后续轮）。
+- **iOS**：[I-A/B] iOS CMake probe (gate)（2026-09-04 起硬门：`continue-on-error` 移除，job 名 audit→gate；修复链含 SDL3-iOS、OpenSSL、CODE_SIGNING_ALLOWED=NO、BUNDLE DESTINATION、Metal shader 数组）。2026-10-04 候选 run 的 iOS CMake probe job success（含 Metal shader/fallback 校验与模块图构建），仍只是编译探针（U31 记录）。[I-C] 2026-12-12 在 iPhone 13 mini 使用个人团队开发签名安装，Metal 完成 180 帧并清理。[I-D/E/F] ⏳ 完整交互与分发仍待验证。iPad 仅有设备族配置和桌面事件模拟。
 
 ## 3. 基线与运行时要求
 

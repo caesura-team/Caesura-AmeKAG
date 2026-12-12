@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import uuid
@@ -51,6 +52,10 @@ class RuntimeInstallTests(unittest.TestCase):
                 raise RuntimeError('Actual Ninja on PATH or in Visual Studio is required for the compiler-free Windows fixture')
             cls.generator = ['-G','Ninja','-DCMAKE_MAKE_PROGRAM='+str(Path(ninja).resolve(strict=True))]
         cls.section = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
+        # Exercise the same final CPack hooks as a real package, including on
+        # Macs where newly created files carry com.apple.provenance.
+        before_cpack = cls.section.split('caesura_install_macos_runtime(${PROJECT_NAME})', 1)[1]
+        cls.cpack_rules = before_cpack.split('include(CPack)', 1)[0] + 'include(CPack)\n'
         cls.section = cls.section.split('# Bundle the SDL3 runtime DLL', 1)[1]
         cls.section = '# Bundle the SDL3 runtime DLL' + cls.section.split('# Without the Steam runtime DLL', 1)[0]
 
@@ -68,9 +73,19 @@ class RuntimeInstallTests(unittest.TestCase):
         inputs = [self.cmake, self.cpack, ROOT / 'CMakeLists.txt']
         helper = ROOT / 'cmake/CaesuraRuntimeInstall.cmake'
         if helper.exists():inputs.append(helper)
+        mac_archive = ROOT / 'cmake/CaesuraMacOSArchive.cmake'
+        if mac_archive.is_file():
+            inputs.append(mac_archive)
         if self.generator:inputs.append(Path(self.generator[-1].split('=',1)[1]))
         (self.root / 'input-identities.json').write_text(json.dumps(
             {str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}, indent=2), encoding='utf-8')
+
+    def package_rules(self, source):
+        mac_archive = ROOT / 'cmake/CaesuraMacOSArchive.cmake'
+        if mac_archive.is_file():
+            (source / 'cmake').mkdir(exist_ok=True)
+            shutil.copy2(mac_archive, source / 'cmake' / mac_archive.name)
+        return self.cpack_rules
 
     def command(self, argv, *, env=None, expected=0):
         child_env = dict(os.environ)
@@ -133,7 +148,7 @@ class RuntimeInstallTests(unittest.TestCase):
             'add_executable(${PROJECT_NAME} IMPORTED GLOBAL)\n'
             + definitions + platform + self.section
             + '\nset(CPACK_PACKAGE_NAME RuntimeFixture)\nset(CPACK_PACKAGE_VERSION 1.0.0)\n'
-              'set(CPACK_PACKAGE_FILE_NAME runtime-fixture)\nset(CPACK_GENERATOR TGZ)\ninclude(CPack)\n',
+              'set(CPACK_PACKAGE_FILE_NAME runtime-fixture)\nset(CPACK_GENERATOR TGZ)\n' + self.package_rules(source),
             encoding='utf-8')
         return {'source':source,'build':build,'prefix':prefix,'name':name,'payload':payload,'real':real}
 
@@ -191,7 +206,8 @@ class RuntimeInstallTests(unittest.TestCase):
         scripts = source / 'scripts'; (scripts / 'nested' / '__pycache__').mkdir(parents=True)
         (scripts / '__pycache__').mkdir()
         wanted = {'entry.py': b'print("entry")\n', 'nested/helper.py': b'value = 7\n',
-                  'nested/data.json': b'{"fixture":true}\n'}
+                  'nested/data.json': b'{"fixture":true}\n', 'nested/with space.lua': b'return 1\n',
+                  '.gitkeep': b''}
         for name, payload in wanted.items():
             (scripts / name).write_bytes(payload)
         for name in ('__pycache__/entry.cpython-314.pyc', 'nested/__pycache__/helper.cpython-314.pyc',
@@ -203,7 +219,7 @@ class RuntimeInstallTests(unittest.TestCase):
         (source / 'CMakeLists.txt').write_text(
             'cmake_minimum_required(VERSION 3.25)\nproject(script_install_fixture LANGUAGES NONE)\n'
             + sections[0] + '\nset(CPACK_PACKAGE_NAME ScriptFixture)\nset(CPACK_PACKAGE_VERSION 1.0.0)\n'
-            'set(CPACK_PACKAGE_FILE_NAME script-fixture)\nset(CPACK_GENERATOR TGZ)\ninclude(CPack)\n',
+            'set(CPACK_PACKAGE_FILE_NAME script-fixture)\nset(CPACK_PACKAGE_CHECKSUM SHA256)\nset(CPACK_GENERATOR TGZ)\n' + self.package_rules(source),
             encoding='utf-8')
         build = self.root / 'script-build'; prefix = self.root / 'script-installed'
         self.command([self.cmake, '-S', source, '-B', build, *self.generator,
@@ -217,6 +233,12 @@ class RuntimeInstallTests(unittest.TestCase):
         output = self.root / 'script-packages'
         self.command([self.cpack, '--config', build / 'CPackConfig.cmake', '-G', 'TGZ', '-B', output])
         archive = output / 'script-fixture.tar.gz'
+        checksum = output / (archive.name + '.sha256')
+        self.assertEqual(checksum.read_text(encoding='utf-8').split()[0],
+                         hashlib.sha256(archive.read_bytes()).hexdigest())
+        with tarfile.open(archive, 'r:gz') as tgz:
+            actual = [item.name for item in tgz if not item.isdir()]
+            self.assertCountEqual(actual, ['script-fixture/scripts/' + n for n in wanted])
         prepared = prepare_package(archive, self.root / 'script-prepared',
                                    expected_sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
         self.assertEqual(prepared['status'], 'PREPARED', prepared)

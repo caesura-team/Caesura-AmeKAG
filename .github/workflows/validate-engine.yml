@@ -406,7 +406,7 @@ jobs:
         node-version: 22.23.2
     - name: Install Dependencies
       run: |
-        brew install cmake sdl3 freetype zstd openssl@3 pkg-config lua
+        brew install cmake sdl3 freetype zstd openssl@3 pkg-config lua ninja
         python3 -m pip install --quiet pyyaml --break-system-packages 2>/dev/null || true
     - name: Configure
       run: |
@@ -1092,7 +1092,7 @@ jobs:
       with:
         node-version: 22.23.2
     - name: Install Dependencies
-      run: brew install cmake freetype zstd openssl@3 pkg-config
+      run: brew install cmake freetype zstd openssl@3 pkg-config ninja
     - name: Build SDL3 from source
       run: |
         curl -fsSL -o SDL3-3.2.0.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
@@ -1489,13 +1489,21 @@ jobs:
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
             for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
                 out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
+    - name: Select a supported iOS deployment target
+      id: ios-target
+      shell: bash
+      run: |
+        target="$(python3 scripts/apple_ios_target.py iphoneos)"
+        echo "IOS_DEPLOYMENT_TARGET=$target" >> "$GITHUB_ENV"
+        echo "minimum=$target" >> "$GITHUB_OUTPUT"
+        echo "sdk=$(xcrun --sdk iphoneos --show-sdk-version)" >> "$GITHUB_OUTPUT"
     - name: Cache SDL3 iOS prebuilt slice
       id: cache-sdl3-ios
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/sdl3-ios
-        key: sdl3-ios-release-3.2.4-${{ runner.os }}
-    - name: Build SDL3 source for iOS (move the red past the package gate)
+        key: sdl3-ios-static-3.2.4-${{ runner.os }}-${{ steps.ios-target.outputs.sdk }}-${{ steps.ios-target.outputs.minimum }}
+    - name: Build static SDL3 for iOS
       if: steps.cache-sdl3-ios.outputs.cache-hit != 'true'
       shell: bash
       run: |
@@ -1507,9 +1515,10 @@ jobs:
           -G Xcode \
           -DCMAKE_SYSTEM_NAME=iOS \
           -DCMAKE_OSX_ARCHITECTURES=arm64 \
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+          -DCMAKE_OSX_SYSROOT=iphoneos \
+          -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
           -DCMAKE_BUILD_TYPE=Release \
-          -DSDL_STATIC=ON -DSDL_SHARED=ON \
+          -DSDL_STATIC=ON -DSDL_SHARED=OFF \
           -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_DOCS=OFF \
           -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
           -DCMAKE_INSTALL_PREFIX="$SDL_INSTALL"
@@ -1525,7 +1534,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/openssl-ios
-        key: openssl-ios-3.3.2-${{ runner.os }}
+        key: openssl-ios-3.3.2-${{ runner.os }}-${{ steps.ios-target.outputs.sdk }}-${{ steps.ios-target.outputs.minimum }}
     - name: Build OpenSSL source for iOS (archive crypto dep)
       if: steps.cache-openssl-ios.outputs.cache-hit != 'true'
       shell: bash
@@ -1537,11 +1546,8 @@ jobs:
         curl -sL https://github.com/openssl/openssl/releases/download/openssl-3.3.2/openssl-3.3.2.tar.gz -o "$RUNNER_TEMP/openssl.tgz"
         tar -xzf "$RUNNER_TEMP/openssl.tgz" -C "$OSSL_SRC"
         cd "$OSSL_SRC/openssl-3.3.2"
-        export IPHONE_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-        export CC="$(xcrun -sdk iphoneos -f clang) -isysroot $IPHONE_SDK"
-        export CROSS_TOP="$(xcrun --sdk iphoneos --show-sdk-platform-path)"
-        export CROSS_SDK="iPhoneOS.sdk"
-        perl Configure ios64-xcrun --prefix="$OSSL_INSTALL" no-shared no-tests no-apps no-docs
+        perl Configure ios64-xcrun --prefix="$OSSL_INSTALL" --libdir=lib \
+          --target="arm64-apple-ios${IOS_DEPLOYMENT_TARGET}" no-shared no-tests no-apps no-docs
         make -j3
         make install_sw
     - name: Set OpenSSL environment
@@ -1552,11 +1558,13 @@ jobs:
       shell: bash
       run: |
         python3 scripts/verify_metal_shaders.py
-    - name: Configure iOS (red point moves to engine-side gaps)
+    - name: Configure iOS player and tests
       shell: bash
       run: |
         export PKG_CONFIG_PATH="$RUNNER_TEMP/openssl-ios/lib/pkgconfig"
         cmake -S . -B build-ios -G Xcode \
+          -DCMAKE_OSX_SYSROOT=iphoneos \
+          -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
           -DCMAKE_SYSTEM_NAME=iOS \
           -DCMAKE_OSX_ARCHITECTURES=arm64 \
           -DCMAKE_BUILD_TYPE=Release \
@@ -1570,11 +1578,9 @@ jobs:
       run: |
         cmake --build build-ios --config Release --parallel 3 \
           -- CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
-    - name: Toolchain state summary
-      if: always()
+    - name: Check unsigned iOS player bundle
       shell: bash
-      run: |
-        echo "ios-compile probe finished (see above for the gap list)"
+      run: python3 scripts/verify_apple_player.py --platform ios build-ios/Release-iphoneos/CaesuraAmeKAG.app
   android-static:
     name: Android static contract (no NDK)
     runs-on: ubuntu-latest

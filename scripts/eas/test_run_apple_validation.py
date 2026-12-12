@@ -73,6 +73,14 @@ class DriverTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "arm64"):
                 self.lane.identify_binary("tests", self.lane.evidence / "test", "IOSSIMULATOR")
 
+    def test_minimum_must_match_the_selected_sdk_target(self):
+        self.lane.ios_deployment_target = "15.0"
+        (self.lane.evidence / "test").write_bytes(b"fixture")
+        with mock.patch.object(self.lane, "run", side_effect=[
+                (0, "Mach-O"), (0, "arm64"), (0, "platform IOS minos 14.0")]):
+            with self.assertRaisesRegex(RuntimeError, "iOS 15.0"):
+                self.lane.identify_binary("tests", self.lane.evidence / "test", "IOS")
+
     def make_ios_fixtures(self):
         source = self.lane.evidence / "source"
         for relative in ("scripts", "assets", "demo", "tests/audio"):
@@ -97,7 +105,8 @@ class DriverTests(unittest.TestCase):
         inventory = {"devices": {"iOS": [{"udid": self.lane.simulator, "dataPath": str(data)}]}}
         return simulated_home, data, inventory
 
-    def test_sync_uses_real_products_when_generated_xcode_path_is_unexpanded(self):
+    def test_unexpanded_xcode_path_cannot_be_repaired_by_the_verifier(self):
+        self.lane.name = "ios-simulator"
         source, build, binaries = self.make_ios_fixtures()
         generated = build / "tests/sync_caesura_test_assets_Debug.cmake"
         literal_test = build / "tests/Debug${EFFECTIVE_PLATFORM_NAME}/CaesuraTests.app"
@@ -112,12 +121,28 @@ class DriverTests(unittest.TestCase):
             self.lane.run("generated-sync-reproduction", ["cmake", "-P", generated])
             self.assertTrue((literal_test / "assets/fixture.txt").is_file())
             self.assertFalse((binaries["CaesuraTests"].parent / "assets").exists())
+            with self.assertRaisesRegex(ValueError, "missing"):
+                self.lane.prepare_ios_fixtures(build, binaries)
+            # Simulate the corrected build step, then check its actual bytes.
+            test_output = binaries["CaesuraTests"].parent
+            self.lane.run("fixture-copy", ["cmake", f"-DCAESURA_FIXTURE_SOURCE_ROOT={source}",
+                f"-DCAESURA_FIXTURE_BUILD_ROOT={build}", f"-DCAESURA_FIXTURE_TEST_OUTPUT={test_output}",
+                f"-DCAESURA_FIXTURE_APP_OUTPUT={build / 'desktop'}", "-P", source / "tests/SyncTestAssets.cmake"])
             actual = self.lane.prepare_ios_fixtures(build, binaries)
         self.assertEqual(actual, binaries["CaesuraTests"].parent.resolve())
+        self.assertFalse((binaries["CaesuraAmeKAG"].parent / "scripts").exists())
         for relative in ("scripts", "assets", "demo", "tests/audio"):
             self.assertEqual((actual / relative / "fixture.txt").read_text(), relative)
         self.assertIn("${EFFECTIVE_PLATFORM_NAME}", self.lane.receipt["test_fixture"]["generated_directory"])
-        self.assertTrue(any(row["id"] == "sync-ios-fixtures" and row["exit_code"] == 0 for row in self.lane.receipt["commands"]))
+        item = self.lane.receipt["test_fixture"]
+        self.assertEqual(item["source_inventory"], item["synchronized_inventory"])
+        (actual / "assets/fixture.txt").write_text("unexpected", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self.lane.prepare_ios_fixtures(build, binaries)
+        self.assertEqual((actual / "assets/fixture.txt").read_text(), "unexpected")
+        generated.write_text(f"set(CAESURA_FIXTURE_TEST_OUTPUT [[{build / 'wrong'}]])", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "declared"):
+            self.lane.prepare_ios_fixtures(build, binaries)
 
     def test_deploys_all_fixtures_to_only_the_created_simulator_data_directory(self):
         source, _, _ = self.make_ios_fixtures()
@@ -330,6 +355,7 @@ class CollectorImportTests(unittest.TestCase):
                 lane.source, lane.root = source, root / 'lane'
                 lane.root.mkdir(); lane.evidence = lane.root / 'evidence'; lane.evidence.mkdir()
                 lane.receipt = {}; lane.simulator = None
+                lane.ios_deployment_target = "15.0"
                 binary = lane.root / 'fixture-not-an-executable'
                 binary.write_bytes(b'unit fixture; never executed')
                 fixtures = lane.root / 'fixtures'; fixtures.mkdir()

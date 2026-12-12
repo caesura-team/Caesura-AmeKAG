@@ -6022,7 +6022,10 @@ static_assert(BX_COUNTOF(s_accessNames) == Access::Count, "Invalid s_accessNames
 
 		if (NULL != m_commandBuffer)
 		{
-			m_cmd.kick(true, false);
+			// On iOS requestScreenShot reads shared memory directly, after this
+			// command buffer has been released. Wait only for requested frames.
+			const bool waitForScreenshot = BX_ENABLED(BX_PLATFORM_IOS) && 0 != _render->m_numScreenShots;
+			m_cmd.kick(true, waitForScreenshot);
 			m_commandBuffer = NULL;
 		}
 	}

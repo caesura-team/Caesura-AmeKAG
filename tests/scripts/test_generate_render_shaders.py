@@ -4,6 +4,7 @@ import importlib.util
 import contextlib
 import io
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -18,6 +19,12 @@ import verify_metal_shaders as metal_validator
 
 
 class ShaderGenerationTest(unittest.TestCase):
+    def test_metal_audit_includes_every_declared_render_shader(self):
+        header = metal_validator.RENDER_H.read_text(encoding="utf-8")
+        declared = re.findall(r"extern\s+const\s+uint8_t\s+(kEmbeddedMetal_\w+)\[\]", header)
+        self.assertTrue(declared)
+        self.assertCountEqual(declared, [name for name, _, _ in metal_validator.REQUIRED_RENDER_SHADERS])
+
     def test_all_byte_values_round_trip_deterministically(self):
         data = bytes(range(256))
         first = generator.emit_array("test_bytes", data)
