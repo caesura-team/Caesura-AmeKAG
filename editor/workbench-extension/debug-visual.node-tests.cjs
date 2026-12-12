@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
-const { indexOutline, visualModel, adjustment } = require('./debug-visual.cjs')
-const { tokenPositions } = require('./debug-model.cjs')
+const { navigation } = require('./debug-visual.cjs')
+const { VisualSession, indexOutline, visualModel, adjustment } = require('../professional/debug-visual.cjs')
+const { tokenPositions } = require('../professional/debug-model.cjs')
 
 test('selection and frame refresh cannot retarget edits or navigate outside the build', async () => {
-  const { VisualSession } = require('./debug-visual.cjs')
-  const { sourceFiles } = require('./debug-model.cjs')
+  const { sourceFiles } = require('../professional/debug-model.cjs')
   const root = require('node:path').resolve('visual-project')
   const files = sourceFiles(root, { game: 'demo', scenes: ['story.ks', 'assets/script/other.ks'] })
   const file = files.get('projects/demo/story.ks')
@@ -31,13 +31,13 @@ test('selection and frame refresh cannot retarget edits or navigate outside the 
     preview: { update: view => updates.push(view.selected), running() {} },
     sendData: async (action, payload) => sent.push([action, payload]), render() {},
   }
-  const view = new VisualSession(api, adapter)
+  const view = new VisualSession({ ...navigation(api), ensure() {} }, adapter)
   const { revision } = await view.capture(false)
   const target = { action: 'breakpoint', revision, key: 'c2' }
   await assert.rejects(view.action({ ...target, action: 'unknown' }))
-  view.select({ document: { uri: api.Uri.file(file.path) } }, { line: 0, character: 5 })
+  view.select(file.path, 1, 6)
   assert.deepEqual(updates, ['c1'])
-  view.select({ document: { uri: api.Uri.file(file.path) } }, { line: 0, character: 22 })
+  view.select(file.path, 1, 23)
   assert.deepEqual(updates, ['c1', 'c2'])
   assert.equal(view.state.current.column, 23)
   await view.action({ action: 'reveal', revision, key: 'e0' })
@@ -63,7 +63,6 @@ test('selection and frame refresh cannot retarget edits or navigate outside the 
 })
 
 test('same-line cues distinguish line and column breakpoints, including deletion', async () => {
-  const { VisualSession } = require('./debug-visual.cjs')
   const uri = { fsPath: '/project/story.ks' }
   const api = {
     SourceBreakpoint: class { constructor(location) { this.location = location; this.enabled = true } },
@@ -73,7 +72,7 @@ test('same-line cues distinguish line and column breakpoints, including deletion
     debug: { breakpoints: [], addBreakpoints(items) { this.breakpoints.push(...items) },
       removeBreakpoints(items) { this.breakpoints = this.breakpoints.filter(item => !items.includes(item)) } },
   }
-  const view = new VisualSession(api, { tools: { ensureFolder() {} } })
+  const view = new VisualSession({ ...navigation(api), ensure() {} }, {})
   const cues = [3, 14, 27].map((column, index) => ({ line: 1, column, index: index + 1, key: 'c' + index }))
   view.file = { path: uri.fsPath, positions: cues }
   view.state = { cues, revision: 1 }

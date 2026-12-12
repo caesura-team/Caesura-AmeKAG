@@ -274,7 +274,8 @@ def check_windows_crt(executable, target):
 
 
 def check_inputs(engine, python, node, target):
-    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "tools/project_templates/manifest.json",
+    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "scripts/studio_preview_build.py",
+                    "scripts/validation_process.py", "tools/project_templates/manifest.json",
                     "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt"):
         require_file(engine / reading)
     license_file(engine, "LICENSE", "LICENSE.txt")
@@ -302,6 +303,107 @@ def builder_command(args, target, editor):
     return command
 
 
+STUDIO_SERVICES = (
+    "language.cjs", "kag-service.lua", "session.cjs", "debug-expression.cjs",
+    "debug-model.cjs", "debug-visual.cjs", "debug-session.lua", "debug-stage.lua",
+    "debug-history.lua", "debug-breakpoints.lua", "placement.cjs", "placement.lua",
+)
+
+
+def stage_professional(editor, destination):
+    """Copy the first-party services explicitly. No VS Code installation is required."""
+    source = editor / "professional"
+    destination.mkdir()
+    manifest = {}
+    for name in STUDIO_SERVICES:
+        item = require_file(source / name)
+        if item.is_symlink() or item.resolve().parent != source.resolve() or not item.stat().st_size:
+            raise ValueError(f"Invalid Studio service: {name}")
+        manifest[name] = sha256(item)
+        shutil.copyfile(item, destination / name)
+    verify_professional(destination, manifest)
+    return manifest
+
+
+def verify_professional(root, manifest):
+    if root.is_symlink() or not root.is_dir() or set(manifest) != set(STUDIO_SERVICES) or (
+            {child.name for child in root.iterdir()} != set(STUDIO_SERVICES)):
+        raise ValueError("Unexpected Studio service files.")
+    for name, digest in manifest.items():
+        item = root / name
+        if item.is_symlink() or not item.is_file() or sha256(item) != digest:
+            raise ValueError(f"Packaged Studio service changed: {name}")
+
+
+TERMINAL_JS = (
+    "index.js", "eventEmitter2.js", "interfaces.js", "terminal.js", "types.js", "utils.js",
+    "unixTerminal.js", "windowsConoutConnection.js", "windowsPtyAgent.js", "windowsTerminal.js",
+    "shared/conout.js", "worker/conoutSocketWorker.js", "conpty_console_list_agent.js",
+)
+TERMINAL_NATIVE = {
+    "windows-x64": ("prebuilds/win32-x64", ("conpty.node", "conpty_console_list.node")),
+    "macos-arm64": ("prebuilds/darwin-arm64", ("pty.node", "spawn-helper")),
+    "linux-x64": ("build/Release", ("pty.node",)),
+}
+
+
+def stage_terminal(editor, destination, target):
+    """Keep native addons out of app.asar and load them only with the bundled Node."""
+    modules = editor / "node_modules"
+    vendor = modules / "node-pty"
+    folder, binaries = TERMINAL_NATIVE[target.name]
+    sources = {
+        "terminal-worker.cjs": editor / "professional/terminal-worker.cjs",
+        "LICENSE": vendor / "LICENSE",
+        "LICENSE-xterm": modules / "@xterm/xterm/LICENSE",
+        "LICENSE-addon-fit": modules / "@xterm/addon-fit/LICENSE",
+        **{f"lib/{name}": vendor / "lib" / name for name in TERMINAL_JS},
+        **{f"build/Release/{name}": vendor / folder / name for name in binaries},
+    }
+    destination.mkdir()
+    manifest = {}
+    for name, item in sources.items():
+        require_file(item)
+        if item.is_symlink() or item.resolve() != editor.resolve() / item.relative_to(editor) or not item.stat().st_size:
+            raise ValueError(f"Invalid terminal component: {name}")
+        if name.startswith("build/") and not matches_target(item, target):
+            raise ValueError(f"Wrong terminal architecture for {target.name}: {name}")
+        output = destination / name
+        output.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(item, output)
+        if output.name == "spawn-helper":
+            output.chmod(0o755)
+        manifest[name] = sha256(item)
+    verify_terminal(destination, manifest, target, True)
+    return manifest
+
+
+def verify_terminal(root, manifest, target, unsigned):
+    binaries = {f"build/Release/{name}" for name in TERMINAL_NATIVE[target.name][1]}
+    names = binaries | {f"lib/{name}" for name in TERMINAL_JS} | {
+        "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit"}
+    if root.is_symlink() or not root.is_dir() or set(manifest) != names:
+        raise ValueError("Unexpected terminal manifest.")
+    files = set()
+    for item in root.rglob("*"):
+        if item.is_symlink() or getattr(item.lstat(), "st_file_attributes", 0) & 0x400:
+            raise ValueError("Unexpected terminal component link.")
+        if not item.is_dir():
+            files.add(item.relative_to(root).as_posix())
+    if names != files:
+        raise ValueError("Unexpected terminal component list.")
+    for name, digest in manifest.items():
+        item = root / name
+        if name in binaries:
+            if not matches_target(item, target) or (item.name == "spawn-helper" and not os.access(item, os.X_OK)):
+                raise ValueError(f"Invalid terminal binary: {name}")
+            if target.name == "macos-arm64" and not unsigned:
+                # Only the Mach-O code can be rewritten. verify_payload verifies its enclosing bundle.
+                continue
+        if sha256(item) != digest:
+            raise ValueError(f"Packaged terminal component changed: {name}")
+
+
 def verify_payload(output, target, expected, unsigned):
     resources = next((output / item for item in target.resources if (output / item / "app.asar").is_file()), None)
     if resources is None:
@@ -313,12 +415,14 @@ def verify_payload(output, target, expected, unsigned):
     embedded = json.loads(require_file(engine / "STUDIO-TOOLCHAIN.json").read_text(encoding="utf-8"))
     if embedded != expected:
         raise ValueError("Packaged Studio toolchain manifest changed.")
+    verify_professional(resources / "professional", expected["professional"])
     measured = {
         "engineSha256": sha256(engine / target.engine),
         "pythonSha256": sha256(python / target.python),
     }
     pinned = {"engineSha256": expected["engineSha256"], "pythonSha256": expected["python"]["sha256"]}
     if node:
+        verify_terminal(resources / "studio-pty", expected["terminal"], target, unsigned)
         measured["nodeSha256"] = sha256(node / target.node)
         pinned["nodeSha256"] = expected["node"]["sha256"]
         if sha256(engine / "web/dist/capabilities-build.json") != expected["webProfileSha256"]:
@@ -365,12 +469,15 @@ def package(args, target):
             shutil.copy2(python_license, python_stage / "LICENSE.txt")
         shutil.copy2(ROOT / "docs/guides/studio-getting-started.md", staged / "Studio-Guide.txt")
         toolchain = {
+            "professional": stage_professional(editor, payload / "professional"),
             "python": tool_info(python_stage / target.python),
             "engineSha256": sha256(staged / target.engine),
             "platform": target.name,
         }
         env = os.environ.copy()
+        env["CAESURA_STUDIO_PROFESSIONAL_ROOT"] = os.path.relpath(payload / "professional", editor)
         env.pop("CAESURA_STUDIO_NODE_ROOT", None)
+        env.pop("CAESURA_STUDIO_PTY_ROOT", None)
         env.pop("CAESURA_STUDIO_WORKBENCH_ROOT", None)
         if getattr(args, "workbench_dist", None):
             from stage_studio_workbench import stage_workbench
@@ -378,6 +485,8 @@ def package(args, target):
             toolchain["workbench"] = stage_workbench(args.workbench_dist, workbench, target.name)
             env["CAESURA_STUDIO_WORKBENCH_ROOT"] = os.path.relpath(workbench, editor)
         if args.node:
+            toolchain["terminal"] = stage_terminal(editor, payload / "studio-pty", target)
+            env["CAESURA_STUDIO_PTY_ROOT"] = os.path.relpath(payload / "studio-pty", editor)
             node_stage = payload / "node"
             (node_stage / target.node).parent.mkdir(parents=True)
             shutil.copy2(args.node / target.node, node_stage / target.node)

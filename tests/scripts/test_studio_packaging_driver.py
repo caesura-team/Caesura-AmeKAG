@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import sys
@@ -58,6 +59,40 @@ def windows_image(*imports, delayed=()):
 
 
 class StudioPackagingDriverTests(unittest.TestCase):
+    def test_terminal_packaging_pins_only_runtime_files_for_the_selected_host(self):
+        from package_studio import stage_terminal, verify_terminal, TERMINAL_JS
+        for system, arch, folder, binaries in (
+                ("win32", "amd64", "prebuilds/win32-x64", ["conpty.node", "conpty_console_list.node"]),
+                ("darwin", "arm64", "prebuilds/darwin-arm64", ["pty.node", "spawn-helper"]),
+                ("linux", "x86_64", "build/Release", ["pty.node"])):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as temporary:
+                target = host_target(system, arch)
+                editor = Path(temporary) / "editor"
+                modules = editor / "node_modules"
+                vendor = modules / "node-pty"
+                payload = editor / "studio-pty"
+                for item in [editor / "professional/terminal-worker.cjs", vendor / "LICENSE",
+                             modules / "@xterm/xterm/LICENSE", modules / "@xterm/addon-fit/LICENSE",
+                             vendor / "lib/injected.js", vendor / "lib/index.test.js",
+                             *(vendor / "lib" / file for file in TERMINAL_JS)]:
+                    item.parent.mkdir(exist_ok=True, parents=True)
+                    item.write_text("pinned", encoding="utf-8")
+                (vendor / folder).mkdir(parents=True)
+                for name in binaries:
+                    (vendor / folder / name).write_bytes(executable_header(target.name))
+                manifest = stage_terminal(editor, payload, target)
+                self.assertIn("terminal-worker.cjs", manifest)
+                self.assertNotIn("lib/injected.js", manifest)
+                self.assertNotIn("lib/index.test.js", manifest)
+                self.assertEqual({Path(name).name for name in manifest if name.startswith("build/")}, set(binaries))
+                verify_terminal(payload, manifest, target, True)
+                (payload / "lib/index.js").write_text("modified", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "terminal"):
+                    verify_terminal(payload, manifest, target, False)
+                (vendor / folder / binaries[0]).write_bytes(bytes(128))
+                with self.assertRaisesRegex(ValueError, "terminal"):
+                    stage_terminal(editor, editor / "bad", target)
+
     def workbench_fixture(self, root, target="windows-x64"):
         source = root / "workbench-input"
         source.mkdir()
@@ -76,6 +111,21 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 if file.is_file():
                     bundle.write(file, file.relative_to(source).as_posix())
         return archive
+
+    def test_standalone_studio_ships_its_own_tools_and_rejects_a_changed_session(self):
+        from package_studio import stage_professional, verify_professional
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "professional"
+            manifest = stage_professional(Path(__file__).resolve().parents[2] / "editor", target)
+            self.assertIn("kag-service.lua", manifest)
+            self.assertIn("session.cjs", manifest)
+            self.assertIn("language.cjs", manifest)
+            self.assertIn("debug-stage.lua", manifest)
+            self.assertFalse(any("node-tests" in key for key in manifest))
+            verify_professional(target, manifest)
+            (target / "session.cjs").write_text("module.exports = {}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Studio"):
+                verify_professional(target, manifest)
 
     def test_workbench_identity_is_checked_before_extraction_or_output(self):
         from stage_studio_workbench import stage_workbench
@@ -98,6 +148,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             (extension / "package.json").write_text(
                 '{"name":"studio-workbench","publisher":"caesura","main":"./extension.cjs"}', encoding="utf-8")
             (extension / "extension.cjs").write_text("module.exports={}", encoding="utf-8")
+            shutil.copytree(Path(__file__).resolve().parents[2] / "editor/professional", repository / "editor/professional")
             helpers = repository / "editor/electron"
             helpers.mkdir()
             for name in workbench.RUNTIME_HELPERS:
@@ -109,6 +160,9 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 self.assertEqual(result["archiveSha256"], digest)
                 self.assertEqual((output / result["executable"]).read_bytes(), executable_header("windows-x64"))
                 installed = output / result["extension"]
+                self.assertEqual((installed / "professional/session.cjs").read_bytes(),
+                                 (repository / "editor/professional/session.cjs").read_bytes())
+                self.assertFalse(any((installed / "professional").glob("*.node-tests.cjs")))
                 for name in workbench.RUNTIME_HELPERS:
                     self.assertEqual((installed / "runtime" / name).read_bytes(), (helpers / name).read_bytes())
                 self.assertEqual((output / "resources/app/LICENSE.txt").read_text(), "Vendor notices")
@@ -144,6 +198,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             (extension / "package.json").write_text(
                 '{"name":"studio-workbench","publisher":"caesura","main":"./extension.cjs"}')
             (extension / "extension.cjs").write_text("module.exports={}")
+            shutil.copytree(Path(__file__).resolve().parents[2] / "editor/professional", repository / "editor/professional")
             helpers = repository / "editor/electron"
             helpers.mkdir()
             for name in workbench.RUNTIME_HELPERS:
@@ -234,6 +289,10 @@ class StudioPackagingDriverTests(unittest.TestCase):
                     path.write_bytes(windows_image("KERNEL32.dll"))
                     if path.suffix == ".exe":
                         path.chmod(0o700)
+            for script in ("studio_preview_build.py", "validation_process.py"):
+                with self.assertRaisesRegex(ValueError, script):
+                    check_inputs(engine, python, None, target)
+                (engine / "scripts" / script).write_text("# bundled tool", encoding="utf-8")
             check_inputs(engine, python, None, target)
 
             (engine / target.engine).write_bytes(windows_image("KERNEL32.dll", "MSVCP140.dll"))

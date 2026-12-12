@@ -5,48 +5,20 @@ local stage = {}
 local layers = require("layers")
 local viewport = require("viewport")
 local placements = setmetatable({}, {__mode="k"})
-local views = setmetatable({}, {__mode="v"})
-local sizes = {}
-
--- A freshly created [csp] layer has zero dimensions. Keep its logical
--- size untouched: setting w/h allocates an RTT, which survives [csd] and
--- then prevents the native rollback path from recording the cleared layer.
-local function track(node, item)
-    placements[node] = item
-    if (node.w or 0) ~= 0 or (node.h or 0) ~= 0 or not node.view_id then return end
-    local source = Restore.describe_texture(item.texture)
-    if not source or source.kind ~= "asset" then return end
-    local size = sizes[source.path]
-    if not size then
-        local ticket = Restore.prepare_image(source.path)
-        if not ticket then return end
-        local w, h = Restore.image_info(ticket)
-        Restore.discard_image(ticket)
-        if not w or not h then return end
-        size = {w=w, h=h}
-        sizes[source.path] = size
-    end
-    item.size = size
-    views[node.view_id] = node
+-- The engine owns image extents, including natural-size [csp] sprites.
+-- Do not replace its draw submission path in an authoring session.
+local coordinates = {"x", "y", "z"}
+local function detached(origin)
+    return {
+        scene=origin.scene, index=origin.index, placementScene=origin.placementScene,
+        placementIndex=origin.placementIndex, placementCommand=origin.placementCommand,
+        baseX=origin.baseX, baseY=origin.baseY, baseZ=origin.baseZ,
+        x=origin.x, y=origin.y, z=origin.z, blocked=origin.blocked,
+    }
 end
 
--- Match the existing layers.render flat batch. Only fill a zero-size
--- draw for the exact tracked node and texture, never another image which
--- reuses the same view after [csd], a transition or rollback.
-local backend = require("backend")
-local submit = backend.submit_batch
-function backend.submit_batch(batch)
-    for index = 1, batch[1] do
-        local base = 1 + (index - 1) * 16
-        local node = views[batch[base+1]]
-        local item = node and placements[node]
-        if item and item.size and node.view_id == batch[base+1]
-            and item.texture == batch[base+2] and node.tex == item.texture
-            and batch[base+6] == 0 and batch[base+7] == 0 then
-            batch[base+6], batch[base+7] = item.size.w, item.size.h
-        end
-    end
-    return submit(batch)
+local function drifted(node, item)
+    return item.blocked or item.x ~= node.x or item.y ~= node.y or item.z ~= node.z
 end
 
 -- Setting a non-character image on an existing character layer invalidates
@@ -62,9 +34,38 @@ local place = preview.place
 function preview.place(ctx, node, texture)
     place(ctx, node, texture)
     local token = ctx.tokens and ctx.tokens[ctx._executing_index]
-    track(node, {
+    placements[node] = {
         owner=ctx, texture=texture, scene=ctx.current_scene, index=origins[token],
-    })
+        placementScene=ctx.current_scene, placementIndex=origins[token], placementCommand="csp",
+        blocked=ctx._executing_command ~= "csp" or coroutine.running() ~= ctx.co,
+        baseX=node.x, baseY=node.y, baseZ=node.z, x=node.x, y=node.y, z=node.z,
+    }
+end
+
+-- A move can come from a different scene or branch. Only an executed [csl]
+-- is an authored replacement for both axes. A tween or layout adjustment
+-- invalidates the previous position even if the numbers happen to match.
+local move, set_z = layers.move_layer, layers.set_z
+function layers.move_layer(node, x, y)
+    move(node, x, y)
+    local item = placements[node]
+    if not item then return end
+    local ctx = item.owner
+    if ctx._executing_command == "csl" and not ctx._kag_debug_paused and coroutine.running() == ctx.co
+        and x ~= nil and y ~= nil then
+        item.placementScene = ctx.current_scene
+        item.placementIndex = origins[ctx.tokens[ctx._executing_index]]
+        item.placementCommand = "csl"
+        item.baseX, item.baseY, item.x, item.y = node.x, node.y, node.x, node.y
+        item.blocked = not item.placementIndex or item.z ~= node.z
+    else
+        item.blocked = true
+    end
+end
+
+function layers.set_z(node, z)
+    set_z(node, z)
+    if placements[node] then placements[node].blocked = true end
 end
 
 local function actor(ctx, layer)
@@ -84,7 +85,7 @@ function stage.capture(ctx)
     for layer in next, ctx.characters or {} do
         if type(layer) == "string" then
             local _, _, origin = actor(ctx, layer)
-            if origin then sources[layer] = {scene=origin.scene, index=origin.index} end
+            if origin then sources[layer] = detached(origin) end
         end
     end
     return sources
@@ -94,9 +95,9 @@ function stage.restore(ctx, sources)
     for layer, origin in pairs(sources) do
         local node = layers.find(layer) or layers.get(layer)
         if node and node.tex and node.tex ~= 0 then
-            track(node, {
-                owner=ctx, texture=node.tex, scene=origin.scene, index=origin.index,
-            })
+            local item = detached(origin)
+            item.owner, item.texture = ctx, node.tex
+            placements[node] = item
         end
     end
 end
@@ -138,14 +139,22 @@ function stage.read()
             local node, character, origin = actor(ctx, layer)
             if node then
                 local x, y = world(node)
+                local changed = json.array()
+                if origin.x ~= origin.baseX then changed[#changed+1] = "x" end
+                if origin.y ~= origin.baseY then changed[#changed+1] = "y" end
+                if origin.z ~= origin.baseZ then changed[#changed+1] = "z" end
                 actors[#actors+1] = {
                     name=character.chara, file=character.file, layer=layer,
                     x=x, y=y, z=node.z or 0, opacity=node.opacity or 255,
                     visible=node.visible == true, editable=editable(ctx, node),
-                    naturalSize=origin.size ~= nil and node.w == 0 and node.h == 0,
                     scene=origin.scene, index=origin.index,
-                    w=node.w and node.w > 0 and node.w or origin.size and origin.size.w,
-                    h=node.h and node.h > 0 and node.h or origin.size and origin.size.h,
+                    placementScene=origin.placementScene, placementIndex=origin.placementIndex,
+                    placementX=origin.baseX, placementY=origin.baseY, placementZ=origin.baseZ,
+                    placementCommand=origin.placementCommand, changed=changed,
+                    placementBlocked=drifted(node, origin) or x ~= node.x or y ~= node.y
+                        or not origin.index or not origin.placementIndex,
+                    w=node.w and node.w > 0 and node.w or node.natural_w,
+                    h=node.h and node.h > 0 and node.h or node.natural_h,
                 }
             end
         end
@@ -166,7 +175,7 @@ function stage.edit(payload)
     local update = assert(json.decode(payload))
     assert(type(update) == "table" and type(update.layer) == "string", "Select a KAG character layer.")
     local ctx = assert(runner.get_ctx())
-    local node = actor(ctx, update.layer)
+    local node, _, origin = actor(ctx, update.layer)
     assert(node and editable(ctx, node), "Select an editable character in a paused scene.")
     local changed = false
     for key, value in pairs(update) do
@@ -183,8 +192,12 @@ function stage.edit(payload)
     end
     assert(changed, "No character property to change.")
     -- All fields were checked before touching any part of the scene.
-    if update.x or update.y then layers.move_layer(node, update.x, update.y) end
-    if update.z then layers.set_z(node, update.z) end
+    if drifted(node, origin) then origin.blocked = true end
+    if update.x or update.y then move(node, update.x, update.y) end
+    if update.z then set_z(node, update.z) end
+    for _, key in ipairs(coordinates) do
+        if update[key] ~= nil then origin[key] = update[key] end
+    end
     if update.opacity then layers.set_layer_opacity(node, update.opacity) end
     if update.visible ~= nil then layers.set_layer_visible(node, update.visible) end
     return true

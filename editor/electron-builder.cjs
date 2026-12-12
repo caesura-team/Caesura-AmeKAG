@@ -1,12 +1,14 @@
 const unsigned = process.env.CAESURA_STUDIO_UNSIGNED === '1'
 
 const extraResources = [
+  { from: process.env.CAESURA_STUDIO_PROFESSIONAL_ROOT, to: 'professional' },
   { from: process.env.CAESURA_STUDIO_ENGINE_ROOT, to: 'engine' },
   { from: process.env.CAESURA_STUDIO_PYTHON_ROOT, to: 'toolchain/python' },
 ]
 
 if (process.env.CAESURA_STUDIO_NODE_ROOT) {
   extraResources.push({ from: process.env.CAESURA_STUDIO_NODE_ROOT, to: 'toolchain/node' })
+  extraResources.push({ from: process.env.CAESURA_STUDIO_PTY_ROOT, to: 'studio-pty' })
 }
 
 if (process.env.CAESURA_STUDIO_WORKBENCH_ROOT) {

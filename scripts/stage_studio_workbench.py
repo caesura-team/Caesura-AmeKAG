@@ -76,7 +76,7 @@ def verify_workbench(root, target_name, *, expected=None):
 
 def stage_workbench(archive, destination, target_name, *, repo=ROOT):
     """Verify before extraction, then publish a new complete workbench directory."""
-    from package_studio import copy_distribution, TARGETS, require_executable
+    from package_studio import copy_distribution, stage_professional, TARGETS, require_executable
 
     archive, destination, repo = Path(archive), Path(destination), Path(repo)
     if target_name not in LAYOUTS:
@@ -100,6 +100,7 @@ def stage_workbench(archive, destination, target_name, *, repo=ROOT):
         if os.path.lexists(extension):
             raise ValueError("VSCodium archive already contains a Caesura workbench extension.")
         copy_distribution(repo / "editor/workbench-extension", extension)
+        stage_professional(repo / "editor", extension / "professional")
         for test_file in extension.glob("*.node-tests.cjs"):
             test_file.unlink()
         package = json.loads((extension / "package.json").read_text(encoding="utf-8"))

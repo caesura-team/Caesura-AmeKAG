@@ -67,9 +67,10 @@ async function removeAttempt(cache, attempt) {
   }
 }
 
-function run(executable, args, cwd, { showWindow = false, env = process.env, input } = {}) {
+function run(executable, args, cwd, { showWindow = false, env = process.env, input, signal } = {}) {
+  signal?.throwIfAborted()
   const child = spawn(executable, args, {
-    cwd, env, windowsHide: !showWindow, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    cwd, env, windowsHide: !showWindow, stdio: [input !== undefined || signal ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
   let logs = ''
   let stdout = ''
@@ -85,9 +86,15 @@ function run(executable, args, cwd, { showWindow = false, env = process.env, inp
     }
   })
   child.stderr.setEncoding('utf8').on('data', collect)
-  if (input !== undefined) {
+  if (child.stdin) {
     child.stdin.on('error', () => { /* close status and stderr report tool failure */ })
-    child.stdin.end(input)
+    if (signal) {
+      // The owner script keeps the CLI and its descendants isolated. Closing
+      // only this pipe requests cancellation. Still await close before cleanup.
+      const stop = () => child.stdin.end()
+      signal.addEventListener('abort', stop, { once: true })
+      child.once('close', () => signal.removeEventListener('abort', stop))
+    } else child.stdin.end(input)
   }
   const closed = new Promise((resolve, reject) => {
     child.once('error', reject)
@@ -217,7 +224,7 @@ class StudioGameTasks {
     }
     const args = ['diagnose', project.root, '--target', target]
     if (target === 'native') args.push('--engine', this.#engine())
-    const { stdout } = await this.#cli(args, {}, true)
+    const { stdout } = await this.#cli(args, { structuredOutput: true })
     try {
       const report = JSON.parse(stdout)
       if (report.schema !== 1 || report.target !== target || !Array.isArray(report.diagnostics)) throw new Error()
@@ -232,7 +239,7 @@ class StudioGameTasks {
         /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/iu.test(language)) {
       throw studioError('INVALID_LANGUAGE', '请输入有效的语言代码，例如 ja 或 fr-CA。')
     }
-    const { stdout } = await this.#cli(['localize', project.root, '--language', language, ...options], {}, true)
+    const { stdout } = await this.#cli(['localize', project.root, '--language', language, ...options], { structuredOutput: true })
     try {
       const report = JSON.parse(stdout)
       if (report.schema !== 1 || report.language !== language || !Array.isArray(report.entries) ||
@@ -252,7 +259,7 @@ class StudioGameTasks {
     const args = ['asset-references', project.root, asset]
     if (name !== undefined) args.push('--rename=' + name)
     if (revision !== undefined) args.push('--apply', '--expected-revision', revision)
-    const { stdout } = await this.#cli(args, {}, true)
+    const { stdout } = await this.#cli(args, { structuredOutput: true })
     try {
       const report = JSON.parse(stdout)
       if (report.schema !== 1 || !Array.isArray(report.references) ||
@@ -267,7 +274,8 @@ class StudioGameTasks {
     if (this.active) throw studioError('PREVIEW_RUNNING', 'Close the current game before running another preview.')
     if (!/^[a-f0-9]{64}$/u.test(project.projectId)) throw studioError('INVALID_PROJECT', 'Preview requires an open Studio project.')
     const cache = path.join(this.cache, project.projectId)
-    const preview = { cache, directory: null, published: false, running: null, stopped: false, finished: null }
+    const preview = { cache, directory: null, published: false, running: null, stopped: false, finished: null,
+      controller: new AbortController() }
     this.active = preview
     preview.prepared = this.#preparePreview(project, preview)
     return preview.prepared
@@ -481,11 +489,11 @@ class StudioGameTasks {
     throw studioError('PREVIEW_REPLAY_FAILED', '预览在等待点之前停下。请检查前置剧情。')
   }
 
-  #buildPreview(project, game) {
+  #buildPreview(project, game, signal) {
     return this.#cli([
       'build', project.root, '--entry', project.entry, '--out', game,
       '--engine', this.#engine(),
-    ])
+    ], { signal })
   }
 
   // Each debugger owns an unpublished build. Never import saves from the
@@ -501,7 +509,7 @@ class StudioGameTasks {
     })()
     try {
       signal.throwIfAborted()
-      await this.#buildPreview(project, game)
+      await this.#buildPreview(project, game, signal)
       const info = JSON.parse(await fs.readFile(path.join(game, 'BUILD-INFO.json'), 'utf8'))
       if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
       signal.throwIfAborted()
@@ -526,7 +534,7 @@ class StudioGameTasks {
       const previous = await previousAttempt(preview.cache)
       preview.directory = await fs.mkdtemp(path.join(preview.cache, 'caesura-preview-'))
       const game = path.join(preview.directory, 'game')
-      await this.#buildPreview(project, game)
+      await this.#buildPreview(project, game, preview.controller.signal)
       if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
       await restorePreviewSaves(previous, game)
       if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
@@ -570,6 +578,7 @@ class StudioGameTasks {
     const preview = this.active
     if (!preview) return
     preview.stopped = true
+    preview.controller.abort(studioError('CANCELLED', 'Preview was stopped.'))
     if (preview.running) {
       await stopGame(preview.running)
       await preview.finished.catch(() => {})
@@ -594,9 +603,9 @@ class StudioGameTasks {
     return path.join(this.engineRoot, 'external', 'lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
   }
 
-  async #cli(args, tools = {}, structuredOutput = false) {
+  async #cli(args, { structuredOutput = false, signal } = {}) {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
-    const cli = path.join(this.engineRoot, 'scripts', 'caesura.py')
+    const cli = path.join(this.engineRoot, 'scripts', signal ? 'studio_preview_build.py' : 'caesura.py')
     const lua = this.#lua()
     try {
       await Promise.all([fs.access(this.python), fs.access(cli), fs.access(lua)])
@@ -605,11 +614,12 @@ class StudioGameTasks {
     }
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const command = run(this.python, ['-I', '-B', '-X', 'utf8', cli, ...args], this.engineRoot, {
-      env: { ...process.env, ...tools, CAESURA_LUA: lua, PYTHONUTF8: '1' },
-      input: structuredOutput ? '' : undefined,
+      env: { ...process.env, CAESURA_LUA: lua, PYTHONUTF8: '1' },
+      input: structuredOutput ? '' : undefined, signal,
     }).closed
     this.commands.add(command)
     const result = await command.finally(() => this.commands.delete(command))
+    signal?.throwIfAborted()
     if (result.code !== 0) {
       throw studioError('BUILD_FAILED', result.logs.trim() || 'The author tool exited before completing.')
     }

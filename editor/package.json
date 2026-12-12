@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run --no-file-parallelism",
-    "test:electron": "node --test electron/workspace.node-tests.cjs electron/asset-preview.node-tests.cjs electron/export-jobs.node-tests.cjs electron/advanced-workbench.node-tests.cjs workbench-extension/extension.node-tests.cjs workbench-extension/debug.node-tests.cjs workbench-extension/debug-preview.node-tests.cjs workbench-extension/debug-expression.node-tests.cjs workbench-extension/debug-visual.node-tests.cjs",
+    "test:electron": "node --test \"electron/*.node-tests.cjs\" \"professional/*.node-tests.cjs\" \"workbench-extension/*.node-tests.cjs\"",
     "electron": "electron .",
     "electron:dev": "npm run build && electron ."
   },
@@ -28,9 +28,12 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
     "jsdom": "^30.0.1",
+    "node-pty": "1.1.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
     "vitest": "^2.1.9"

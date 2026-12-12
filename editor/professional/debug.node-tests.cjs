@@ -39,6 +39,31 @@ test('map UTF-8 offsets to UTF-16 columns, including same-line commands', () => 
   assert.deepEqual(positions, [{ line: 3, column: 1 }, { line: 3, column: 3 }, { line: 4, column: 1 }])
   const requested = [{ line: 1 }, { line: 3 }, { line: 3, column: 3 }, { line: 4, condition: 'x' }]
   assert.deepEqual(breakpoints(positions, requested).map(b => b.index), [undefined, 1, 2, undefined])
+  const stream = [null, null, { line: 1, column: 1 }, { line: 1, column: 1 }, null, { line: 1, column: 8 }, { line: 2, column: 9 }]
+  assert.deepEqual(breakpoints(stream, [{ line: 1 }, { line: 1, column: 2 }, { line: 1, column: 9 }, { line: 2 }])
+    .map(b => b.index), [3, 6, undefined, 7])
+})
+
+if (process.env.CAESURA_TEST_ENGINE) test('real debug locations agree with editor lines across lone CR, CRLF and LF', async t => {
+  const fs = require('node:fs/promises')
+  const os = require('node:os')
+  const { positions } = require('./debug-model.cjs')
+  const game = await fs.mkdtemp(path.join(os.tmpdir(), 'caesura-positions-'))
+  t.after(() => fs.rm(game, { recursive: true, force: true }))
+  const file = { name: '剧本.ks' }
+  await fs.writeFile(path.join(game, file.name), '\uFEFF*entry\r[set f.x 2]\r\n🎬[p]\n[end]')
+  const points = await positions({ game, engine: path.resolve(process.env.CAESURA_TEST_ENGINE) }, file)
+  assert.deepEqual(points, [
+    { line: 1, column: 1 }, { line: 2, column: 1 }, { line: 3, column: 1 },
+    { line: 3, column: 3 }, { line: 4, column: 1 },
+  ])
+  assert.deepEqual(breakpoints(points, [{ line: 2 }, { line: 3, column: 3 }, { line: 4 }]).map(p => p.index), [2, 4, 5])
+  const pair = { name: '同一行.ks' }
+  await fs.writeFile(path.join(game, pair.name), '*start\n[set f.x 2][set f.x 3]\n[end]\n')
+  await positions({ game, engine: path.resolve(process.env.CAESURA_TEST_ENGINE) }, pair)
+  const snapshot = require('./debug-visual.cjs').visualModel(pair, 3, 'set', [])
+  assert.deepEqual(snapshot.cues.map(({ cmd, index, line, column, current }) => [cmd, index, line, column, current]),
+    [['set', 2, 2, 1, false], ['set', 3, 2, 12, true], ['end', 4, 3, 1, false]])
 })
 
 test('only declared build files resolve into the workspace, including the asset alias', () => {

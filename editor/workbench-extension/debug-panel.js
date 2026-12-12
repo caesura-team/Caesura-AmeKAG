@@ -7,6 +7,7 @@ const element = (tag, text) => {
   return el
 }
 const labels = { bg: '背景', csp: '登场', csl: '移动', csd: '离场', ch: '对白', text: '旁白',
+  set: '赋值', inc: '递增', dec: '递减', eval: '求值',
   call: '调用', return: '返回', jump: '跳转', goto: '跳转', select: '选择', p: '翻页', end: '结束',
   playbgm: '音乐', playse: '音效', playvoice: '语音', trans: '转场', wait: '等待', label: '场景' }
 const reasons = { step: '单步', entry: '入口', breakpoint: '断点', 'data breakpoint': '数据断点',
@@ -197,8 +198,7 @@ function drawActors() {
   list.append(info)
   const scope = byId('scope')
   const size = chosen.w && chosen.h ? chosen.w + ' × ' + chosen.h + ' · ' : ''
-  scope.textContent = (chosen.naturalSize ? '调试补绘 ' : '') + size + (chosen.editable ? '仅本次调试' : '只读')
-  scope.title = chosen.naturalSize ? '原图层尺寸为零，调试预览按素材尺寸显示。请在玩家端单独核对。' : ''
+  scope.textContent = size + (chosen.editable ? '仅本次调试' : '只读')
   const fields = [['x', 'X', -16384, 16384], ['y', 'Y', -16384, 16384], ['z', 'Z', -999, 999], ['opacity', '不透明度', 0, 255]]
   for (const [name, text, min, max] of fields) {
     const label = element('label', text)

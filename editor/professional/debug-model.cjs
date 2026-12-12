@@ -32,7 +32,7 @@ function sourceFiles(root, info) {
 
 async function positions(session, file, signal) {
   if (file.positions) return file.positions
-  const source = (await fs.readFile(path.join(session.game, file.name), 'utf8')).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  const source = (await fs.readFile(path.join(session.game, file.name), 'utf8')).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   if (Buffer.byteLength(source) > 2 * 1024 * 1024) throw new Error('KAG debug source exceeds 2 MiB.')
   const lua = path.join(session.engine, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
   const report = await new Promise((resolve, reject) => {
@@ -50,9 +50,32 @@ async function positions(session, file, signal) {
   return file.positions
 }
 
+// Each immutable build has a source-ordered array with holes for macro
+// bodies. A single lower bound serves the runtime and the visual timeline.
+const indexes = new WeakMap()
+function tokenIndex(positions, line, column = 1) {
+  let indexesForFile = indexes.get(positions)
+  if (!indexesForFile) {
+    const compact = new Uint32Array(positions.length)
+    let size = 0
+    for (let i = 0; i < positions.length; ++i) if (positions[i]) compact[size++] = i
+    indexesForFile = compact.subarray(0, size)
+    indexes.set(positions, indexesForFile)
+  }
+  let low = 0, high = indexesForFile.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    const at = positions[indexesForFile[mid]]
+    if (at.line < line || (at.line === line && at.column < column)) low = mid + 1
+    else high = mid
+  }
+  const index = indexesForFile[low]
+  return index !== undefined && positions[index].line === line ? index : -1
+}
+
 function breakpoints(positions, requested) {
   return requested.map(({ line, column, condition, hitCondition, logMessage }) => {
-    const index = positions.findIndex(p => p?.line === line && (!column || p.column >= column))
+    const index = tokenIndex(positions, line, column)
     if (index < 0) return { verified: false, message: 'No KAG command starts here.' }
     try {
       return { verified: true, ...positions[index], index: index + 1,
@@ -150,4 +173,4 @@ class Snapshot {
   }
 }
 
-module.exports = { tokenPositions, sourceFiles, positions, breakpoints, Snapshot, parseSnapshot }
+module.exports = { tokenPositions, tokenIndex, sourceFiles, positions, breakpoints, Snapshot, parseSnapshot }
