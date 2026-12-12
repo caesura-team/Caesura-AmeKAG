@@ -26,9 +26,36 @@ Web 测试使用 Node 22。将 `xcrun --find git` 指向的实际工具目录放
 
 双击 `CaesuraPlayer.app` 可持续运行示例。仅重建播放器可用 `cmake --build "$mac" --target CaesuraPlayer`。本地开发包依赖本机的 SDL3 和 OpenSSL 动态库，可用 `otool -L "$app/Contents/MacOS/CaesuraPlayer"` 核对。`CaesuraAmeKAG` 命令行和 CPack 安装布局独立于这个开发包。
 
+## 构建本地独立 Mac 播放器
+
+若要在没有 Homebrew 动态库的 Mac 上测试，可从源码构建静态 SDL3，并使用静态 OpenSSL。下面的命令沿用上面的 Python 环境。此开发版本没有公证或分发签名。
+
+```sh
+macwork="$(cd "$(mktemp -d)" && pwd -P)"
+git clone --depth 1 --branch release-3.2.0 https://github.com/libsdl-org/SDL.git "$macwork/SDL"
+cmake -S "$macwork/SDL" -B "$macwork/sdl-build" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON \
+  -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$macwork/sdl"
+cmake --build "$macwork/sdl-build" --parallel 4
+cmake --install "$macwork/sdl-build"
+cmake -S . -B "$macwork/player" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCAESURA_ENABLE_FFMPEG=OFF -DCAESURA_LIVE2D=OFF -DCAESURA_HAS_STEAM=OFF \
+  -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON -DPython3_EXECUTABLE="$(command -v python)" \
+  -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+  -DSDL3_DIR="$macwork/sdl/lib/cmake/SDL3"
+cmake --build "$macwork/player" --target CaesuraPlayer --parallel 4
+app="$macwork/player/CaesuraPlayer.app"
+python scripts/verify_apple_player.py --platform macos "$app"
+otool -L "$app/Contents/MacOS/CaesuraPlayer"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+```
+
+检查 `otool` 列出的依赖均在 `/System/Library/` 或 `/usr/lib/` 下。上面的临时签名仅用于本机开发。若要制作仓库原有的命令行 TGZ，按 [macOS Release 工作流](../../.github/workflows/validate-engine.yml) 构建共享 SDL3，并用 `otool -D` 核对其标识为 `@rpath/libSDL3.0.dylib`。带 Homebrew 绝对路径的 SDL3 会被安装检查拒绝。
+
 ## 准备真机依赖
 
-在同一个终端中使用上述 Python 环境。以下示例为 arm64 真机构建静态 SDL3 和 OpenSSL，版本与 [Apple 验证脚本](../../scripts/eas/run_apple_validation.py) 一致。选择新的工作目录可避免混用 macOS、模拟器和真机切片。
+在同一个终端中使用上述 Python 环境。以下示例为 arm64 真机构建静态 SDL3 和 OpenSSL，版本与 [Apple 验证脚本](../../scripts/eas/run_apple_validation.py) 一致。选择新的工作目录可避免混用 macOS、模拟器和真机切片。可保留带括号的源码路径。请使用不带括号的 Xcode 构建目录，否则部分版本的 CMake 在生成 ZERO_CHECK 阶段的 make 命令时会漏掉路径引号。
 
 ```sh
 work="$(cd "$(mktemp -d)" && pwd -P)"
@@ -118,7 +145,7 @@ xcrun devicectl device process launch --device "$DEVICE_ID" --console "$BUNDLE_I
 Caesura (AmeKAG) shut down cleanly.
 ```
 
-以上为 iPhone 日志节选，Mac 限帧行显示 `60 frames`。两次结果仅用于[平台支持矩阵](../design/platform-support-matrix.md)的 Boot 级别。iPad 实机、完整剧情、发布签名和商店分发仍待独立验证。
+以上为 iPhone 日志节选，Mac 限帧行显示 `60 frames`。另已编译 arm64 真机 Debug、Release 和模拟器 Debug，并逐文件核对 Xcode 生成的测试资源。模拟器未运行。两次结果仅用于[平台支持矩阵](../design/platform-support-matrix.md)的 Boot 级别。iPad 实机、完整剧情、发布签名和商店分发仍待独立验证。
 
 ## 运行检查
 
