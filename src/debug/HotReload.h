@@ -62,7 +62,7 @@ public:
     }
 
 private:
-    void scanDirectory();
+    void baselineDirectory(const std::string& root);
     void showWarningOverlay(const std::string& message);
 
     // Scan throttling: filesystem polling every frame (60-160 stat syscalls

@@ -95,6 +95,89 @@ TEST_CASE("HotReload selects scene or full reload before invalidating async work
     std::filesystem::remove_all(root);
 }
 
+TEST_CASE("HotReload isolates optional roots and reports UTF-8 paths to Lua") {
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() /
+        ("caesura_reload_roots_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    REQUIRE(fs::create_directory(root));
+    const auto scripts = root / "scripts";
+    const auto chapters = root / "chapters";
+    const auto mods = root / "mods";
+    REQUIRE(fs::create_directory(scripts));
+    REQUIRE(fs::create_directory(mods));
+    const auto mainScene = scripts / "main.ks";
+    const auto existing = mods / "scene.ks";
+    std::ofstream(mainScene) << "[end]\n";
+    std::ofstream(existing) << "[end]\n";
+
+    lua_State* L = luaL_newstate();
+    REQUIRE(L != nullptr);
+    luaL_openlibs(L);
+    REQUIRE(luaL_dostring(L, R"lua(
+        reload_calls = 0
+        package.preload.kag_runner = function()
+            return { reload_scene = function(path)
+                reload_calls = reload_calls + 1
+                last_scene = path
+                return true, "ok"
+            end }
+        end
+    )lua") == LUA_OK);
+    HotReload reload;
+    const auto utf8 = [](const fs::path& path) {
+        const auto bytes = path.generic_u8string();
+        return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    };
+    reload.init(utf8(scripts), L);
+    fs::path expected;
+    SUBCASE("a missing middle root does not hide edits in a later root") {
+        reload.addWatchRoot(utf8(chapters));
+        reload.addWatchRoot(utf8(mods));
+        expected = existing;
+        fs::last_write_time(existing, fs::last_write_time(existing) + std::chrono::seconds(2));
+    }
+    SUBCASE("a missing middle root does not hide new KAG files with Unicode names") {
+        reload.addWatchRoot(utf8(chapters));
+        reload.addWatchRoot(utf8(mods));
+        expected = mods / u8"支线 🌙.ks";
+        std::ofstream(expected) << "[end]\n";
+    }
+    SUBCASE("a newly created watch root contributes scenes without restarting") {
+        reload.addWatchRoot(utf8(chapters));
+        REQUIRE(fs::create_directory(chapters));
+        expected = chapters / "new.ks";
+        std::ofstream(expected) << "[end]\n";
+    }
+    SUBCASE("registering another root preserves a pending scene edit") {
+        expected = mainScene;
+        fs::last_write_time(mainScene, fs::last_write_time(mainScene) + std::chrono::seconds(2));
+        reload.addWatchRoot(utf8(mods));
+    }
+    SUBCASE("restoring an older revision also triggers reload") {
+        expected = mainScene;
+        fs::last_write_time(mainScene, fs::last_write_time(mainScene) - std::chrono::seconds(2));
+    }
+    SUBCASE("existing files are baselined without a spurious first reload") {
+        reload.addWatchRoot(utf8(chapters));
+        reload.addWatchRoot(utf8(mods));
+    }
+    reload.setScriptState(ScriptState::DEBUG_ACTIVE);
+    CHECK_FALSE(reload.checkAndReload());
+    reload.setScriptState(ScriptState::IDLE);
+    CHECK(reload.checkAndReload() == !expected.empty());
+    lua_getglobal(L, "reload_calls");
+    CHECK(lua_tointeger(L, -1) == (expected.empty() ? 0 : 1));
+    if (!expected.empty()) {
+        lua_getglobal(L, "last_scene");
+        const char* scene = lua_tostring(L, -1);
+        CHECK(std::string(scene ? scene : "") == utf8(expected));
+    }
+    reload.shutdown();
+    lua_close(L);
+    fs::remove_all(root);
+}
+
 TEST_CASE("DebugProtocol preserves Lua hook ownership") {
     HotReload hr;
     lua_State* L = luaL_newstate();

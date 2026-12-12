@@ -14,6 +14,7 @@ extern "C" {
 #include <bgfx/bgfx.h>
 #include <SDL3/SDL.h>
 #include <chrono>
+#include <system_error>
 #include <thread>
 #include <cstdio>
 
@@ -29,7 +30,8 @@ void HotReload::init(const std::string& scriptDir, lua_State* L) {
 
     m_watchRoots.clear();
     m_watchRoots.push_back(scriptDir);
-    scanDirectory();
+    m_lastScanMs = -1;
+    baselineDirectory(scriptDir);
 
     m_initialized = true;
     DEBUG_INFO(SubSys::Dbg, ErrCode::Ok,
@@ -40,7 +42,7 @@ void HotReload::init(const std::string& scriptDir, lua_State* L) {
 void HotReload::addWatchRoot(const std::string& dir) {
     if (dir.empty()) return;
     m_watchRoots.push_back(dir);
-    scanDirectory();
+    baselineDirectory(dir);
     DEBUG_INFO(SubSys::Dbg, ErrCode::Ok,
                "HotReload: added watch root %s (total %zu files)",
                dir.c_str(), m_fileTimes.size());
@@ -57,24 +59,43 @@ void HotReload::shutdown() {
     m_beforeReloadCallback = {};
 }
 
-void HotReload::scanDirectory() {
-    if (m_scriptDir.empty()) return;
+namespace {
 
+// A missing or inaccessible optional directory must not stop discovery in
+// later roots. Normalize paths once, before using them as keys or Lua strings.
+template<class Visitor>
+std::error_code visitScripts(const std::string& root, Visitor&& visit) {
     namespace fs = std::filesystem;
+    if (root.empty()) return {};
+    std::error_code ec;
     try {
-        for (const auto& root : m_watchRoots) {
-            if (root.empty()) continue;
-            for (const auto& entry : fs::recursive_directory_iterator(root)) {
-                if (!entry.is_regular_file()) continue;
-                auto ext = entry.path().extension().string();
-                if (ext == ".ks" || ext == ".lua") {
-                    m_fileTimes[entry.path().string()] = entry.last_write_time();
-                }
-            }
+        const fs::path dir(std::u8string(root.begin(), root.end()));
+        fs::recursive_directory_iterator it(dir, ec), end;
+        for (; !ec && it != end; it.increment(ec)) {
+            const auto ext = it->path().extension();
+            if (ext != ".ks" && ext != ".lua") continue;
+            std::error_code status;
+            if (!it->is_regular_file(status)) continue;
+            const auto time = it->last_write_time(status);
+            if (status) continue;
+            const auto bytes = it->path().generic_u8string();
+            visit(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), time);
         }
-    } catch (const fs::filesystem_error& e) {
+    } catch (const fs::filesystem_error& error) {
+        return error.code();
+    }
+    return ec;
+}
+
+} // namespace
+
+void HotReload::baselineDirectory(const std::string& root) {
+    const auto ec = visitScripts(root, [&](std::string path, Clock time) {
+        m_fileTimes.try_emplace(std::move(path), time);
+    });
+    if (ec && (root == m_scriptDir || ec != std::errc::no_such_file_or_directory)) {
         DEBUG_WARN(SubSys::Dbg, ErrCode::Internal_LogFileOpenFailed,
-                   "HotReload scan failed: %s", e.what());
+                   "HotReload scan failed in %s: %s", root.c_str(), ec.message().c_str());
     }
 }
 
@@ -186,48 +207,21 @@ bool HotReload::checkAndReload() {
     std::vector<std::string> changedKs;
 
     if (!changed) {
-        namespace fs = std::filesystem;
-        for (auto& [path, lastTime] : m_fileTimes) {
-            std::error_code ec;
-            auto currentTime = fs::last_write_time(path, ec);
-            if (ec) continue;
-            if (currentTime > lastTime) {
-                lastTime = currentTime;
+        // Check tracked files and discover new scripts in the same pass.
+        // A restored revision can have an earlier timestamp. Any Lua change
+        // still takes priority over a simultaneous scene-only reload.
+        for (const auto& root : m_watchRoots) {
+            visitScripts(root, [&](const std::string& path, Clock time) {
+                auto [entry, added] = m_fileTimes.try_emplace(path, time);
+                if (!added && entry->second == time) return;
+                entry->second = time;
                 changed = true;
-                if (path.size() >= 3
-                    && path.compare(path.size() - 3, 3, ".ks") == 0) {
-                    changedKs.push_back(path);
-                } else {
-                    changedLua = true;
-                }
+                if (path.ends_with(".ks")) changedKs.push_back(path);
+                else changedLua = true;
                 DEBUG_INFO(SubSys::Dbg, ErrCode::Ok,
                            "HotReload: change detected in %s", path.c_str());
-            }
+            });
         }
-    }
-
-    if (!changed || (!changedLua && !changedKs.empty())) {
-        // New Lua files also require a full reload when a scene changed.
-        namespace fs = std::filesystem;
-        try {
-            for (const auto& root : m_watchRoots) {
-                for (const auto& entry : fs::recursive_directory_iterator(root)) {
-                    if (!entry.is_regular_file()) continue;
-                    auto ext = entry.path().extension().string();
-                    if (ext == ".ks" || ext == ".lua") {
-                        auto path = entry.path().string();
-                        if (m_fileTimes.find(path) == m_fileTimes.end()) {
-                            m_fileTimes[path] = entry.last_write_time();
-                            changed = true;
-                            if (ext == ".ks") changedKs.push_back(path);
-                            else changedLua = true;
-                            DEBUG_INFO(SubSys::Dbg, ErrCode::Ok,
-                                       "HotReload: new file detected: %s", path.c_str());
-                        }
-                    }
-                }
-            }
-        } catch (...) {}
     }
 
     if (!changed) {
@@ -258,8 +252,7 @@ bool HotReload::checkAndReload() {
             }
             lua_getfield(m_L, -1, "reload_scene");
             if (lua_isfunction(m_L, -1)) {
-                const auto scenePath = std::filesystem::path(path).generic_string();
-                lua_pushstring(m_L, scenePath.c_str());
+                lua_pushlstring(m_L, path.data(), path.size());
                 if (lua_pcall(m_L, 1, 2, 0) == LUA_OK) {
                     const bool accepted = lua_toboolean(m_L, -2) != 0;
                     const char* r = lua_tostring(m_L, -1);
