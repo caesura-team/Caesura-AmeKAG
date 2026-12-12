@@ -1,6 +1,6 @@
 # Studio 独立工作台与 Apple 主线整合
 
-本次本地实现以 `78eea101` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
+本次本地实现以 `be4729dd` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
 
 ## 实现范围
 
@@ -30,6 +30,10 @@
 在 `4b42b6b3` 上，Windows Debug 和 WSL Linux Release 的完整验证记录均通过核验，Studio 两端各通过 751 项界面测试与 83 项桌面服务测试。Windows Web 套件与其他任务同时运行时，2,000 行相对 1,000 行的配对耗时比为 2.5104，超出 2.5 门槛。独占对照为 2.1103，独占完整套件为 2.1892，803 项通过。保留了原始失败与原门槛。已读标记允许直接修改，因此快照仍须检查原表中的所有标记。超长场景的性能仍需关注。
 
 对照运行前后的 Windows 安装内容时发现了 Python 缓存写入。`78eea101` 在制作工具链时排除本机缓存和调试符号，并让用于管理子进程的 Windows 辅助程序也禁止写入字节码。检查安装包时应比对实际运行前后的文件清单和内容摘要。
+
+在 `e7414a7d` 上，Windows Debug 与 WSL Linux Release 均通过完整验证与证据核验。另行运行 Apple 验证脚本的单元测试时，清理模拟检出目录遇到 Windows 共享冲突。`e0ed32d2` 只对清理阶段的 `WinError 32` 做有限重试，保留持续占用和其他错误。用实际占用目录的句柄复验，再运行全部 23 项脚本测试。这项检查不执行 Apple 引擎。
+
+同一剧本在默认桌面预览与 Web 导出中曾分别按 1920×1080 与 1280×720 布局，导致固定坐标的立绘被裁切。新版标准网页沿用桌面的 1920×1080 逻辑画布，按可用空间缩放。验收时对照立绘坐标与固有尺寸、底部文本框、普通鼠标和触屏选项。至少缩放一次再选第二项，确认标签、点击区域和分支结果一致。浏览器的触屏模拟不作为 iOS 设备证据。
 
 ## 证据边界
 
