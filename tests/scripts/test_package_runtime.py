@@ -481,13 +481,23 @@ class PackageRuntimeTests(unittest.TestCase):
     def await_json(self, path, timeout=6, *, future=None):
         try:
             deadline = time.monotonic() + timeout
+            permission_error = None
             while time.monotonic() < deadline:
                 if future is not None and future.done():
                     future.result()  # Propagate the real owned launcher failure, including its traceback.
                     self.fail("owned command completed before live publication was observed: " + str(path))
                 if path.exists():
-                    return json.loads(path.read_text(encoding="utf-8"))
+                    try:
+                        return json.loads(path.read_text(encoding="utf-8"))
+                    except PermissionError as error:
+                        # A just-published Windows file can be temporarily unreadable.
+                        # Python's CRT may report only EACCES, with no winerror.
+                        if sys.platform != "win32" or getattr(error, "winerror", None) not in (None, 5, 32, 33):
+                            raise
+                        permission_error = error
                 time.sleep(0.01)
+            if permission_error is not None:
+                raise permission_error
             self.fail("actual child did not publish " + str(path))
         except BaseException as error:
             if future is not None:
@@ -690,6 +700,27 @@ class PackageRuntimeTests(unittest.TestCase):
             process, ready = future.result(timeout=6)
         self.assertEqual(process_identity(process.pid).pid, ready["pid"])
         self.assertTrue(verify_owned_listener(process_identity(process.pid), ready["port"]))
+
+    def test_wait_recovers_from_windows_read_permission_error(self):
+        path = self.root / "process.json"
+        path.write_text('{"pid": 42}', encoding="utf-8")
+        denied = PermissionError(13, "temporarily denied")
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(Path, "read_text", side_effect=[denied, '{"pid": 42}']) as read:
+            self.assertEqual(self.await_json(path), {"pid": 42})
+        self.assertEqual(read.call_count, 2)
+
+    def test_wait_surfaces_persistent_windows_read_permission_error(self):
+        path = self.root / "process.json"
+        path.write_text('{"pid": 42}', encoding="utf-8")
+        denied = PermissionError(13, "persistently denied")
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(Path, "read_text", side_effect=denied) as read, \
+                mock.patch.object(time, "monotonic", side_effect=[0, 1, 2, 6]), \
+                mock.patch.object(time, "sleep"), self.assertRaises(PermissionError) as caught:
+            self.await_json(path)
+        self.assertIs(caught.exception, denied)
+        self.assertEqual(read.call_count, 2)
 
     def test_malformed_published_json_is_rejected_without_retry(self):
         malformed = self.root / "malformed-ready.json"
