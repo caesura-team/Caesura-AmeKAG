@@ -32,6 +32,8 @@ if not models:
     print("SKIPPED: Ollama reachable but no models pulled")
     sys.exit(77)
 model = models[0].get("name", "")
+if not isinstance(model, str) or not model:
+    sys.exit("Ollama returned an invalid model name")
 
 proc = subprocess.Popen(
     [exe, "--headless"],
@@ -94,24 +96,15 @@ def check(name, condition):
 try:
     if request(timeout=45).get("result") != "ok":
         raise RuntimeError("engine did not acknowledge the startup ping")
-    # 1. Sync query with model auto-discovery (empty model -> binding asks
-    # the server for its first available model).
-    r = request(
-        "return tostring(AI.query('Reply with the single word: hello', "
-        "{ timeout_ms = 120000 }))",
-        timeout=150)
-    reply = r.get("result") or ""
-    check("ai-sync-real-reply", r.get("status") == "ok"
-          and len(reply) > 0 and reply != "nil")
-    print("  reply: " + reply[:80].replace("\n", " "))
-
-    # 2. Async query (callback from pollMainThreadJobs) with explicit model.
+    # A cold model can take longer than the owner's 5 s RPC reply window.
+    # Load it through the real asynchronous binding first. Its callback must
+    # still complete through pollMainThreadJobs within the original limits.
     # The eval sandbox blocks NEW globals; package.loaded is an existing
     # writable table (also proves the sandbox cooperates with AI.query_async).
     r = request(
         "package.loaded._ai_smoke = nil; "
         "local ok = AI.query_async('Reply with the single word: hello', "
-        "{ model = '" + model + "', timeout_ms = 120000 }, "
+        "{ model = " + json.dumps(model, ensure_ascii=False) + ", timeout_ms = 120000 }, "
         "function(r, e) package.loaded._ai_smoke = { text = r, err = e } end); "
         "return tostring(ok)",
         timeout=20)
@@ -132,6 +125,19 @@ try:
     areply = r.get("result") or ""
     check("ai-async-real-reply", len(areply) > 0 and areply != "nil")
     print("  reply: " + areply[:80].replace("\n", " "))
+
+    # The explicit model above did not populate the auto-discovery cache.
+    # Exercise sync with an empty model and require the actual RPC reply.
+    r = request(
+        "return tostring(AI.query('Reply with the single word: hello', "
+        "{ timeout_ms = 120000 }))",
+        timeout=150)
+    if r.get("status") != "ok":
+        print("  sync RPC status:", r.get("status"), "code:", r.get("code"))
+    reply = r.get("result") or ""
+    check("ai-sync-real-reply", r.get("status") == "ok"
+          and len(reply) > 0 and reply != "nil")
+    print("  reply: " + reply[:80].replace("\n", " "))
 
 finally:
     try:
