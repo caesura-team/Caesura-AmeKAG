@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { request, type StudioBridge, type StudioWorkspace } from './bridge'
 import { displaySource } from './sourceText'
+import { MAX_REPLACE_FILES, MAX_REPLACEMENT_LENGTH, prepareReplacements,
+  type ReplacementFile, type SearchGroup, type SearchHit } from './searchReplace'
+import './searchReplace.css'
 
 const READ_BATCH_SIZE = 4
 const RESULT_LIMIT = 200
@@ -15,18 +18,13 @@ interface Props {
   buffers: ReadonlyMap<string, string>
   disabled: boolean
   onNavigate: (path: string, line: number, column: number) => void
-}
-
-interface Match {
-  line: number
-  column: number
-  before: string
-  text: string
-  after: string
+  onReplace?: (changes: readonly ReplacementFile[]) => Promise<void>
+  replaceDisabled?: boolean
+  replaceFocus?: number
 }
 
 interface Results {
-  groups: { path: string; matches: Match[] }[]
+  groups: SearchGroup[]
   errors: { path: string; message: string }[]
   count: number
   failed: number
@@ -43,7 +41,7 @@ interface SearchInputs {
 }
 
 function searchText(source: string, pattern: RegExp, remaining: number) {
-  const matches: Match[] = []
+  const matches: SearchHit[] = []
   let line = 1
   let lineStart = 0
   let lineEnd = source.indexOf('\n')
@@ -64,7 +62,7 @@ function searchText(source: string, pattern: RegExp, remaining: number) {
     if (left > lineStart && (source.charCodeAt(left) & 0xfc00) === 0xdc00) --left
     if (right < last && (source.charCodeAt(right) & 0xfc00) === 0xdc00) ++right
     matches.push({
-      line, column: start - lineStart + 1,
+      offset: start, line, column: start - lineStart + 1,
       before: (left > lineStart ? '…' : '') + source.slice(left, start),
       text: match[0],
       after: source.slice(end, right) + (right < last ? '…' : ''),
@@ -89,9 +87,11 @@ async function searchProject(
     if (cancelled()) return undefined
     const observed = await Promise.all(paths.slice(start, start + READ_BATCH_SIZE).map(async (path) => {
       const buffer = buffers.get(path)
-      if (buffer !== undefined) return { path, text: buffer }
+      if (buffer !== undefined) return { path, text: buffer, revision: undefined }
       const saved = await request(() => bridge.readDocument(project.sessionId, path))
-      return saved.ok ? { path, text: displaySource(saved.value.text) } : { path, error: saved.error.message }
+      if (!saved.ok) return { path, error: saved.error.message }
+      if (saved.value.path !== path || !saved.value.revision) return { path, error: '无法确认文件版本。' }
+      return { path, text: displaySource(saved.value.text), revision: saved.value.revision }
     }))
 
     if (cancelled()) return undefined
@@ -103,7 +103,7 @@ async function searchProject(
       }
       ++results.read
       const { matches, limited } = searchText(file.text, pattern, RESULT_LIMIT - results.count)
-      if (matches.length) results.groups.push({ path: file.path, matches })
+      if (matches.length) results.groups.push({ path: file.path, revision: file.revision, matches })
       results.count += matches.length
       if (limited) return { ...results, limited: true }
     }
@@ -113,7 +113,8 @@ async function searchProject(
   return results
 }
 
-export function WorkspaceSearch({ bridge, project, buffers, disabled, onNavigate }: Props) {
+export function WorkspaceSearch({ bridge, project, buffers, disabled, onNavigate,
+  onReplace, replaceDisabled = false, replaceFocus = 0 }: Props) {
   const [query, setQuery] = useState('')
   const [exactCase, setExactCase] = useState(false)
   const [submission, setSubmission] = useState(0)
@@ -123,11 +124,37 @@ export function WorkspaceSearch({ bridge, project, buffers, disabled, onNavigate
   const inFlight = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const resultList = useRef<HTMLDivElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [replacement, setReplacement] = useState('')
+  const [review, setReview] = useState<Results>()
+  const replaceInput = useRef<HTMLTextAreaElement>(null)
+  const previewButton = useRef<HTMLButtonElement>(null)
+  const previousFocus = useRef(0)
+  const blocked = disabled || replaceDisabled
+
+  useEffect(() => {
+    setExpanded(false)
+    setReview(undefined)
+    setReplacement('')
+  }, [project.sessionId])
+
+  useEffect(() => {
+    if (!onReplace || blocked || !replaceFocus || replaceFocus === previousFocus.current) return
+    if (!expanded) { setExpanded(true); return }
+    previousFocus.current = replaceFocus
+    // The parent also focuses the search box when opening the navigator.
+    queueMicrotask(() => (query ? replaceInput.current : input.current)?.focus())
+  }, [replaceFocus, expanded, onReplace, blocked, query])
+
+  useEffect(() => {
+    if (blocked || !onReplace || !expanded) setReview(undefined)
+  }, [blocked, onReplace, expanded])
 
   useEffect(() => {
     const immediate = lastSubmission.current !== submission
     lastSubmission.current = submission
     setOutcome(undefined)
+    setReview(undefined)
     if (disabled || !query || query.length > QUERY_LIMIT) return
 
     let cancelled = false
@@ -191,15 +218,30 @@ export function WorkspaceSearch({ bridge, project, buffers, disabled, onNavigate
             }} />
           <button type="submit" disabled={disabled || !query}>搜索</button>
         </div>
-        <label>
-          <input type="checkbox" checked={exactCase} disabled={disabled}
-            onChange={(event) => setExactCase(event.target.checked)} /> 区分大小写
-        </label>
+        <div className="studio-replace-options">
+          <label>
+            <input type="checkbox" checked={exactCase} disabled={disabled}
+              onChange={(event) => setExactCase(event.target.checked)} /> 区分大小写
+          </label>
+          {onReplace && <button type="button" aria-expanded={expanded} disabled={blocked}
+            title={blocked ? '请在调试和文件操作结束后替换。' : undefined}
+            onClick={() => setExpanded(!expanded)}>替换</button>}
+        </div>
+        {onReplace && expanded && <>
+          <textarea ref={replaceInput} aria-label="替换为" rows={2} placeholder="替换为，留空即删除"
+            value={replacement} maxLength={MAX_REPLACEMENT_LENGTH} disabled={blocked}
+            onChange={event => { setReview(undefined); setReplacement(event.target.value) }} />
+          <button ref={previewButton} type="button" disabled={blocked || !results?.count}
+            onClick={() => setReview(results)}>预览替换</button>
+        </>}
       </form>
       {!disabled && query && !current && (
         <p role="status" className="studio-search-status">{query.length > QUERY_LIMIT
           ? `请输入不超过 ${QUERY_LIMIT} 个字符的搜索文字。` : '正在搜索工程…'}</p>
       )}
+      {onReplace && expanded && !blocked && review && review === results && <ReplacePreview
+        bridge={bridge} project={project} buffers={buffers} results={review} replacement={replacement}
+        onReplace={onReplace} close={() => { setReview(undefined); previewButton.current?.focus() }} />}
       {current?.failed && <p role="alert" className="studio-search-errors">无法完成搜索，请重试。</p>}
       {results && (
         <>
@@ -250,5 +292,130 @@ export function WorkspaceSearch({ bridge, project, buffers, disabled, onNavigate
         </>
       )}
     </section>
+  )
+}
+
+function Selection({ label, count, total, disabled, onChange }: {
+  label: string; count: number; total: number; disabled: boolean; onChange: (checked: boolean) => void
+}) {
+  return <input type="checkbox" aria-label={label} checked={count === total && total > 0}
+    ref={node => { if (node) node.indeterminate = count > 0 && count < total }}
+    disabled={disabled || !total} onChange={event => onChange(event.target.checked)} />
+}
+
+function ReplacePreview({ bridge, project, buffers, results, replacement, onReplace, close }: {
+  bridge: StudioBridge
+  project: StudioWorkspace
+  buffers: ReadonlyMap<string, string>
+  results: Results
+  replacement: string
+  onReplace: NonNullable<Props['onReplace']>
+  close: () => void
+}) {
+  const complete = !results.limited && !results.failed
+  const groups = results.groups.map(group => ({ ...group, matches: group.matches.filter(hit => hit.text !== replacement) }))
+    .filter(group => group.matches.length)
+  const hits = groups.flatMap(group => group.matches)
+  const [selected, setSelected] = useState(() =>
+    new Set<SearchHit>(complete && groups.length <= MAX_REPLACE_FILES ? hits : []))
+  const [error, setError] = useState('')
+  const [phase, setPhase] = useState<'checking' | 'applying'>()
+  const mounted = useRef(false)
+  const pending = useRef(false)
+  const chosen = groups.map(group => ({ ...group, matches: group.matches.filter(item => selected.has(item)) }))
+    .filter(group => group.matches.length)
+
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  function choose(items: SearchHit[], checked: boolean) {
+    setSelected(previous => {
+      const next = new Set(previous)
+      for (const item of items) {
+        if (checked) next.add(item)
+        else next.delete(item)
+      }
+      return next
+    })
+    setError('')
+  }
+
+  async function apply() {
+    if (pending.current || !chosen.length || chosen.length > MAX_REPLACE_FILES) return
+    pending.current = true
+    setError('')
+    setPhase('checking')
+    try {
+      const changes = await prepareReplacements(bridge, project.sessionId, buffers, chosen, replacement, () => mounted.current)
+      if (!mounted.current || !changes.length) return
+      setPhase('applying')
+      await onReplace(changes)
+      if (mounted.current) close()
+    } catch (cause) {
+      if (mounted.current) setError(cause instanceof Error ? cause.message : '无法应用替换，请重新搜索。')
+    } finally {
+      pending.current = false
+      if (mounted.current) setPhase(undefined)
+    }
+  }
+
+  return (
+    <div className="studio-dialog-backdrop">
+      <section className="studio-dialog studio-replace-dialog" role="dialog" aria-modal="true"
+        aria-labelledby="studio-replace-title" onKeyDown={event => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Escape' && phase !== 'applying') { event.preventDefault(); close() }
+          if (event.key !== 'Tab') return
+          const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled')
+          if (!controls.length) { event.preventDefault(); return }
+          const first = controls[0], last = controls[controls.length - 1]
+          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+          if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+        }}>
+        <header>
+          <h2 id="studio-replace-title">预览替换</h2>
+          <p>只修改编辑器内的未保存内容，可撤销，不会写入磁盘。确认后请另行保存。</p>
+          {!complete && <p className="studio-replace-notice">搜索结果不完整。请缩小范围，或手动选择下方已显示的匹配项。</p>}
+          {groups.length > MAX_REPLACE_FILES && <p className="studio-replace-notice">每次最多选择 {MAX_REPLACE_FILES} 个文件。</p>}
+          {!hits.length && <p>新旧文字相同，无需替换。</p>}
+          {hits.length > 0 && hits.length < results.count && <p>已略过 {results.count - hits.length} 处相同文字。</p>}
+          <div className="studio-replace-summary">
+            <label><Selection label="全选匹配" count={selected.size} total={hits.length}
+              disabled={!!phase || !complete || groups.length > MAX_REPLACE_FILES}
+              onChange={checked => choose(hits, checked)} /> 全选匹配</label>
+            <span role="status">已选 {chosen.length} 个文件，将{replacement ? '替换' : '删除'} {selected.size} 处</span>
+          </div>
+        </header>
+        <div className="studio-replace-list">
+          {groups.map(({ path, matches }) => (
+            <section key={path}>
+              <h3><label>
+                <Selection label={'选择文件 ' + path} count={matches.filter(hit => selected.has(hit)).length}
+                  total={matches.length} disabled={!!phase} onChange={checked => choose(matches, checked)} />
+                <bdi>{path}</bdi><small>{matches.length} 处{complete ? '' : '（已显示）'}</small>
+              </label></h3>
+              {matches.map(hit => (
+                <label className="studio-replace-row" key={hit.offset} data-selected={selected.has(hit)}>
+                  <input type="checkbox" checked={selected.has(hit)} disabled={!!phase}
+                    aria-label={`选择匹配 ${path}:${hit.line}:${hit.column}`}
+                    onChange={event => choose([hit], event.target.checked)} />
+                  <span>{hit.line}:{hit.column}</span>
+                  <code>{hit.before}<del>{hit.text}</del>{replacement && <ins>{replacement}</ins>}{hit.after}</code>
+                </label>
+              ))}
+            </section>
+          ))}
+        </div>
+        {error && <p role="alert" className="studio-replace-notice">{error}</p>}
+        <footer>
+          {phase && <span role="status">{phase === 'checking' ? '正在核对文件版本…' : '正在应用替换…'}</span>}
+          <button type="button" autoFocus disabled={phase === 'applying'} onClick={close}>取消</button>
+          <button type="button" className="studio-primary" disabled={!!phase || !chosen.length || chosen.length > MAX_REPLACE_FILES}
+            onClick={() => void apply()}>应用到编辑器</button>
+        </footer>
+      </section>
+    </div>
   )
 }

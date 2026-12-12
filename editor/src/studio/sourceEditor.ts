@@ -3,6 +3,8 @@ import { useRef } from 'react'
 import { planSourceEdits, type PositionedEdit } from './positionedEdits'
 import { sceneInsertion } from './sceneActions'
 import type { SourceChange } from './sourceText'
+import { commitModelEdits } from './modelEdits'
+import type { ReplacementFile } from './searchReplace'
 
 export function useSourceEditor(
   sessionId: string | undefined,
@@ -10,6 +12,7 @@ export function useSourceEditor(
   openDocument: (path: string) => Promise<void>,
 ) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
+  const instance = useRef<typeof monaco>()
   const navigation = useRef<{ modelPath: string } &
     ({ source: string; offset: number } | { line: number; column: number } | { focusOnly: true })>()
 
@@ -32,8 +35,9 @@ export function useSourceEditor(
     editor.focus()
   }
 
-  function bindEditor(editor: monaco.editor.IStandaloneCodeEditor) {
+  function bindEditor(editor: monaco.editor.IStandaloneCodeEditor, api: typeof monaco) {
     editorRef.current = editor
+    instance.current = api
     // The React wrapper restores the tab's saved view immediately after setModel.
     const listener = editor.onDidChangeModel(() => queueMicrotask(() => {
       if (editorRef.current === editor) navigateWhenReady()
@@ -73,6 +77,10 @@ export function useSourceEditor(
 
   return {
     bindEditor,
+    commitBatch: (plans: readonly ReplacementFile[]) => {
+      if (!sessionId || !instance.current) throw new Error('请先打开剧本编辑器。')
+      commitModelEdits(instance.current, sessionId, plans)
+    },
     focusFile: async (path: string) => {
       if (!sessionId) return
       navigation.current = { modelPath: '/' + sessionId + '/' + path, focusOnly: true }

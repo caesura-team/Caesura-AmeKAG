@@ -1,0 +1,123 @@
+.studio-brand svg { color: var(--accent); flex-shrink: 0 }
+.studio-explorer-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap }
+.studio-app .studio-explorer-actions button { color: var(--accent); font-size: 11px; padding: 3px 6px }
+.debug-point-form select { font: inherit; padding: 6px; border-radius: 3px; border: 1px solid var(--border); color: var(--fg); background: var(--bg-input) }
+.kag-binding code + span::before { content: '= '; color: var(--fg-dim) }
+.studio-activity button { display: grid; gap: 4px; justify-items: center; font-size: 11px; line-height: 1.3 }
+.studio-app .studio-activity button[aria-pressed=true] { border-color: transparent; box-shadow: inset 2px 0 var(--accent) }
+.studio-workspace .studio-document { min-height: 0 }
+.studio-app #studio-stage-dock { flex: 0 0 var(--studio-right); min-height: 0; min-width: 0; overflow: hidden }
+.studio-app .studio-toolbar { scrollbar-width: thin }
+.studio-app:not([data-debug=idle]) .studio-toolbar .studio-action-group:nth-last-child(2),
+.studio-app:not([data-debug=idle]) .studio-toolbar .studio-action-group:nth-last-child(3) { display: none }
+.studio-app .studio-debug-controls { display: flex; align-items: center; flex-shrink: 0; gap: 2px; padding: 0 7px; border-left: 1px solid var(--border) }
+.studio-app .studio-debug-controls button { display: flex; align-items: center; gap: 5px; min-width: 28px; padding: 5px; background: transparent; border-color: transparent; color: #96c8ff }
+.studio-app .studio-debug-controls button[data-action=stop] { color: #fd9685 }
+.studio-app .studio-debug-controls button:is([data-action=debug],[data-action=restart]) { color: var(--accent) }
+.studio-debug-controls .debug-state { margin-left: 6px; color: #e6c36f; font-size: 12px; white-space: nowrap }
+.studio-app .studio-message.studio-error { max-height: 100px; overflow: auto; overflow-wrap: anywhere; justify-content: space-between }
+.studio-app .studio-message.studio-error button { white-space: nowrap }
+.studio-app:not([data-debug=idle]) .studio-status { background: #163632; color: var(--accent-strong) }
+.studio-app .studio-status button[data-issues]:not([data-issues="0"]) { color: #f7bf81 }
+.kag-sidebar, .studio-bottom { --code: 'Caesura Studio CJK', Menlo, Consolas, monospace; font-size: 12px; line-height: 1.48 }
+.kag-sidebar { height: 100%; overflow: auto; scrollbar-width: thin; padding-bottom: 10px }
+.kag-sidebar code, .kag-output, .kag-problems code { font: 12px/1.5 var(--code) }
+.kag-heading { display: flex; justify-content: space-between; gap: 4px; padding: 10px 12px }
+.kag-heading h2 { margin: 0; font-size: 13px }
+.kag-heading span { color: var(--fg-dim) }
+.kag-heading span[data-phase=paused] { color: #f5d15b }
+.kag-start { display: grid; gap: 8px; padding: 0 10px 9px }
+.kag-start .studio-primary { display: flex; align-items: center; justify-content: space-between }
+.kag-start .studio-primary kbd { border-color: #1742375c; color: inherit }
+.kag-hint, .kag-description { color: var(--fg-dim); margin: 0; font-size: 11px; line-height: 1.6; overflow-wrap: anywhere }
+.kag-description { color: var(--accent); padding: 4px 8px 7px }
+.kag-description[data-exception=true] { color: #ff928b }
+.kag-group { border-top: 1px solid var(--border) }
+.studio-app .kag-sidebar button:not(.studio-primary) { padding: 3px 5px; border-radius: 3px; border-color: transparent; min-width: 0; background: transparent }
+.studio-app .kag-sidebar button:enabled:hover, .studio-app .kag-sidebar .kag-row[aria-current=true] { background: var(--bg-hover) }
+.studio-app .kag-sidebar .kag-group-header { display: flex; align-items: center; gap: 6px; width: 100%; height: 29px; text-align: left; font-weight: 600; border-radius: 0; background: var(--bg-input); padding: 3px 9px }
+.kag-group-header small { margin-left: auto; font-size: 11px; color: var(--fg-dim); font-weight: 400 }
+.kag-group-body { padding: 5px 7px 7px }
+.kag-sidebar :is(.kag-hint,.debug-check) { padding: 3px 5px }
+.kag-row, .kag-scope, .kag-inline, .debug-check, .kag-binding { display: flex; align-items: center; gap: 5px; max-width: 100%; min-height: 25px }
+.kag-row { width: 100% }
+.kag-row input[type=checkbox], .debug-check input { flex: none; margin: 0; accent-color: var(--accent) }
+.debug-check { cursor: pointer; font-size: 12px; gap: 7px }
+.kag-row > code, .kag-row small, .kag-row button :is(code,span) { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.kag-row > code { flex: 1; text-align: left }
+.kag-row small { flex-shrink: 0; color: var(--fg-dim); font-size: 10.5px }
+.kag-row[aria-current=true] { color: var(--accent) }
+.kag-row .kag-row-action { flex-shrink: 0; font-family: system-ui; line-height: 1; color: var(--fg-dim) }
+.kag-group-body > .kag-breakpoint { gap: 1px }
+.kag-breakpoint-name { display: grid; flex: 1; text-align: left }
+.kag-breakpoint[data-verified=false] :is(code,small) { color: #eeaf69 }
+.kag-point-symbol, .kag-row .kag-row-action[aria-pressed=true] { color: #ff8f91 }
+.kag-binding { min-width: 0; flex: 1; text-align: left; color: var(--fg) }
+.kag-row .kag-binding code { color: #9dd4ff; flex: 0 1 auto; max-width: 70% }
+.kag-row .kag-binding span { color: #f3c991; flex: 1; font-family: var(--code) }
+.kag-row[data-type=number] .kag-binding span { color: #b4e09c }
+.kag-row[data-type=boolean] .kag-binding span { color: #adbefa }
+.kag-row[data-type=table] .kag-binding span { color: var(--fg-dim) }
+.kag-sidebar .kag-scope { width: 100%; color: var(--fg-dim); text-align: left }
+.kag-scope code { color: var(--accent) }
+.kag-children { border-left: 1px solid var(--border); margin-left: 8px; padding-left: 3px }
+.kag-inline { flex: 1; padding: 3px 0; min-width: 0 }
+.kag-inline button { white-space: nowrap; flex-shrink: 0 }
+.kag-inline input, .debug-point-form input:not([type=checkbox]) {
+  background: var(--bg-input); border: 1px solid var(--border); color: var(--fg); flex: 1; padding: 5px 7px;
+  font: 12px/1.45 var(--code, monospace); min-width: 0; border-radius: 3px;
+}
+.studio-app :is(.debug-point-form,.debug-review) { display: grid; gap: 11px; max-height: 92vh; overflow: auto }
+.studio-app :is(.debug-point-form,.debug-review) h2 { margin: 0; font-size: 16px }
+.debug-point-form label:not(.debug-check) { display: grid; gap: 5px }
+.studio-app :is(.debug-point-form,.debug-review) :is(code,p) { white-space: normal; color: var(--fg-dim); margin: 0; overflow-wrap: anywhere }
+.debug-review pre { padding: 10px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 2px solid currentColor }
+.debug-removed { color: #ffb6ac; background: #4e2828 }
+.debug-inserted { color: #b9eed3; background: #194139 }
+
+.studio-bottom { position: relative; display: flex; flex-direction: column; background: var(--bg-input); border-top: 1px solid var(--border); min-height: 100px; max-height: 48%; flex-shrink: 0 }
+.studio-bottom[hidden] { display: none }
+.studio-bottom-grip { cursor: row-resize; height: 6px; position: absolute; top: -3px; left: 0; right: 0; touch-action: none; z-index: 3 }
+.studio-bottom-grip:is(:hover,:focus-visible,:active) { background: var(--accent) }
+.studio-bottom header { display: flex; gap: 4px; padding: 0 8px; align-items: center; flex: none; height: 33px; border-bottom: 1px solid var(--border); overflow-x: auto }
+.studio-app .studio-bottom button { display: inline-flex; gap: 5px; align-items: center; background: transparent; border: none; border-radius: 0; color: var(--fg-dim); padding: 3px 5px; white-space: nowrap }
+.studio-app .studio-bottom button[aria-pressed=true] { color: var(--fg); box-shadow: inset 0 -2px var(--accent); height: 100% }
+.studio-bottom header button span { background: var(--bg-hover); font: 11px/1.5 var(--code); border-radius: 8px; padding: 0 5px }
+.studio-bottom-actions { margin-left: auto; display: flex; gap: 4px }
+.kag-output, .kag-problems { flex: 1; min-height: 0; overflow: auto; padding: 5px 10px; scrollbar-width: thin }
+.kag-output > div { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 2px }
+.kag-output [data-type=task] { color: var(--fg-dim) }
+.kag-output [data-type=input], .kag-output [data-type=result] { color: var(--accent) }
+.kag-output [data-type=error], .kag-problems [data-severity=error] span:first-child { color: #ff9d97 }
+.studio-app .kag-output button { color: #96c8ff; text-decoration: underline }
+.studio-app .kag-problems button { text-align: left; display: flex; width: 100%; gap: 8px; color: var(--fg) }
+.kag-problems button span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+.kag-problems code { margin-left: auto; color: var(--fg-dim) }
+.kag-problem-sources { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; color: var(--fg-dim); margin-bottom: 4px }
+.studio-app .kag-problem-sources select { width: auto; padding: 2px 6px; font: inherit; background: var(--bg-input) }
+.kag-problem-sources span { overflow-wrap: anywhere }
+.kag-console-input { display: flex; align-items: center; gap: 7px; padding: 5px 9px; border-top: 1px solid var(--border); color: var(--accent) }
+.studio-app .kag-console-input input { background: transparent; color: var(--fg); border: 0; flex: 1; min-width: 0; font: 12px/1.5 var(--code); padding: 3px 4px }
+
+.monaco-editor .kag-point::after { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: #ef7474 }
+.monaco-editor .kag-point-conditional::after { background: transparent; border: 3px solid #ef7474 }
+.monaco-editor .kag-point-log::after { background: #e99559; border-radius: 1px; transform: rotate(45deg); width: 10px; height: 10px }
+.monaco-editor .kag-point-off::after { background: #737982 }
+.monaco-editor .kag-point-unbound::after { background: transparent; border: 1px dashed #f78582 }
+.monaco-editor .kag-inline-point::before, .monaco-editor .kag-command-cursor::before {
+  content: ''; position: absolute; width: 7px; height: 7px; margin: 0 0 0 -3px;
+  border-radius: 50%; background: #ff8484; pointer-events: none;
+}
+.monaco-editor .kag-inline-off::before, .monaco-editor .kag-inline-unbound::before { background: #8a9199 }
+.monaco-editor .kag-inline-log::before { background: #e99559; border-radius: 1px }
+.monaco-editor .kag-command-cursor::before { width: 2px; height: 1.25em; background: #ffdd7a; border-radius: 0 }
+.monaco-editor .kag-current-line { background: #b592283d; border-block: 1px solid #cb9e284d }
+.monaco-editor .kag-caller-line { background: #5da7ca38 }
+.monaco-editor .kag-exception-line { background: #ce40463d }
+.monaco-editor .kag-current-arrow::before { content: ''; position: absolute; top: 5px; left: 0; border-block: 5px solid transparent; border-left: 8px solid #ffd375 }
+@media (max-width: 1100px) {
+  .studio-app:not([data-debug=idle]) .studio-layout-actions { display: none }
+  .studio-app .studio-debug-controls .debug-state { display: none }
+  .studio-app .studio-debug-controls { padding: 0 2px; gap: 0 }
+  .studio-app .studio-action-group, .studio-app .studio-toolbar { gap: 2px }
+}

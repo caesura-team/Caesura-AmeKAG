@@ -86,9 +86,10 @@ async function writeJson(filename, value) {
 }
 
 class StudioProjects {
-  constructor(userData, createWorker) {
+  constructor(userData, createWorker, retire = async () => {}) {
     this.userData = userData
     this.createWorker = createWorker
+    this.retire = retire
     this.active = null
     this.disposed = false
     this.transitions = Promise.resolve()
@@ -164,7 +165,7 @@ class StudioProjects {
 
     const old = this.active
     this.active = { workspace, worker }
-    await old?.worker.close()
+    if (old) await Promise.all([old.worker.close(), this.retire(old.workspace.sessionId)])
     return workspace
   }
 
@@ -188,7 +189,7 @@ class StudioProjects {
     await this.runTransition(async () => {
       const { worker } = this.require(sessionId)
       this.active = null
-      await worker.close()
+      await Promise.all([worker.close(), this.retire(sessionId)])
     })
   }
 
@@ -207,6 +208,33 @@ class StudioProjects {
   async read(sessionId, relative) {
     verifyPath(relative)
     return this.requestDocument(sessionId, 'document.read', { path: relative })
+  }
+
+  async createDocument(sessionId, relative, text) {
+    verifyPath(relative)
+    verifyText(text)
+    if (!/\.(?:ks|lua)$/i.test(relative)) throw studioError('INVALID_PATH', '请选择 .ks 或 .lua 文件。')
+    return this.runTransition(async () => {
+      const active = this.require(sessionId)
+      const draft = await this.loadDraft(sessionId, relative)
+      if (draft) throw studioError('DRAFT_EXISTS', '同名剧本有待恢复的草稿，请使用其他文件名。')
+      const result = await this.requestDocument(sessionId, 'document.create', { path: relative, text })
+      // The engine owns manifest precedence and entry selection. Creating
+      // story.ks can replace a Lua or nested fallback immediately.
+      try {
+        const workspace = await this.refresh(sessionId)
+        if (!workspace.documents.includes(relative)) throw studioError('PROJECT_CHANGED', '工程目录已更改。')
+        return { ...result, entry: workspace.entry, documents: workspace.documents }
+      } catch {
+        // Publication has already succeeded. Never ask the author to retry
+        // a completed write simply because a separate inventory read failed.
+        this.require(sessionId)
+        const workspace = active.workspace
+        const documents = [...new Set([...workspace.documents, relative])].sort()
+        active.workspace = { ...workspace, documents }
+        return { ...result, entry: workspace.entry, documents, refreshFailed: true }
+      }
+    })
   }
 
   async save(sessionId, relative, text, expectedRevision) {
@@ -296,9 +324,9 @@ class StudioProjects {
   async dispose() {
     this.disposed = true
     await this.transitions
-    const worker = this.active?.worker
+    const old = this.active
     this.active = null
-    await worker?.close()
+    if (old) await Promise.all([old.worker.close(), this.retire(old.workspace.sessionId)])
     await this.profileWrites
   }
 }

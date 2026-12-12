@@ -49,6 +49,96 @@ afterEach(cleanup)
 describe('Studio workbench', () => {
   afterEach(() => window.localStorage.clear())
 
+  it('retains separate Native and Web reports and opens diagnostics after the check dialog closes', async () => {
+    const checkProject = vi.fn<NonNullable<StudioBridge['checkProject']>>(async (_owner, target) =>
+      ok({ schema: 1, target, passed: false, diagnostics: [{ severity: 'error', code: 'ERROR',
+        path: 'second.ks', message: '检查结果 ' + target, line: 3, column: 2 }] }))
+    const desktop = bridge({ debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {}, checkProject })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'B', ctrlKey: true, shiftKey: true })
+    await screen.findByText('检查结果 native')
+    expect(checkProject).toHaveBeenCalledWith(project.sessionId, 'native')
+    fireEvent.click(screen.getByRole('button', { name: '问题检查' }))
+    await screen.findByLabelText('检查目标')
+    fireEvent.change(screen.getByLabelText('检查目标'), { target: { value: 'web' } })
+    await screen.findByText('检查结果 web', { selector: '.studio-problems p' })
+    fireEvent.click(screen.getByRole('button', { name: '返回编辑器' }))
+    expect(screen.getByText('检查结果 native')).toBeTruthy()
+    expect(screen.getByText('检查结果 web')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('筛选问题来源'), { target: { value: 'web' } })
+    expect(screen.queryByText('检查结果 native')).toBeNull()
+    fireEvent.click(screen.getByText('检查结果 web'))
+    await screen.findByRole('button', { name: 'second.ks', current: 'page' })
+    fireEvent.click(screen.getAllByRole('button', { name: '输出' }).at(-1)!)
+    await waitFor(() => expect(screen.getByRole('log').textContent).toContain('Web 游戏'))
+  })
+
+
+  it('preserves the hidden terminal, keeps its keystrokes local and never starts it on a shortcut', async () => {
+    const desktop = bridge({ terminal: vi.fn(), onTerminalEvent: () => () => {},
+      debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {} })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true })
+    const button = screen.getByRole('button', { name: '新建终端' })
+    fireEvent.keyDown(button, { key: 'F5' })
+    fireEvent.keyDown(button, { key: 'p', ctrlKey: true })
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(desktop.debugStart).not.toHaveBeenCalled()
+    fireEvent.keyDown(button, { key: '`', code: 'Backquote', ctrlKey: true })
+    expect(screen.queryByRole('button', { name: '新建终端' })).toBeNull()
+    expect(button.isConnected).toBe(true)
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '新建终端' })).toBe(button)
+    expect(desktop.terminal).not.toHaveBeenCalled()
+  })
+
+
+  it('runs KAG in Studio without an external editor, rejects retired events and stops on edits', async () => {
+    let notify!: Parameters<NonNullable<StudioBridge['onDebugEvent']>>[0]
+    const start = vi.fn<NonNullable<StudioBridge['debugStart']>>(async (_id, runId) => ok({ runId }))
+    const command = vi.fn<NonNullable<StudioBridge['debugCommand']>>(async (_id, _runId, input) => {
+      if (input.command === 'stack') return ok([{ name: '[ch] story.ks', id: 3, path: 'story.ks', line: 1, column: 1 }])
+      if (input.command === 'scopes') return ok([{ name: 'f', variablesReference: 8 }])
+      if (input.command === 'variables') return ok([{ name: 'score', value: '7', type: 'number', variablesReference: 0, evaluateName: 'f.score' }])
+      return ok(null)
+    })
+    const desktop = bridge({ debugStart: start, debugCommand: command,
+      onDebugEvent(callback) { notify = callback; return () => {} } })
+    render(<StudioApp bridge={desktop} />)
+    const source = await open()
+    expect(desktop.openWorkbench).toBeUndefined()
+    fireEvent.keyDown(window, { key: 'F9' })
+    fireEvent.keyDown(window, { key: 'F5' })
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+    const [sessionId, runId, options] = start.mock.calls[0]
+    expect(options.breakpoints).toEqual([expect.objectContaining({ path: 'story.ks', line: 1 })])
+    act(() => {
+      notify({ sessionId, runId: 'older', seq: 9, kind: 'output', text: '过期错误', error: true })
+      notify({ sessionId, runId, seq: 1, kind: 'stopped', reason: 'breakpoint', pauseId: 3 })
+    })
+    expect(await screen.findByText('[ch] story.ks')).toBeTruthy()
+    expect(screen.queryByText('过期错误')).toBeNull()
+    fireEvent.keyDown(window, { key: 'F10' })
+    await waitFor(() => expect(command).toHaveBeenCalledWith(sessionId, runId, { command: 'next', pauseId: 3 }))
+    fireEvent.change(source, { target: { value: '编辑新剧本' } })
+    await waitFor(() => expect(command).toHaveBeenCalledWith(sessionId, runId, { command: 'stop' }))
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('asks before saving an unsaved script for a debug build', async () => {
+    const start = vi.fn()
+    const desktop = bridge({ debugStart: start, debugCommand: vi.fn(), onDebugEvent: () => () => {} })
+    render(<StudioApp bridge={desktop} />)
+    const source = await open()
+    fireEvent.change(source, { target: { value: '未确认的新台词' } })
+    fireEvent.keyDown(window, { key: 'F5' })
+    expect(await screen.findByText('保存并调试')).toBeTruthy()
+    expect(start).not.toHaveBeenCalled()
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
   it('opens the full workbench for the current saved project and reloads clean buffers on return', async () => {
     const launch = vi.fn(async () => ok({ launched: true as const }))
     const read = vi.fn<StudioBridge['readDocument']>()

@@ -7,16 +7,18 @@ const defaults = {
   composerVisible: true,
   navigatorWidth: 232,
   composerWidth: 316,
+  stageWidth: 462,
   wordWrap: true,
   minimap: false,
 }
 
-export type PaneWidth = 'navigatorWidth' | 'composerWidth'
+export type PaneWidth = 'navigatorWidth' | 'composerWidth' | 'stageWidth'
 type Layout = typeof defaults
 
 const bounds: Record<PaneWidth, readonly [number, number]> = {
   navigatorWidth: [176, 396],
   composerWidth: [248, 460],
+  stageWidth: [300, 820],
 }
 
 function clampWidth(pane: PaneWidth, value: number) {
@@ -34,7 +36,7 @@ function restore(): Layout {
     }
     const flag = (key: 'navigatorVisible' | 'composerVisible' | 'wordWrap' | 'minimap') =>
       typeof saved[key] === 'boolean' ? saved[key] : defaults[key]
-    return { navigatorWidth: width('navigatorWidth'), composerWidth: width('composerWidth'),
+    return { navigatorWidth: width('navigatorWidth'), composerWidth: width('composerWidth'), stageWidth: width('stageWidth'),
       navigatorVisible: flag('navigatorVisible'), composerVisible: flag('composerVisible'),
       wordWrap: flag('wordWrap'), minimap: flag('minimap') }
   } catch { return defaults }
@@ -59,7 +61,10 @@ export function useWorkbenchLayout() {
 
   const navigatorMax = clampWidth('navigatorWidth', Math.floor(viewport * 0.30))
   const composerMax = clampWidth('composerWidth', Math.floor(viewport * 0.36))
-  return { layout, set, reset: () => setLayout(defaults), navigatorMax, composerMax,
+  const stageMax = clampWidth('stageWidth', Math.min(viewport * .52,
+    viewport - 366 - (layout.navigatorVisible ? Math.min(layout.navigatorWidth, navigatorMax) : 0)))
+  return { layout, set, reset: () => setLayout(defaults), navigatorMax, composerMax, stageMax,
+    stageWidth: Math.min(layout.stageWidth, stageMax),
     navigatorWidth: Math.min(layout.navigatorWidth, navigatorMax), composerWidth: Math.min(layout.composerWidth, composerMax) }
 }
 
@@ -77,8 +82,8 @@ export function PaneDivider({ pane, width, maximum, onWidth }: {
 
   return (
     <div className="studio-divider" role="separator" tabIndex={0} aria-orientation="vertical"
-      aria-label={left ? '调整左侧栏宽度' : '调整剧情制作栏宽度'}
-      aria-controls={left ? 'studio-navigator' : 'studio-composer-dock'}
+      aria-label={left ? '调整左侧栏宽度' : pane === 'stageWidth' ? '调整调试舞台宽度' : '调整剧情制作栏宽度'}
+      aria-controls={left ? 'studio-navigator' : pane === 'stageWidth' ? 'studio-stage-dock' : 'studio-composer-dock'}
       aria-valuemin={min} aria-valuemax={maximum} aria-valuenow={width}
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current) return

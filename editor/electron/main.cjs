@@ -7,6 +7,9 @@ const { StudioProjects } = require('./projects.cjs')
 const { assetDialogFilters, mintAssetPreview, serveAssetPreview } = require('./asset-preview.cjs')
 const { WorkspaceWorker, engineCandidates, studioError } = require('./workspace.cjs')
 const { StudioGameTasks } = require('./game-tasks.cjs')
+const { StudioTools } = require('./studio-tools.cjs')
+const { SourceControl } = require('./source-control.cjs')
+const { StudioTerminal } = require('./terminal.cjs')
 const { launchWorkbench, workbenchExecutable } = require('./advanced-workbench.cjs')
 
 const scheme = 'caesura'
@@ -18,6 +21,23 @@ const workbenchRoot = (!app.isPackaged && process.env.CAESURA_STUDIO_WORKBENCH_R
 let mainWindow = null
 let projects
 let gameTasks
+let studioTools
+const sourceControl = new SourceControl()
+const terminalWorker = app.isPackaged ? path.join(process.resourcesPath, 'studio-pty', 'terminal-worker.cjs')
+  : path.join(editorRoot, 'professional', 'terminal-worker.cjs')
+const terminal = new StudioTerminal({
+  worker: terminalWorker, node: () => toolchainPaths().node,
+  async authorize(workspace) {
+    if (!mainWindow || mainWindow.webContents.getURL() !== studioURL) return false
+    const reply = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', title: 'Caesura Studio', message: '在此工程打开本地终端？',
+      detail: workspace.root + '\n\n命令将以你的系统账户运行，可以读取和修改工程外的文件。请仅在信任此工程时继续。',
+      buttons: ['取消', '打开终端'], defaultId: 0, cancelId: 0, noLink: true,
+    })
+    return reply.response === 1
+  },
+  publish: event => publishToStudio('studio:terminal-event', event),
+})
 let reviewedTranslation
 let reviewedAsset
 let launchProject
@@ -51,19 +71,32 @@ function workspaceFor(root) {
   return new WorkspaceWorker(child)
 }
 
+function nodePath() {
+  return (!app.isPackaged && process.env.CAESURA_NODE) ||
+    path.join(process.resourcesPath, 'toolchain', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
+}
+
 function toolchainPaths() {
   const executable = engineExecutable()
   const engineRoot = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.dirname(executable)
   const python = (!app.isPackaged && process.env.CAESURA_STUDIO_PYTHON) ||
     path.join(process.resourcesPath, 'toolchain', 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
-  const node = (!app.isPackaged && process.env.CAESURA_NODE) ||
-    path.join(process.resourcesPath, 'toolchain', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
-  return { executable, engineRoot, python, node }
+  return { executable, engineRoot, python, node: nodePath() }
 }
 
 function gameTaskService() {
   const { executable, engineRoot, python, node } = toolchainPaths()
   return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'), node, executable)
+}
+
+function publishToStudio(channel, event) {
+  const contents = mainWindow?.webContents
+  if (contents && !contents.isDestroyed() && contents.getURL() === studioURL &&
+      projects.active?.workspace.sessionId === event.sessionId) contents.send(channel, event)
+}
+
+async function retireTools(id) {
+  await Promise.allSettled([terminal.retire(id), studioTools.retire(id), sourceControl.retire(id), gameTasks?.stopPreview()])
 }
 
 function resourcePath(address) {
@@ -145,6 +178,22 @@ function projectArgument() {
 
 function registerProjectIpc() {
   const handlers = {
+    'studio:terminal': (id, input) => terminal.request(projects.require(id).workspace, input,
+      () => projects.require(id)),
+    'studio:source-control': (id, input) => sourceControl.request(projects.require(id).workspace, input,
+      () => projects.require(id)),
+    'studio:language-query': (id, input) => studioTools.language(id, input),
+    'studio:debug-start': (id, runId, options) => studioTools.start(id, runId, options),
+    'studio:debug-command': (id, runId, input) => studioTools.command(id, runId, input),
+    'studio:preview-stop': async id => {
+      projects.require(id)
+      await gameTasks?.stopPreview()
+      projects.require(id)
+    },
+    'studio:preview-status': id => {
+      projects.require(id)
+      return { running: !!gameTasks?.active?.running }
+    },
     'studio:open-workbench': sessionId => {
       const { workspace } = projects.require(sessionId)
       const { executable, engineRoot, python, node } = toolchainPaths()
@@ -165,6 +214,7 @@ function registerProjectIpc() {
       if (result) throw studioError('GUIDE_UNAVAILABLE', result)
     },
     'studio:initial-project': () => {
+      if (projects.active) return projects.active.workspace
       launchProject ??= projects.open(projectArgument())
       return launchProject
     },
@@ -189,6 +239,7 @@ function registerProjectIpc() {
       return selected.canceled || !source ? null : projects.importAsset(id, source, kind)
     },
     'studio:read-document': (id, relative) => projects.read(id, relative),
+    'studio:create-document': (id, relative, text) => projects.createDocument(id, relative, text),
     'studio:save-document': (id, relative, text, revision) => projects.save(id, relative, text, revision),
     'studio:load-draft': (id, relative) => projects.loadDraft(id, relative),
     'studio:store-draft': (id, draft) => projects.storeDraft(id, draft),
@@ -321,6 +372,9 @@ function registerProjectIpc() {
 }
 
 async function createWindow() {
+  const additionalArguments = []
+  if (fs.existsSync(workbenchExecutable(workbenchRoot))) additionalArguments.push('--studio-workbench')
+  if (fs.existsSync(terminalWorker) && fs.existsSync(nodePath())) additionalArguments.push('--studio-terminal')
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -330,13 +384,22 @@ async function createWindow() {
     backgroundColor: '#1e1e2e',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: fs.existsSync(workbenchExecutable(workbenchRoot)) ? ['--studio-workbench'] : [],
+      additionalArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
     },
   })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  function detachRenderer() {
+    launchProject = Promise.resolve(null)
+    reviewedTranslation = reviewedAsset = undefined
+    if (projects.active) void retireTools(projects.active.workspace.sessionId)
+  }
+  mainWindow.webContents.on('render-process-gone', detachRenderer)
+  mainWindow.webContents.on('did-start-navigation', ({ isSameDocument, isMainFrame }) => {
+    if (isMainFrame && !isSameDocument && launchProject) detachRenderer()
+  })
   mainWindow.webContents.on('will-navigate', event => event.preventDefault())
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault())
   mainWindow.webContents.on('will-prevent-unload', event => {
@@ -359,7 +422,12 @@ if (!app.requestSingleInstanceLock()) {
     if (!fs.existsSync(path.join(rendererRoot, 'index.html'))) {
       throw new Error('Studio UI is missing. Run npm run build in the editor directory before local development.')
     }
-    projects = new StudioProjects(app.getPath('userData'), workspaceFor)
+    projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools)
+    studioTools = new StudioTools({
+      projects, tasks: gameTaskService,
+      professional: path.join(app.isPackaged ? process.resourcesPath : editorRoot, 'professional'),
+      publish: event => publishToStudio('studio:debug-event', event),
+    })
     installProtocol()
     session.defaultSession.setPermissionCheckHandler(() => false)
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
@@ -374,7 +442,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', event => {
     if (quitting || !projects) return
     event.preventDefault()
-    Promise.allSettled([projects.dispose(), gameTasks?.dispose()]).finally(() => {
+    projects.dispose().finally(() => gameTasks?.dispose()).finally(() => {
       quitting = true
       app.quit()
     })

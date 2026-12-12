@@ -15,7 +15,8 @@ const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undef
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
-  '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch',
+  '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch', '--integrated',
+  '--language', '--authoring', '--inline', '--win-terminal',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -149,7 +150,7 @@ async function runStudio(name, action, binary, forceExit) {
       // viewport spans. Request a compositor image while boot is settling.
       await call('Page.captureScreenshot', { format: 'png' })
       await until(() => evaluate('Boolean(document.querySelector(".monaco-editor .view-line"))'), 'the Monaco input')
-      await action({ call, evaluate })
+      await action({ call, evaluate, pid: studio.pid })
     } catch (error) {
       const pageText = await evaluate('document.body?.innerText').catch(() => null)
       await writeFile(path.join(evidenceDirectory, name + '-failure.txt'), pageText || '(empty document)')
@@ -194,12 +195,21 @@ async function runStudio(name, action, binary, forceExit) {
 async function appendSource({ call, evaluate }, text) {
   await call('Page.bringToFront')
   await call('Emulation.setFocusEmulationEnabled', { enabled: true })
-  const point = await evaluate(`(() => {
-    const bounds = document.querySelector(".monaco-editor .view-line").getBoundingClientRect()
-    return { x: bounds.left + 15, y: bounds.top + bounds.height / 2 }
-  })()`)
-  await call('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 })
-  await call('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 })
+  // The project tree and composer can still change the editor's bounds once
+  // Monaco has painted its first spans. Do not type until the click really landed.
+  await until(async () => {
+    const point = await evaluate(`(() => {
+      const line = document.querySelector(".monaco-editor .view-line")
+      if (!line || document.fonts.status !== 'loaded') return
+      const bounds = line.getBoundingClientRect()
+      const x = bounds.left + 15, y = bounds.top + bounds.height / 2
+      if (bounds.height && document.elementFromPoint(x,y)?.closest('.monaco-editor')) return { x, y }
+    })()`)
+    if (!point) return false
+    await call('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', buttons: 1, button: 'left', clickCount: 1 })
+    await call('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', buttons: 0, button: 'left', clickCount: 1 })
+    return evaluate('!!document.activeElement?.closest(".monaco-editor")')
+  }, 'a focused Monaco input at its final layout position')
   const end = process.platform === 'darwin'
     ? { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 4 }
     : { key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 }
@@ -382,7 +392,7 @@ if (checkRecovery) {
 
 if (modes.includes('--workbench-launch')) {
   await withStudio('workbench-launch', async ({ evaluate }) => {
-    const launch = button('专业工作区')
+    const launch = '(' + button('外部编辑器') + ' || ' + button('专业工作区') + ')'
     await until(() => evaluate(`Boolean(${launch}) && !(${launch}).disabled`), 'the bundled workbench action')
     await evaluate(`(${launch}).click()`)
     await until(() => evaluate('document.body.innerText.includes("专业工作区已启动")'), 'the workbench process')
@@ -405,6 +415,32 @@ if (modes.includes('--workbench-launch')) {
         line => line.textContent.includes('从专业工作区保存'))`), 'external chapter and saved dialogue refresh')
     console.log('Studio launched Code-OSS for the selected project using the packaged entry point.')
   })
+}
+
+if (modes.includes('--win-terminal')) {
+  assert.equal(process.platform, 'win32')
+  const { verifyWindowsTerminal } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyWindowsTerminal({ project, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--authoring')) {
+  const { verifyAuthoring } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyAuthoring({ project, filename, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--inline')) {
+  const { verifyInline } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyInline({ project, filename, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--language')) {
+  const { verifyLanguage } = await import('../editor/electron/integrated.smoke.mjs')
+  await verifyLanguage({ project, filename, evidenceDirectory, withStudio, until, saveDocument })
+}
+
+if (modes.includes('--integrated')) {
+  const { verifyIntegrated } = await import('../editor/electron/integrated.smoke.mjs')
+  await verifyIntegrated({ project, filename, evidenceDirectory, withStudio, until, saveDocument })
 }
 
 if (modes.includes('--workbench')) {

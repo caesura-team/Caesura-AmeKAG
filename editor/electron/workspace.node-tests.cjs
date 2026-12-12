@@ -18,11 +18,39 @@ async function fixture(t) {
   return { one, two, userData }
 }
 
+test('creating a first KAG file asks the engine to reselect the entry and preserves acknowledged creation on a refresh fault', async t => {
+  const { one, userData } = await fixture(t)
+  const documents = ['entry.lua']
+  const projects = new StudioProjects(userData, root => ({
+    async request(method, params) {
+      if (method === 'workspace.info') {
+        if (documents.length > 2) throw new Error('refresh unavailable')
+        return { root, name: '项目', entry: documents.at(-1), documents: documents.slice() }
+      }
+      assert.equal(method, 'document.create')
+      documents.push(params.path)
+      return { ...params, revision: 'a'.repeat(64) }
+    },
+    async close() {},
+  }))
+  t.after(() => projects.dispose())
+  const { sessionId } = await projects.open(one)
+  const first = await projects.createDocument(sessionId, 'story.ks', '*start\n')
+  assert.equal(first.entry, 'story.ks')
+  assert.equal(projects.require(sessionId).workspace.entry, 'story.ks')
+  const extra = await projects.createDocument(sessionId, 'another.ks', '*more\n')
+  assert.equal(extra.path, 'another.ks')
+  assert.equal(extra.entry, 'story.ks')
+  assert.ok(projects.require(sessionId).workspace.documents.includes('another.ks'))
+})
+
+
 test('a cancelled or failed switch leaves the current project usable and success invalidates it', async (t) => {
   const { one, two, userData } = await fixture(t)
   const canonicalOne = await fs.realpath(one)
   const canonicalTwo = await fs.realpath(two)
   const closed = []
+  const retired = []
   let rejectSecond = true
   const projects = new StudioProjects(userData, (root) => ({
     async request(method, params) {
@@ -33,19 +61,26 @@ test('a cancelled or failed switch leaves the current project usable and success
       return { path: params.path, text: '新台词', revision: 'a'.repeat(64) }
     },
     close() { closed.push(root) },
-  }))
+  }), async id => { retired.push(id) })
   t.after(() => projects.dispose())
   const first = await projects.open(one)
   assert.equal(await projects.open(null), null)
   await assert.rejects(projects.open(two), /worker unavailable/)
   assert.equal((await projects.read(first.sessionId, 'story.ks')).text, '新台词')
   assert.deepEqual(closed, [canonicalTwo])
+  assert.deepEqual(retired, [])
   rejectSecond = false
   const second = await projects.open(two)
   assert.notEqual(first.sessionId, second.sessionId)
   await assert.rejects(projects.read(first.sessionId, 'story.ks'), { code: 'STALE_SESSION' })
   assert.deepEqual(closed, [canonicalTwo, canonicalOne])
+  assert.deepEqual(retired, [first.sessionId])
   assert.deepEqual((await projects.recentProjects()).map(item => item.root), [canonicalTwo, canonicalOne])
+  await projects.close(second.sessionId)
+  assert.deepEqual(retired, [first.sessionId, second.sessionId])
+  const last = await projects.open(one)
+  await projects.dispose()
+  assert.deepEqual(retired, [first.sessionId, second.sessionId, last.sessionId])
 })
 
 test('drafts survive restart and conditional clear cannot delete newer typing', async (t) => {

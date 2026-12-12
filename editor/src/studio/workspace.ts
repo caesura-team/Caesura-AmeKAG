@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { exportFinished, request, type StudioAssetReferenceReport, type StudioBridge, type StudioDocument, type StudioDraft, type StudioExportJob, type StudioRecentProject, type StudioResult, type StudioTemplate, type StudioWorkspace } from './bridge'
 import { applySourceChanges, displaySource, type SourceChange } from './sourceText'
+import type { ReplacementFile } from './searchReplace'
 
 interface OpenDocument {
   saved: StudioDocument
@@ -48,7 +49,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   }, [])
 
   useEffect(() => {
-    if (!state.workbenchOpened) return
+    if (!state.workbenchOpened && !bridge.debugStart) return
     let stopped = false
     let refreshing = false
     async function refreshSavedBuffers() {
@@ -186,6 +187,95 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }))
   }
 
+  async function createDocument(path: string, text: string) {
+    const { project, files, busy, reading, switchRequest } = live.current
+    const create = bridge.createDocument
+    if (!project || !create || busy || reading || switchRequest) throw new Error('请稍后再新建剧本。')
+    if (project.documents.includes(path) || files.some(file => file.saved.path === path)) {
+      throw new Error('同名剧本已存在，请选择其他名称。')
+    }
+    update(current => ({ ...current, busy: true, error: undefined }))
+    try {
+      const reply = await request(() => create(project.sessionId, path, text))
+      if (live.current.project?.sessionId !== project.sessionId) return
+      if (!reply.ok) {
+        const messages: Record<string, string> = {
+          DOCUMENT_EXISTS: '同名文件已存在，未覆盖任何内容。', INVALID_PATH: '文件名无效或目录不可用。',
+          NOT_FOUND: '目录不存在。请选择已有目录或 assets/script。', WRITE_FAILED: '无法创建剧本，请检查目录写入权限。',
+        }
+        throw new Error(messages[reply.error.code] ?? reply.error.message)
+      }
+      const { entry = project.entry, documents, refreshFailed, ...saved } = reply.value
+      if (saved.path !== path || saved.text !== text) throw new Error('新建结果不一致，请刷新工程。')
+      update(current => ({ ...current, active: path, readError: undefined,
+        project: { ...project, entry, documents: documents ?? [...new Set([...project.documents, path])].sort() },
+        error: refreshFailed ? '文件已创建，工程目录刷新失败。请重新打开工程以确认运行入口。' : undefined,
+        files: [...current.files, { saved, text, saving: false }] }))
+    } finally {
+      if (live.current.project?.sessionId === project.sessionId) update(current => ({ ...current, busy: false }))
+    }
+  }
+
+  async function replaceDocuments(changes: readonly ReplacementFile[], commit: (files: readonly ReplacementFile[]) => void) {
+    const { project, files, busy, reading, switchRequest } = live.current
+    if (!project || busy || reading || switchRequest || files.some(file => file.saving)) throw new Error('请先完成当前操作。')
+    if (!changes.length || changes.length > 32 || new Set(changes.map(item => item.path)).size !== changes.length) {
+      throw new Error('请重新选择需替换的文件。')
+    }
+    update(current => ({ ...current, busy: true, error: undefined, projectResult: undefined }))
+    const prepared = new Map<string, OpenDocument>()
+    try {
+      for (const change of changes) {
+        const { path, source, edits } = change
+        const stale = () => new Error(path + ' 的内容已变化或包含未处理的草稿，请重新检查。')
+        if (!project.documents.includes(path) || !edits.length) throw stale()
+        const existing = files.find(file => file.saved.path === path)
+        if (existing?.conflict || existing?.draft) throw stale()
+        const disk = await request(() => bridge.readDocument(project.sessionId, path))
+        if (!disk.ok || disk.value.path !== path || disk.value.revision !== (existing?.saved.revision ?? change.revision)) throw stale()
+        if (!existing) {
+          const draft = await request(() => bridge.loadDraft(project.sessionId, path))
+          if (!draft.ok || (draft.value && draft.value.text !== disk.value.text)) throw stale()
+        }
+        const raw = existing?.text ?? disk.value.text
+        if (displaySource(raw) !== source) throw stale()
+        let end = 0, next = ''
+        for (const edit of edits) {
+          const { rangeOffset: start, rangeLength: length } = edit
+          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length) || length < 1 ||
+              start < end || start + length > source.length) throw stale()
+          next += source.slice(end, start) + edit.text
+          end = start + length
+        }
+        const text = applySourceChanges(raw, next + source.slice(end), edits)
+        if (new TextEncoder().encode(text).length > 2 * 1024 * 1024 || /[\u0000\uD800-\uDFFF]/u.test(text)) {
+          throw new Error(path + ' 替换后超过 2 MiB 或包含无效字符。')
+        }
+        prepared.set(path, { saved: existing?.saved ?? disk.value, text, saving: false })
+      }
+      const latest = live.current
+      if (latest.project?.sessionId !== project.sessionId || latest.switchRequest || latest.files !== files) {
+        throw new Error('替换期间工作区已变化，请重新预览。')
+      }
+      // All reads and revision checks precede this synchronous edit group.
+      // While busy, Monaco's change callbacks must not publish partial state.
+      commit(changes)
+      const added = [...prepared.values()].filter(item => !files.some(file => file.saved.path === item.saved.path))
+      const count = changes.reduce((sum, item) => sum + item.edits.length, 0)
+      update(current => ({ ...current, active: changes[0].path,
+        files: [...files.map(file => prepared.get(file.saved.path) ?? file), ...added],
+        projectResult: { message: '已在 ' + prepared.size + ' 个文件中替换 ' + count + ' 处，尚未保存。' } }))
+      await Promise.all([...prepared.keys()].map(path => queueDraft(project, path)))
+    } catch (error) {
+      if (live.current.project?.sessionId === project.sessionId) {
+        update(current => ({ ...current, error: (error as Error).message }))
+      }
+      throw error
+    } finally {
+      if (live.current.project?.sessionId === project.sessionId) update(current => ({ ...current, busy: false }))
+    }
+  }
+
   async function showProject(project: StudioWorkspace | null) {
     if (project?.sessionId === live.current.project?.sessionId) return
 
@@ -260,7 +350,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     if (!project || !file || file.saving || file.draft || file.conflict) return false
     if (!dirty(file)) return true
     const submitted = file.text
-    update((current) => ({ ...current, error: undefined }))
+    update((current) => ({ ...current, error: undefined, projectResult: undefined }))
     updateFile(path, (current) => ({ ...current, saving: true }))
     const result = await request(() => bridge.saveDocument(project.sessionId, path, submitted, file.saved.revision))
     if (live.current.project?.sessionId !== project.sessionId) return false
@@ -534,8 +624,9 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   return {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
-    openDocument, closeDocument, edit, save, saveAll, resolveDraft, compareDisk, resolveConflict,
+    openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, resolveConflict,
     askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
+    previewStopped: () => update(current => ({ ...current, projectResult: { message: '预览已停止' } })),
     openGuide: async () => {
       if (!bridge.openGuide) return
       const result = await request(bridge.openGuide)
