@@ -431,7 +431,6 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     audio: { lua: () => {} },
     transform: { lua: () => {} }, vfx: { lua: () => {}, flash: () => {}, shake: () => {}, quake: () => {} },
     flow: { scene_cache: () => {}, load_scene: () => {} },
-    replay: { get_mode: () => 'off', save: () => {}, event_count: () => 0, load: () => {}, set_mode: () => {} },
     pool: {}, config: { ai: () => {} }, system: { lua: () => {} },
     settings: {},
     // System-UI modules: the desktop engine opens overlay screens; the web
@@ -489,6 +488,11 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     end
     backend = _G['backend']
     layers = _G['layers']
+    -- Replay is disabled on this host. Keep the same no-op contract local
+    -- to this VM so polling it on every tick/click never calls out to JS.
+    local function noop() end
+    _G.replay = {get_mode=function() return 'off' end, event_count=function() return 0 end,
+      save=noop, load=noop, set_mode=noop}
     -- Round 77: wasmoon marshals a JS binding object as userdata, but
     -- scripts/palette.lua gates every LUT op on a type(backend) == table
     -- (lut_available). Copy the JS backend fields into a real Lua table so
@@ -961,7 +965,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         local snaps = layers.snapshot()
         local out = {}
         for i, s in ipairs(snaps) do
-          out[i] = { id = s.id, name = s.name, tag = s.tag, x = s.x, y = s.y, w = s.w, h = s.h, visible = s.visible, opacity = s.opacity, z = s.z, texture = s.texture }
+            out[i] = { id = s.id, name = s.name, tag = s.tag, x = s.x, y = s.y, w = s.w, h = s.h, visible = s.visible, opacity = s.opacity, z = s.z, texture = s.texture, character_image = s.character_image }
         end
         return out
       `)

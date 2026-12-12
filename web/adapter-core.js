@@ -178,7 +178,7 @@ export class AdapterCore {
       dirty: true, quake: {}, shake: {}, fade: {},
     }
     for (const key of ['scale', 'scaleX', 'scaleY', 'rotation', 'originX', 'originY', 'alpha',
-      'pos_x', 'pos_y', 'clipX', 'clipY', 'clipW', 'clipH', 'imgX', 'imgY', 'imgW', 'imgH']) {
+      'pos_x', 'pos_y', 'clipX', 'clipY', 'clipW', 'clipH', 'imgX', 'imgY', 'imgW', 'imgH', 'character_image']) {
       if (opts[key] !== undefined) node[key] = opts[key]
     }
     this._layerInstances.add(node)
@@ -322,6 +322,7 @@ export class AdapterCore {
   setLayerImage(node, texId) {
     const n = this._canon(node)
     if (!n) return
+    if (n.character_image) n.character_image = false
     this.setLayerProperty(n, 'texture', texId ?? null)
     this._log('layer.image', { name: n.name, tex: texId })
   }

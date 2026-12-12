@@ -154,7 +154,7 @@ function CharacterCommands.csp(ctx, params)
     end
 
     local node = get_or_create_layer(layerName)
-    layers.set_layer_image(node, tex, nil, nil, nil, nil)
+    layers.set_layer_image(node, tex, nil, nil, nil, nil, true)
     layers.set_layer_visible(node, true)
     layers.move_layer(node, params.x or 0, params.y or 0)
     if params.z ~= nil then layers.set_z(node, params.z) end
@@ -176,8 +176,15 @@ function CharacterCommands.csd(ctx, params)
     local node = layers.find(layerName) or layers.get(layerName)
     if node then
         layers.set_layer_visible(node, false)
+        -- A pre-sized character can own a viewport. Keeping it after
+        -- dropping the image makes the cleared layer impossible to save.
+        if node.character_image and node.rt and node.rt ~= 0 then
+            require("rtt").release(node.rt, node.w, node.h)
+            node.rt = nil
+        end
         node.tex = nil
         node.texture = nil
+        node.character_image, node.natural_w, node.natural_h = nil, nil, nil
     end
     if ctx.layers then ctx.layers[layerName] = nil end
     if ctx.characters then ctx.characters[layerName] = nil end

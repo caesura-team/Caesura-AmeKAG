@@ -51,11 +51,15 @@ local function source_value(source)
     error("Invalid saved texture origin",0)
 end
 
-local function node_value(node)
-    if type(node)~="table" or type(node.id)~="string" or #node.id==0 or #node.id>128 then
+-- The caller supplies the parent ID and the resolved asset description.
+-- Capture validates live scalar fields directly into a fresh declaration;
+-- retaining a live parent or copying a whole intermediate node is unnecessary.
+local function node_value(node,parent,source)
+    local id=type(node)=="table" and node.id
+    if type(id)~="string" or #id==0 or #id>128 then
         error("Invalid saved layer identity",0)
     end
-    local result = {id=node.id,parent=node.parent,source=source_value(node.source)}
+    local result = {id=id,parent=parent,source=source_value(source)}
     for _,rule in ipairs(scalar_rules) do
         local key=rule[1]
         local value=node[key]
@@ -64,8 +68,13 @@ local function node_value(node)
             result[key]=value
         end
     end
-    if node.visible~=nil and type(node.visible)~="boolean" then error("Invalid saved visibility",0) end
-    result.visible=node.visible~=false
+    local visible,character=node.visible,node.character_image
+    if visible~=nil and type(visible)~="boolean" then error("Invalid saved visibility",0) end
+    result.visible=visible~=false
+    if character~=nil and type(character)~="boolean" then
+        error("Invalid saved character image marker",0)
+    end
+    result.character_image=character
     for _,key in ipairs(named_fields) do
         local value=node[key]
         if value~=nil then
@@ -88,18 +97,17 @@ function M.capture()
             if node[key] and node[key].active then error("Cannot save an active layer effect",0) end
         end
         if node.userdata~=nil then error("Cannot save an opaque layer payload",0) end
-        local record={id=node.id,parent=parent,visible=node.visible,name=node.name,
-            tag=node.tag,blend_mode=node.blend_mode}
-        for _,key in ipairs(scalar_fields) do record[key]=node[key] end
+        local source
         local texture=node.tex or node.texture or 0
         if texture~=0 then
             if not api or type(api.describe_texture)~="function" then error("Texture capture unavailable",0) end
-            record.source=assert(api.describe_texture(texture))
+            source=assert(api.describe_texture(texture))
         elseif node.rt and node.rt~=0 then
             error("Cannot save an RTT without a reconstructible image",0)
         end
-        nodes[#nodes+1]=node_value(record)
-        for _,child in ipairs(node.children or {}) do walk(child,node.id,depth+1) end
+        local record=node_value(node,parent,source)
+        nodes[#nodes+1]=record
+        for _,child in ipairs(node.children or {}) do walk(child,record.id,depth+1) end
     end
     -- Web can transfer the complete tree in one bridge call. The resulting
     -- detached Lua values still pass the same source/shape/limit validation.
@@ -123,7 +131,7 @@ function M.discard(prepared)
     return #errors==0,table.concat(errors,"; ")
 end
 
-function M.prepare(description)
+function M.prepare(description, characters)
     if description==nil then description={version=1,nodes={{id="_root"}}} end
     description=copy(description)
     if type(description)~="table" or description.version~=1 or type(description.nodes)~="table" or #description.nodes==0
@@ -131,7 +139,8 @@ function M.prepare(description)
     local prepared={nodes={},images={},api=rawget(_G,"Restore"),used=false}
     local known,by_source={},{}
     for i,node in ipairs(description.nodes) do
-        local record=node_value(node)
+        if type(node)~="table" then error("Invalid saved layer identity",0) end
+        local record=node_value(node,node.parent,node.source)
         if known[record.id] or (i==1 and (record.id~="_root" or record.parent~=nil))
             or (i>1 and not known[record.parent]) then error("Invalid saved layer parent/order",0) end
         local depth=i==1 and 0 or known[record.parent]+1
@@ -144,6 +153,14 @@ function M.prepare(description)
                 error("Saved layer target exceeds viewport limits",0)
             end
             local s=record.source
+            -- Older saves predate the explicit marker. A name alone is
+            -- insufficient: dialogue also registers speakers in characters.
+            if record.character_image==nil and type(characters)=="table" and s.kind=="asset" then
+                local character=characters[record.tag or record.name or record.id]
+                if type(character)=="table" and character.chara and character.file==s.path then
+                    record.character_image=true
+                end
+            end
             local key=s.kind=="asset" and "asset:"..s.path
                 or string.format("color:%d:%d:%d:%d",s.r,s.g,s.b,s.a)
             local image=by_source[key]
@@ -167,6 +184,7 @@ function M.prepare(description)
             if not number(w,1,16384,true) or not number(h,1,16384,true) then
                 error("Invalid prepared image dimensions",0)
             end
+            image.width,image.height=w,h
             bytes=bytes+w*h*4
             if bytes>256*1024*1024 then error("Prepared layer pixels exceed 256 MiB",0) end
         end
@@ -230,6 +248,10 @@ function M.apply(prepared,owner)
             node.visible,node.name,node.tag=record.visible,record.name,record.tag
             node.blend_mode=record.blend_mode or "alpha"
             node.tex=record.image and record.image.id or 0
+            node.character_image=record.character_image
+            if record.character_image and record.image and node.w==0 and node.h==0 then
+                node.natural_w,node.natural_h=record.image.width,record.image.height
+            end
             if record.image and (node.w or 0)>0 and (node.h or 0)>0 then
                 node.rt=rtt.acquire(node.w,node.h)
                 if not number(node.rt,1,4294967295,true) then error("Required layer RTT creation failed",0) end

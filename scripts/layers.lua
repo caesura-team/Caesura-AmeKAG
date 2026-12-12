@@ -278,6 +278,14 @@ function Layers.forEach(fn)
     end
 end
 
+-- Natural sprite extents affect rendering and picking, never RTT geometry.
+local function draw_size(node)
+    if node.character_image and node.w == 0 and node.h == 0 then
+        return node.natural_w or 0, node.natural_h or 0
+    end
+    return node.w or 0, node.h or 0
+end
+
 -- ═══════════════════════════════════════════════════════════════════════════
 --  Layers.pick(px, py) → hits[]
 --    IDE preview-frame hit test (round 23 /api/pick). DFS over the node
@@ -293,7 +301,7 @@ function Layers.pick(px, py)
         if node.visible == false then return end
         if node.opacity ~= nil and node.opacity <= 0 then return end
         local x, y = node.x or 0, node.y or 0
-        local w, h = node.w or 0, node.h or 0
+        local w, h = draw_size(node)
         if w > 0 and h > 0 and px >= x and px <= x + w and py >= y and py <= y + h then
             hits[#hits + 1] = {
                 id = node.id, name = node.name, z = node.z or 0, depth = depth,
@@ -475,7 +483,8 @@ end
 
 function Layers.get_world_rect(node)
     local wx, wy = Layers.get_world_pos(node)
-    return { x = wx, y = wy, w = node.w or 0, h = node.h or 0 }
+    local w, h = draw_size(node)
+    return { x = wx, y = wy, w = w, h = h }
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -490,8 +499,7 @@ function Layers.hit_test(x, y)
         if not node or not node.visible then return nil end
         local nx = sx + (node.x or 0)
         local ny = sy + (node.y or 0)
-        local nw = node.w or 0
-        local nh = node.h or 0
+        local nw, nh = draw_size(node)
 
         -- check children from topmost (highest z) to bottommost
         local children = node.children or {}
@@ -683,8 +691,7 @@ function Layers.render()
             cmds[base + 3]  = node.rt or 0
             cmds[base + 4]  = wx
             cmds[base + 5]  = wy
-            cmds[base + 6]  = node.w or 0
-            cmds[base + 7]  = node.h or 0
+            cmds[base + 6], cmds[base + 7] = draw_size(node)
             cmds[base + 8]  = node.opacity or 255
             cmds[base + 9]  = blend_lib.resolve(node.blend_mode or "alpha")
             cmds[base + 10] = node.scale or node.scaleX or 1.0
@@ -775,17 +782,55 @@ function Layers.compose_children(node)
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
---  Layers.set_layer_image(node, tex_id, ix, iy, iw, ih)
+--  Layers.set_layer_image(node, tex_id, ix, iy, iw, ih, character)
 --    Assign a texture to a layer. Auto-set size from image rect.
 -- ═══════════════════════════════════════════════════════════════════════════
 
-function Layers.set_layer_image(node, tex_id, ix, iy, iw, ih)
+-- Older standalone players expose decoded dimensions only on a prepared
+-- restore ticket. Cache just the two numbers in this layer-tree lifetime.
+local legacy_sizes = setmetatable({}, {__mode="k"})
+local function natural_size(texture)
+    local api = rawget(_G, "Restore")
+    if not api then return end
+    if api.texture_size then
+        local w, h = api.texture_size(texture)
+        if w then return w, h end
+        return
+    end
+    if not (api.describe_texture and api.prepare_image and api.image_info and api.discard_image) then return end
+    local source = api.describe_texture(texture)
+    if not source or source.kind ~= "asset" then return end
+    local root = Layers.get_root()
+    local sizes = legacy_sizes[root] or {}
+    local size = sizes[source.path]
+    if not size then
+        local ticket = api.prepare_image(source.path)
+        if not ticket then return end
+        local w,h = api.image_info(ticket)
+        api.discard_image(ticket)
+        if not w then return end
+        size = {w,h}
+        sizes[source.path], legacy_sizes[root] = size, sizes
+    end
+    return size[1], size[2]
+end
+
+function Layers.set_layer_image(node, tex_id, ix, iy, iw, ih, character)
     if not node then return end
     node.tex = tex_id  -- texture id (separate from RTT handle)
     node.imgX = ix; node.imgY = iy; node.imgW = iw; node.imgH = ih
     if iw and ih then
         node.w = iw
         node.h = ih
+    end
+    node.natural_w, node.natural_h = nil, nil
+    if character then
+        node.character_image = true
+        if node.w == 0 and node.h == 0 then
+            node.natural_w, node.natural_h = natural_size(tex_id)
+        end
+    elseif node.character_image then
+        node.character_image = false
     end
     Layers.mark_dirty(node)
 end

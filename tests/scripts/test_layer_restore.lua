@@ -181,6 +181,32 @@ hostOwner={}
 check("host install failure clears its partial tree and ownership",not pcall(state.apply,state.prepare(saved),hostOwner)
     and Layers.count()==1 and next(hostOwner._restoredTextures or {})==nil)
 Layers.install_prepared=nil
+do
+    Layers.init()
+    local hero=Layers.add_layer(nil,{name="hero",id="hero",tag="hero",w=0,h=0})
+    hero.tex,hero.character_image=1,true
+    local imageInfo=Restore.image_info
+    Restore.image_info=function() return 320,640 end
+    local scene=state.capture()
+    check("capture keeps character intent without an RTT size",scene.nodes[2].character_image==true and scene.nodes[2].w==0)
+    local function render_saved(characters,w,h)
+        local owner={}
+        assert(state.apply(state.prepare(scene,characters),owner))
+        Layers.render()
+        local result=trace[1][3]==w and trace[1][4]==h and not Layers.get("hero").rt
+        assert(state.stop(owner))
+        return result
+    end
+    check("restored csp reuses prepared size",render_saved(nil,320,640))
+    scene.nodes[2].character_image=nil
+    check("legacy csp derives size from matching character",render_saved({hero={chara="Hero",file="assets/a.bmp"}},320,640))
+    check("unrelated layer stays zero",render_saved({hero={chara="Hero",file="assets/other.bmp"}},0,0))
+    scene.nodes[2].character_image=false
+    check("generic replacement suppresses legacy inference",render_saved({hero={chara="Hero",file="assets/a.bmp"}},0,0))
+    scene.nodes[2].character_image="true"
+    check("invalid saved character flag rejected",not pcall(state.prepare,scene))
+    Restore.image_info=imageInfo
+end
 -- All declared numeric fields retain the same capture-domain boundaries.
 -- Capture does not allocate images/RTTs, so 16384 geometry is distinct from
 -- prepare's later backend texture-size/resource refusal.

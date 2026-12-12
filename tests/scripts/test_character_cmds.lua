@@ -177,5 +177,66 @@ end
 -- ── backend mock actually recorded load_texture calls (contract lock).
 check("backend.load_texture called", #loaded_files > 0)
 
+-- Natural size belongs to the draw, not the RTT allocation or the next image.
+do
+    local ctx, reads, queries, discarded = {}, 0, 0, 0
+    local saved = _G.Restore
+    _G.Restore = {
+        texture_size = function(id)
+            queries = queries + 1
+            return 800 + queries, 900
+        end,
+        describe_texture = function() return {kind="asset",path="assets/char/old.png"} end,
+        prepare_image = function(path) reads=reads+1; return {path=path} end,
+        image_info = function() return 320, 640 end,
+        discard_image = function() discarded=discarded+1 end,
+    }
+    local function draw(name, width, height)
+        layers.render()
+        local node = layers.get(name)
+        for i=#calls,1,-1 do
+            if calls[i].method == "submit_batch" then
+                local batch = calls[i].args[1]
+                for j=1,batch[1] do
+                    local base = 1+(j-1)*16
+                    if batch[base+1]==node.view_id then
+                        return batch[base+6]==width and batch[base+7]==height
+                    end
+                end
+                break
+            end
+        end
+        return false
+    end
+    layers.init()
+    Char.csp(ctx,{layer="sprite",name="hero"})
+    local sprite = node("sprite")
+    check("csp submits native image dimensions",draw("sprite",801,900) and draw("sprite",801,900))
+    local rect=layers.get_world_rect(sprite)
+    check("character picking uses the drawn size",rect.w==801 and rect.h==900
+        and layers.hit_test(780,890)==sprite and #layers.pick(780,890)==1)
+    check("csp queries texture once without CPU decode or RTT",queries==1 and reads==0
+        and sprite.w==0 and sprite.h==0 and not sprite.rt)
+    Char.csp(ctx,{layer="sprite",name="hero2"})
+    check("replacement character uses new dimensions",draw("sprite",802,900))
+    layers.set_layer_image(sprite,sprite.tex)
+    check("generic image cannot inherit csp size even on same texture",draw("sprite",0,0))
+    layers.add_layer(nil,{id="manual",name="manual",w=111,h=222})
+    Char.csp(ctx,{layer="manual",name="hero"})
+    check("explicit layer dimensions win",draw("manual",111,222) and queries==2)
+    Char.csd(ctx,{layer="manual"})
+    check("deleting a fixed-size character leaves no unowned RTT",not node("manual").rt)
+    Char.csp(ctx,{layer="manual",name="hero"})
+    check("re-show on fixed layer retains explicit size",draw("manual",111,222))
+    Restore.texture_size=nil
+    Char.csp(ctx,{layer="sprite",name="old"})
+    check("legacy runtime decodes dimensions once",draw("sprite",320,640) and reads==1 and discarded==1)
+    Char.csd(ctx,{layer="sprite"})
+    check("csd clears intrinsic draw metadata",not sprite.natural_w and not sprite.natural_h)
+    Char.csp(ctx,{layer="sprite",name="old"})
+    check("legacy re-show reuses source dimensions",draw("sprite",320,640) and reads==1)
+    _G.Restore=saved
+end
+
 if failed > 0 then os.exit(1) end
 print("CHARACTER CMDS TESTS DONE")

@@ -32,7 +32,7 @@ end
 function M.prepare(state)
     local prepared={used=false}
     local ok,err=pcall(function()
-        prepared.layers=Layers.prepare(state.layer_snapshot)
+        prepared.layers=Layers.prepare(state.layer_snapshot,state.characters)
         prepared.audio=Audio.prepare(state.audio_snapshot)
         prepared.font=Font.prepare(state.font_snapshot)
         prepared.models=Models.prepare(state.live2d_snapshot)

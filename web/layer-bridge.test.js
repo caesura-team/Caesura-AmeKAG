@@ -29,6 +29,37 @@ async function loadLayerState() {
 }
 
 describe('live Lua Layers facade (real Wasmoon)', () => {
+  it('observes late creation, same-id replacement and collected proxies across repeated lookups', async () => {
+    expect(await lua.doString("return layers.get('message')==nil")).toBe(true)
+    const old = core.ensureLayer('message', {x:10})
+    expect(await lua.doString("old = layers.get('message'); return old.x==10 and old==layers.get('message')")).toBe(true)
+    core.removeLayer(old)
+    expect(await lua.doString("return layers.get('message')==nil")).toBe(true)
+    core.ensureLayer('message', {x:21})
+    expect(await lua.doString("return layers.get('message')~=old and layers.get('message').x==21")).toBe(true)
+    expect(await lua.doString("collectgarbage('collect'); return layers.get('message').x")).toBe(21)
+  })
+
+  it('detaches each checkpoint even when only an existing texture source changes', async () => {
+    await loadLayerState()
+    expect(await lua.doString(`
+      local state=require('kag.layer_state')
+      local n=layers.ensure({},'sprite',1)
+      local a=state.capture()
+      a.nodes[2].x=1000
+      assert(state.capture().nodes[2].x==0)
+      n.tex=73
+      local color=10
+      Restore={describe_texture=function() return {kind='color',r=color,g=2,b=3,a=255} end}
+      local b=state.capture()
+      color=21
+      local c=state.capture()
+      assert(b.nodes[2].source.r==10 and c.nodes[2].source.r==21)
+      n.tex=nil
+      return state.capture().nodes[2].source==false
+    `)).toBe(true)
+  })
+
   it('keeps repeated bulk captures detached and observes direct JS edits, removals, topology and fields', async () => {
     const parent = core.ensureLayer('parent', {x:17})
     const child = core.addLayer(parent, {id:'child',name:'child',x:23})
