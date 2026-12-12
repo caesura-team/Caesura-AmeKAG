@@ -1,12 +1,18 @@
 """Platform layouts, executable identity, and portable-resource preservation."""
 
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import struct
 import sys
 import tempfile
+import tarfile
+import io
 import unittest
+from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from package_studio import builder_command, check_inputs, copy_distribution, host_target, matches_target  # noqa: E402
@@ -52,6 +58,121 @@ def windows_image(*imports, delayed=()):
 
 
 class StudioPackagingDriverTests(unittest.TestCase):
+    def workbench_fixture(self, root, target="windows-x64"):
+        source = root / "workbench-input"
+        source.mkdir()
+        app = source / "resources/app"
+        app.mkdir(parents=True)
+        (source / "VSCodium.exe").write_bytes(executable_header(target))
+        (source / "VSCodium.exe").chmod(0o755)
+        (app / "product.json").write_text(
+            '{"applicationName":"codium","version":"1.143.17232"}', encoding="utf-8")
+        (app / "package.json").write_text('{"name":"vscodium"}', encoding="utf-8")
+        for name in ("LICENSE.txt", "ThirdPartyNotices.txt"):
+            (app / name).write_text("Vendor notices", encoding="utf-8")
+        archive = root / "workbench.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for file in source.rglob("*"):
+                if file.is_file():
+                    bundle.write(file, file.relative_to(source).as_posix())
+        return archive
+
+    def test_workbench_identity_is_checked_before_extraction_or_output(self):
+        from stage_studio_workbench import stage_workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = self.workbench_fixture(root)
+            output = root / "output"
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                stage_workbench(archive, output, "windows-x64")
+            self.assertFalse(output.exists())
+
+    def test_workbench_installs_extension_helpers_and_preserves_vendor_notices(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = self.workbench_fixture(root)
+            repository = root / "repo"
+            extension = repository / "editor/workbench-extension"
+            extension.mkdir(parents=True)
+            (extension / "package.json").write_text(
+                '{"name":"studio-workbench","publisher":"caesura","main":"./extension.cjs"}', encoding="utf-8")
+            (extension / "extension.cjs").write_text("module.exports={}", encoding="utf-8")
+            helpers = repository / "editor/electron"
+            helpers.mkdir()
+            for name in workbench.RUNTIME_HELPERS:
+                (helpers / name).write_text("module.exports={}", encoding="utf-8")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
+                output = root / "workbench"
+                result = workbench.stage_workbench(archive, output, "windows-x64", repo=repository)
+                self.assertEqual(result["archiveSha256"], digest)
+                self.assertEqual((output / result["executable"]).read_bytes(), executable_header("windows-x64"))
+                installed = output / result["extension"]
+                for name in workbench.RUNTIME_HELPERS:
+                    self.assertEqual((installed / "runtime" / name).read_bytes(), (helpers / name).read_bytes())
+                self.assertEqual((output / "resources/app/LICENSE.txt").read_text(), "Vendor notices")
+                self.assertEqual(json.loads((output / "CAESURA-WORKBENCH.json").read_text()), result)
+                with self.assertRaisesRegex(FileExistsError, "exists"):
+                    workbench.stage_workbench(archive, output, "windows-x64", repo=repository)
+                (output / "resources/app/product.json").write_text("changed", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "distribution changed"):
+                    workbench.verify_workbench(output, "windows-x64", expected=result)
+
+    def test_workbench_pinned_archive_still_refuses_member_traversal(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / "bad.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("../outside", "unexpected")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
+                with self.assertRaisesRegex(RuntimeError, "path|travers|component"):
+                    workbench.stage_workbench(archive, root / "output", "windows-x64")
+            self.assertFalse((root / "outside").exists())
+            self.assertFalse((root / "output").exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX archive mode and symlink preservation requires a POSIX host")
+    def test_workbench_tar_preserves_executable_and_relative_links(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            repository = root / "repo"
+            extension = repository / "editor/workbench-extension"
+            extension.mkdir(parents=True)
+            (extension / "package.json").write_text(
+                '{"name":"studio-workbench","publisher":"caesura","main":"./extension.cjs"}')
+            (extension / "extension.cjs").write_text("module.exports={}")
+            helpers = repository / "editor/electron"
+            helpers.mkdir()
+            for name in workbench.RUNTIME_HELPERS:
+                (helpers / name).write_text("module.exports={}")
+            archive = root / "linux.tar.gz"
+            files = {
+                "codium": executable_header("linux-x64"),
+                "resources/app/product.json": b'{"applicationName":"codium","version":"1.143.17232"}',
+                "resources/app/package.json": b'{"name":"VSCodium"}',
+                "resources/app/LICENSE.txt": b"Vendor license",
+                "resources/app/ThirdPartyNotices.txt": b"Vendor notices",
+            }
+            with tarfile.open(archive, "w:gz") as bundle:
+                for name, value in files.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(value)
+                    member.mode = 0o755 if name == "codium" else 0o644
+                    bundle.addfile(member, io.BytesIO(value))
+                link = tarfile.TarInfo("codium-alias")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "codium"
+                bundle.addfile(link)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"linux-x64": digest}):
+                output = root / "workbench"
+                workbench.stage_workbench(archive, output, "linux-x64", repo=repository)
+                self.assertTrue(os.access(output / "codium", os.X_OK))
+                self.assertEqual((output / "codium-alias").readlink(), Path("codium"))
+
     def test_target_profiles_use_native_bin_and_builder_architecture(self):
         args = argparse.Namespace(out=Path("out"), unpacked=False, electron_dist=None)
         profiles = [

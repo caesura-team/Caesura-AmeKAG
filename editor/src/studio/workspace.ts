@@ -23,7 +23,8 @@ interface Workbench {
   switchRequest?: ProjectAction | { documentPath: string }
   error?: string
   draftError?: string
-  projectOperation?: 'preview' | 'export-windows' | 'export-web'
+  projectOperation?: 'preview' | 'export-windows' | 'export-web' | 'workbench'
+  workbenchOpened?: boolean
   projectResult?: { message: string; log?: string }
   exportJob?: StudioExportJob
   exportStatusError?: string
@@ -45,6 +46,49 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     live.current = transform(live.current)
     setState(live.current)
   }, [])
+
+  useEffect(() => {
+    if (!state.workbenchOpened) return
+    let stopped = false
+    let refreshing = false
+    async function refreshSavedBuffers() {
+      const { project, files, busy, switchRequest } = live.current
+      if (stopped || refreshing || !project || busy || switchRequest) return
+      refreshing = true
+      try {
+        const refresh = bridge.refreshProject
+        if (refresh) {
+          const result = await request(() => refresh(project.sessionId))
+          if (stopped || live.current.project?.sessionId !== project.sessionId) return
+          if (!result.ok) {
+            update((current) => ({ ...current, error: result.error.message }))
+            return
+          }
+          if (result.value.sessionId !== project.sessionId) return
+          update((current) => ({ ...current, project: result.value }))
+        }
+        const clean = files.filter((file) => !dirty(file) && !file.saving && !file.draft && !file.conflict)
+        for (const { saved } of clean) {
+          if (stopped || live.current.project?.sessionId !== project.sessionId) break
+          const result = await request(() => bridge.readDocument(project.sessionId, saved.path))
+          if (stopped || live.current.project?.sessionId !== project.sessionId) break
+          if (!result.ok) {
+            update((current) => ({ ...current, readError: { path: saved.path, message: result.error.message } }))
+            continue
+          }
+          if (result.value.path !== saved.path || result.value.revision === saved.revision) continue
+          update((current) => {
+            if (current.project?.sessionId !== project.sessionId || current.busy || current.switchRequest) return current
+            return { ...current, files: current.files.map((file) => file.saved === saved &&
+              !dirty(file) && !file.saving && !file.draft && !file.conflict
+              ? { ...file, saved: result.value, text: result.value.text } : file) }
+          })
+        }
+      } finally { refreshing = false }
+    }
+    window.addEventListener('focus', refreshSavedBuffers)
+    return () => { stopped = true; window.removeEventListener('focus', refreshSavedBuffers) }
+  }, [bridge, state.project?.sessionId, state.workbenchOpened, update])
 
   const applyExportSnapshot = useCallback((job: StudioExportJob) => {
     const finished = exportFinished(job)
@@ -399,6 +443,21 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }
   }
 
+  async function openWorkbench() {
+    const launch = bridge.openWorkbench
+    const { project, files, busy, reading, switchRequest } = live.current
+    if (!launch || !project || busy || reading || switchRequest ||
+        files.some((file) => dirty(file) || file.saving || file.draft || file.conflict)) return
+    update((current) => ({ ...current, busy: true, projectOperation: 'workbench', error: undefined, projectResult: undefined }))
+    const result = await request(() => launch(project.sessionId))
+    if (live.current.project?.sessionId !== project.sessionId) return
+    update((current) => ({ ...current, busy: false, projectOperation: undefined,
+      ...(result.ok ? { workbenchOpened: true, projectResult: { message: '专业工作区已启动' } }
+        : { error: result.error.code === 'WORKBENCH_UNAVAILABLE'
+          ? '当前安装未包含专业工作区。请使用随附 Code-OSS 工作台的 Studio 安装包。' : result.error.message }),
+    }))
+  }
+
   async function cancelExport() {
     const { project, exportJob, exportCancelPending } = live.current
     if (!project || !exportJob || !exportJob.cancellable || exportCancelPending || !bridge.cancelExport) return
@@ -476,7 +535,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   return {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
     openDocument, closeDocument, edit, save, saveAll, resolveDraft, compareDisk, resolveConflict,
-    askProjectAction, runProject, cancelExport, showExport, renameAsset,
+    askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
     openGuide: async () => {
       if (!bridge.openGuide) return
       const result = await request(bridge.openGuide)

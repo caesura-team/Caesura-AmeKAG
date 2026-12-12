@@ -9,6 +9,10 @@ if (process.env.CAESURA_STUDIO_NODE_ROOT) {
   extraResources.push({ from: process.env.CAESURA_STUDIO_NODE_ROOT, to: 'toolchain/node' })
 }
 
+if (process.env.CAESURA_STUDIO_WORKBENCH_ROOT) {
+  extraResources.push({ from: process.env.CAESURA_STUDIO_WORKBENCH_ROOT, to: 'workbench' })
+}
+
 module.exports = {
   appId: 'dev.caesura.studio',
   productName: 'Caesura Studio',

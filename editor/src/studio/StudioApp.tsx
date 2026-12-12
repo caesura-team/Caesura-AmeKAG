@@ -203,6 +203,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     if (bridge.checkProject) commands.push({ id: 'problems', label: '问题检查', group: '核验', disabled: !canRun, run: () => setShowProblems(true) })
     if (bridge.localizeLint) commands.push({ id: 'translation', label: '翻译', group: '剧情', disabled: !canRun, run: () => setShowTranslation(true) })
     if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canRun, run: () => void workspace.runProject('preview') })
+    if (bridge.openWorkbench) commands.push({ id: 'workbench', label: '专业工作区', group: '工程',
+      disabled: !canRun || fileBlocked, run: () => void workspace.openWorkbench() })
     if (bridge.previewFrame) commands.push({ id: 'frame', label: '查看引擎画面', group: '运行', disabled: !canRun, run: () => setShowFrame(true) })
     if (bridge.duplicateProject) commands.push({ id: 'duplicate', label: '复制工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('duplicate') })
     if (managedExport || bridge.exportWindows) commands.push({ id: 'export-native', group: '导出', disabled: !canRun,
@@ -269,7 +271,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             <button type="button" title={commandShortcut} onClick={() => openQuick('commands')}>命令面板</button>
           </div>
           <div className="studio-title-actions">
-            {action('open')}{action('new')}{action('help')}
+            {action('open')}{action('new')}{action('workbench')}{action('help')}
           </div>
         </div>
         {project && <nav className="studio-toolbar" aria-label="工程操作">
@@ -281,9 +283,10 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </nav>}
       </header>
 
-      {state.projectOperation && (state.projectOperation === 'preview' || !state.exportJob) && (
+      {state.projectOperation && (!state.exportJob || state.projectOperation === 'preview' || state.projectOperation === 'workbench') && (
         <div className="studio-message" role="status">
-          {state.projectOperation === 'preview' ? '正在启动预览…' : state.projectOperation === 'export-web' ? '正在导出 Web 游戏…' : '正在导出桌面游戏…'}
+          {{ preview: '正在启动预览…', workbench: '正在启动专业工作区…',
+            'export-web': '正在导出 Web 游戏…', 'export-windows': '正在导出桌面游戏…' }[state.projectOperation]}
         </div>
       )}
       {state.exportJob && (

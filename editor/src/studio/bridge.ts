@@ -162,6 +162,7 @@ export interface StudioBridge {
   assetPreviewUrl?(sessionId: string, path: string): Promise<StudioResult<string>>
   sceneBoundaries?(sessionId: string, input: { path: string; text: string }): Promise<StudioResult<StudioSceneOutline>>
   openGuide?(): Promise<StudioResult<unknown>>
+  openWorkbench?(sessionId: string): Promise<StudioResult<{ launched: true }>>
   createProject?(template: StudioTemplate): Promise<StudioResult<StudioWorkspace | null>>
   duplicateProject?(sessionId: string): Promise<StudioResult<StudioWorkspace | null>>
   previewStart?(sessionId: string): Promise<StudioResult<{ running: boolean }>>
@@ -171,6 +172,7 @@ export interface StudioBridge {
   confirmWindowClose?(): Promise<StudioResult<unknown>>
   initialProject?(): Promise<StudioResult<StudioWorkspace | null>>
   openProject(): Promise<StudioResult<StudioWorkspace | null>>
+  refreshProject?(sessionId: string): Promise<StudioResult<StudioWorkspace>>
   reopenProject(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   recentProjects(): Promise<StudioResult<StudioRecentProject[]>>
   closeProject(sessionId: string): Promise<StudioResult<unknown>>

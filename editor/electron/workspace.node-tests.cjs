@@ -128,6 +128,25 @@ test('invalid protocol reply closes the owned child', async (t) => {
   assert.equal(child.killed, true)
 })
 
+test('refreshes the authorized document inventory without switching the project or accepting escaped paths', async t => {
+  const { one, two, userData } = await fixture(t)
+  let documents = ['story.ks']
+  const projects = new StudioProjects(userData, root => ({
+    async request() { return { root, entry: 'story.ks', name: '故事', documents } },
+    close() {},
+  }))
+  t.after(() => projects.dispose())
+  const first = await projects.open(one)
+  documents = ['story.ks', '后续/new.ks']
+  assert.deepEqual(await projects.refresh(first.sessionId), { ...first, documents })
+  documents = ['story.ks', '../escaped.ks']
+  await assert.rejects(projects.refresh(first.sessionId), { code: 'INVALID_PATH' })
+  assert.deepEqual(projects.require(first.sessionId).workspace.documents, ['story.ks', '后续/new.ks'])
+  documents = ['story.ks']
+  await projects.open(two)
+  await assert.rejects(projects.refresh(first.sessionId), { code: 'STALE_SESSION' })
+})
+
 test('asset import uses the current session and returns only scoped paths', async (t) => {
   const { one, two, userData } = await fixture(t)
   const calls = []

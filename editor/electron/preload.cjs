@@ -3,8 +3,12 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('caesuraStudio', {
   authorPlatform: process.platform,
   openGuide: () => ipcRenderer.invoke('studio:open-guide'),
+  ...(process.argv.includes('--studio-workbench') && {
+    openWorkbench: sessionId => ipcRenderer.invoke('studio:open-workbench', sessionId),
+  }),
   initialProject: () => ipcRenderer.invoke('studio:initial-project'),
   openProject: () => ipcRenderer.invoke('studio:open-project'),
+  refreshProject: sessionId => ipcRenderer.invoke('studio:refresh-project', sessionId),
   onCloseRequested: callback => {
     const listener = () => callback()
     ipcRenderer.on('studio:close-requested', listener)

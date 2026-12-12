@@ -1,0 +1,73 @@
+{
+  "scopeName": "source.caesura-kag",
+  "name": "Caesura KAG Neo-Genesis",
+  "patterns": [
+    { "include": "#line-comment" },
+    { "include": "#lua-block" },
+    { "include": "#block-text" },
+    { "include": "#label" },
+    { "include": "#command" }
+  ],
+  "repository": {
+    "line-comment": {
+      "name": "comment.line.semicolon.caesura-kag",
+      "match": "^\\s*;.*$|(?<=\\])\\s*;.*$"
+    },
+    "label": {
+      "name": "entity.name.label.caesura-kag",
+      "match": "^\\s*\\*[A-Za-z_][A-Za-z0-9_]*"
+    },
+    "lua-block": {
+      "name": "meta.embedded.block.lua.caesura-kag",
+      "begin": "\\[iscript\\]",
+      "beginCaptures": { "0": { "name": "keyword.control.caesura-kag" } },
+      "end": "\\[/?endscript\\]",
+      "endCaptures": { "0": { "name": "keyword.control.caesura-kag" } },
+      "patterns": [{ "include": "source.lua" }]
+    },
+    "block-text": {
+      "name": "string.quoted.triple.caesura-kag",
+      "begin": "\"\"\"",
+      "end": "\"\"\""
+    },
+    "command": {
+      "name": "meta.command.caesura-kag",
+      "begin": "(\\[)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.section.brackets.begin.caesura-kag" },
+        "2": { "name": "support.function.caesura-kag" }
+      },
+      "end": "\\]",
+      "endCaptures": { "0": { "name": "punctuation.section.brackets.end.caesura-kag" } },
+      "patterns": [
+        { "include": "#long-value" },
+        { "include": "#quoted-value" },
+        { "name": "entity.other.attribute-name.caesura-kag", "match": "\\b[A-Za-z_][A-Za-z0-9_.]*(?=\\s*=)" },
+        { "name": "entity.name.label.caesura-kag", "match": "\\*[A-Za-z_][A-Za-z0-9_]*" },
+        { "name": "constant.numeric.caesura-kag", "match": "(?<![\\w.])-?[0-9]+(?:\\.[0-9]+)?\\b" },
+        { "name": "constant.language.caesura-kag", "match": "\\b(?:true|false)\\b" }
+      ]
+    },
+    "long-value": {
+      "name": "string.quoted.other.caesura-kag",
+      "begin": "\\[(=+)\\[",
+      "end": "\\]\\1\\]"
+    },
+    "quoted-value": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.caesura-kag",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [{ "name": "constant.character.escape.caesura-kag", "match": "\\\\\"" }]
+        },
+        {
+          "name": "string.quoted.single.caesura-kag",
+          "begin": "'",
+          "end": "'",
+          "patterns": [{ "name": "constant.character.escape.caesura-kag", "match": "\\\\'" }]
+        }
+      ]
+    }
+  }
+}

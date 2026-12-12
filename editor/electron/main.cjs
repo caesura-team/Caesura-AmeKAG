@@ -7,11 +7,14 @@ const { StudioProjects } = require('./projects.cjs')
 const { assetDialogFilters, mintAssetPreview, serveAssetPreview } = require('./asset-preview.cjs')
 const { WorkspaceWorker, engineCandidates, studioError } = require('./workspace.cjs')
 const { StudioGameTasks } = require('./game-tasks.cjs')
+const { launchWorkbench, workbenchExecutable } = require('./advanced-workbench.cjs')
 
 const scheme = 'caesura'
 const studioURL = scheme + '://studio/index.html'
 const editorRoot = path.join(__dirname, '..')
 const rendererRoot = path.join(editorRoot, 'dist')
+const workbenchRoot = (!app.isPackaged && process.env.CAESURA_STUDIO_WORKBENCH_ROOT) ||
+  path.join(process.resourcesPath, 'workbench')
 let mainWindow = null
 let projects
 let gameTasks
@@ -48,13 +51,18 @@ function workspaceFor(root) {
   return new WorkspaceWorker(child)
 }
 
-function gameTaskService() {
+function toolchainPaths() {
   const executable = engineExecutable()
   const engineRoot = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.dirname(executable)
   const python = (!app.isPackaged && process.env.CAESURA_STUDIO_PYTHON) ||
     path.join(process.resourcesPath, 'toolchain', 'python', process.platform === 'win32' ? 'python.exe' : 'bin/python3')
   const node = (!app.isPackaged && process.env.CAESURA_NODE) ||
     path.join(process.resourcesPath, 'toolchain', 'node', process.platform === 'win32' ? 'node.exe' : 'bin/node')
+  return { executable, engineRoot, python, node }
+}
+
+function gameTaskService() {
+  const { executable, engineRoot, python, node } = toolchainPaths()
   return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'), node, executable)
 }
 
@@ -137,6 +145,18 @@ function projectArgument() {
 
 function registerProjectIpc() {
   const handlers = {
+    'studio:open-workbench': sessionId => {
+      const { workspace } = projects.require(sessionId)
+      const { executable, engineRoot, python, node } = toolchainPaths()
+      return launchWorkbench({
+        workbenchRoot,
+        profileRoot: path.join(app.getPath('userData'), 'advanced-workbench'),
+        projectRoot: workspace.root,
+        studioExecutable: process.execPath,
+        studioArgs: app.isPackaged ? [] : [editorRoot],
+        engineRoot, engineExecutable: executable, python, node,
+      })
+    },
     'studio:open-guide': async () => {
       const guide = app.isPackaged
         ? path.join(path.dirname(engineExecutable()), 'Studio-Guide.txt')
@@ -149,6 +169,7 @@ function registerProjectIpc() {
       return launchProject
     },
     'studio:open-project': selectProject,
+    'studio:refresh-project': id => projects.refresh(id),
     'studio:confirm-window-close': () => {
       closeApproved = true
       setImmediate(() => mainWindow?.close())
@@ -309,6 +330,7 @@ async function createWindow() {
     backgroundColor: '#1e1e2e',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: fs.existsSync(workbenchExecutable(workbenchRoot)) ? ['--studio-workbench'] : [],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

@@ -17,6 +17,8 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(ROOT / "scripts"))
 
 
 @dataclass(frozen=True)
@@ -322,6 +324,9 @@ def verify_payload(output, target, expected, unsigned):
         if sha256(engine / "web/dist/capabilities-build.json") != expected["webProfileSha256"]:
             raise ValueError("Packaged Studio Web capability profile changed.")
         verify_web_player(engine, node / target.node)
+    if "workbench" in expected:
+        from stage_studio_workbench import verify_workbench
+        verify_workbench(resources / "workbench", target.name, expected=expected["workbench"])
     # macOS signing can rewrite nested Mach-O executables. Accept changed
     # bytes only after verifying the enclosing bundle and its nested code.
     if measured != pinned:
@@ -366,6 +371,12 @@ def package(args, target):
         }
         env = os.environ.copy()
         env.pop("CAESURA_STUDIO_NODE_ROOT", None)
+        env.pop("CAESURA_STUDIO_WORKBENCH_ROOT", None)
+        if getattr(args, "workbench_dist", None):
+            from stage_studio_workbench import stage_workbench
+            workbench = payload / "workbench"
+            toolchain["workbench"] = stage_workbench(args.workbench_dist, workbench, target.name)
+            env["CAESURA_STUDIO_WORKBENCH_ROOT"] = os.path.relpath(workbench, editor)
         if args.node:
             node_stage = payload / "node"
             (node_stage / target.node).parent.mkdir(parents=True)
@@ -396,6 +407,8 @@ def main():
     parser.add_argument("--python", type=Path, required=True, help="Portable CPython distribution")
     parser.add_argument("--node", type=Path, help="Portable Node distribution with its LICENSE")
     parser.add_argument("--web-dist", type=Path, help="Precompiled Web player from this source tree")
+    parser.add_argument("--workbench-dist", type=Path,
+                        help="Optional pinned VSCodium 1.143.17232 archive for Advanced Studio")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--electron-dist", type=Path)
     parser.add_argument("--unpacked", action="store_true", help="Package the launchable folder")
@@ -403,7 +416,9 @@ def main():
     args = parser.parse_args()
     if bool(args.node) != bool(args.web_dist):
         parser.error("--node and --web-dist must be provided together.")
-    for name in ("engine", "python", "node", "web_dist", "out"):
+    if args.workbench_dist and not args.node:
+        parser.error("--workbench-dist requires --node and --web-dist for Studio's offline tools.")
+    for name in ("engine", "python", "node", "web_dist", "workbench_dist", "out"):
         value = getattr(args, name)
         if value:
             setattr(args, name, value.resolve())

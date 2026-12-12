@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
@@ -14,7 +15,7 @@ const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undef
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
-  '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench',
+  '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -86,7 +87,9 @@ async function runStudio(name, action, binary, forceExit) {
   studio.stderr.setEncoding('utf8').on('data', chunk => { logs += chunk })
   const exited = new Promise((resolve, reject) => {
     studio.once('error', reject)
-    studio.once('close', resolve)
+    // The independent workbench window may outlive Studio and inherit a
+    // diagnostic pipe on Windows. Check Studio's actual exit in this case.
+    studio.once(name === 'workbench-launch' ? 'exit' : 'close', resolve)
   })
   exited.catch(() => {})
 
@@ -170,6 +173,10 @@ async function runStudio(name, action, binary, forceExit) {
     }
   } finally {
     socket?.close()
+    if (name === 'workbench-launch') {
+      studio.stdout.destroy()
+      studio.stderr.destroy()
+    }
     if (studio.exitCode === null && studio.signalCode === null) studio.kill()
     try {
       const closed = await Promise.race([exited.then(() => true, () => true), pause(7000, false, { ref: false })])
@@ -371,6 +378,33 @@ if (checkRecovery) {
     assert.equal(await readFile(filename, 'utf8'), draftText)
   })
   console.log('Studio package recovered an abrupt exit, protected an external edit, and reopened the explicitly saved draft.')
+}
+
+if (modes.includes('--workbench-launch')) {
+  await withStudio('workbench-launch', async ({ evaluate }) => {
+    const launch = button('专业工作区')
+    await until(() => evaluate(`Boolean(${launch}) && !(${launch}).disabled`), 'the bundled workbench action')
+    await evaluate(`(${launch}).click()`)
+    await until(() => evaluate('document.body.innerText.includes("专业工作区已启动")'), 'the workbench process')
+    const storage = path.join(evidenceDirectory, 'profile', 'advanced-workbench', 'user-data', 'User', 'workspaceStorage')
+    await until(async () => {
+      for (const item of await readdir(storage).catch(() => [])) {
+        const metadata = await readFile(path.join(storage, item, 'workspace.json'), 'utf8').catch(() => '')
+        if (metadata) {
+          const folder = JSON.parse(metadata).folder
+          if (folder && path.relative(fileURLToPath(folder), project) === '') return true
+        }
+      }
+      return false
+    }, 'the workbench opening the selected local project')
+    await writeFile(path.join(project, 'new-chapter.ks'), '*next\n[end]\n')
+    await writeFile(filename, '*start\n[ch text="从专业工作区保存"]\n[end]\n')
+    await evaluate('window.dispatchEvent(new Event("focus"))')
+    await until(() => evaluate(`Array.from(document.querySelectorAll('.studio-tree-open')).some(file =>
+      file.title === 'new-chapter.ks') && Array.from(document.querySelectorAll('.monaco-editor .view-line')).some(
+        line => line.textContent.includes('从专业工作区保存'))`), 'external chapter and saved dialogue refresh')
+    console.log('Studio launched Code-OSS for the selected project using the packaged entry point.')
+  })
 }
 
 if (modes.includes('--workbench')) {

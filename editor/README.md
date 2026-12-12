@@ -27,6 +27,50 @@ against the engine's HTTP RPC server (`127.0.0.1:9876`, 36 routes — 34 `/api/*
 
 ## Usage
 
+### Desktop Studio with the Code-OSS workbench
+
+The **专业工作区** action opens the saved Studio project in a dedicated VSCodium
+window with its own profile and extension directory. The built-in
+`caesura.studio-workbench` extension contributes KAG language support, an
+Explorer view, native and Web checks, preview and export commands. Studio
+uses the selected workspace session, and VSCodium asks the user to decide
+whether to trust the project. See the [author guide](../docs/guides/studio-getting-started.md).
+
+To include the host, obtain the appropriate [VSCodium 1.143.17232 archive](https://github.com/VSCodium/vscodium/releases/tag/1.143.17232)
+for the target machine. The staging tool pins the archive digest for each
+target. Windows x64 and macOS arm64 use ZIP, and Linux x64 uses tar.gz.
+From the repository root, supply the flat engine installation, relocatable
+Python and Node distributions and prebuilt Web player for the same build.
+
+```bash
+npm ci --prefix editor
+python -I scripts/package_studio.py --engine "$STUDIO_ENGINE_ROOT" \
+  --python "$STUDIO_PYTHON_ROOT" --node "$STUDIO_NODE_ROOT" \
+  --web-dist "$STUDIO_WEB_DIST" --workbench-dist "$VSCODIUM_ARCHIVE" \
+  --out "$STUDIO_BUILD_DIR" --unsigned
+```
+
+Use a fresh output directory. Omit `--workbench-dist` to build the lightweight
+authoring app. Signing and notarization require separate platform validation.
+For a development launch, stage the archive with
+`python -I scripts/stage_studio_workbench.py --archive "$VSCODIUM_ARCHIVE" --target windows-x64 --out "$CAESURA_STUDIO_WORKBENCH_ROOT"`
+and export the absolute staging path in the development environment.
+
+Run the packaged host tests with absolute paths to the Studio executable,
+its resources folder and a new evidence directory. The host smoke creates
+its own local Git project, exercises the extension against the real engine,
+and runs a Node task and debug session. The restricted run retains Workspace
+Trust. The desktop launch check opens a separate interactive workbench window.
+Use `--authoring` on a separate host smoke run to verify the reverse handoff
+and leave its visual authoring window open for inspection.
+
+```bash
+npm run --prefix editor test:electron
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/host"
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/restricted" --restricted
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/desktop" --workbench-launch --workbench
+```
+
 ### 1. Start the engine in editor mode
 
 ```bash

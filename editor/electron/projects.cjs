@@ -28,6 +28,15 @@ function verifyPath(relative) {
   }
 }
 
+function verifyWorkspace(info) {
+  if (!info || typeof info.name !== 'string' || typeof info.entry !== 'string' ||
+      !Array.isArray(info.documents)) {
+    throw studioError('WORKER_PROTOCOL', 'The project service returned invalid project information.')
+  }
+  info.documents.forEach(verifyPath)
+  if (info.entry || info.documents.length) verifyPath(info.entry)
+}
+
 function verifyText(text) {
   if (typeof text !== 'string' || !text.isWellFormed()) {
     throw studioError('INVALID_UTF8', 'The document contains invalid text.')
@@ -140,12 +149,7 @@ class StudioProjects {
     let workspace
     try {
       const info = await worker.request('workspace.info')
-      if (!info || typeof info.name !== 'string' || typeof info.entry !== 'string' ||
-          !Array.isArray(info.documents)) {
-        throw studioError('WORKER_PROTOCOL', 'The project service returned invalid project information.')
-      }
-      info.documents.forEach(verifyPath)
-      if (info.entry || info.documents.length) verifyPath(info.entry)
+      verifyWorkspace(info)
       const project = { projectId, root: canonical, name: info.name }
       workspace = { ...project, sessionId: randomUUID(), entry: info.entry, documents: info.documents }
       await this.updateProfile(async () => {
@@ -169,6 +173,15 @@ class StudioProjects {
       throw studioError('STALE_SESSION', 'That project session has closed.')
     }
     return this.active
+  }
+
+  async refresh(sessionId) {
+    const session = this.require(sessionId)
+    const info = await session.worker.request('workspace.info')
+    this.require(sessionId)
+    verifyWorkspace(info)
+    session.workspace = { ...session.workspace, name: info.name, entry: info.entry, documents: info.documents }
+    return session.workspace
   }
 
   async close(sessionId) {

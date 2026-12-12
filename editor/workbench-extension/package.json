@@ -1,0 +1,62 @@
+{
+  "name": "studio-workbench",
+  "displayName": "Caesura Studio",
+  "description": "Author and test Caesura visual novels in the Studio Workbench.",
+  "publisher": "caesura",
+  "version": "0.1.0",
+  "license": "MIT",
+  "engines": { "vscode": "^1.84.0" },
+  "main": "./extension.cjs",
+  "extensionKind": ["ui"],
+  "categories": ["Programming Languages", "Other"],
+  "activationEvents": ["onView:caesura.studio.workflow", "onLanguage:caesura-kag"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "KAG highlighting is available in Restricted Mode. Authoring tools require a trusted local workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "KAG highlighting is available in virtual workspaces. Authoring tools require a local folder."
+    }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "caesura.studio.openAuthoringWorkspace", "title": "Open Authoring Workspace", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.checkNative", "title": "Check Project (Native)", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.checkWeb", "title": "Check Project (Web)", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.preview", "title": "Run Preview", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.stopPreview", "title": "Stop Preview", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.exportNative", "title": "Export Native Game", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.exportWeb", "title": "Export Web Game", "category": "Studio", "enablement": "isWorkspaceTrusted" },
+      { "command": "caesura.studio.showOutput", "title": "Show Output", "category": "Studio" }
+    ],
+    "views": {
+      "explorer": [
+        { "id": "caesura.studio.workflow", "name": "Caesura Studio", "type": "tree" }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "caesura.studio.workflow",
+        "contents": "Open a trusted local Caesura project folder to use Studio tools."
+      }
+    ],
+    "languages": [
+      {
+        "id": "caesura-kag",
+        "aliases": ["Caesura KAG", "KAG Neo-Genesis"],
+        "extensions": [".ks"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "caesura-kag",
+        "scopeName": "source.caesura-kag",
+        "path": "./syntaxes/kag.tmLanguage.json",
+        "embeddedLanguages": { "meta.embedded.block.lua.caesura-kag": "lua" }
+      }
+    ]
+  }
+}
