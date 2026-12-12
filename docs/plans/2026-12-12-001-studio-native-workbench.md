@@ -1,6 +1,6 @@
 # Studio 独立工作台与 Apple 主线整合
 
-本次本地实现以 `96cc2c46` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
+本次本地实现以 `aa435630` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
 
 ## 实现范围
 
@@ -20,6 +20,10 @@
 4. 在同一行的两条赋值指令分别中断，从时间轴定位并观察变量。继续验证嵌套调用、条件、命中次数、日志点、数据断点、反向执行、异常修复和重试。
 5. 用引擎实际帧检查立绘固有尺寸和移动后的像素。确认位置写回只产生一组可撤销编辑，并拒绝与磁盘版本不一致的提案。再测旧工程冷重开、草稿恢复和资源定位。
 6. 按[构建指南](../../editor/README.md)分别运行本机工具、实际桌面应用和可选 VSCodium 的测试。Windows 和 Linux 交付文件要在提取后复测。Apple Silicon 验收入口为 `scripts/eas/studio_macos_candidate.sh`，使用只读挂载 DMG、独立工程与旧版升级样例。
+
+## 运行时回归
+
+在 `14937421` 上 Windows Debug 的长字符串与 3,000 行表达式测试分别耗时 2.031 秒和 10.014 秒，超过既有 2 秒和 10 秒门槛。该次验证保留失败记录。`2612e91a` 用显式分组栈处理条件表达式，在分词时直接查找下一个候选引号，保留转义和 UTF-8 位置。`aa435630` 将同样的条件语义用于只读断点和监视。复验时应保持原时间门槛，并检查长字符串、注释、空值回退、函数参数、数组索引，以及超长对白后的下一条指令。
 
 ## 证据边界
 
