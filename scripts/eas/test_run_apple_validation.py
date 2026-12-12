@@ -9,15 +9,67 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import run_apple_validation as driver
 
 
+class FixtureDirectory(tempfile.TemporaryDirectory):
+    """Only retry cleanup when Windows briefly holds an owned fixture directory."""
+
+    def cleanup(self):
+        for attempt in range(5):
+            try:
+                super().cleanup()
+                return
+            except PermissionError as error:
+                if sys.platform != "win32" or getattr(error, "winerror", None) != 32 or attempt == 4:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
+
+
+class FixtureCleanupTests(unittest.TestCase):
+    def test_temporary_windows_sharing_violation_is_retried(self):
+        locked = PermissionError("directory still held")
+        locked.winerror = 32
+        folder = FixtureDirectory(dir=Path(__file__).parent)
+        self.addCleanup(folder.cleanup)
+        (Path(folder.name) / "fetched").mkdir()
+        cleanup = tempfile.TemporaryDirectory.cleanup
+
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(time, "sleep") as wait:
+            def remove():
+                if not wait.called:
+                    raise locked
+                cleanup(folder)
+
+            with mock.patch.object(tempfile.TemporaryDirectory, "cleanup", side_effect=remove) as attempt:
+                folder.cleanup()
+                wait.assert_called_once()
+                self.assertEqual(attempt.call_count, 2)
+        self.assertFalse(Path(folder.name).exists())
+
+    def test_persistent_lock_or_unrelated_failure_remains_a_failure(self):
+        for platform, code in (("win32", 32), ("win32", 5), ("darwin", 32)):
+            with self.subTest(platform=platform, code=code):
+                error = PermissionError("cannot remove fixture")
+                error.winerror = code
+                folder = FixtureDirectory(dir=Path(__file__).parent)
+                self.addCleanup(folder.cleanup)
+                with mock.patch.object(sys, "platform", platform), mock.patch.object(time, "sleep") as delay, \
+                        mock.patch.object(tempfile.TemporaryDirectory, "cleanup", side_effect=error) as cleanup:
+                    with self.assertRaises(PermissionError) as caught:
+                        folder.cleanup()
+                    self.assertIs(caught.exception, error)
+                    self.assertEqual(cleanup.call_count, 5 if platform == "win32" and code == 32 else 1)
+                    self.assertEqual(delay.call_count, cleanup.call_count - 1)
+
+
 class DriverTests(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(dir=Path(__file__).parent)
+        self.directory = FixtureDirectory(dir=Path(__file__).parent)
         self.addCleanup(self.directory.cleanup)
         self.lane = driver.Lane.__new__(driver.Lane)
         self.lane.name = "unit-test"
@@ -199,7 +251,7 @@ class DriverTests(unittest.TestCase):
 class SourceSnapshotImportTests(unittest.TestCase):
     """Real isolated Python/Git topology used by the uploaded EAS bootstrap."""
     def exercise(self, mode):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+        with FixtureDirectory(dir=Path(__file__).parent) as directory:
             root = Path(directory).resolve()
             upload = root / "upload/scripts/eas"
             upload.mkdir(parents=True)
@@ -330,7 +382,7 @@ class CollectorImportTests(unittest.TestCase):
     """Real collector imports; Apple commands below are explicit unit fixtures."""
 
     def test_simulator_collector_uses_fetched_siblings_and_restores_import_state(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as directory:
+        with FixtureDirectory(dir=Path(__file__).parent) as directory:
             root = Path(directory).resolve()
             upload = root / "upload/scripts/eas"
             upload.mkdir(parents=True)
