@@ -39,12 +39,18 @@ exports.run = async function run() {
     const story = await vscode.workspace.openTextDocument(path.join(root, 'story.ks'))
     assert.equal(story.languageId, 'caesura-kag')
     if (restricted) {
+      assert.equal(await vscode.commands.executeCommand('caesura.studio.debugKag'), undefined)
       const checked = await vscode.commands.executeCommand('caesura.studio.checkNative')
       assert.equal(checked, undefined)
       const matches = await vscode.commands.executeCommand('vscode.executeDefinitionProvider', story.uri, new vscode.Position(3, 15))
       assert.equal(matches.length, 0)
       assert.equal(vscode.workspace.isTrusted, false)
       result.checks.push('restricted workspace keeps KAG mode without running authoring tools')
+      result.passed = true
+      return
+    }
+    if (process.env.CAESURA_TEST_DEBUG === '1') {
+      await verifyDebugger(folder, story, result)
       result.passed = true
       return
     }
@@ -152,5 +158,125 @@ exports.run = async function run() {
     throw error
   } finally {
     await fs.writeFile(receipt, JSON.stringify(result, null, 2), { flag: 'wx' })
+  }
+}
+
+async function verifyDebugger(folder, story, result) {
+  await vscode.window.showTextDocument(story)
+  const type = 'caesura-kag'
+  const events = []
+  let session
+  const tracker = vscode.debug.registerDebugAdapterTrackerFactory(type, {
+    createDebugAdapterTracker(active) {
+      session = active
+      return { onDidSendMessage(message) {
+        if (message.type === 'event') events.push(message)
+        if (message.type === 'response' && message.command === 'setBreakpoints') events.push(message)
+        if (message.type === 'response' && !message.success && !['evaluate', 'variables'].includes(message.command)) {
+          result.lastError = message.message
+        }
+      } }
+    },
+  })
+  const breakpoint = (uri, line) => new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line - 1, 0)))
+  const call = breakpoint(story.uri, 6)
+  const after = breakpoint(story.uri, 10)
+  const other = vscode.Uri.joinPath(folder.uri, 'assets', 'script', 'other.ks')
+  const nested = breakpoint(other, 2)
+  const request = (command, args = {}) => session.customRequest(command, { threadId: 1, ...args })
+  const frameAt = async (reason, line, file = story.uri) => {
+    const event = await waitFor(() => events.find(item => item.event === 'stopped'), 'KAG stop at ' + line)
+    events.splice(0, events.indexOf(event) + 1)
+    assert.equal(event.body.reason, reason)
+    const { stackFrames } = await request('stackTrace')
+    assert.equal(stackFrames[0].line, line)
+    assert.equal(path.relative(file.fsPath, stackFrames[0].source.path), '')
+    return stackFrames
+  }
+  const watch = async (frame, expression) => (await request('evaluate', { frameId: frame.id, expression, context: 'watch' })).result
+  try {
+    vscode.debug.addBreakpoints([call, after])
+    assert.equal(await vscode.commands.executeCommand('caesura.studio.debugKag'), true, JSON.stringify(result))
+    const [first] = await frameAt('breakpoint', 6)
+    assert.equal(await watch(first, 'f.score'), '1')
+    const { scopes } = await request('scopes', { frameId: first.id })
+    const ref = scopes.find(s => s.name === 'lf').variablesReference
+    assert.ok((await request('variables', { variablesReference: ref })).variables.some(v => v.name === 'value' && v.value === '7'))
+    await assert.rejects(watch(first, 'f.score = 100'))
+    result.checks.push('native pre-command breakpoint, scopes and read-only watch')
+    await request('stepIn')
+    const frames = await frameAt('step', 13)
+    assert.deepEqual(frames.map(f => f.line), [13, 6])
+    assert.equal(await watch(frames[1], 'lf.value'), '7')
+    await request('next')
+    const [inner] = await frameAt('step', 14)
+    assert.equal(await watch(inner, 'lf.value'), '42')
+    await assert.rejects(request('variables', { variablesReference: ref }))
+    await request('stepOut')
+    const [caller] = await frameAt('step', 7)
+    assert.equal(await watch(caller, 'lf.value'), '7')
+    assert.equal(await watch(caller, 'f.score'), '2')
+    result.checks.push('step in, over, out, caller locals and expired references')
+    vscode.debug.addBreakpoints([nested])
+    await waitFor(() => events.some(item => item.command === 'setBreakpoints' && item.body?.breakpoints[0]?.verified), 'live breakpoint binding')
+    await request('next')
+    const cross = await frameAt('breakpoint', 2, other)
+    assert.deepEqual(cross.map(f => f.line), [2, 7])
+    await request('continue')
+    for (const label of ['dialogue', 'page']) {
+      const input = await waitFor(() => events.find(item => item.event === 'caesuraInput'), 'native ' + label + ' wait')
+      events.splice(0, events.indexOf(input) + 1)
+      if (label === 'dialogue') {
+        await request('pause')
+        const [wait] = await frameAt('pause', 8)
+        assert.equal(await watch(wait, 'f.score'), '3')
+        await request('continue')
+        const ready = await waitFor(() => events.find(item => item.event === 'caesuraInput'), 'resumed input')
+        events.splice(0, events.indexOf(ready) + 1)
+      }
+      await request('caesuraInput', { x: 600, y: 500 })
+    }
+    const [last] = await frameAt('breakpoint', 10)
+    assert.equal(await watch(last, 'f.score'), '3')
+    result.checks.push('live cross-scene breakpoint interrupts step over, preview input preserves next stop')
+    await request('continue')
+    await waitFor(() => events.some(item => item.event === 'terminated'), 'story end')
+    result.checks.push('normal story termination')
+    vscode.debug.removeBreakpoints([call, nested, after])
+    events.length = 0
+    assert.equal(await vscode.debug.startDebugging(folder, {
+      type, request: 'launch', name: 'KAG entry', stopOnEntry: true,
+    }), true)
+    const [entry] = await frameAt('entry', 3)
+    assert.equal(await watch(entry, 'f.score'), 'nil')
+    await request('stepIn')
+    await frameAt('step', 4)
+    await request('next')
+    await frameAt('step', 5)
+    await request('next')
+    await frameAt('step', 6)
+    await request('next')
+    const [over] = await frameAt('step', 7)
+    assert.equal(await watch(over, 'f.score'), '2')
+    await vscode.debug.stopDebugging(session)
+    await waitFor(() => events.some(item => item.event === 'terminated'), 'user stop')
+    result.checks.push('fresh stopOnEntry, removed breakpoints, step over call and manual stop')
+    events.length = 0
+    const editor = await vscode.window.showTextDocument(story)
+    const start = breakpoint(story.uri, 3)
+    vscode.debug.addBreakpoints([start])
+    await vscode.commands.executeCommand('workbench.action.debug.start')
+    await frameAt('breakpoint', 3)
+    vscode.debug.removeBreakpoints([start])
+    assert.equal(await editor.edit(edit => edit.insert(new vscode.Position(0, 0), '; changed\n')), true)
+    await waitFor(() => events.some(item => item.event === 'terminated'), 'source changed')
+    assert.equal(story.isDirty, true)
+    assert.equal(await story.save(), true)
+    assert.equal(result.lastError, undefined)
+    result.checks.push('F5 without launch.json, first token breakpoint, edit stops debugging and preserves the edit')
+  } finally {
+    if (session && !events.some(item => item.event === 'terminated')) await vscode.debug.stopDebugging(session)
+    vscode.debug.removeBreakpoints([call, after, nested])
+    tracker.dispose()
   }
 }

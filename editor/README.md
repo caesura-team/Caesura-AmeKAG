@@ -32,7 +32,7 @@ against the engine's HTTP RPC server (`127.0.0.1:9876`, 36 routes — 34 `/api/*
 The **专业工作区** action opens the saved Studio project in a dedicated VSCodium
 window with its own profile and extension directory. The built-in
 `caesura.studio-workbench` extension contributes KAG language support, an
-Explorer view, native and Web checks, preview and export commands. Studio
+Explorer view, native KAG debugging, native and Web checks, preview and export commands. Studio
 uses the selected workspace session, and VSCodium asks the user to decide
 whether to trust the project. See the [author guide](../docs/guides/studio-getting-started.md).
 
@@ -59,7 +59,11 @@ and export the absolute staging path in the development environment.
 Run the packaged host tests with absolute paths to the Studio executable,
 its resources folder and a new evidence directory. The host smoke creates
 its own local Git project, exercises the extension against the real engine,
-and runs a Node task and debug session. The restricted run retains Workspace
+and runs a Node task and debug session. Use `--kag-debug` to exercise the
+inline `caesura-kag` adapter against the packaged native player. It starts
+an isolated Studio preview over stdio, uses the built scene list and tokenizer
+to bind breakpoints, and reads frame-specific snapshots in the extension.
+The restricted run retains Workspace
 Trust. The desktop launch check opens a separate interactive workbench window.
 Use `--authoring` on a separate host smoke run to verify the reverse handoff
 and leave its visual authoring window open for inspection.
@@ -67,6 +71,7 @@ and leave its visual authoring window open for inspection.
 ```bash
 npm run --prefix editor test:electron
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/host"
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug" --kag-debug
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/restricted" --restricted
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/desktop" --workbench-launch --workbench
 ```

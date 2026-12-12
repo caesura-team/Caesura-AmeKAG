@@ -1,0 +1,150 @@
+-- Installed once, via the private stdio pipe of a disposable Studio preview.
+-- Boot already paused on token 1. No project file or player script is patched.
+local runner, kd = require("kag_runner"), require("kag_debug")
+local json, preview = require("capability_json"), require("studio_preview_layers")
+local first = runner.get_ctx()
+assert(first and first._kag_debug_paused, "No KAG scene paused at startup")
+kd.clear_breakpoints()
+
+-- Track source identity across macro splices. Synthetic tokens have no
+-- source, so stepping skips them instead of highlighting unrelated lines.
+local origins = setmetatable({}, {__mode="k"})
+local function remember(tokens)
+    for i, token in ipairs(tokens) do origins[token] = i end
+end
+remember(first.tokens)
+local original = preview.remember
+function preview.remember(path, tokens)
+    original(path, tokens)
+    remember(tokens)
+end
+
+local control = {}
+kd.studio = control
+local reason, limit, pending = "entry", nil, nil
+local check = kd.check
+function kd.check(ctx, command, index)
+    local position = origins[ctx.tokens[index]]
+    if not position then return end
+    if check(ctx, command, position) then
+        reason = "breakpoint"
+    elseif limit and #(ctx.call_stack or {}) <= limit then
+        reason = pending
+    else
+        return
+    end
+    limit = nil
+    return "pause"
+end
+
+-- A page click can batch many resumes in one tick. Honour the KAG pause
+-- inside that batch as well as the native Lua debugger's existing guard.
+runner.set_resume_adapter({
+    is_paused = function()
+        local ctx = runner.get_ctx()
+        if ctx and ctx._kag_debug_paused then return true end
+        local probe = rawget(_G, "_CAESURA_DEBUG_IS_PAUSED")
+        if type(probe) == "function" then return probe() end
+        return rawget(_G, "_CAESURA_DEBUG_PAUSED") == true
+    end,
+    resume = function(_, co, value) return coroutine.resume(co, value) end,
+})
+
+function control.resume(action)
+    local ctx = assert(runner.get_ctx())
+    assert(ctx._kag_debug_paused, "The scene is running")
+    local depth = #(ctx.call_stack or {})
+    limit = ({stepIn = math.huge, next = depth, stepOut = depth - 1})[action]
+    pending = "step"
+    return runner.continue_scene_debugger()
+end
+
+function control.pause()
+    local ctx = runner.get_ctx()
+    if ctx._kag_debug_paused then return true end
+    if ctx.waiting_input then
+        -- Waiting commands are already suspended. Hold their input until
+        -- continue, without re-executing the dialogue or consuming a choice.
+        ctx._kag_debug_paused = true
+        kd.set_paused(true)
+        reason, limit = "pause", nil
+    else
+        limit, pending = math.huge, "pause"
+    end
+    return true
+end
+
+function control.input(x, y)
+    local ctx = runner.get_ctx()
+    if not ctx or ctx._kag_debug_paused or not ctx.waiting_input then return false end
+    _G._GAME_MOUSE_X, _G._GAME_MOUSE_Y = x, y
+    if type(_G._KAG_onClick) == "function" then _G._KAG_onClick() else runner.on_click() end
+    return true
+end
+
+-- A bounded, raw snapshot. Never invoke project metamethods or evaluate a
+-- watch expression in Lua. Globals are shared, lf/mp belong to each frame.
+local function snapshot(ctx)
+    local remaining, budget = 2048, 65536
+    local function copy(value, depth)
+        local kind = type(value)
+        if kind == "boolean" then return value end
+        if kind == "number" then
+            if value * 0 ~= 0 then return tostring(value) end
+            return value
+        end
+        if kind == "string" then
+            if #value > math.min(budget, 8192) then return "<long string>" end
+            budget = budget - #value
+            if utf8 and not utf8.len(value) then return "<binary>" end
+            return value
+        end
+        if kind ~= "table" then return "<" .. kind .. ">" end
+        if depth > 5 then return "<depth limit>" end
+        local object = json.object()
+        for key, item in next, value do
+            if remaining <= 0 or budget <= 0 then object["…"] = "<limit>" break end
+            remaining = remaining - 1
+            if type(key) == "number" or (type(key) == "string" and #key <= 256
+                and (not utf8 or utf8.len(key))) then
+                local name = tostring(key)
+                budget = budget - #name
+                object[name] = copy(item, depth + 1)
+            end
+        end
+        return object
+    end
+    local frames = json.array()
+    local function frame(owner, index, command)
+        frames[#frames+1] = {
+            scene = owner.scene or owner.current_scene, index = origins[owner.tokens[index]] or 0,
+            command = command, lf = copy(owner.lf or {}, 0), mp = copy(owner.mp or {}, 0),
+        }
+    end
+    local current = ctx._executing_index or ctx.token_index
+    frame(ctx, current, ctx._executing_command or (ctx.tokens[current] or {})[1] or "input")
+    local stack = ctx.call_stack or {}
+    for i = #stack, 1, -1 do
+        frame(stack[i], stack[i].index - 1, "call")
+    end
+    return assert(json.encode({reason = reason, frames = frames,
+        f = copy(ctx.f, 0), sf = copy(ctx.sf, 0), tf = copy(ctx.tf, 0)}))
+end
+
+function control.state()
+    local ctx = runner.get_ctx()
+    if not ctx or ctx._command_error then return "error" end
+    if ctx._session_active == false then return "ended" end
+    if ctx._kag_debug_paused then return snapshot(ctx) end
+    if ctx.waiting_input then
+        -- The panel shows one still per wait. Finish revealing the line
+        -- before capture, without consuming the page or making a choice.
+        if not ctx._choiceMode and ctx.reveal and
+            require("kag.text_scene").get_state(ctx).reveal_chars < ctx.reveal.total then
+            runner.on_click()
+        end
+        return "waiting"
+    end
+    return "running"
+end
+return control.state()

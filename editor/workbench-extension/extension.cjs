@@ -20,6 +20,7 @@ const workflow = [
   ['checkNative', 'Check Project (Native)', 'check'],
   ['checkWeb', 'Check Project (Web)', 'globe'],
   ['preview', 'Run Preview', 'play'],
+  ['debugKag', 'Debug KAG', 'debug-alt'],
   ['stopPreview', 'Stop Preview', 'debug-stop'],
   ['exportNative', 'Export Native Game', 'desktop-download'],
   ['exportWeb', 'Export Web Game', 'package'],
@@ -340,6 +341,11 @@ function createStudioWorkbench(vscode, context, {
   }
 
   const handlers = {
+    async debugKag() {
+      const folder = await chooseFolder()
+      if (!folder) return
+      return vscode.debug.startDebugging(folder, { type: 'caesura-kag', request: 'launch', name: 'Debug KAG' })
+    },
     openAuthoringWorkspace,
     checkNative: () => check('native'),
     checkWeb: () => check('web'),
@@ -382,9 +388,27 @@ function createStudioWorkbench(vscode, context, {
   context.subscriptions.push(output, diagnostics.native.collection, diagnostics.web.collection,
     viewChanged, tree, workspaceChanged, trustGranted, ...registrations)
 
+  const debuggers = new Set()
   return {
+    registerDebugger() {
+      require('./debug-adapter.cjs').registerDebugger(vscode, context, debuggers, {
+        chooseFolder, saveConfirmed, ensureFolder,
+        async launch(folder, signal) {
+          const project = await openProject(folder)
+          const session = await tasks.startDebugRuntime(project, signal)
+          try {
+            ensureSaved(folder)
+            return { ...session, root: project.root, engine: tasks.engineRoot }
+          } catch (error) {
+            await session.close()
+            throw error
+          }
+        },
+      })
+    },
     async dispose() {
       disposed = true
+      await Promise.allSettled(Array.from(debuggers, adapter => adapter.dispose()))
       await Promise.allSettled([...Array.from(workers, (worker) => worker.close()), tasks?.dispose()])
     },
   }
@@ -394,6 +418,7 @@ let active
 function activate(context) {
   const vscode = require('vscode')
   active = createStudioWorkbench(vscode, context)
+  active.registerDebugger()
   require('./language.cjs').registerLanguage(vscode, context)
 }
 function deactivate() {

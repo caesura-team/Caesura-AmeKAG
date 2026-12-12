@@ -6,8 +6,8 @@ import { workbenchEnvironment, workbenchExecutable } from '../editor/electron/ad
 
 const [studio, resources, evidence, mode] = process.argv.slice(2)
 if (!evidence || ![studio, resources, evidence].every(value => path.isAbsolute(value)) ||
-    (mode && !['--restricted', '--authoring'].includes(mode))) {
-  throw new Error('Supply absolute Studio executable, resources and new evidence directory paths, optionally --restricted or --authoring.')
+    (mode && !['--restricted', '--authoring', '--kag-debug'].includes(mode))) {
+  throw new Error('Supply absolute Studio executable, resources and new evidence directory paths, optionally --restricted, --authoring or --kag-debug.')
 }
 await mkdir(evidence)
 const project = path.join(evidence, '双结局 工程')
@@ -23,6 +23,15 @@ await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ nam
 await writeFile(path.join(project, 'story.ks'), '*start\n[ch text="测试第一句"]\n[p]\n[jump target=*exit]\n*exit\n[end]\n')
 await writeFile(path.join(project, 'check.js'),
   "const mode = process.argv[2]\nrequire('node:fs').writeFileSync(mode + '.txt', mode)\n")
+if (mode === '--kag-debug') {
+  await mkdir(path.join(project, 'assets/script'), { recursive: true })
+  await writeFile(path.join(project, 'story.ks'), [
+    '; 调试 🎬', '', '*start', '[set var=f.score value=1]', '[set var=lf.value value=7]', '[call target=*inner]',
+    '[call target=other.ks]', '[ch text="点击继续"]', '[p]', '[set var=f.score value=9]', '[end]',
+    '*inner', '[set var=lf.value value=42]', '[set var=f.score value=2]', '[return]',
+  ].join('\r\n') + '\r\n')
+  await writeFile(path.join(project, 'assets/script/other.ks'), '"""   """\n[set var=f.score value=3]\n[return]\n')
+}
 execFileSync('git', ['init', '--quiet', project], { windowsHide: true })
 
 const engine = path.join(resources, 'engine')
@@ -39,6 +48,7 @@ const env = {
   }),
   CAESURA_TEST_PROJECT: project, CAESURA_TEST_RECEIPT: receipt,
   CAESURA_TEST_RESTRICTED: mode === '--restricted' ? '1' : '0',
+  CAESURA_TEST_DEBUG: mode === '--kag-debug' ? '1' : '0',
   CAESURA_TEST_AUTHORING: mode === '--authoring' ? '1' : '0',
 }
 const application = spawn(host, [

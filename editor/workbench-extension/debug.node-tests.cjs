@@ -1,0 +1,48 @@
+const assert = require('node:assert/strict')
+const test = require('node:test')
+const path = require('node:path')
+const { tokenPositions, Snapshot, sourceFiles, breakpoints } = require('./debug-model.cjs')
+
+test('integer watch values preserve the native 64-bit decimal digits', () => {
+  const { parseSnapshot } = require('./debug-model.cjs')
+  const data = parseSnapshot('{"frames":[{}],"f":{"score":9007199254740993}}')
+  const view = new Snapshot(data, () => 1)
+  assert.equal(view.evaluate({ expression: 'f.score' }).result, '9007199254740993')
+})
+
+test('map UTF-8 offsets to UTF-16 columns, including same-line commands', () => {
+  const src = '; 注释\n\n🎬[p]\n[end]'
+  const positions = tokenPositions(src, [10, 14, 18])
+  assert.deepEqual(positions, [{ line: 3, column: 1 }, { line: 3, column: 3 }, { line: 4, column: 1 }])
+  const requested = [{ line: 1 }, { line: 3 }, { line: 3, column: 3 }, { line: 4, condition: 'x' }]
+  assert.deepEqual(breakpoints(positions, requested).map(b => b.index), [undefined, 1, 2, undefined])
+})
+
+test('only declared build files resolve into the workspace, including the asset alias', () => {
+  const root = path.resolve('project')
+  const files = sourceFiles(root, { game: '中文', scenes: ['story.ks', 'assets/script/a.ks'] })
+  assert.equal(files.get('projects/中文/story.ks').path, path.join(root, 'story.ks'))
+  assert.equal(files.get('assets/script/a.ks'), files.get('projects/中文/assets/script/a.ks'))
+  assert.equal(files.has('../a.ks'), false)
+  for (const name of ['../out.ks', 'C:/out.ks', '/a.ks', '..\\bad.ks', 'x.lua']) {
+    assert.throws(() => sourceFiles(root, { game: 'x', scenes: [name] }))
+  }
+})
+
+test('frame-based watches never resolve inherited properties or run code', () => {
+  let id = 0
+  const view = new Snapshot({ frames: [{ lf: { a: 42 }, mp: {} }, { lf: { a: 0 }, mp: {} }],
+    f: { array: { 1: { flag: false } } }, sf: {}, tf: {} }, () => ++id)
+  const evaluate = (expression, frameId = 1) => view.evaluate({ expression, frameId })
+  assert.equal(evaluate('lf.a').result, '42')
+  assert.equal(evaluate('lf.a', 2).result, '0')
+  assert.equal(evaluate('f.array[1].flag').result, 'false')
+  assert.equal(evaluate('f.missing').result, 'nil')
+  assert.equal(evaluate('f.toString').result, 'nil')
+  const ref = evaluate('f.array').variablesReference
+  assert.equal(view.variables(ref)[0].evaluateName, 'f.array[1]')
+  for (const expression of ['f.a = 2', 'os.exit()', 'f.a()', 'lf.x;print(1)', 'f[foo()]']) {
+    assert.throws(() => evaluate(expression))
+  }
+  assert.throws(() => evaluate('lf.a', 123))
+})

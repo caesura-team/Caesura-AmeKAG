@@ -488,6 +488,38 @@ class StudioGameTasks {
     ])
   }
 
+  // Each debugger owns an unpublished build. Never import saves from the
+  // interactive preview or promote a debugging session to the next preview.
+  async startDebugRuntime(project, signal) {
+    await fs.mkdir(this.cache, { recursive: true })
+    const directory = await fs.mkdtemp(path.join(this.cache, 'caesura-preview-'))
+    const game = path.join(directory, 'game')
+    let worker, closing
+    const close = () => closing ??= (async () => {
+      try { await worker?.close() }
+      finally { await removeAttempt(this.cache, directory) }
+    })()
+    try {
+      signal.throwIfAborted()
+      await this.#buildPreview(project, game)
+      const info = JSON.parse(await fs.readFile(path.join(game, 'BUILD-INFO.json'), 'utf8'))
+      if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
+      signal.throwIfAborted()
+      const env = { ...process.env, CAESURA_STUDIO_BREAK_TOKEN: '1' }
+      delete env.CAESURA_RESOURCE_ROOT
+      const child = spawn(this.#engine(game), ['--studio-preview-stdio', '--resolution', '1280x720'], {
+        cwd: game, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      worker = new WorkspaceWorker(child, { runtime: true })
+      signal.addEventListener('abort', close, { once: true })
+      await worker.request('ping')
+      return { game, info, worker, close }
+    } catch (error) {
+      await close()
+      throw error
+    }
+  }
+
   async #preparePreview(project, preview) {
     try {
       await fs.mkdir(preview.cache, { recursive: true })
