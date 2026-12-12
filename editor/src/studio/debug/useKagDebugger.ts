@@ -329,6 +329,16 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
   function stage(action: StageAction) {
     const owner = run.current
     if (!owner || state.current.visual?.revision !== action.revision) return
+    // Revealing source only changes the selection. The host orders requests,
+    // so a following step can be submitted before the reveal reply arrives.
+    if (action.action === 'reveal') {
+      void send({ command: 'stage', action }).catch(error => {
+        const current = state.current
+        if (owner === run.current && !current.pending && current.phase !== 'stopping' &&
+            current.visual?.revision === action.revision) fail((error as Error).message)
+      })
+      return
+    }
     void perform(async () => {
       if (action.action !== 'apply') return send({ command: 'stage', action })
       const plan = await send<WritebackPlan>({ command: 'stage', action })

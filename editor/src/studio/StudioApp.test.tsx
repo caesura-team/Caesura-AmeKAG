@@ -49,6 +49,45 @@ afterEach(cleanup)
 describe('Studio workbench', () => {
   afterEach(() => window.localStorage.clear())
 
+  it('accepts F11 while a read-only stage reveal is awaiting its reply and ignores late errors after a step', async () => {
+    let notify!: Parameters<NonNullable<StudioBridge['onDebugEvent']>>[0]
+    let complete!: (reply: StudioResult<unknown>) => void
+    const pending = new Promise<StudioResult<unknown>>(resolve => { complete = resolve })
+    const start = vi.fn<NonNullable<StudioBridge['debugStart']>>(async (_id, runId) => ok({ runId }))
+    const send = vi.fn<NonNullable<StudioBridge['debugCommand']>>(async (_id, _runId, input) => {
+      if (input.command === 'stage' && input.action.action === 'reveal') return pending
+      if (input.command === 'stack') return ok([])
+      return ok(null)
+    })
+    render(<StudioApp bridge={bridge({ debugStart: start, debugCommand: send,
+      onDebugEvent(listener) { notify = listener; return () => {} } })} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'F5' })
+    await waitFor(() => expect(start).toHaveBeenCalledOnce())
+    const [sessionId, runId] = start.mock.calls[0]
+    await act(async () => {
+      notify({ sessionId, runId, seq: 1, kind: 'stopped', reason: 'breakpoint', pauseId: 8 })
+      notify({ sessionId, runId, seq: 2, kind: 'frame', visual: {
+        revision: 5, width: 1920, height: 1080, file: 'story.ks', waiting: false, reason: 'breakpoint',
+        current: { key: 'current', cmd: 'call', line: 2 },
+        nodes: [], edges: [], actors: [],
+        cues: [{ key: 'c1', cmd: 'csp', line: 1, column: 1, current: false, breakpoint: false }],
+      } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: /\[csp\]/ }))
+    expect(send).toHaveBeenCalledWith(sessionId, runId,
+      { command: 'stage', action: { action: 'reveal', revision: 5, key: 'c1' } })
+    fireEvent.keyDown(window, { key: 'F11' })
+    expect(send).toHaveBeenCalledWith(sessionId, runId, { command: 'stepIn', pauseId: 8 })
+    await act(async () => {
+      notify({ sessionId, runId, seq: 3, kind: 'running' })
+      complete({ ok: false, error: { code: 'STALE_FRAME', message: '过期定位' } })
+      await pending
+    })
+    expect(screen.queryByText('过期定位')).toBeNull()
+  })
+
+
   it('adds the initial command-line project to the recent list before closing it', async () => {
     let hasOpened = false
     const desktop = bridge({
