@@ -1,5 +1,6 @@
 """Exercise the Studio document service through the shipped engine entry point."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -91,6 +92,143 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.assertEqual(opened["result"], saved["result"])
         self.assertEqual(list(self.story.parent.iterdir()), [self.story])
 
+    def test_create_documents_round_trip_and_inventory(self):
+        sources = {
+            "开场.ks": "\ufeff; 序章 🎬\r\n*start\n[ch text=\"你好\"]\r\n[end]\n",
+            "scenes/转场.lua": "return { name='夏音' }\n",
+            "assets/script/支线.ks": "*start\n[return]\n",
+            "assets/script/blank.LUA": "",
+        }
+        replies = self.requests(
+            *(("document.create", {"path": name, "text": text}) for name, text in sources.items()),
+            ("workspace.info", {}),
+        )
+        info = replies.pop()["result"]
+        self.assertEqual(info["entry"], "scenes/第二幕.ks")
+        for (name, text), reply in zip(sources.items(), replies):
+            self.assertEqual(reply.get("result"), {"path": name, "text": text, "revision": digest(text)}, reply)
+            self.assertIn(name, info["documents"])
+            self.assertEqual((self.root / name).read_bytes(), text.encode())
+            document, = self.requests(("document.read", {"path": name}))
+            self.assertEqual(document["result"], reply["result"])
+        updated = {"path": "assets/script/blank.LUA", "text": "return true\n", "expectedRevision": digest("")}
+        saved, = self.requests(("document.save", updated))
+        self.assertEqual(saved["result"]["revision"], digest(updated["text"]))
+        self.assertFalse(list(self.root.rglob(".caesura-studio-*.tmp")))
+
+    def test_create_is_exclusive_under_competing_processes(self):
+        name = "assets/script/同名.ks"
+
+        def create(text):
+            reply, = self.requests(("document.create", {"path": name, "text": text}))
+            return reply
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            writers = list(pool.map(create, ["甲" * 65536, "乙" * 65536]))
+        created = [r["result"] for r in writers if "result" in r]
+        self.assertEqual(len(created), 1, [r.get("error") for r in writers])
+        self.assertEqual([r["error"]["code"] for r in writers if "error" in r], ["DOCUMENT_EXISTS"])
+        self.assertEqual(create(created[0]["text"])["error"]["code"], "DOCUMENT_EXISTS")
+        self.assertEqual((self.root / name).read_bytes(), created[0]["text"].encode())
+        self.assertFalse(list(self.root.rglob(".caesura-studio-*.tmp")))
+
+    def test_create_rejects_unsafe_paths_and_oversized_text_without_writing(self):
+        for folder in (".settings", "node_modules", "Node_Modules"):
+            (self.root / folder).mkdir(exist_ok=True)
+        hidden = self.root / ".legacy.ks"
+        hidden.write_bytes(b"legacy")
+        before = sorted(self.root.rglob("*"))
+        invalid = [
+            "", ".ks", ".hidden.ks", ".settings/new.lua", "node_modules/a.ks", "Node_Modules/a.ks",
+            "outside.txt", "assets/script/boot.json", "../outside.ks", "scenes/../escape.lua",
+            "/outside.ks", "C:/outside.ks", "scenes\\new.ks", "scenes//new.ks", "scenes/./new.ks",
+            "new.ks ", "new.ks.", "scenes /new.ks", "nul.ks", "LPT2.lua", "com¹.foo.ks",
+            "AUX .ks", "CONIN$.lua", "doc.ks:new.ks", "a\u0000.ks", "a\n.ks", "a?.lua",
+            "a" * 256 + ".lua", "a/" * 65 + "chapter.ks", "abc/" * 1024 + "chapter.ks",
+            str(self.work / "outside.ks"),
+        ]
+        replies = self.requests(*(("document.create", {"path": name, "text": "unsafe"}) for name in invalid))
+        for name, reply in zip(invalid, replies):
+            self.assertEqual(reply["error"]["code"], "INVALID_PATH", name)
+        params = {"path": "assets/script/new.ks"}
+        missing, wrong, nul, large, folder, duplicate, old = self.requests(
+            ("document.create", params),
+            ("document.create", {**params, "text": []}),
+            ("document.create", {**params, "text": "abc\u0000def"}),
+            ("document.create", {**params, "text": "x" * (2 * 1024 * 1024 + 1)}),
+            ("document.create", {"path": "unknown/new.ks", "text": "unsafe"}),
+            ("document.create", {"path": "broken.ks", "text": "unsafe"}),
+            ("document.read", {"path": ".legacy.ks"}),
+        )
+        self.assertEqual([r["error"]["code"] for r in (missing, wrong, nul, large, folder, duplicate)],
+                         ["INVALID_REQUEST"] * 3 + ["TOO_LARGE", "NOT_FOUND", "DOCUMENT_EXISTS"])
+        self.assertEqual(old["result"]["text"], "legacy")
+        self.assertEqual(before, sorted(self.root.rglob("*")))
+        self.assertEqual((self.root / "broken.ks").read_bytes(), b"\xff")
+        self.assertEqual((self.work / "outside.ks").read_bytes(), b"outside")
+
+    def test_create_refuses_linked_chapter_root_and_existing_leaves(self):
+        external = self.work / "shared"
+        external.mkdir()
+        linked = self.root / "assets"
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(linked), str(external)],
+                           check=True, capture_output=True, timeout=15)
+        else:
+            linked.symlink_to(external, target_is_directory=True)
+        alias = self.root / "alias.ks"
+        outside = self.work / "outside.ks"
+        if os.name == "nt":
+            os.link(outside, alias)
+        else:
+            alias.symlink_to(outside)
+        folder, existing, leaf = self.requests(
+            ("document.create", {"path": "assets/script/new.ks", "text": "unsafe"}),
+            ("document.create", {"path": "assets/new.ks", "text": "unsafe"}),
+            ("document.create", {"path": "alias.ks", "text": "unsafe"}),
+        )
+        self.assertEqual([r["error"]["code"] for r in (folder, existing)], ["INVALID_PATH"] * 2)
+        self.assertEqual(leaf["error"]["code"], "DOCUMENT_EXISTS")
+        self.assertEqual(list(external.iterdir()), [])
+        self.assertEqual(outside.read_bytes(), b"outside")
+        self.assertFalse(list(self.root.rglob(".caesura-studio-*.tmp")))
+
+    def test_create_refuses_link_at_final_chapter_directory(self):
+        target = self.work / "foreign"
+        target.mkdir()
+        link = self.root / "assets" / "script"
+        link.parent.mkdir()
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                           check=True, capture_output=True, timeout=15)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+        refused, = self.requests(("document.create", {"path": "assets/script/new.lua", "text": "unsafe"}))
+        self.assertEqual(refused["error"]["code"], "INVALID_PATH")
+        self.assertEqual(list(target.iterdir()), [])
+
+    def test_create_rejects_hidden_folder_but_retains_legacy_reads(self):
+        hidden = self.root / ("private" if os.name == "nt" or sys.platform == "darwin" else ".private")
+        hidden.mkdir()
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            mark = ctypes.WinDLL("kernel32", use_last_error=True).SetFileAttributesW
+            mark.argtypes = (wintypes.LPCWSTR, wintypes.DWORD)
+            mark.restype = wintypes.BOOL
+            self.assertTrue(mark(str(hidden), stat.FILE_ATTRIBUTE_HIDDEN))
+        elif sys.platform == "darwin":
+            os.chflags(hidden, stat.UF_HIDDEN)
+        (hidden / "old.ks").write_bytes(b"old")
+        refused, legacy = self.requests(
+            ("document.create", {"path": hidden.name + "/new.lua", "text": "unsafe"}),
+            ("document.read", {"path": hidden.name + "/old.ks"}),
+        )
+        self.assertEqual(refused["error"]["code"], "INVALID_PATH")
+        self.assertEqual(legacy["result"]["text"], "old")
+        self.assertEqual(list(hidden.iterdir()), [hidden / "old.ks"])
+
     def test_readonly_and_oversized_retain_original(self):
         old_mode = self.story.stat().st_mode
         self.story.chmod(stat.S_IREAD)
@@ -140,6 +278,12 @@ class StudioWorkspaceTest(unittest.TestCase):
                 resource.setrlimit(resource.RLIMIT_FSIZE, (1024, 1024))
 
             failure, = self.requests(request, preexec_fn=limit_stage_size, restore_signals=False)
+            refused, = self.requests(
+                ("document.create", {"path": "scenes/draft.ks", "text": "x" * 2048}),
+                preexec_fn=limit_stage_size, restore_signals=False,
+            )
+            self.assertEqual(refused["error"]["code"], "WRITE_FAILED")
+            self.assertFalse((self.root / "scenes/draft.ks").exists())
 
         self.assertEqual(failure["error"]["code"], "WRITE_FAILED")
         self.assertEqual(self.story.read_bytes(), self.text.encode("utf-8"))
