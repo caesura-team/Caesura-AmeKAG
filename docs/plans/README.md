@@ -1,5 +1,7 @@
 # 当前迭代计划
 
+2026-12-12 桌面 Studio 已将 KAG 语言服务、源码调试、演出检查与工程操作接入同一窗口。详见[实现与复验范围](2026-12-12-001-studio-native-workbench.md)、[作者指南](../guides/studio-getting-started.md)和[构建与验收命令](../../editor/README.md)。
+
 2026-11-20 开始实施桌面 Studio。以 v1.1.0 为基线，按工程读写、常用剧情可视化、离线导出和真实作者验收推进。[迭代目标](2026-11-20-001-authoring-workflow.md) · [执行手册](2026-11-20-002-studio-development-playbook.md)
 
 2026-11-21 Windows 作者候选已实测桌面保存和重开、图形编剧、工程内图片和音频、原生预览及离线导出。[实测记录与剩余工单](2026-11-21-001-studio-windows-evidence.md)
