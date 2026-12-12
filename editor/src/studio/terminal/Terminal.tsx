@@ -94,7 +94,7 @@ function ProjectTerminal({ bridge, sessionId, visible }: Props) {
     // A fast command can exit before the final write was painted.
     const done = () => {
       if (owner.current !== run) return
-      setExited({ code, text: transcript(run.term!) })
+      setExited({ code: run.closing ? undefined : code, text: transcript(run.term!) })
       release(run)
       setPhase('idle')
     }

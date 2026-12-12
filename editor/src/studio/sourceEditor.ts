@@ -1,27 +1,76 @@
 import type * as monaco from 'monaco-editor'
-import { useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { planSourceEdits, type PositionedEdit } from './positionedEdits'
 import { sceneInsertion } from './sceneActions'
 import type { SourceChange } from './sourceText'
 import { commitModelEdits } from './modelEdits'
 import type { ReplacementFile } from './searchReplace'
+import type { EditorGroup } from './EditorGroups'
+import { sourceCommands } from './sourceCommands'
 
 export function useSourceEditor(
   sessionId: string | undefined,
   activePath: string | undefined,
   openDocument: (path: string) => Promise<void>,
+  group: EditorGroup,
+  split: boolean,
+  select: (group: EditorGroup) => void,
+  tabs: string[],
 ) {
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
+  const editors = useRef(new Map<EditorGroup, monaco.editor.IStandaloneCodeEditor>())
+  const selected = useRef(group)
+  selected.current = group
   const instance = useRef<typeof monaco>()
+  // Run in the parent, after *both* editor groups have detached their old
+  // models. Ordinary tab switches must retain the shared undo stack.
+  const paths = JSON.stringify(tabs)
+  useEffect(() => {
+    if (!sessionId) return
+    const open = new Set<string>(JSON.parse(paths))
+    const root = '/' + sessionId + '/'
+    for (const model of instance.current?.editor.getModels() ?? []) {
+      const uri = model.uri
+      if (uri.scheme === 'inmemory' && uri.authority === 'caesura-studio' && uri.path.startsWith(root) &&
+          !open.has(uri.path.slice(root.length)) && !model.isAttachedToEditor()) model.dispose()
+    }
+  }, [sessionId, paths])
+  useEffect(() => () => {
+    if (!sessionId) return
+    const root = '/' + sessionId + '/'
+    for (const model of instance.current?.editor.getModels() ?? []) {
+      const { uri } = model
+      if (uri.scheme === 'inmemory' && uri.authority === 'caesura-studio' && uri.path.startsWith(root)) model.dispose()
+    }
+  }, [sessionId])
   const navigation = useRef<{ modelPath: string } &
-    ({ source: string; offset: number } | { line: number; column: number } | { focusOnly: true })>()
+    ({ source: string; offset: number } | { line: number; column: number } | { focusOnly: true } |
+      { view: monaco.editor.ICodeEditorViewState | null })>()
+  const prior = useRef({ sessionId, split, group })
 
-  function navigateWhenReady() {
-    const editor = editorRef.current
+  // Read the outgoing pane before Monaco's passive cleanup. A shared model
+  // need not change during a merge, so waiting for a model event alone loses
+  // the active selection and keyboard focus.
+  useLayoutEffect(() => {
+    const last = prior.current
+    prior.current = { sessionId, split, group }
+    if (!last.split || split || !activePath || !sessionId || last.sessionId !== sessionId) return
+    const from = editors.current.get(last.group)
+    const modelPath = '/' + sessionId + '/' + activePath
+    navigation.current = from?.getModel()?.uri.path === modelPath
+      ? { modelPath, view: from.saveViewState() } : { modelPath, focusOnly: true }
+    queueMicrotask(navigateWhenReady)
+  }, [sessionId, split, group, activePath])
+
+  function navigateWhenReady(editor = editors.current.get(selected.current)) {
     const model = editor?.getModel()
     const pending = navigation.current
     if (!pending || !editor || !model || model.isDisposed() || model.uri.path !== pending.modelPath) return
     navigation.current = undefined
+    if ('view' in pending) {
+      if (pending.view) editor.restoreViewState(pending.view)
+      editor.focus()
+      return
+    }
     if ('focusOnly' in pending) {
       editor.focus()
       return
@@ -35,22 +84,22 @@ export function useSourceEditor(
     editor.focus()
   }
 
-  function bindEditor(editor: monaco.editor.IStandaloneCodeEditor, api: typeof monaco) {
-    editorRef.current = editor
+  function bindEditor(editor: monaco.editor.IStandaloneCodeEditor, api: typeof monaco, pane: EditorGroup) {
+    editors.current.set(pane, editor)
     instance.current = api
     // The React wrapper restores the tab's saved view immediately after setModel.
     const listener = editor.onDidChangeModel(() => queueMicrotask(() => {
-      if (editorRef.current === editor) navigateWhenReady()
+      if (editors.current.get(selected.current) === editor) navigateWhenReady()
     }))
     editor.onDidDispose(() => {
       listener.dispose()
-      if (editorRef.current === editor) editorRef.current = undefined
+      if (editors.current.get(pane) === editor) editors.current.delete(pane)
     })
     navigateWhenReady()
   }
 
   function applyChanges(path: string, source: string, changes: SourceChange[]) {
-    const editor = editorRef.current
+    const editor = editors.current.get(selected.current)
     const model = editor?.getModel()
     if (!sessionId || activePath !== path || !editor || !model || model.isDisposed()
       || model.uri.path !== '/' + sessionId + '/' + path || model.getValue() !== source) {
@@ -77,6 +126,8 @@ export function useSourceEditor(
 
   return {
     bindEditor,
+    commands: (report: (error: string) => void) => sourceCommands(() => editors.current.get(selected.current), report),
+    focusGroup: (pane: EditorGroup) => editors.current.get(pane)?.focus(),
     commitBatch: (plans: readonly ReplacementFile[]) => {
       if (!sessionId || !instance.current) throw new Error('请先打开剧本编辑器。')
       commitModelEdits(instance.current, sessionId, plans)
@@ -96,6 +147,13 @@ export function useSourceEditor(
     navigateLine: async (path: string, line: number, column = 1) => {
       if (!sessionId) return
       navigation.current = { modelPath: '/' + sessionId + '/' + path, line, column }
+      const other = selected.current === 1 ? 2 : 1
+      const pane = editors.current.get(other)
+      if (split && activePath !== path && pane?.getModel()?.uri.path === navigation.current.modelPath) {
+        select(other)
+        navigateWhenReady(pane)
+        return
+      }
       await openDocument(path)
       navigateWhenReady()
     },

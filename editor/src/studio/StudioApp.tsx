@@ -20,6 +20,7 @@ import { TranslationView } from './TranslationView'
 import { SceneComposer } from './SceneComposer'
 import { StoryGraphView } from './StoryGraphView'
 import { useSourceEditor } from './sourceEditor'
+import { EditorGroups, useEditorGroups, type EditorGroup } from './EditorGroups'
 import { useStudioWorkspace } from './workspace'
 import { WorkspaceExplorer } from './WorkspaceExplorer'
 import { NewDocument } from './NewDocument'
@@ -32,80 +33,86 @@ import './debug/debug.css'
 
 type WorkspaceState = ReturnType<typeof useStudioWorkspace>
 
-function StudioEditor({ workspace, sessionId, bridge, debug, onIssues, onEditor, onPosition, wordWrap, minimap }: {
+function StudioEditor({ workspace, active, group, focused, sessionId, bridge, debug, onIssues, onEditor, onPosition, wordWrap, minimap }: {
   workspace: WorkspaceState
+  active: WorkspaceState['active']
+  group: EditorGroup
+  focused: boolean
   sessionId: string
   bridge: StudioBridge
   debug: Debugger
   onIssues: (items: StudioDiagnostic[]) => void
-  onEditor: (editor: monaco.editor.IStandaloneCodeEditor, api: typeof monaco) => void
+  onEditor: (editor: monaco.editor.IStandaloneCodeEditor, api: typeof monaco, group: EditorGroup) => void
   onPosition: (position: monaco.IPosition | null) => void
   wordWrap: boolean
   minimap: boolean
 }) {
-  const instance = useRef<typeof monaco>()
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
+  const selected = useRef(focused)
+  selected.current = focused
+  useEffect(() => {
+    if (focused && editorRef.current) onPosition(editorRef.current.getPosition())
+  }, [focused, onPosition])
   const current = useRef(debug)
   current.current = debug
   const bindings = useRef<ReturnType<typeof bindDebugEditor>>()
   useEffect(() => {
     bindings.current?.render()
   }, [debug.settings.points, debug.view.frames, debug.view.frameId, debug.view.reason, workspace.state.active])
-  const prefix = `inmemory://caesura-studio/${encodeURIComponent(sessionId)}/`
-  const { active, state } = workspace
-  // Monaco keeps models alive between tab switches to retain undo history.
-  // Once a tab is closed its disk version and diagnostics are no longer ours.
-  const openPaths = JSON.stringify(state.files.map(file => file.saved.path))
-  useEffect(() => {
-    const open = new Set<string>(JSON.parse(openPaths))
-    const root = '/' + sessionId + '/'
-    for (const model of instance.current?.editor.getModels() ?? []) {
-      const uri = model.uri
-      if (uri.scheme === 'inmemory' && uri.authority === 'caesura-studio' && uri.path.startsWith(root) &&
-          !open.has(uri.path.slice(root.length)) && !model.isAttachedToEditor()) model.dispose()
-    }
-  }, [openPaths, sessionId])
-  useEffect(() => () => {
-    instance.current?.editor.getModels()
-      .filter((model) => model.uri.toString().startsWith(prefix))
-      .forEach((model) => model.dispose())
-  }, [prefix])
+  const { state } = workspace
 
   if (!active) return <div className="studio-empty">使用快速打开，或从左侧选择剧本。</div>
   const path = active.saved.path
+  const readOnly = state.busy || !!state.switchRequest || (!focused && state.active !== path) || !!active.draft || !!active.conflict
+  const text = displaySource(active.text)
+  const model = readOnly ? editorRef.current?.getModel() : undefined
+  // The React wrapper calls setValue unconditionally on a read-only update.
+  // Avoid flushing the shared undo stack for edits that Monaco already applied.
+  const synced = model && !model.isDisposed() && model.uri.path === '/' + sessionId + '/' + path && model.getValue() === text
   return (
     <Editor
       height="100%"
       path={modelUri(sessionId, path)}
       language={path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua'}
       keepCurrentModel
-      value={displaySource(active.text)}
+      value={synced ? undefined : text}
       theme="vs-dark"
       beforeMount={registerKagLanguage}
       onMount={(editor, monacoInstance) => {
-        instance.current = monacoInstance
-        const cursor = editor.onDidChangeCursorPosition((event) => onPosition(event.position))
-        const model = editor.onDidChangeModel(() => onPosition(editor.getPosition()))
-        const language = registerStudioLanguage(monacoInstance, sessionId, bridge, onIssues,
+        editorRef.current = editor
+        const cursor = editor.onDidChangeCursorPosition((event) => { if (selected.current) onPosition(event.position) })
+        const model = editor.onDidChangeModel(() => { if (selected.current) onPosition(editor.getPosition()) })
+        // Providers are registered once for all of this session's models.
+        const language = group === 1 ? registerStudioLanguage(monacoInstance, sessionId, bridge, onIssues,
           (path, line, column) => void current.current.navigate({ path, line, column }),
-          () => workspace.live.current.project?.documents ?? [])
-        const debuggerBindings = current.current.supported ? bindDebugEditor(editor, monacoInstance, sessionId, () => current.current) : undefined
+          () => workspace.live.current.project?.documents ?? []) : undefined
+        const debuggerBindings = current.current.supported
+          ? bindDebugEditor(editor, monacoInstance, sessionId, () => current.current, group === 1) : undefined
         bindings.current = debuggerBindings
         editor.onDidDispose(() => {
           cursor.dispose()
           model.dispose()
-          language.dispose()
+          language?.dispose()
+          if (editorRef.current === editor) editorRef.current = undefined
           debuggerBindings?.dispose()
           if (bindings.current === debuggerBindings) bindings.current = undefined
         })
-        onEditor(editor, monacoInstance)
-        onPosition(editor.getPosition())
+        onEditor(editor, monacoInstance, group)
+        if (selected.current) {
+          onPosition(editor.getPosition())
+          if (group === 2 && !document.querySelector('.studio-app [role="dialog"]')) editor.focus()
+        }
       }}
       onChange={(value, event) => {
-        if (value !== undefined) workspace.edit(path, value, event?.changes)
+        const model = editorRef.current?.getModel()
+        if (value === undefined || (model && model.uri.path !== '/' + sessionId + '/' + path)) return
+        // Same-model panes receive the same event. For distinct models always
+        // route the edit to its own tab, even if focus is changing.
+        if (selected.current || workspace.live.current.active !== path) workspace.edit(path, value, event?.changes)
       }}
       options={{
         ariaLabel: '剧本文本',
-        readOnly: state.busy || !!state.switchRequest || !!active.draft || !!active.conflict,
+        readOnly,
         fontFamily: "'Caesura Studio CJK', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace",
         fontSize: 15,
         glyphMargin: debug.supported && path.toLowerCase().endsWith('.ks'),
@@ -142,6 +149,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   useEffect(() => { if (panel) lastPanel.current = panel }, [panel])
   const [issues, setIssues] = useState<StudioDiagnostic[]>([])
   const [previewRunning, setPreviewRunning] = useState(false)
+  const [previewStopping, setPreviewStopping] = useState(false)
+  const previewActive = previewRunning || state.projectOperation === 'preview' || previewStopping
   const [searchFocus, setSearchFocus] = useState(0)
   const [position, setPosition] = useState<monaco.IPosition | null>(null)
   const previousFocus = useRef<HTMLElement>()
@@ -164,6 +173,10 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   }, [live, dirty])
 
   const { project } = state
+  useEffect(() => {
+    const script = active ? (dirty(active) ? '● ' : '') + active.saved.path : undefined
+    document.title = [script, project?.name, 'Caesura Studio'].filter(Boolean).join(' — ')
+  }, [active, dirty, project?.name])
   const busy = state.busy || saving || !!state.switchRequest
   const buffers = useMemo(() => new Map(state.files.map((file) => [
     file.saved.path, displaySource(file.text),
@@ -172,7 +185,20 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const switchRequest = state.switchRequest
   const closingTab = typeof switchRequest === 'object' && 'documentPath' in switchRequest
     ? state.files.find((file) => file.saved.path === switchRequest.documentPath) : undefined
-  const sourceEditor = useSourceEditor(project?.sessionId, documentPath, workspace.openDocument)
+  const groups = useEditorGroups(workspace)
+  const sourceEditor = useSourceEditor(project?.sessionId, documentPath, workspace.openDocument,
+    groups.selected, groups.enabled, groups.select, state.files.map(file => file.saved.path))
+  const previousTab = useRef<{ sessionId?: string; path?: string }>({})
+  useEffect(() => {
+    const { sessionId, path } = previousTab.current
+    previousTab.current = { sessionId: project?.sessionId, path: documentPath }
+    if (path && sessionId === project?.sessionId && documentPath && path !== documentPath &&
+        !state.files.some(item => item.saved.path === path)) sourceEditor.focusGroup(groups.selected)
+  }, [documentPath, project?.sessionId, state.files, groups.selected, sourceEditor])
+  function focusGroup(group: EditorGroup) {
+    groups.select(group)
+    sourceEditor.focusGroup(group)
+  }
   const debug = useKagDebugger(bridge, workspace, sourceEditor, () => showNavigator('debug'), setPanel)
   const checks = useProjectChecks(bridge, workspace, debug.append)
   const issueCount = issues.length + checks.issues.length
@@ -211,6 +237,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     lastPanel.current = undefined
     setIssues([])
     setPreviewRunning(false)
+    setPreviewStopping(false)
   }, [project?.sessionId])
 
   useEffect(() => {
@@ -229,9 +256,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   }, [bridge, project, state.projectResult])
 
   async function stopPreview() {
-    if (!project || !bridge.previewStop) return
+    if (!project || !bridge.previewStop || previewStopping) return
+    setPreviewStopping(true)
     const reply = await request(() => bridge.previewStop!(project.sessionId))
     if (live.current.project?.sessionId !== project.sessionId) return
+    setPreviewStopping(false)
     if (!reply.ok) debug.fail(reply.error.message)
     else { setPreviewRunning(false); workspace.previewStopped() }
   }
@@ -274,11 +303,19 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     const strip = tabStrip.current
     const selected = strip?.querySelector('[data-active="true"]')
     if (!strip || !selected) return
-    const row = strip.getBoundingClientRect()
-    const tab = selected.getBoundingClientRect()
-    if (tab.left < row.left) strip.scrollLeft += tab.left - row.left
-    else if (tab.right > row.right) strip.scrollLeft += tab.right - row.right
-  }, [documentPath, navigatorWidth, composerWidth, layout.navigatorVisible, layout.composerVisible, hasComposer])
+    const reveal = () => {
+      const row = strip.getBoundingClientRect()
+      const tab = selected.getBoundingClientRect()
+      if (tab.left < row.left) strip.scrollLeft += tab.left - row.left
+      else if (tab.right > row.right) strip.scrollLeft += tab.right - row.right
+    }
+    reveal()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(strip)
+    observer.observe(selected)
+    return () => observer.disconnect()
+  }, [documentPath, navigatorWidth, composerWidth, layout.navigatorVisible, layout.composerVisible, hasComposer, project?.sessionId])
 
   const commands: StudioCommand[] = [
     { id: 'open', label: '打开工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('open') },
@@ -307,6 +344,12 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         run: () => setPanel(panel ? null : lastPanel.current ?? (debug.started ? 'console' : 'problems')) },
     )
     commands.push(
+      { id: 'split', label: groups.enabled ? '合并编辑器组' : '拆分编辑器', group: '布局',
+        shortcut: modifier + '\\', disabled: fileBlocked || !active, run: groups.toggle },
+      ...([1, 2] as const).map(group => ({
+        id: 'group-' + group, label: '聚焦编辑器组 ' + group, group: '布局', shortcut: modifier + group,
+        disabled: fileBlocked || !active || (group === 2 && !groups.enabled), run: () => focusGroup(group),
+      })),
       { id: 'quick-open', label: '快速打开剧本', group: '导航', shortcut: fileShortcut, disabled: fileBlocked, run: () => openQuick('files') },
       { id: 'line', label: '转到行', group: '导航', shortcut: `${modifier}G`, disabled: fileBlocked || !documentPath, run: () => openQuick('line') },
       { id: 'symbols', label: '转到场景', group: '导航', shortcut: `${modifier}Shift+O`, disabled: fileBlocked || !hasSymbols,
@@ -323,7 +366,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         run: () => setLayout('wordWrap', !layout.wordWrap) },
       { id: 'minimap', label: layout.minimap ? '隐藏编辑器缩略图' : '显示编辑器缩略图', group: '编辑器',
         run: () => setLayout('minimap', !layout.minimap) },
-      { id: 'reset-layout', label: '还原工作台布局', group: '布局', run: resetLayout },
+      { id: 'reset-layout', label: '还原工作台布局', group: '布局', run: () => { groups.reset(); resetLayout() } },
     )
     if (bridge.sceneBoundaries) commands.push({ id: 'graph', label: '剧情图', group: '剧情', disabled: busy, run: () => setShowGraph(true) })
     if (bridge.checkProject) {
@@ -337,9 +380,10 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       })
     }
     if (bridge.localizeLint) commands.push({ id: 'translation', label: '翻译', group: '剧情', disabled: !canRun, run: () => setShowTranslation(true) })
-    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canRun || previewRunning,
+    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canRun || previewActive,
       shortcut: 'Ctrl+F5', run: () => void workspace.runProject('preview') })
-    if (bridge.previewStop) commands.push({ id: 'stop-preview', label: '停止预览', group: '运行', disabled: !previewRunning,
+    if (bridge.previewStop) commands.push({ id: 'stop-preview', label: previewStopping ? '正在停止预览…' : '停止预览',
+      group: '运行', disabled: !previewActive || previewStopping, shortcut: debug.started ? undefined : 'Shift+F5',
       run: () => void stopPreview() })
     if (bridge.openWorkbench) commands.push({ id: 'workbench', label: debug.supported ? '外部编辑器' : '专业工作区', group: '工程',
       disabled: !canRun || fileBlocked, run: () => void workspace.openWorkbench() })
@@ -393,7 +437,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       }
       const names: Record<string, string> = { '`': 'terminal', s: 'save', 'shift+s': 'save-all', 'shift+f': 'search',
         'shift+o': 'symbols', b: 'navigator', g: 'line', j: 'bottom', 'shift+m': 'issues', 'shift+d': 'debug-view',
-        n: 'new-document', 'shift+h': 'replace', 'shift+g': 'scm', 'shift+b': 'check-native' }
+        n: 'new-document', 'shift+h': 'replace', 'shift+g': 'scm', 'shift+b': 'check-native',
+        '\\': 'split', '1': 'group-1', '2': 'group-2' }
       const command = commands.find((item) => item.id === names[(event.shiftKey ? 'shift+' : '') +
         (event.code === 'Backquote' ? '`' : key)])
       if (!command) return
@@ -407,6 +452,13 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
 
   function action(id: string, className?: string) {
     const command = commands.find((item) => item.id === id)
+    if (command && (id === 'navigator' || id === 'composer')) {
+      return <button type="button" disabled={command.disabled} aria-label={command.label} className="studio-layout-toggle"
+        title={[command.label, command.shortcut].filter(Boolean).join(' · ')} onClick={command.run}>
+        <Icon name={id === 'navigator' ? 'sidebarLeft' : 'sidebarRight'} size={16} />
+        <span>{command.label}</span>
+      </button>
+    }
     return command && <button key={id} type="button" disabled={command.disabled} className={className}
       title={command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
       onClick={command.run}>{command.label}</button>
@@ -436,7 +488,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           <div className="studio-action-group">{action('save', 'studio-primary')}{action('save-all')}</div>
           <div className="studio-action-group">{action('graph')}{action('problems')}{action('translation')}</div>
           {debug.supported && <DebugControls debug={debug} commands={commands} />}
-          <div className="studio-action-group">{action(previewRunning ? 'stop-preview' : 'preview')}{action('frame')}</div>
+          <div className="studio-action-group">{action(previewActive && bridge.previewStop ? 'stop-preview' : 'preview')}{action('frame')}</div>
           <div className="studio-action-group">{action('export-native')}{action('export-web')}</div>
           <div className="studio-action-group studio-project-actions">{action('duplicate')}{action('close')}</div>
         </nav>}
@@ -530,6 +582,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               ))}
             </div>
               <div className="studio-layout-actions" aria-label="布局操作">
+                <button type="button" className="studio-split" aria-pressed={groups.enabled}
+                  aria-label={groups.enabled ? '合并编辑器组' : '拆分编辑器'} disabled={fileBlocked || !active}
+                  title={(groups.enabled ? '合并编辑器组 · ' : '拆分编辑器 · ') + modifier + '\\'} onClick={groups.toggle}>
+                  <Icon name="split" size={16} />
+                </button>
                 {action('navigator')}{hasComposer && action('composer')}
               </div>
             </div>
@@ -564,13 +621,13 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               </div>
             )}
 
-            <div className="studio-editor">
-              <StudioEditor key={project.sessionId} sessionId={project.sessionId} workspace={workspace}
+            <EditorGroups key={'groups:' + project.sessionId} groups={groups} focus={focusGroup} dirty={dirty}
+              render={(group, file) => <StudioEditor active={file} group={group} focused={group === groups.selected}
+                sessionId={project.sessionId} workspace={workspace}
                 bridge={bridge} debug={debug} onIssues={setIssues}
                 wordWrap={layout.wordWrap} minimap={layout.minimap} onPosition={setPosition}
-                onEditor={sourceEditor.bindEditor} />
-            </div>
-            {(debug.supported || !!bridge.terminal || !!bridge.checkProject) && <WorkbenchPanel key={project.sessionId} debug={debug} issues={issues}
+                onEditor={sourceEditor.bindEditor} />} />
+            {(debug.supported || !!bridge.terminal || !!bridge.checkProject) && <WorkbenchPanel key={'panel:' + project.sessionId} debug={debug} issues={issues}
               bridge={bridge} project={project} checks={checks} panel={panel} setPanel={setPanel} />}
             <footer className="studio-status">
               <span title={documentPath}>{documentPath}</span>
@@ -636,7 +693,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           showNavigator('files')
           await sourceEditor.focusFile(name)
         }} />}
-      {quick && <QuickAccess key={quick.sequence} mode={quick.mode} commands={commands}
+      {quick && <QuickAccess key={quick.sequence} mode={quick.mode} commands={active && !fileBlocked
+        ? [...commands, ...sourceEditor.commands(debug.fail)] : commands}
         paths={fileBlocked ? [] : project?.documents ?? []}
         recent={fileBlocked ? [] : recentFiles.current.paths} activePath={fileBlocked ? undefined : documentPath}
         sceneBoundaries={bridge.sceneBoundaries} symbolContext={hasSymbols && project && active && !fileBlocked ? {

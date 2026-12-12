@@ -287,16 +287,18 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   useEffect(() => {
     let cancelled = false
-    void refreshRecent()
     if (bridge.initialProject) {
       update((current) => ({ ...current, busy: true }))
       void request(() => bridge.initialProject!()).then(async (result) => {
         if (cancelled) return
         if (result.ok) await showProject(result.value)
         else update((current) => ({ ...current, error: result.error.message }))
-        if (!cancelled) update((current) => ({ ...current, busy: false }))
+        if (!cancelled) {
+          update((current) => ({ ...current, busy: false }))
+          void refreshRecent()
+        }
       })
-    }
+    } else void refreshRecent()
     return () => { cancelled = true }
     // The preload bridge is fixed for this renderer's lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -506,6 +508,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     try {
       if (operation === 'preview' && bridge.previewStart) {
         const result = await request(() => bridge.previewStart!(project.sessionId))
+        if (live.current.project?.sessionId !== project.sessionId) return
+        if (!result.ok && result.error.code === 'CANCELLED') return
         update((current) => result.ok
           ? { ...current, projectResult: { message: result.value.running ? '预览已启动' : '预览未启动' } }
           : { ...current, error: result.error.message })

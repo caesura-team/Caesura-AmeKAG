@@ -71,6 +71,15 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
 
+it('distinguishes an explicit stop from a command that returned an exit code', async () => {
+  const ui = fixture()
+  await ui.start()
+  await ui.reply()
+  fireEvent.click(screen.getByRole('button', { name: '终止终端' }))
+  ui.emit({ kind: 'exit', sessionId: 's', id: 'one', code: -1073741510 })
+  await screen.findByText('终端已停止')
+})
+
 it('starts only from explicit user input and drains only matching early output', async () => {
   const ui = fixture()
   ui.display(false); ui.display(true)

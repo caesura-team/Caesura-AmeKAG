@@ -49,6 +49,89 @@ afterEach(cleanup)
 describe('Studio workbench', () => {
   afterEach(() => window.localStorage.clear())
 
+  it('adds the initial command-line project to the recent list before closing it', async () => {
+    let hasOpened = false
+    const desktop = bridge({
+      recentProjects: async () => ok(hasOpened ? [project] : []),
+      initialProject: async () => { hasOpened = true; return ok(project) },
+    })
+    render(<StudioApp bridge={desktop} />)
+    await screen.findByRole('textbox', { name: '剧本文本' })
+    fireEvent.click(screen.getByRole('button', { name: '关闭工程' }))
+    await screen.findByRole('button', { name: /初次创作/ })
+  })
+
+  it('records edits in the pane focused while an ordinary preview was being prepared', async () => {
+    let release!: () => void
+    const preparing = new Promise<void>(resolve => { release = resolve })
+    const desktop = bridge({ previewStart: async () => { await preparing; return ok({ running: true }) } })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'second.ks' }))
+    await screen.findByRole('button', { name: 'second.ks', current: 'page' })
+    fireEvent.click(screen.getByRole('button', { name: '运行预览' }))
+    await screen.findByText('正在启动预览…')
+    const left = screen.getAllByRole('textbox', { name: '剧本文本' })[0]
+    act(() => left.focus())
+    await act(async () => { release(); await preparing })
+    await screen.findByText('预览已启动')
+    fireEvent.change(left, { target: { value: '取消后修改' } })
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(desktop.saveDocument).toHaveBeenCalledWith(project.sessionId, 'story.ks', '\uFEFF取消后修改', 'original'))
+  })
+
+
+  it('offers Stop during preview preparation and does not show a cancelled build as a failure', async () => {
+    let cancel!: (reply: StudioResult<{ running: boolean }>) => void
+    const preparing = new Promise<StudioResult<{ running: boolean }>>(resolve => { cancel = resolve })
+    const desktop = bridge({
+      previewStart: vi.fn(() => preparing),
+      previewStop: vi.fn(async () => {
+        cancel({ ok: false, error: { code: 'CANCELLED', message: 'Preview was stopped.' } })
+        return ok(null)
+      }),
+      previewStatus: vi.fn(async () => ok({ running: false })),
+      debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {},
+    })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'F5', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '停止预览' }).hasAttribute('disabled')).toBe(false)
+    fireEvent.keyDown(window, { key: 'F5', shiftKey: true })
+    await screen.findByText('预览已停止')
+    expect(desktop.previewStop).toHaveBeenCalledWith(project.sessionId)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: '运行预览' }).hasAttribute('disabled')).toBe(false)
+  })
+
+
+  it('routes navigation and saving to the focused split without forking a shared document', async () => {
+    const desktop = bridge({ debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {} })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    const editors = () => screen.getAllByRole('textbox', { name: '剧本文本' }) as HTMLTextAreaElement[]
+    expect(editors()).toHaveLength(2)
+    expect(document.querySelectorAll('.studio-editor-groups')).toHaveLength(1)
+    fireEvent.change(editors()[1], { target: { value: '两边看到同一句' } })
+    expect(editors().map(item => item.value)).toEqual(['两边看到同一句', '两边看到同一句'])
+    fireEvent.click(screen.getByRole('button', { name: 'second.ks' }))
+    await waitFor(() => expect(editors()[1].value).toContain('原句'))
+    fireEvent.change(editors()[1], { target: { value: '支线剧本' } })
+    expect(editors()[0].value).toBe('两边看到同一句')
+    fireEvent.focus(editors()[0])
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(desktop.saveDocument).toHaveBeenCalledWith(project.sessionId, 'story.ks', '\uFEFF两边看到同一句', 'original'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存全部' }).hasAttribute('disabled')).toBe(false))
+    fireEvent.keyDown(window, { key: '2', ctrlKey: true })
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    expect(editors()).toHaveLength(1)
+    expect(editors()[0].value).toBe('支线剧本')
+    expect(desktop.saveDocument).toHaveBeenCalledTimes(1)
+  })
+
+
   it('retains separate Native and Web reports and opens diagnostics after the check dialog closes', async () => {
     const checkProject = vi.fn<NonNullable<StudioBridge['checkProject']>>(async (_owner, target) =>
       ok({ schema: 1, target, passed: false, diagnostics: [{ severity: 'error', code: 'ERROR',

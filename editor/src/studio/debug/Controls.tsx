@@ -19,6 +19,9 @@ const paths = {
   debug: 'M4 3l13 8-4 2M4 3v17l5-3M13 16h8v3a4 4 0 0 1-8 0Zm1 0v-1a3 3 0 0 1 6 0v1M11 18h2m8 0h2m-12 4 3-1m6 0 3 1',
   output: 'M3 4h18v16H3zM7 9l3 3-3 3m6 0h4',
   close: 'M5 5l14 14M19 5 5 19',
+  split: 'M3 4h18v16H3zM12 4v16',
+  sidebarLeft: 'M3 4h18v16H3zM9 4v16M6 8v8',
+  sidebarRight: 'M3 4h18v16H3zM15 4v16M18 8v8',
   git: 'M6 7v10m0-10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5Zm0 10a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5Zm12-6a2.5 2.5 0 1 0 0-5 2.5 2.5 0 1 0 0 5Zm0 0c0 7-9 0-12 6',
 }
 

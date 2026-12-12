@@ -553,6 +553,7 @@ class StudioGameTasks {
       preview.finished.catch(() => {})
       const ended = running.closed.then(() => {
         preview.exited = true
+        if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
         throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview closed during startup.')
       })
       await Promise.race([ended, this.#waitForStory(running, preview)])

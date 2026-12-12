@@ -2,7 +2,9 @@
   "name": "caesura-editor",
   "private": true,
   "version": "0.1.0",
-  "description": "Caesura (AmeKAG) visual novel engine — web editor front-end (P2-7). Talks to the engine's HTTP RPC server (localhost:9876).",
+  "description": "Caesura Studio, a desktop authoring environment for KAG visual novels",
+  "author": "ailias",
+  "desktopName": "dev.caesura.studio.desktop",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

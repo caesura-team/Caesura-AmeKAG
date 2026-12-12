@@ -95,14 +95,19 @@
 .studio-divider:is(:hover, :focus-visible, :active) { background: var(--accent); }
 
 .studio-document { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.studio-document-bar { display: flex; flex-shrink: 0; background: var(--bg-input); border-bottom: 1px solid var(--border); }
-.studio-tabs { display: flex; overflow: auto; flex: 1; min-width: 0; }
-.studio-tab { display: flex; border-bottom: 2px solid transparent; border-right: 1px solid var(--border); }
+.studio-document-bar { display: flex; container: tab-bar / inline-size; flex-shrink: 0; background: var(--bg-input); border-bottom: 1px solid var(--border); }
+.studio-tabs { display: flex; overflow: auto hidden; scrollbar-width: thin; flex: 1; min-width: 0; }
+.studio-tab { display: flex; flex: none; max-width: 100%; border-bottom: 2px solid transparent; border-right: 1px solid var(--border); }
 .studio-tab[data-active="true"] { border-bottom-color: var(--accent); background: var(--bg-panel); }
 .studio-tab button { border: 0; border-radius: 0; white-space: nowrap; background: transparent; }
-.studio-tab button:first-child { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+.studio-tab button:first-child { min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+.studio-tab button:last-child { flex: none }
 .studio-layout-actions { min-height: 37px; gap: 1px; padding: 2px 5px; }
 .studio-layout-actions button { font-size: 11px; background: transparent; border-color: transparent; }
+.studio-layout-actions .studio-layout-toggle { display: inline-flex; align-items: center; gap: 4px; padding-inline: 5px; }
+@container tab-bar (max-width: 610px) {
+  .studio-layout-toggle span { display: none; }
+}
 .studio-editor { min-height: 0; flex: 1; }
 .studio-empty { padding: 24px; }
 .studio-status {
@@ -126,8 +131,9 @@
   width: 100%; min-width: 0; padding: 7px 9px; font: inherit; color: var(--fg); background: var(--bg-input);
   border: 1px solid var(--border); border-radius: 4px;
 }
-.studio-quick-results { list-style: none; padding: 0; margin: 0; max-height: min(440px, 65vh); overflow: auto; }
-.studio-quick-results li {
+.studio-quick-results { list-style: none; padding: 0; margin: 0; max-height: min(440px, 65vh); overflow: auto; overflow-anchor: none; }
+.studio-quick-results li[role=option] {
+  box-sizing: border-box;
   display: flex; gap: 10px; align-items: center; cursor: pointer; min-height: 32px; padding: 4px 8px;
   border-left: 2px solid transparent; border-radius: 4px;
 }

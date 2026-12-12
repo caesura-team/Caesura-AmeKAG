@@ -116,7 +116,8 @@
 .monaco-editor .kag-exception-line { background: #ce40463d }
 .monaco-editor .kag-current-arrow::before { content: ''; position: absolute; top: 5px; left: 0; border-block: 5px solid transparent; border-left: 8px solid #ffd375 }
 @media (max-width: 1100px) {
-  .studio-app:not([data-debug=idle]) .studio-layout-actions { display: none }
+  .studio-app .studio-toolbar { padding-inline: 7px }
+  .studio-app .studio-toolbar button { font-size: 12px; padding-inline: 5px }
   .studio-app .studio-debug-controls .debug-state { display: none }
   .studio-app .studio-debug-controls { padding: 0 2px; gap: 0 }
   .studio-app .studio-action-group, .studio-app .studio-toolbar { gap: 2px }

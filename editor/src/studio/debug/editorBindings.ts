@@ -7,7 +7,7 @@ type Model = Monaco.editor.ITextModel
 type Decoration = Monaco.editor.IModelDeltaDecoration
 
 export function bindDebugEditor(editor: CodeEditor, monaco: typeof Monaco, sessionId: string,
-  current: () => Debugger) {
+  current: () => Debugger, registerHover = true) {
   const prefix = '/' + sessionId + '/'
   const stops = editor.createDecorationsCollection()
   const position = editor.createDecorationsCollection()
@@ -102,7 +102,8 @@ export function bindDebugEditor(editor: CodeEditor, monaco: typeof Monaco, sessi
           column: event.position.column }).catch(() => {})
       }, 55)
     }),
-    monaco.languages.registerHoverProvider({ language: 'kag', scheme: 'inmemory' }, {
+  ]
+  if (registerHover) subscriptions.push(monaco.languages.registerHoverProvider({ language: 'kag', scheme: 'inmemory' }, {
       async provideHover(model, at, token) {
         const debug = current()
         if (!pathOf(model) || debug.view.phase !== 'paused' || !debug.view.frameId) return
@@ -119,8 +120,7 @@ export function bindDebugEditor(editor: CodeEditor, monaco: typeof Monaco, sessi
             contents: [{ value: '    ' + word[0] + ' = ' + result.replaceAll('\n', '\n    '), isTrusted: false }] }
         } catch { return }
       },
-    }),
-  ]
+    }))
   render()
   return { render, dispose() {
     disposed = true
