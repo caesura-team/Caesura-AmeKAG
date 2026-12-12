@@ -1,6 +1,6 @@
 # Studio 独立工作台与 Apple 主线整合
 
-本次本地实现以 `be4729dd` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
+本次本地实现以 `a7bca95d` 为记录点，包含上游 [Apple 设备适配 #33](https://github.com/caesura-team/Caesura-AmeKAG/pull/33) 和 [Windows 测试夹具发布修正 #34](https://github.com/caesura-team/Caesura-AmeKAG/pull/34)。[主线 CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/runs/48958089408) 覆盖 `cc0ed2b3`，其证据范围不含后续 Studio 改动。
 
 ## 实现范围
 
@@ -34,6 +34,10 @@
 在 `e7414a7d` 上，Windows Debug 与 WSL Linux Release 均通过完整验证与证据核验。另行运行 Apple 验证脚本的单元测试时，清理模拟检出目录遇到 Windows 共享冲突。`e0ed32d2` 只对清理阶段的 `WinError 32` 做有限重试，保留持续占用和其他错误。用实际占用目录的句柄复验，再运行全部 23 项脚本测试。这项检查不执行 Apple 引擎。
 
 同一剧本在默认桌面预览与 Web 导出中曾分别按 1920×1080 与 1280×720 布局，导致固定坐标的立绘被裁切。新版标准网页沿用桌面的 1920×1080 逻辑画布，按可用空间缩放。验收时对照立绘坐标与固有尺寸、底部文本框、普通鼠标和触屏选项。至少缩放一次再选第二项，确认标签、点击区域和分支结果一致。浏览器的触屏模拟不作为 iOS 设备证据。
+
+在 `8b49e7d1` 上，Windows Debug 与 WSL Linux Release 的完整验证记录均已核验。清点实际安装内容时发现，Web 构建仍会复制宿主脚本目录，连同开发机的 Python 缓存一起进入作者包。`b68b5558` 改为根据已验证清单复制 Lua，并要求成品的脚本目录仅包含 Lua 和索引。额外文件必须在替换旧输出前被拒绝。原生玩家包另行排除构建与验证工具，保留游戏资源。验收请同时检查作者包内嵌的 Web 播放器和实际导出的 ZIP。
+
+从导出的播放器启动后，缺少可选脚本目录会使热重载提前结束扫描。`a7bca95d` 让每个监听目录独立扫描，保留注册其他目录之前发生的编辑，识别回退的文件时间，并使用 UTF-8 路径通知 KAG。回归还要覆盖暂停期间不重载、初始文件不误触发，以及新增 Lua 与剧本同时发生的情况。
 
 ## 证据边界
 
