@@ -40,7 +40,7 @@ local function capture(ctx, stopped, counters)
     local hits = {}
     for id, count in pairs(counters) do hits[id] = count end
     return {
-        snap=snap, streams=streams, stopped=stopped, hits=hits,
+        snap=snap, streams=streams, stopped=stopped, hits=hits, actors=stage.capture(ctx),
         clicks={table.unpack(ctx._undoStack)}, switches=ctx._sceneSwitches,
     }
 end
@@ -91,6 +91,7 @@ function history.restore(ctx, reverse_continue, include_current)
         frame.tokens, frame.label_index = source.tokens, source.labels
         if source.shared_mp then frame.mp = ctx.mp end
     end
+    stage.restore(ctx, record.actors)
     ctx.labelMap = ctx.tokens._compiled.labels
     ctx._sceneSwitches = record.switches
     for i = #undo, 1, -1 do undo[i] = nil end

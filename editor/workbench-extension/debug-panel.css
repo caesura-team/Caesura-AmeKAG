@@ -1,0 +1,74 @@
+:root {
+  color-scheme: light dark;
+  --line: var(--vscode-panel-border, #7775);
+  --dim: var(--vscode-descriptionForeground);
+  --hot: var(--vscode-debugIcon-startForeground, #63bd89);
+  --blue: var(--vscode-textLink-foreground, #60b8fe);
+  --base: var(--vscode-editor-background);
+  --fill: var(--vscode-sideBar-background, #8881);
+  --mono: var(--vscode-editor-font-family, monospace);
+}
+* { box-sizing: border-box }
+body { margin: 0; padding: 0; background: var(--base); color: var(--vscode-foreground); font: 12px var(--vscode-font-family, sans-serif) }
+button, input { color: inherit; font: inherit; border-radius: 3px; min-width: 0 }
+button { cursor: pointer; border: 1px solid transparent; background: transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 5px }
+button:hover:enabled { background-color: var(--vscode-list-hoverBackground, #8883) }
+button:disabled, input:disabled { cursor: default; opacity: .7 }
+:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px }
+header, h2, #actors, #properties { display: flex; align-items: center; gap: 6px; padding: 0 9px }
+header { height: 31px; background: var(--fill); border-bottom: 1px solid var(--line) }
+header span, #source { font: 12px var(--mono); white-space: nowrap }
+#source, .origin { color: var(--blue) }
+#state { color: var(--hot) }
+#state:before { content: '●'; margin-right: 5px; font-size: 10px }
+#command { margin-left: auto; color: var(--dim) }
+#stage { width: min(100%, max(240px, 44vh), 860px); margin: auto; aspect-ratio: 16/9; position: relative }
+img { width: 100%; height: 100%; object-fit: contain; display: block }
+img[aria-disabled=false] { cursor: pointer }
+#pins { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
+#pins button { position: absolute; transform: translate(-5px, -5px); pointer-events: auto; touch-action: none;
+  cursor: move; border: 1px solid #ffffffe0; color: white; background: #182031cf; font-size: 11px; padding: 2px 5px; max-width: 45% }
+#pins button:before { content: '✥'; margin-right: 3px }
+#pins button[aria-pressed=true] { background: #005b9d; z-index: 1 }
+p { margin: 3px 6px 6px; font-size: 11px; text-align: center; color: var(--dim); min-height: 15px }
+section { border-top: 1px solid var(--line); padding-bottom: 5px }
+h2 { font-size: 12px; font-weight: 600; line-height: 24px; margin: 0; white-space: nowrap }
+h2 span, small { font-size: 11px; font-weight: 400; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+h2 span { margin-left: auto }
+.scroll { overflow-x: auto; position: relative; scrollbar-width: thin; padding: 0 8px 3px }
+.scroll::-webkit-scrollbar { height: 5px }
+#graph svg { position: absolute; top: 0; left: 8px }
+path { stroke: var(--dim); fill: none; stroke-width: 1.4 }
+path.live { stroke: var(--hot) }
+path.call { stroke-dasharray: 4 2 }
+.nodes, .links, .track { display: flex; width: max-content }
+.nodes { padding-top: 23px; gap: 9px }
+.nodes button { background: var(--fill); border-color: var(--line); width: 94px; font: 12px var(--mono); height: 24px }
+.nodes [aria-current=true] { border-color: var(--hot); color: var(--hot); background: color-mix(in srgb, var(--hot) 12%, var(--base)) }
+.links button { color: var(--blue); margin-right: 3px }
+.legend, .tick { display: grid; grid-template-rows: 16px repeat(3, 19px); font-size: 11px; align-items: stretch }
+.legend { position: sticky; left: -8px; z-index: 1; text-align: center; width: 35px; color: var(--dim); background: var(--base) }
+.tick { width: 47px; border-left: 1px solid var(--line); padding: 0 2px;
+  background: repeating-linear-gradient(0deg, var(--line) 0 1px, transparent 1px 19px) }
+.tick.live { border-left: 2px solid var(--hot); background-color: color-mix(in srgb, var(--hot) 11%, transparent) }
+.tick button { padding: 0 2px; font-size: 11px }
+[data-break] { color: var(--dim); font-family: var(--mono) }
+[data-break][aria-pressed=true] { color: var(--vscode-debugIcon-breakpointForeground, #ef6767) }
+[data-cue] { color: var(--track); background: color-mix(in srgb, var(--track) 18%, var(--base)); margin-bottom: 1px }
+[data-lane="0"] { --track: var(--blue) }
+[data-lane="1"] { --track: var(--vscode-charts-purple, #bf96fc) }
+[data-lane="2"] { --track: var(--vscode-charts-orange, #e8a257) }
+.tick [aria-current=true] { border-color: var(--hot) }
+button.selected { outline: 1px solid var(--blue); outline-offset: -2px }
+#actors { overflow-x: auto; scrollbar-width: thin; margin-bottom: 4px }
+#actors button { flex-shrink: 0; background: var(--fill); max-width: 55% }
+#actors [aria-pressed=true] { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground) }
+#actors .origin { flex: 1; text-align: right; margin-left: auto; background: transparent; min-width: 64px }
+#properties { align-items: end; padding-bottom: 4px }
+#properties label { flex: 1; min-width: 0; color: var(--dim); font-size: 11px }
+#properties input { display: block; margin-top: 2px; border: 1px solid var(--vscode-input-border, var(--line)); width: 100%;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background); font: 12px var(--mono); padding: 3px }
+#properties button { flex-shrink: 0; color: var(--blue); height: 24px }
+.inactive main, .inactive #source { opacity: .55; pointer-events: none }
+@media (min-width: 675px) { #stage { width: min(100%, 68vh) } }
+@media (max-height: 590px) { #stage { width: min(100%, 55vh) } }

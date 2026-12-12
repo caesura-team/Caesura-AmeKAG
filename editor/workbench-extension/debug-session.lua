@@ -33,9 +33,23 @@ end
 
 local control = {}
 kd.studio = control
+-- #include debug-stage
 -- #include debug-history
 -- #include debug-breakpoints
 control.bind, control.watch = rules.bind, rules.watch
+-- A single click or auto tick may reach a new wait inside the same batch.
+-- An instruction counter distinguishes even repeated visits to the same line.
+local epoch = 1
+function control.stage(expected)
+    if expected and epoch ~= expected then return "stale" end
+    if not runner.get_ctx() then return "stale" end
+    return stage.read()
+end
+function control.adjust(payload)
+    stage.edit(payload)
+    history.edited(runner.get_ctx(), rules.counters())
+    return true
+end
 function control.edit(payload)
     rules.edit(payload)
     history.edited(runner.get_ctx(), rules.counters())
@@ -75,6 +89,7 @@ function control.rewind(previous)
 end
 
 function kd.check(ctx, command, index)
+    epoch = epoch + 1
     arm_error(ctx)
     local position = origins[ctx.tokens[index]]
     if not position then return end
@@ -135,9 +150,9 @@ function control.pause()
     return true
 end
 
-function control.input(x, y)
+function control.input(x, y, expected)
     local ctx = runner.get_ctx()
-    if not ctx or ctx._kag_debug_paused or not ctx.waiting_input then return false end
+    if expected ~= epoch or not ctx or ctx._kag_debug_paused or not ctx.waiting_input then return false end
     _G._GAME_MOUSE_X, _G._GAME_MOUSE_Y = x, y
     if type(_G._KAG_onClick) == "function" then _G._KAG_onClick() else runner.on_click() end
     return true
@@ -216,6 +231,8 @@ function control.state()
     return "running"
 end
 function control.events()
-    return rules.flush() .. "\n" .. control.state()
+    local state = control.state()
+    if state == "waiting" then state = state .. ":" .. epoch end
+    return rules.flush() .. "\n" .. state
 end
 return "ready"

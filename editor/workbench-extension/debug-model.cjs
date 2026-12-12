@@ -35,7 +35,7 @@ async function positions(session, file, signal) {
   const source = (await fs.readFile(path.join(session.game, file.name), 'utf8')).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
   if (Buffer.byteLength(source) > 2 * 1024 * 1024) throw new Error('KAG debug source exceeds 2 MiB.')
   const lua = path.join(session.engine, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
-  const offsets = await new Promise((resolve, reject) => {
+  const report = await new Promise((resolve, reject) => {
     const child = execFile(lua, ['-E', path.join(__dirname, 'kag-service.lua'), 'debug'], {
       cwd: session.engine, windowsHide: true, timeout: 8000, maxBuffer: 8 * 1024 * 1024, signal,
     }, (error, stdout) => {
@@ -45,7 +45,8 @@ async function positions(session, file, signal) {
     child.stdin.on('error', reject)
     child.stdin.end(source)
   })
-  file.positions = tokenPositions(source, offsets)
+  file.positions = tokenPositions(source, report.offsets)
+  file.outline = require('./debug-visual.cjs').indexOutline(report, report.offsets, file.positions)
   return file.positions
 }
 

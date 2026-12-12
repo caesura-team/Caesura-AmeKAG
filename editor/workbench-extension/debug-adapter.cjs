@@ -2,6 +2,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { Snapshot, breakpoints, sourceFiles, positions, parseSnapshot } = require('./debug-model.cjs')
 const { createDebugPreview } = require('./debug-preview.cjs')
+const { VisualSession } = require('./debug-visual.cjs')
 const { compileExpression, evaluateExpression } = require('./debug-expression.cjs')
 
 const type = 'caesura-kag'
@@ -11,7 +12,7 @@ const control = "return require('kag_debug').studio."
 async function sessionCode() {
   const read = name => fs.readFile(path.join(__dirname, name + '.lua'), 'utf8')
   let code = await read('debug-session')
-  for (const [name, variable] of [['debug-history', 'history'], ['debug-breakpoints', 'rules']]) {
+  for (const [name, variable] of [['debug-stage', 'stage'], ['debug-history', 'history'], ['debug-breakpoints', 'rules']]) {
     const body = await read(name)
     code = code.replace('-- #include ' + name, () => 'local ' + variable + ' = (function()\n' + body + '\nend)()')
   }
@@ -43,6 +44,17 @@ function registerDebugger(vscode, context, active, tools) {
     vscode.workspace.onDidChangeWorkspaceFolders(({ removed }) => {
       for (const adapter of active) {
         if (removed.some(item => item.uri.toString() === adapter.folder.uri.toString())) void adapter.finish()
+      }
+    }),
+    vscode.window.onDidChangeTextEditorSelection(({ textEditor, selections, kind }) => {
+      if (!selections[0] || textEditor.document.uri.scheme !== 'file' ||
+          (kind !== vscode.TextEditorSelectionChangeKind.Mouse && kind !== vscode.TextEditorSelectionChangeKind.Keyboard)) return
+      for (const adapter of active) adapter.visual.select(textEditor, selections[0].active)
+    }),
+    vscode.debug.onDidChangeBreakpoints(() => {
+      for (const adapter of active) {
+        adapter.visual.refreshPoints()
+        if (adapter.visual.state) adapter.preview.update(adapter.visual.state)
       }
     }),
     vscode.workspace.onDidChangeTextDocument(({ document, contentChanges }) => {
@@ -79,7 +91,16 @@ class DebugAdapter {
     this.bound = new Map()
     this.dataPaths = new Map()
     this.breakOnError = true
-    this.preview = createDebugPreview(vscode, (x, y) => this.enqueue(() => this.input(x, y)), () => this.finish())
+    this.visual = new VisualSession(vscode, this)
+    this.preview = createDebugPreview(vscode, (x, y, revision) => this.enqueue(async () => {
+      const view = this.visual.state
+      if (view?.revision === revision && this.waiting) {
+        await this.input(Math.floor(x * view.width / 1280), Math.floor(y * view.height / 720))
+      }
+    }), () => this.finish(), action => this.enqueue(async () => {
+      try { await this.visual.action(action) }
+      catch (error) { this.preview.error(error.message) }
+    }))
   }
 
   send(message) { this.emitter.fire({ seq: ++this.sequence, ...message }) }
@@ -176,6 +197,7 @@ class DebugAdapter {
               return this.finish(error)
             }
             if (status !== 'ok') throw new Error(status)
+            this.visual.clear()
             this.snapshot = this.exception = undefined
             respond()
             this.event('continued', { threadId: 1, allThreadsContinued: true })
@@ -183,6 +205,11 @@ class DebugAdapter {
           }
           case 'pause':
             if (!this.snapshot) await this.evaluateLua(control + 'pause()')
+            return respond()
+          case 'caesuraVisual':
+            return respond(this.visual.state ?? { running: true })
+          case 'caesuraVisualAction':
+            await this.visual.action(args)
             return respond()
           case 'caesuraInput':
             await this.input(args.x, args.y)
@@ -315,17 +342,22 @@ class DebugAdapter {
 
   async resume(action) {
     await this.evaluateLua(control + 'resume("' + action + '")')
+    this.visual.clear()
     this.snapshot = undefined
     this.poll()
   }
 
-  async render(waiting) {
+  async render(waiting, focusLayer, running = false) {
+    const state = await this.visual.capture(waiting, focusLayer, running)
+    if (!state) return false
     const { frame } = await this.session.worker.request('getFrame', { w: 1280, h: 720 })
-    this.preview.show(frame, waiting)
+    this.preview.show(frame, state.waiting, state)
+    return true
   }
 
   async stop(state, reason) {
     this.waiting = false
+    this.stopReason = reason
     this.snapshot = new Snapshot(state, () => ++this.nextId)
     if (reason === 'exception') {
       // [assert] appends the last completed token index. Show the current
@@ -348,10 +380,13 @@ class DebugAdapter {
   }
 
   async input(x, y) {
-    if (!this.waiting || !Number.isInteger(x) || x < 0 || x >= 1280 ||
-        !Number.isInteger(y) || y < 0 || y >= 720) throw new Error('Invalid KAG preview input.')
+    const view = this.visual.state
+    if (!this.waiting || !view?.waiting || !Number.isInteger(x) || x < 0 || x >= view.width ||
+        !Number.isInteger(y) || y < 0 || y >= view.height) throw new Error('Invalid KAG preview input.')
+    const expected = this.waiting
     this.waiting = false
-    await this.evaluateLua(control + 'input(' + x + ',' + y + ')')
+    this.visual.clear()
+    await this.evaluateLua(control + 'input(' + x + ',' + y + ',' + expected + ')')
   }
 
   poll() {
@@ -360,15 +395,23 @@ class DebugAdapter {
       const state = await this.readEvents('events()')
       if (state === 'ended') return this.finish()
       if (state === 'error') throw new Error('The KAG scene stopped with a runtime error.')
-      if (state !== 'running' && state !== 'waiting') {
+      const waiting = Number(/^waiting:(\d+)$/.exec(state)?.[1]) || false
+      if (state !== 'running' && !waiting) {
         const snapshot = parseSnapshot(state)
         return this.stop(snapshot, snapshot.reason)
       }
-      if (state === 'waiting' && !this.waiting) {
-        await this.render(true)
+      if (waiting && this.waiting !== waiting) {
+        if (!await this.render(waiting)) return this.poll()
         this.event('caesuraInput', { waiting: true })
       }
-      this.waiting = state === 'waiting'
+      if (this.waiting && state === 'running') this.visual.clear()
+      this.waiting = waiting
+      if (!this.waiting && Date.now() >= this.visual.nextSample && this.preview.canSample()) {
+        // Use the same serial queue as DAP so captures cannot pile up during
+        // long transitions. A subsequent stop always replaces the sample.
+        await this.render(false, undefined, true)
+        this.visual.nextSample = Date.now() + 250
+      }
       this.poll()
     }), this.waiting ? 150 : 40)
   }

@@ -5,7 +5,7 @@ const { createDebugPreview } = require('./debug-preview.cjs')
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
-function fixture(onClose) {
+function fixture(onClose, onVisual) {
   const clicks = []
   const panels = []
   const vscode = { ViewColumn: { Beside: -2 }, window: {
@@ -29,8 +29,66 @@ function fixture(onClose) {
       return panel
     },
   } }
-  return { panels, clicks, preview: createDebugPreview(vscode, (x, y) => clicks.push([x, y]), onClose) }
+  return { panels, clicks, preview: createDebugPreview(vscode, (x, y) => clicks.push([x, y]), onClose, onVisual) }
 }
+
+test('visual panel renders linked nodes, cues and editable actors, rejecting stale inputs', () => {
+  const actions = []
+  const { panels, preview } = fixture(undefined, action => actions.push(action))
+  const state = {
+    revision: 5, width: 1920, height: 1080, file: 'story.ks', reason: 'step',
+    current: { label: '*start', cmd: 'ch', key: 'current', line: 9 },
+    nodes: [{ key: 'n1', label: '*start', line: 1, current: true }, { key: 'n2', label: '*end', line: 10 }],
+    edges: [{ key: 'e0', from: 'n1', to: 'n2', target: '*end', kind: 'jump' }],
+    cues: [{ key: 'c2', cmd: 'csp', line: 2, layer: '3' }, { key: 'c3', line: 9, current: true, cmd: 'ch', detail: '<script>bad</script>' }],
+    actors: [{ name: '夏音', key: 'a0', layer: '3', line: 2, x: 480, y: 270, z: 1, visible: true, editable: true, opacity: 255 }],
+  }
+  preview.show(png, false, state)
+  const [panel] = panels
+  const { window } = new JSDOM(panel.webview.html, { runScripts: 'dangerously',
+    beforeParse(view) {
+      panel.view = view
+      view.acquireVsCodeApi = () => ({ postMessage: panel.receive })
+    } })
+  const el = selector => window.document.querySelector(selector)
+  el('img').dispatchEvent(new window.Event('load'))
+  assert.equal(el('[data-node="n1"]').getAttribute('aria-current'), 'true')
+  assert.equal(el('[data-cue="c3"]').getAttribute('aria-current'), 'true')
+  assert.equal(el('[data-actor="a0"]').style.left, '25%')
+  el('[data-node="n2"]').click()
+  assert.equal(actions.at(-1).key, 'n2')
+  el('[data-cue="c2"]').click()
+  assert.equal(actions.at(-1).action, 'reveal')
+  el('[data-break="c2"]').click()
+  assert.equal(actions.at(-1).action, 'breakpoint')
+  el('[data-actor="a0"]').click()
+  const input = el('input[name=x]')
+  input.value = '720'
+  input.dispatchEvent(new window.Event('change'))
+  assert.equal(actions.at(-1).changes.x, 720)
+  assert.equal(actions.at(-1).revision, 5)
+  const pin = el('[data-actor="a0"]')
+  el('img').getBoundingClientRect = () => ({ width: 640, height: 360 })
+  pin.setPointerCapture = () => {}
+  const pointer = { button: 0, pointerId: 11, clientX: 80, clientY: 40 }
+  pin.onpointerdown(pointer)
+  pin.onpointermove({ ...pointer, clientX: 100, clientY: 55 })
+  pin.onpointerup(pointer)
+  assert.equal(actions.at(-1).changes.x, 540)
+  assert.equal(actions.at(-1).changes.y, 315)
+  preview.update({ ...state, selected: 'c2' })
+  assert.ok(el('[data-cue="c2"]').classList.contains('selected'))
+  preview.error('invalid layer')
+  assert.equal(el('[role=status]').textContent, 'invalid layer')
+  assert.equal(window.document.querySelectorAll('script').length, 1)
+  const count = actions.length
+  panel.receive({ type: 'visual', revision: 4, action: 'adjust', key: 'a0', changes: { x: 8 } })
+  preview.running()
+  panel.receive({ type: 'visual', revision: 5, action: 'adjust', key: 'a0', changes: { x: 9 } })
+  assert.equal(actions.length, count)
+  preview.dispose()
+  window.close()
+})
 
 test('notify the debugger only when the user closes the preview', () => {
   let closed = 0

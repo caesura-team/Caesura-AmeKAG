@@ -6,8 +6,8 @@ import { workbenchEnvironment, workbenchExecutable } from '../editor/electron/ad
 
 const [studio, resources, evidence, mode] = process.argv.slice(2)
 if (!evidence || ![studio, resources, evidence].every(value => path.isAbsolute(value)) ||
-    (mode && !['--restricted', '--authoring', '--kag-debug', '--kag-advanced'].includes(mode))) {
-  throw new Error('Supply absolute Studio executable, resources and new evidence directory paths, optionally --restricted, --authoring, --kag-debug or --kag-advanced.')
+    (mode && !['--restricted', '--authoring', '--kag-debug', '--kag-advanced', '--kag-visual'].includes(mode))) {
+  throw new Error('Supply absolute Studio executable, resources and new evidence directory paths, optionally --restricted, --authoring, --kag-debug, --kag-advanced or --kag-visual.')
 }
 await mkdir(evidence)
 const project = path.join(evidence, '双结局 工程')
@@ -40,6 +40,20 @@ if (mode === '--kag-advanced') {
     '*bonus', '[set var=lf.value value=42]', '[inc var=f.score by=1]', '[return]',
   ].join('\n') + '\n')
 }
+if (mode === '--kag-visual') {
+  for (const asset of ['bg/classroom.png', 'fg/girl_uniform.png']) {
+    await mkdir(path.join(project, 'assets', path.dirname(asset)), { recursive: true })
+    await copyFile(new URL('../assets/' + asset, import.meta.url), path.join(project, 'assets', asset))
+  }
+  await writeFile(path.join(project, 'story.ks'), [
+    '; 演出调试 🎬', '*start', '[bg storage="assets/bg/classroom.png"]',
+    '[csp name="夏音" layer=3 x=360 y=72 z=3 storage="assets/fg/girl_uniform.png"]',
+    '[call target=*arrival]', '[jump target=*end]', '*arrival',
+    '[csl name="夏音" layer=3 x=680 y=110]', '[ch text="一起走吧。"]', '[return]',
+    '*end', '[csd name="夏音" layer=3]', '[wait time=1400]', '[auto mode=on]',
+    '[ch text="第一句"]', '[ch text="第二句"]', '[end]',
+  ].join('\r\n') + '\r\n')
+}
 execFileSync('git', ['init', '--quiet', project], { windowsHide: true })
 
 const engine = path.join(resources, 'engine')
@@ -58,6 +72,7 @@ const env = {
   CAESURA_TEST_RESTRICTED: mode === '--restricted' ? '1' : '0',
   CAESURA_TEST_DEBUG: mode === '--kag-debug' ? '1' : '0',
   CAESURA_TEST_ADVANCED: mode === '--kag-advanced' ? '1' : '0',
+  CAESURA_TEST_VISUAL: mode === '--kag-visual' ? '1' : '0',
   CAESURA_TEST_AUTHORING: mode === '--authoring' ? '1' : '0',
 }
 const application = spawn(host, [

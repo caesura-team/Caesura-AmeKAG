@@ -14,12 +14,19 @@ elseif method == "debug" then
     local tokenizer = require("tokenizer")
     local tokens = tokenizer.parse(text)
     local offsets = json.array()
+    local layers = {}
     local depth, has_macro = 0, false
     for _, token in ipairs(tokenizer.parse_with_offsets(text)) do
         -- parse() drops whitespace-only triple-quoted blocks. The offset
         -- grammar retains them, but they have no scheduler index.
         if token.type or not text:sub(token.offset, token.end_offset):match('^"""%s*"""$') then
             offsets[#offsets+1] = depth > 0 and json.null or token.offset - 1
+            if token.cmd == "csp" or token.cmd == "csl" or token.cmd == "csd" then
+                layers[token.offset-1] = "0"
+                for _, pair in ipairs(token.params) do
+                    if pair[1] == "layer" then layers[token.offset-1] = pair[2] end
+                end
+            end
             if token.cmd == "macro" then depth, has_macro = depth + 1, true
             elseif token.cmd == "endmacro" then depth = math.max(0, depth - 1) end
         end
@@ -51,7 +58,19 @@ elseif method == "debug" then
         end
         offsets = expanded
     end
-    io.write((assert(json.encode(offsets))))
+    -- Visual metadata is optional. An incomplete or unusually large outline
+    -- must not disable source breakpoints or corrupt compiled positions.
+    local ok, outline = pcall(require("studio_scene_outline"), text)
+    if ok then
+        for _, cue in ipairs(outline.timeline) do
+            cue.expected, cue.layer = nil, layers[cue.start]
+            if cue.detail and #cue.detail > 512 then cue.detail = "…" end
+        end
+        for _, link in ipairs(outline.graph.links) do link.edit = nil end
+        local result = json.encode({offsets=offsets, graph=outline.graph, timeline=outline.timeline})
+        if result then io.write(result) return end
+    end
+    io.write((assert(json.encode({offsets=offsets}))))
 elseif method == "index" then
     local outline = require("studio_scene_outline")(text)
     io.write((assert(json.encode(outline.graph))))

@@ -49,6 +49,11 @@ exports.run = async function run() {
       result.passed = true
       return
     }
+    if (process.env.CAESURA_TEST_VISUAL === '1') {
+      await verifyVisual(folder, story, result)
+      result.passed = true
+      return
+    }
     if (process.env.CAESURA_TEST_ADVANCED === '1') {
       await verifyAdvanced(folder, story, result)
       result.passed = true
@@ -163,6 +168,112 @@ exports.run = async function run() {
     throw error
   } finally {
     await fs.writeFile(receipt, JSON.stringify(result, null, 2), { flag: 'wx' })
+  }
+}
+
+async function verifyVisual(folder, story, result) {
+  const editor = await vscode.window.showTextDocument(story)
+  const original = await fs.readFile(story.fileName, 'utf8')
+  const point = new vscode.SourceBreakpoint(new vscode.Location(story.uri, new vscode.Position(4, 0)))
+  const events = []
+  let session, ended
+  const tracker = vscode.debug.registerDebugAdapterTrackerFactory('caesura-kag', {
+    createDebugAdapterTracker(active) {
+      session = active
+      return { onDidSendMessage(message) {
+        if (message.event === 'stopped') events.push(message.body.reason)
+        if (message.event === 'terminated') ended = true
+      } }
+    },
+  })
+  const request = (command, args) => session.customRequest(command, { threadId: 1, ...args })
+  const visual = () => request('caesuraVisual')
+  const act = (view, action, key, changes) => request('caesuraVisualAction', { revision: view.revision, action, key, changes })
+  const stop = async line => {
+    await waitFor(() => events.shift() || ended, 'visual stop ' + line)
+    assert.ok(!ended)
+    const state = await visual()
+    assert.equal(state.current.line, line)
+    assert.equal(state.waiting, false)
+    return state
+  }
+  try {
+    vscode.debug.addBreakpoints([point])
+    assert.ok(await vscode.debug.startDebugging(folder, { type: 'caesura-kag', name: 'KAG 预览', request: 'launch' }))
+    const first = await stop(5)
+    assert.equal(first.current.label, '*start')
+    assert.ok(first.edges.some(link => link.target === '*arrival' && link.kind === 'call'))
+    assert.ok(first.cues.some(cue => cue.cmd === 'csp' && cue.line === 4))
+    const actor = first.actors.find(item => item.name === '夏音')
+    assert.deepEqual([actor.x, actor.y, actor.z, actor.line], [360, 72, 3, 4])
+    const node = first.nodes.find(n => n.label === '*arrival')
+    await act(first, 'reveal', node.key)
+    await waitFor(() => editor.selection.active.line === 6, 'scene to editor')
+    assert.equal((await visual()).current.line, 5)
+    await act(first, 'reveal', actor.key)
+    await waitFor(() => editor.selection.active.line === 3, 'actor to editor')
+    const cue = first.cues.find(cue => cue.cmd === 'csd')
+    await act(first, 'breakpoint', cue.key)
+    await waitFor(() => vscode.debug.breakpoints.some(b => b.location?.range.start.line === 11), 'visual breakpoint')
+    result.checks.push('node, track and actor navigate to source without resuming, visual breakpoint')
+    await assert.rejects(act(first, 'reveal', '../story.ks'))
+    await assert.rejects(act(first, 'adjust', actor.key, { x: 90, opacity: 300 }))
+    assert.equal((await visual()).actors[0].x, 360)
+    await act(first, 'adjust', actor.key, { x: 480, y: 85, z: 4, opacity: 183 })
+    const changed = await visual()
+    assert.deepEqual([changed.actors[0].x, changed.actors[0].y, changed.actors[0].z, changed.actors[0].opacity], [480, 85, 4, 183])
+    await assert.rejects(act(first, 'adjust', actor.key, { x: 7 }))
+    result.checks.push('native transform, opacity and stale or out-of-range edit rejection')
+    await request('stepIn')
+    const inside = await stop(8)
+    assert.equal(inside.current.label, '*arrival')
+    assert.equal(inside.current.cmd, 'csl')
+    await request('next')
+    const moved = await stop(9)
+    assert.equal(moved.actors[0].x, 680)
+    await request('stepBack')
+    const restored = await stop(8)
+    assert.deepEqual([restored.actors[0].x, restored.actors[0].line], [480, 4])
+    result.checks.push('source step and reverse restore actor, origin and active node')
+    await request('continue')
+    const input = await waitFor(async () => {
+      const view = await visual()
+      return view?.waiting && view
+    }, 'dialogue waiting')
+    assert.equal(input.current.line, 9)
+    await assert.rejects(act(input, 'adjust', input.actors[0].key, { visible: false }))
+    await request('caesuraInput', { x: 400, y: 400 })
+    const final = await stop(12)
+    assert.equal(final.current.label, '*end')
+    await request('next')
+    assert.equal((await stop(13)).actors.length, 0)
+    await request('next')
+    const live = await waitFor(async () => {
+      const view = await visual()
+      if (events.length) throw new Error('No visual update during the native wait.')
+      return view?.running && view.current && view
+    }, 'running KAG stage')
+    assert.equal(live.current.cmd, 'wait')
+    assert.equal(live.current.line, 13)
+    await stop(14)
+    result.checks.push('nonblocking native stage sampling during timed cues')
+    await request('continue')
+    const waits = []
+    await waitFor(async () => {
+      if (ended) throw new Error('Missing automatic dialogue frame ' + (waits.length + 1))
+      const view = await visual()
+      if (view.waiting && view.revision !== waits.at(-1)?.revision) waits.push(view)
+      return waits.length === 2
+    }, 'two consecutive automatic lines')
+    assert.deepEqual(waits.map(view => view.current.line), [15, 16])
+    await assert.rejects(act(waits[0], 'reveal', 'current'))
+    result.checks.push('consecutive automatic dialogue refreshes and invalidates old input')
+    assert.equal(await fs.readFile(story.fileName, 'utf8'), original)
+    result.checks.push('input lock, branch change, actor removal and preserved source')
+  } finally {
+    if (session && !ended) await vscode.debug.stopDebugging(session)
+    vscode.debug.removeBreakpoints(vscode.debug.breakpoints.filter(b => b.location?.uri.fsPath === story.fileName))
+    tracker.dispose()
   }
 }
 

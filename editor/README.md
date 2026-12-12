@@ -67,6 +67,9 @@ The separate `--kag-advanced` run checks conditional hits, logpoints, data
 breakpoints, caller edits, exception handling, macro source locations and
 native rollback followed by re-execution. The restricted run retains
 Workspace Trust. The desktop launch check opens a separate interactive workbench window.
+Use `--kag-visual` to exercise the live scene graph, source navigation,
+timeline breakpoints, temporary character transforms, actor rollback,
+timed cues and consecutive automatic dialogue against the native player.
 Use `--authoring` on a separate host smoke run to verify the reverse handoff
 and leave its visual authoring window open for inspection.
 
@@ -75,6 +78,7 @@ npm run --prefix editor test:electron
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/host"
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug" --kag-debug
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug-advanced" --kag-advanced
+node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/debug-visual" --kag-visual
 node scripts/studio_workbench_smoke.mjs "$STUDIO_EXE" "$STUDIO_RESOURCES" "$QA/restricted" --restricted
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/desktop" --workbench-launch --workbench
 ```
