@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Caesura Web Player — G5 MVP</title>
+  <title>Caesura Web Player</title>
   <style>
     /* W3: ship the CJK font with the player. @font-face + a real family means
        the packaged NotoSansCJKsc is used for stage text (font load verified by
@@ -24,11 +24,16 @@
     html, body { margin: 0; background: #111; color: #ddd; font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
     #stage { position: relative; width: 1280px; height: 720px; margin: 12px auto; background: #000; overflow: hidden;
       font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
-    .caesura-message { font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
+    /* This overlay spans the logical stage. The authored textbox (or the
+       fallback renderer) supplies the background under the dialogue. */
+    .caesura-message {
+      position: absolute; inset: 0; padding: 0; background: transparent; color: #fff;
+      font: 20px/1.12 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif;
+      white-space: pre-wrap;
+    }
+    .caesura-message > span { text-shadow: 0 1px 2px #000, 0 0 4px #000b; }
     .caesura-layer { position: absolute; }
     .caesura-layer img { width: 100%; height: 100%; object-fit: contain; }
-    .caesura-message { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 24px;
-      background: rgba(0,0,0,0.6); color: #fff; font-size: 20px; white-space: pre-wrap; min-height: 72px; }
     .controls { text-align: center; padding: 8px; }
     .controls button { margin: 0 6px; padding: 6px 14px; cursor: pointer; }
     #log { max-width: 1280px; margin: 8px auto; padding: 8px; font-family: monospace; font-size: 12px;

@@ -3,7 +3,7 @@
 local results = {}  -- file scope: runner shares globals
 local check = function(name, cond)
     if cond then print("PASS " .. name) else print("FAIL " .. name) end
-        results[#results + 1] = cond
+    results[#results + 1] = not not cond
 end
 
 package.path = "scripts/?.lua;scripts/kag/?.lua;" .. package.path
@@ -36,6 +36,20 @@ local choiceCo = start_choice(ctx)
 check("endbutton installs choice mode", ctx._choiceMode == true)
 check("choice buttons active", ctx._choiceButtonsActive ~= nil and #ctx._choiceButtonsActive == 2)
 check("button regions assigned", ctx._choiceButtonsActive[1].y ~= nil)
+
+-- The previous dialogue can leave the typewriter at the end of its own
+-- budget. Interactive rows must still render their full, clickable labels.
+do
+    local state = TextScene.get_state(ctx)
+    state.reveal_chars = 0
+    local lines = {}
+    TextScene.render(ctx, {render_text = function(label, _, y) lines[y] = label end})
+    check("first choice ignores the dialogue reveal budget",
+          lines[ctx._choiceButtonsActive[1].y] == "1. Go left")
+    check("second choice ignores the dialogue reveal budget",
+          lines[ctx._choiceButtonsActive[2].y] == "2. Go right")
+    state.reveal_chars = nil
+end
 
 -- The first visible pixel of the second row belongs to the second choice.
 local handler = _G._KAG_onClick
@@ -280,4 +294,5 @@ do
     assert(coroutine.close(co))
 end
 
+for _, passed in ipairs(results) do assert(passed, "choice assertion failed") end
 print("CHOICE TESTS DONE")

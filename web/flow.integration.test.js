@@ -804,6 +804,41 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
     expect(texts).toContain('AFTER-LOOP-DONE')
   }, 120000)
 
+  it('shows both selectable rows immediately after typewriter dialogue without an intervening page break', async () => {
+    const name = 'choice_follow.ks'
+    const source = [
+      '[pt speed=120]', '[ch text="读完这封信。"]',
+      '[select]', '[sel target=*send text="寄出"]', '[sel target=*keep text="留下"]', '[endselect]', '[end]',
+      '*send', '[ch text="已经寄出"]', '[end]', '*keep', '[ch text="保留在抽屉里"]', '[end]',
+    ].join('\n')
+    const opts = { maxFrames: 5000, autoClick: false }
+    const next = { ...opts, advance: true, advanceScene: name }
+    expect(await player.runScene(source, name, opts)).toMatch(/^WAIT:/)
+    expect(await player.runScene(source, name, next)).toMatch(/^WAIT:/)
+    await renderer.render()
+    const lines = [...stage.querySelectorAll('.caesura-message span')].map(row => row.textContent)
+    expect(lines).toContain('1. 寄出')
+    expect(lines).toContain('2. 留下')
+    expect(await player.runScene(source, name, { ...next, choiceIndex: 2 })).toMatch(/^WAIT:/)
+    await renderer.render()
+    expect(stage.querySelector('.caesura-message').textContent).toContain('保留在抽屉里')
+  })
+
+  it('keeps the full-stage text layer transparent so authored panels control dimming', async () => {
+    const html = readFileSync(join(here, 'index.html'), 'utf8')
+    const style = document.createElement('style')
+    style.textContent = html.match(/<style>([\s\S]*?)<\/style>/)[1]
+    document.head.appendChild(style)
+    try {
+      await player.runScene('[ch text="看得见的舞台"]', 'legibility.ks', { maxFrames: 1000, autoClick: false })
+      await renderer.render()
+      const message = stage.querySelector('.caesura-message')
+      expect(message.textContent).toContain('看得见的舞台')
+      expect(getComputedStyle(message).backgroundColor).toBe('rgba(0, 0, 0, 0)')
+      expect(getComputedStyle(message).paddingTop).toBe('0px')
+    } finally { style.remove() }
+  })
+
   it('[select]/[sel]/[endselect] KAG3 alias path works on web (round 76)', async () => {
     player.core.backlog.length = 0
     const NL = String.fromCharCode(10)

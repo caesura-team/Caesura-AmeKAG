@@ -289,9 +289,11 @@ local function _renderChoices(ctx, buttons)
     local lineHeight = resolve_line_height(ctx)
     for idx, choice in ipairs(buttons) do
         local y = startY + (idx - 1) * (lineHeight + 8)
+        -- Choice hit regions go live together. The preceding line's
+        -- typewriter counter must never hide a selectable row.
         TextScene.add_text(
             ctx, idx .. ". " .. choice.text, 32, y,
-            { r = 255, g = 255, b = 0, a = 255 }, "choices")
+            { r = 255, g = 255, b = 0, a = 255 }, "choices", 1, false, false, true)
         -- Store button region for hit testing
         choice.y = y
         choice.h = lineHeight
