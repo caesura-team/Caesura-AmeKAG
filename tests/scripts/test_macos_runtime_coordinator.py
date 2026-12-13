@@ -687,6 +687,7 @@ class MacRuntimeCMakeDispatch(cmake_fixture.RuntimeInstallTests):
     def case(self, *, platform='Darwin', multi=False, static=False):
         root=self.root/('dispatch-'+uuid.uuid4().hex); source=root/'source'; source.mkdir(parents=True)
         (source/'cmake').mkdir(); (source/'scripts').mkdir()
+        self.copy_cpack_inputs(source)
         shutil.copyfile(ROOT/'cmake/CaesuraMacOSInstall.cmake',source/'cmake/CaesuraMacOSInstall.cmake')
         (source/'scripts/install_macos_runtime.py').write_text(CMAKE_BOUNDARY,encoding='utf-8')
         (source/'Engine').write_bytes(b'fixture Engine, not executed')

@@ -22,6 +22,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from package_verification import prepare_package, verify_stable
 
+# Shared with the OpenSSL and macOS install-dispatch fixtures. Stage the
+# configure-time inputs from the same list used for the evidence digests.
+CPACK_INPUTS = ("cmake/CaesuraMacOSArchive.cmake", "cmake/CaesuraMacOSFinder.cmake.in",
+                "cmake/macos/CaesuraFinder.dsstore")
+
 
 class RuntimeInstallTests(unittest.TestCase):
     @classmethod
@@ -73,18 +78,19 @@ class RuntimeInstallTests(unittest.TestCase):
         inputs = [self.cmake, self.cpack, ROOT / 'CMakeLists.txt']
         helper = ROOT / 'cmake/CaesuraRuntimeInstall.cmake'
         if helper.exists():inputs.append(helper)
-        mac_archive = ROOT / 'cmake/CaesuraMacOSArchive.cmake'
-        if mac_archive.is_file():
-            inputs.append(mac_archive)
+        inputs.extend(ROOT / name for name in CPACK_INPUTS)
         if self.generator:inputs.append(Path(self.generator[-1].split('=',1)[1]))
         (self.root / 'input-identities.json').write_text(json.dumps(
             {str(path):hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}, indent=2), encoding='utf-8')
 
+    def copy_cpack_inputs(self, source):
+        for name in CPACK_INPUTS:
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, target)
+
     def package_rules(self, source):
-        mac_archive = ROOT / 'cmake/CaesuraMacOSArchive.cmake'
-        if mac_archive.is_file():
-            (source / 'cmake').mkdir(exist_ok=True)
-            shutil.copy2(mac_archive, source / 'cmake' / mac_archive.name)
+        self.copy_cpack_inputs(source)
         return self.cpack_rules
 
     def command(self, argv, *, env=None, expected=0):
@@ -190,6 +196,49 @@ class RuntimeInstallTests(unittest.TestCase):
         # Actual Darwin CMake platform/generator expressions, without claiming
         # a macOS toolchain, binary, execution or device validation.
         f=self.fixture(darwin=True); self.configure(f); self.install(f); self.assert_plain(f); self.package(f)
+
+    def test_finder_cpack_hook_configures_and_dispatches_only_for_dragndrop(self):
+        # Select the Mac host branch even in a Linux/Windows configure fixture.
+        # Use the real CMake templates, with only the Apple tool boundary
+        # replaced by an argv recorder. This does not build a disk image.
+        f = self.fixture(darwin=True)
+        source, build = f['source'], f['build']
+        project = source / 'CMakeLists.txt'
+        cmake = project.read_text(encoding='utf-8')
+        self.assertIn(self.cpack_rules, cmake)
+        project.write_text(cmake.replace(self.cpack_rules,
+            'set(CMAKE_HOST_APPLE TRUE)\n' + self.cpack_rules), encoding='utf-8')
+        (source / 'scripts').mkdir(exist_ok=True)
+        recorder = source / 'scripts/macos_finder_bundle.py'
+        recorder.write_text("import json,sys\nwith open('dispatch.json','x') as out: json.dump(sys.argv[1:],out)\n",
+                            encoding='utf-8')
+        self.command([self.cmake, '-S', source, '-B', build, *self.generator,
+                      '-DCMAKE_BUILD_TYPE=Release', '-DPython3_EXECUTABLE='+Path(sys.executable).resolve().as_posix()])
+        stage = self.root / 'DragNDrop/runtime-fixture'
+        stage.mkdir(parents=True)
+        script = self.root / 'simulate.cmake'
+        script.write_text(f'''cmake_minimum_required(VERSION 3.25)
+include("{build.as_posix()}/CPackConfig.cmake")
+set(CMAKE_HOST_APPLE TRUE)
+set(CPACK_BUILD_CONFIG Release)
+set(CPACK_TOPLEVEL_DIRECTORY "{stage.parent.as_posix()}")
+set(CPACK_TEMPORARY_DIRECTORY "{stage.as_posix()}")
+if(NOT EXISTS "${{CPACK_DMG_DS_STORE}}" OR CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK)
+    message(FATAL_ERROR "Missing Finder layout or Applications shortcut")
+endif()
+foreach(CPACK_GENERATOR IN ITEMS TGZ DragNDrop)
+    foreach(hook IN LISTS CPACK_PRE_BUILD_SCRIPTS)
+        include("${{hook}}")
+    endforeach()
+    if(CPACK_GENERATOR STREQUAL "TGZ" AND EXISTS "${{CMAKE_CURRENT_LIST_DIR}}/dispatch.json")
+        message(FATAL_ERROR "TGZ ran the Finder hook")
+    endif()
+endforeach()
+''', encoding='utf-8')
+        self.command([self.cmake, '-P', script])
+        argv = json.loads((self.root / 'dispatch.json').read_text(encoding='utf-8'))
+        self.assertEqual(argv, ['--stage', stage.as_posix(), '--requirements',
+                                (build/'package-requirements-Release.json').as_posix()])
 
     def test_static_interface_and_absent_targets_install_no_runtime(self):
         for kind in ('STATIC','INTERFACE','ABSENT'):
