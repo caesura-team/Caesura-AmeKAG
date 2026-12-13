@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.0]
+
+### Added
+
+- Desktop Studio now runs KAG language services and the native debugger in the authoring window. Set conditional or inline breakpoints, inspect stack frames, watch variables and step back through recoverable commands.
+- The story graph, timeline, character inspector and native stage follow the current source location. Authors can review a sprite move before applying it as one undoable edit.
+- Studio adds split editing, cross-file replacement previews, Git operations, a permission-gated local terminal, draft recovery and offline export. The optional Code-OSS host shares the same KAG services.
+
+### Changed
+
+- The Web player fits the native 1920×1080 canvas to the browser and offers larger choice controls on touch screens. Check absolute coordinates in projects authored for the previous 1280×720 Web canvas.
+- Apple player builds handle bundle resources and writable data separately. The build checks cover Metal assets and the iOS toolchain.
+
+### Fixed
+
+- Improved long-dialogue tokenization, conditional expressions, choice visibility and hot reload for Unicode filenames and missing optional directories.
+- Windows saves recheck revisions when a file is briefly locked. Game exports exclude host tools and local caches from the Web runtime.
+
 ## [1.1.0]
 
 ### Added
