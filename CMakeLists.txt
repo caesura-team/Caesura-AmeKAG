@@ -745,6 +745,10 @@ caesura_install_macos_runtime(${PROJECT_NAME})
 if(CMAKE_HOST_APPLE AND CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     # Only DragNDrop transforms its own finalized stage into the Finder app.
     # cmake --install, TGZ, the Studio host tools and iOS keep their layouts.
+    # Dependency install components (headers, pkgconfig) would otherwise put
+    # the actual DragNDrop payload in a nested ALL_IN_ONE directory. The app
+    # builder and the disk image must operate on the same root.
+    set(CPACK_MONOLITHIC_INSTALL ON)
     set(CPACK_DMG_VOLUME_NAME "Caesura")
     set(CPACK_DMG_DS_STORE "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/CaesuraFinder.dsstore")
     set(CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK OFF)

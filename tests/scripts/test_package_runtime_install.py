@@ -207,6 +207,7 @@ class RuntimeInstallTests(unittest.TestCase):
         cmake = project.read_text(encoding='utf-8')
         self.assertIn(self.cpack_rules, cmake)
         project.write_text(cmake.replace(self.cpack_rules,
+            'install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" DESTINATION include COMPONENT headers)\n'
             'set(CMAKE_HOST_APPLE TRUE)\n' + self.cpack_rules), encoding='utf-8')
         (source / 'scripts').mkdir(exist_ok=True)
         recorder = source / 'scripts/macos_finder_bundle.py'
@@ -220,6 +221,9 @@ class RuntimeInstallTests(unittest.TestCase):
         script.write_text(f'''cmake_minimum_required(VERSION 3.25)
 include("{build.as_posix()}/CPackConfig.cmake")
 set(CMAKE_HOST_APPLE TRUE)
+if(CPACK_COMPONENTS_ALL OR NOT CPACK_MONOLITHIC_INSTALL)
+    message(FATAL_ERROR "DragNDrop would stage resources below ALL_IN_ONE instead of the package root")
+endif()
 set(CPACK_BUILD_CONFIG Release)
 set(CPACK_TOPLEVEL_DIRECTORY "{stage.parent.as_posix()}")
 set(CPACK_TEMPORARY_DIRECTORY "{stage.as_posix()}")
