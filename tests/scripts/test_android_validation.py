@@ -344,6 +344,7 @@ class AndroidDriverTests(unittest.TestCase):
         self.assertFalse((self.work / 'android-stage/app/src/main/assets/stale.txt').exists())
         gradle = next(args for name, args, env in self.calls if name == 'gradle')
         self.assertIn('--offline', gradle); self.assertIn('--dependency-verification', gradle)
+        self.assertFalse(any(arg.startswith('-PcaesuraCiCentralMirror') for arg in gradle))
         self.assertIn('-PcaesuraKeepJniBytes=true', gradle)
         self.assertIn('-PcaesuraNdkVersion=27.3.13750724', gradle)
         for name, args, env in self.calls:
@@ -1150,6 +1151,7 @@ class AndroidCIJobTests(unittest.TestCase):
                      '-PcaesuraKeepJniBytes=true'):
             self.assertIn(prop, gradle)
         self.assertNotIn('--offline', gradle)
+        self.assertIn('-PcaesuraCiCentralMirror=true', gradle)
         self.assertIn(':app:assembleDebug', gradle)
         for _, _, env in self.fixture.calls:
             for key in ('CAESURA_ANDROID_KEYSTORE','CAESURA_KEYSTORE_PATH','JAVA_TOOL_OPTIONS'):

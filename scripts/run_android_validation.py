@@ -582,7 +582,7 @@ def _gradle(value, tc, stage, work, command, *, offline=True, include_debug=Fals
     if not offline:
         # Hosted CI may resolve dependencies online; never label that path as the
         # full driver's prelocked offline dependency verification.
-        args.remove('--offline')
+        args[args.index('--offline')] = '-PcaesuraCiCentralMirror=true'
         index = args.index('--dependency-verification')
         del args[index:index + 2]
     tasks = 2

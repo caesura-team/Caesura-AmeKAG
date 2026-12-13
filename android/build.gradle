@@ -5,20 +5,25 @@
 // NOT drive the NDK from Gradle (see README.md).
 
 buildscript {
-    repositories {
-        mavenCentral()
-        google()
+    // Hosted CI starts with an empty Gradle home. Use Google's Central mirror
+    // there without changing the repository identity in offline Gradle caches.
+    def ciMirror = project.findProperty('caesuraCiCentralMirror') == 'true'
+    ext.caesuraRepositories = { repos ->
+        if (ciMirror) {
+            repos.maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        } else {
+            repos.mavenCentral()
+        }
+        repos.google()
     }
+    caesuraRepositories(repositories)
     dependencies {
         classpath 'com.android.tools.build:gradle:8.7.3'
     }
 }
 
 allprojects {
-    repositories {
-        mavenCentral()
-        google()
-    }
+    rootProject.caesuraRepositories(repositories)
 }
 
 task clean(type: Delete) {
