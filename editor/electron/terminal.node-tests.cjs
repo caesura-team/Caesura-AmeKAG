@@ -37,6 +37,46 @@ test('a late native approval never starts a shell for a closed project', async (
   await assert.rejects(pending)
 })
 
+test('a worker that disconnects after a spawn failure releases the session exactly once', { timeout: 10000 }, async t => {
+  const events = []
+  const { project, terminal, request } = fixture(() => true, event => events.push(event))
+  project.root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'studio-failed-worker-'))
+  terminal.worker = path.join(project.root, 'worker.cjs')
+  t.after(async () => {
+    await terminal.retire(project.sessionId)
+    await fs.rm(project.root, { recursive: true, force: true })
+  })
+  await fs.writeFile(terminal.worker, `
+    process.once('message', () => process.send({kind:'failed'}, () => {
+      if (process.connected) process.disconnect()
+    }))
+  `)
+  await assert.rejects(request(open), { code: 'TERMINAL_START' })
+  assert.equal(terminal.live, null)
+  assert.deepEqual(events.map(e => e.kind), ['exit'])
+  await assert.rejects(request(open), { code: 'TERMINAL_START' })
+  assert.deepEqual(events.map(e => e.kind), ['exit', 'exit'])
+})
+
+if (process.platform !== 'win32') test('the macOS PTY helper gets an executable mode without following links', async t => {
+  const { prepareDarwinHelper } = require('../prepare-terminal.cjs')
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'studio-pty-helper-'))
+  t.after(() => fs.rm(root, {recursive:true,force:true}))
+  const built = path.join(root, 'prebuilds/darwin-arm64')
+  await fs.mkdir(built, {recursive:true})
+  await fs.writeFile(path.join(built, 'pty.node'), 'fixture')
+  const helper = path.join(built, 'spawn-helper')
+  await fs.writeFile(helper, 'fixture', {mode:0o644})
+  prepareDarwinHelper(root, 'arm64')
+  assert.equal((await fs.stat(helper)).mode & 0o777, 0o755)
+  const other = path.join(root, 'other')
+  await fs.writeFile(other, 'untouched', {mode:0o644})
+  await fs.unlink(helper)
+  await fs.symlink(other, helper)
+  assert.throws(() => prepareDarwinHelper(root, 'arm64'))
+  assert.equal((await fs.stat(other)).mode & 0o111, 0)
+})
+
 test('isolated terminal runs an interactive shell in the selected scratch folder and releases it on close', { timeout: 30000 }, async t => {
   let transcript = ''
   const { terminal, request, project } = fixture(() => true, event => {

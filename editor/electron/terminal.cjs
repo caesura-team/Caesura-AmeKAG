@@ -94,13 +94,22 @@ class StudioTerminal {
         if (message.kind === 'exit') code = message.code
         if (message.kind === 'failed') failed()
       })
-      child.once('close', () => {
+      // stdio is ignored and IPC is the only channel. If a worker reports
+      // a spawn failure and disconnects while the close request is in
+      // flight, Node can deliver exit without a subsequent close. Failed
+      // forks can instead report close without an exit.
+      let finished = false
+      const finish = () => {
+        if (finished) return
+        finished = true
         clearTimeout(timer)
         failed()
         emit({ kind: 'exit', code })
         if (this.live === run) this.live = null
         resolveClose()
-      })
+      }
+      child.once('exit', finish)
+      child.once('close', finish)
       this.send(run, { action: 'open', root, cols, rows }).catch(failed)
       const shell = await started.finally(() => clearTimeout(timer))
       ensure()

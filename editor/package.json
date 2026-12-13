@@ -8,6 +8,7 @@
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
+    "postinstall": "node prepare-terminal.cjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
