@@ -1,0 +1,99 @@
+name: macOS Finder package check
+
+'on':
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/macos-finder-probe
+
+# One-job diagnostic only. No publication, merge, or workflow write access.
+permissions:
+  contents: read
+
+jobs:
+  finder:
+    name: macOS DMG and Launch Services
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.2
+      - name: Build the release engine, Lua helper and editor assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -e .git
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = arm64
+          runner="$(cd "$RUNNER_TEMP" && pwd -P)"
+          work="$runner/finder-package"
+          mkdir "$work"
+          echo "PROBE_WORK=$work" >> "$GITHUB_ENV"
+          brew install cmake freetype zstd openssl@3 pkg-config ninja
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+          curl --fail --location --retry 3 -o "$runner/sdl.tar.gz" \
+            https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
+          tar -xzf "$runner/sdl.tar.gz" -C "$runner"
+          cmake -S "$runner/SDL3-3.2.0" -B "$runner/sdl-build" -DCMAKE_BUILD_TYPE=Release \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$runner/sdl3-mac"
+          cmake --build "$runner/sdl-build" --parallel "$(sysctl -n hw.logicalcpu)"
+          cmake --install "$runner/sdl-build"
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCAESURA_ENABLE_FFMPEG=OFF \
+            -DSDL3_DIR="$runner/sdl3-mac/lib/cmake/SDL3" -DCMAKE_PREFIX_PATH="$(brew --prefix openssl@3)" \
+            -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON
+          cmake --build build --target CaesuraAmeKAG lua_cli --parallel "$(sysctl -n hw.logicalcpu)"
+          npm --prefix editor ci --no-audit --no-fund
+          npm --prefix editor run build
+      - name: Assemble just the disk image and preserve CPack output
+        shell: bash
+        run: |
+          set -euo pipefail
+          cpack --config "$PWD/build/CPackConfig.cmake" -C Release -G DragNDrop -B "$PROBE_WORK/outputs" \
+            2>&1 | tee "$PROBE_WORK/cpack.log"
+      - name: Validate the mounted, relocated and system-launched application
+        shell: bash
+        run: |
+          set -euo pipefail
+          requirements="$PWD/build/package-requirements-Release.json"
+          name="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["artifacts"]["dmg"])' "$requirements")"
+          dmg="$PROBE_WORK/outputs/$name"
+          python3 -B scripts/run_package_validation.py --diagnostic --platform macos --configuration Release \
+            --source-sha "$GITHUB_SHA" --input "$dmg" --sha256 "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" \
+            --attempt "$PROBE_WORK/validate-dmg" --container-format dmg --payload-relative-path Caesura.app \
+            --requirements "$requirements" --requirements-sha256 "$(shasum -a 256 "$requirements" | cut -d' ' -f1)" \
+            --python "$(command -v python3)" --hdiutil /usr/bin/hdiutil --audio-output software
+          python3 -B scripts/macos_app_smoke.py \
+            --app "$PROBE_WORK/validate-dmg/app-launch/Applications/试用 Caesura.app" \
+            --attempt "$PROBE_WORK/launch-services"
+      - name: Retain diagnostics without traversing the drag target
+        if: always() && env.PROBE_WORK != ''
+        shell: bash
+        run: |
+          python3 -B - <<'PY'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path.cwd() / "scripts"))
+          from ci_package_lane import copy_package_diagnostics
+          work = Path(os.environ["PROBE_WORK"])
+          copy_package_diagnostics(work, work.with_name(work.name + "-evidence"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && env.PROBE_WORK != ''
+        with:
+          name: macos-finder-diagnostics
+          path: |
+            ${{ env.PROBE_WORK }}-evidence/
+            build-macos-install-reports/
+          if-no-files-found: warn
+          retention-days: 7
