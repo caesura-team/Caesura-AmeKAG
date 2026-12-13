@@ -152,7 +152,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
     def test_workbench_identity_is_checked_before_extraction_or_output(self):
         from stage_studio_workbench import stage_workbench
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve(strict=True)
             archive = self.workbench_fixture(root)
             output = root / "output"
             with self.assertRaisesRegex(ValueError, "SHA-256"):
@@ -162,7 +162,9 @@ class StudioPackagingDriverTests(unittest.TestCase):
     def test_workbench_installs_extension_helpers_and_preserves_vendor_notices(self):
         import stage_studio_workbench as workbench
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            # macOS may create the fixture via /var -> /private/var. Only
+            # canonicalize the test-owned root, never a supplied output path.
+            root = Path(temporary).resolve(strict=True)
             archive = self.workbench_fixture(root)
             repository = root / "repo"
             extension = repository / "editor/workbench-extension"
@@ -198,22 +200,38 @@ class StudioPackagingDriverTests(unittest.TestCase):
     def test_workbench_pinned_archive_still_refuses_member_traversal(self):
         import stage_studio_workbench as workbench
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve(strict=True)
             archive = root / "bad.zip"
             with zipfile.ZipFile(archive, "w") as bundle:
                 bundle.writestr("../outside", "unexpected")
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
-                with self.assertRaisesRegex(RuntimeError, "path|travers|component"):
+                with self.assertRaisesRegex(RuntimeError, "Unsafe package path component"):
                     workbench.stage_workbench(archive, root / "output", "windows-x64")
             self.assertFalse((root / "outside").exists())
             self.assertFalse((root / "output").exists())
+
+    @unittest.skipIf(os.name == "nt", "Creating a POSIX directory link requires a POSIX host")
+    def test_workbench_refuses_redirected_output_parent(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            archive = self.workbench_fixture(root)
+            destination = root / "destination"
+            destination.mkdir()
+            alias = root / "redirect"
+            alias.symlink_to(destination, target_is_directory=True)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
+                with self.assertRaisesRegex(RuntimeError, "Attempt parent must not traverse"):
+                    workbench.stage_workbench(archive, alias / "output", "windows-x64")
+            self.assertEqual(list(destination.iterdir()), [])
 
     @unittest.skipIf(os.name == "nt", "POSIX archive mode and symlink preservation requires a POSIX host")
     def test_workbench_tar_preserves_executable_and_relative_links(self):
         import stage_studio_workbench as workbench
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve(strict=True)
             repository = root / "repo"
             extension = repository / "editor/workbench-extension"
             extension.mkdir(parents=True)
