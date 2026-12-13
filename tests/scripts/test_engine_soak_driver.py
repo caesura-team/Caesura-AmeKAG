@@ -250,7 +250,14 @@ class OwnerTests(unittest.TestCase):
                     value.process, created=value.process.created+'-different')))
             return original(*args, on_work_exit=notify, **kwargs)
         with mock.patch.object(soak_driver, 'run_runtime_command', mismatched):
-            result = self.run_child(self.ready+self.hold, inspect=self.inspect_release)
+            # Deliver the mismatched owner before crossing the progress
+            # deadline. Slow process teardown must not substitute a stall
+            # failure for the identity check being exercised here.
+            result, captured, terminal = self._observe_controlled_publication_boundary(
+                complete_child=True)
+        self.assertTrue(terminal, result)
+        self.assertEqual(captured['launcher_exit'], 0)
+        self.assertEqual(captured['result']['actual_exit_code'], 0)
         self.assertEqual(result['receipt']['actual_exit_code'], 0)
         self.assertEqual(result['status'], 'FAIL')
         self.assertIn('Work terminal owner differs', result['error'])
