@@ -39,10 +39,34 @@ class OwnerTests(unittest.TestCase):
     ready="(r/'ready.json').write_text('{}',encoding='utf-8')\n(r/'events.jsonl').write_text('{}\\n',encoding='utf-8')\n"
     hold="while not (r/'release').exists():time.sleep(.01)\n"
 
-    def inspect_release(self,identity):
-        self.assertEqual(process_identity(identity.pid),identity)
-        (self.root/'release').write_text('release',encoding='utf-8')
-        return {'observed_pid':identity.pid}
+    def observe_released_child(self, exit_code):
+        # These cases check exit identity and status. Deliver the real terminal
+        # callback before inspection returns so launcher scheduling cannot turn
+        # either into the separate live-child progress timeout case.
+        terminal = threading.Event()
+        original = soak_driver.run_runtime_command
+
+        def observe(*args, on_work_exit, **kwargs):
+            def notify(value):
+                on_work_exit(value)
+                terminal.set()
+            return original(*args, on_work_exit=notify, **kwargs)
+
+        def inspect(identity):
+            self.assertEqual(process_identity(identity.pid), identity)
+            (self.root/'release').write_text('release', encoding='utf-8')
+            self.assertTrue(terminal.wait(6), 'Missing owned launcher notification')
+            return {'observed_pid': identity.pid}
+
+        body = self.ready+self.hold+f'raise SystemExit({exit_code})\n'
+        with mock.patch.object(soak_driver, 'run_runtime_command', observe):
+            result = self.run_child(body, inspect=inspect)
+        self.assertTrue(result['ready_observed'], result)
+        self.assertEqual(result['work_terminal']['process'], result['observed_process'])
+        self.assertEqual(result['work_terminal']['actual_exit_code'], exit_code)
+        self.assertEqual(result['receipt']['status'], 'EXITED')
+        self.assertFalse(result['receipt']['stop_requested'])
+        return result
 
     def retired(self,result):
         receipt=result['receipt']
@@ -52,7 +76,7 @@ class OwnerTests(unittest.TestCase):
         with self.assertRaises(RuntimeContractError):process_identity(receipt['process']['pid'])
 
     def test_success_requires_live_owner_inspection_and_actual_zero_exit(self):
-        result=self.run_child(self.ready+self.hold,inspect=self.inspect_release)
+        result=self.observe_released_child(0)
         self.assertEqual(result['status'],'OBSERVED',msg=result)
         self.assertEqual(result['receipt']['actual_exit_code'],0)
         self.assertEqual(result['inspection']['observed_pid'],result['receipt']['process']['pid'])
@@ -281,7 +305,7 @@ class OwnerTests(unittest.TestCase):
             process_identity(captured['result']['process']['pid'])
 
     def test_nonzero_exit_is_preserved_as_failure(self):
-        result=self.run_child(self.ready+self.hold+'raise SystemExit(7)\n',inspect=self.inspect_release)
+        result=self.observe_released_child(7)
         self.assertEqual(result['status'],'FAIL')
         self.assertEqual(result['receipt']['actual_exit_code'],7)
         self.retired(result)
