@@ -48,6 +48,8 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
   minimap: boolean
 }) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
+  const requested = useRef(active)
+  requested.current = active
   const selected = useRef(focused)
   selected.current = focused
   useEffect(() => {
@@ -79,6 +81,16 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
       theme="vs-dark"
       beforeMount={registerKagLanguage}
       onMount={(editor, monacoInstance) => {
+        // Monaco can finish creating a split after quick-open has switched
+        // its tab. Reconcile the model before binding commands and navigation.
+        const file = requested.current
+        if (file && editor.getModel()?.uri.path !== '/' + sessionId + '/' + file.saved.path) {
+          const target = file.saved.path
+          const uri = monacoInstance.Uri.parse(modelUri(sessionId, target))
+          const pending = monacoInstance.editor.getModel(uri) ?? monacoInstance.editor.createModel(
+            displaySource(file.text), target.toLowerCase().endsWith('.ks') ? 'kag' : 'lua', uri)
+          editor.setModel(pending)
+        }
         editorRef.current = editor
         const cursor = editor.onDidChangeCursorPosition((event) => { if (selected.current) onPosition(event.position) })
         const model = editor.onDidChangeModel(() => { if (selected.current) onPosition(editor.getPosition()) })
