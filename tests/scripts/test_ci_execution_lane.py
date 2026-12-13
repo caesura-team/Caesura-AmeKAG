@@ -482,6 +482,17 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", download)
         self.assertNotIn("|| true", download["run"])
 
+    def test_macos_diagnostics_upload_only_the_link_free_copy(self):
+        steps = self.jobs["release-macos"]["steps"]
+        collect = next(i for i, step in enumerate(steps) if "copy_package_diagnostics" in step.get("run", ""))
+        upload = next(i for i, step in enumerate(steps)
+                      if step.get("with", {}).get("name") == "u22-macos-package-evidence")
+        self.assertLess(collect, upload)
+        self.assertIn("always()", steps[collect]["if"])
+        paths = steps[upload]["with"]["path"].splitlines()
+        self.assertIn("${{ env.PACKAGE_WORK }}-evidence/", paths)
+        self.assertFalse(any(p.startswith("${{ env.PACKAGE_WORK }}/") for p in paths))
+
     def test_existing_hard_gates_include_android_compile(self):
         policy = json.loads((ROOT / "scripts/release_input_policy.json").read_text(encoding="utf-8"))
         self.assertEqual(policy["required_jobs"].get("android-compile"),

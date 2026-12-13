@@ -296,6 +296,43 @@ class PackageLaneTests(unittest.TestCase):
         self.assertEqual(dmg[dmg.index('--payload-relative-path') + 1], 'Caesura.app')
         self.assertEqual(dmg[dmg.index('--hdiutil') + 1], str(self.python))
 
+    def test_dmg_diagnostic_upload_cannot_follow_system_or_profile_links(self):
+        stage = self.work / "outputs/_CPack_Packages/Darwin/DragNDrop/Caesura"
+        stage.mkdir(parents=True)
+        host = self.base / "system applications"
+        host.mkdir()
+        (host / "unrelated.json").write_text("private")
+        directory_link(stage / "Applications", host)
+        if os.name != "nt":
+            (stage / "alias.log").symlink_to(host / "unrelated.json")
+        (stage / "ignore.dylib").write_bytes(b"binary")
+        original = self.work / "commands/cpack-dmg.stderr.log"
+        original.parent.mkdir()
+        original.write_bytes(b"cpack error\n")
+        (self.work / "lane.json").write_text("{}")
+        evidence = self.base / "evidence"
+        lane.copy_package_diagnostics(self.work, evidence)
+        self.assertEqual({p.relative_to(evidence).as_posix() for p in evidence.rglob("*") if p.is_file()},
+                         {"lane.json", "commands/cpack-dmg.stderr.log"})
+        self.assertEqual((evidence / "commands/cpack-dmg.stderr.log").read_bytes(), original.read_bytes())
+        with self.assertRaises(FileExistsError):
+            lane.copy_package_diagnostics(self.work, evidence)
+        with self.assertRaises(ValueError):
+            lane.copy_package_diagnostics(self.work, self.work / "recursion")
+
+    def test_first_cpack_dmg_failure_identifies_the_underlying_tool_error(self):
+        self.metadata('macos')
+        def fail(report, name, argv, cwd, **kwargs):
+            if name != 'cpack-dmg':
+                return self.command(report, name, argv, cwd, **kwargs)
+            (self.work / 'commands/cpack-dmg.stderr.log').write_text('hdiutil: fixture reason', encoding='utf-8')
+            return 1
+        with mock.patch.object(lane, '_execute', side_effect=fail):
+            result = self.native('macos', hdiutil_executable=self.python)
+        self.assertEqual(result['status'], 'FAIL')
+        self.assertIn('hdiutil: fixture reason', str(result['errors']))
+        self.assertFalse((self.work / 'outputs/upload-manifest.json').exists())
+
     def test_dmg_has_a_drag_target_outside_the_selected_application(self):
         self.metadata('macos')
         result = self.native('macos', hdiutil_executable=self.python)
