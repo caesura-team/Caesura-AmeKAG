@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>你又读档了，对吧？｜Caesura 开源视觉小说引擎</title>
+<meta name="description" content="如果这是第一次玩，她怎么会记得你上一次的选择？拆开这封信，写下你的第四个选项。Caesura 是面向独立创作者的开源视觉小说引擎。">
+<meta name="theme-color" content="#0b1020">
+<link rel="canonical" href="https://caesura-team.github.io/Caesura-AmeKAG/">
+<meta property="og:image" content="https://caesura-team.github.io/Caesura-AmeKAG/media/social.jpg">
+<meta property="og:title" content="你又读档了，对吧？｜Caesura">
+<meta property="og:description" content="她记得上一次的选择。可是，这是你第一次打开游戏。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://caesura-team.github.io/Caesura-AmeKAG/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="preload" href="media/serif.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+<symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3.1 12.2A5.85 5.85 0 0 1 11.4 4l.6.6.6-.6a5.85 5.85 0 0 1 8.3 8.2Z"/></symbol>
+<symbol id="envelope" viewBox="0 0 28 22"><rect x="1" y="2" width="26" height="18" rx=".8"/><path d="m2 3 12 10L26 3"/></symbol>
+<symbol id="play" viewBox="0 0 34 34"><circle cx="17" cy="17" r="15.6"/><path d="m14 11.7 8.2 5.3-8.2 5.3Z" fill="currentColor" stroke-width="1"/></symbol>
+<symbol id="arrow" viewBox="0 0 16 16"><path d="M2 14 14 2M3.5 2H14v10.5"/></symbol>
+<symbol id="close" viewBox="0 0 28 28"><path d="m4 4 20 20M4 24 24 4"/></symbol>
+<symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .4A12 12 0 0 0 8.21 23.78c.6.11.82-.26.82-.58l-.01-2.22c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.08-.74.08-.74 1.2.09 1.84 1.24 1.84 1.24 1.07 1.84 2.81 1.31 3.5 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.3-.54-1.52.12-3.18 0 0 1.01-.32 3.3 1.23a11.4 11.4 0 0 1 6 0c2.29-1.55 3.29-1.23 3.29-1.23.66 1.66.25 2.88.12 3.18a4.6 4.6 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.49 5.92.44.38.82 1.11.82 2.24l-.01 3.28c0 .32.22.7.83.58A12 12 0 0 0 12 .4Z"/></symbol>
+</defs></svg>
+<div class="stage">
+<picture class="bg"><source srcset="media/hero.webp" media="(max-aspect-ratio: 1/1)"><img src="media/wide.webp" alt="" fetchpriority="high"></picture>
+<header>
+<div class="identity"><span class="logo"><i aria-hidden="true"></i>Caesura</span><span class="tagline">开源视觉小说引擎</span></div>
+<nav aria-label="项目">
+<a class="git" href="https://github.com/caesura-team/Caesura-AmeKAG" aria-label="GitHub 项目主页" target="_blank" rel="noopener"><svg class="ico"><use href="#github"/></svg><span>GitHub</span><svg class="arr"><use href="#arrow"/></svg></a>
+<a class="support" href="#support"><svg class="ico"><use href="#heart"/></svg>自愿赞助</a>
+</nav>
+</header>
+<main><h1>你又读档了，<br>对吧？</h1><p>这一次，换你来写她的结局。</p>
+<div class="acts">
+<a class="primary" href="#story"><svg class="mail"><use href="#envelope"/></svg>拆开这封信</a>
+<a class="watch" href="#trailer"><svg class="play"><use href="#play"/></svg>观看预告</a>
+</div>
+</main>
+<footer><span class="caption">单程回信 · 互动番外</span>
+<a href="https://github.com/caesura-team/Caesura-AmeKAG/releases/latest" target="_blank" rel="noopener">获取引擎<svg class="arr"><use href="#arrow"/></svg></a>
+</footer></div>
+<noscript>请开启 JavaScript 拆信，或<a href="media/teaser.mp4">直接播放预告</a>、<a href="https://github.com/caesura-team/Caesura-AmeKAG/blob/master/docs/guides/sponsorship.md">查看项目自愿赞助方式</a>。当前没有预售。</noscript>
+<dialog id="modal" aria-labelledby="panelTitle">
+<button class="close" type="button" aria-label="关闭"><svg><use href="#close"/></svg></button>
+<section id="content"></section>
+</dialog>
+<template id="story">
+<article class="story" data-image="letter">
+<div class="script"><div class="lead">单程回信 · 互动番外</div>
+<h2 id="panelTitle" tabindex="-1">“上一次，你撕掉了这封信。”</h2>
+<p>她站在末班车前。<br>可这是我第一次打开游戏。</p>
+<div class="routes">
+<button data-path="0"><span>01</span>投进信箱</button>
+<button data-path="1"><span>02</span>撕掉这封信</button>
+<button data-path="2"><span>03</span>把信留在身边</button>
+<button class="light" data-mode="write"><span>04</span>自己写一个选项</button></div>
+</div></article></template>
+<template id="write">
+<article class="story" data-image="rail"><form class="script" id="answer">
+<div class="lead">04　/　写下你的分支</div><h2 id="panelTitle" tabindex="-1">还有一种可能。</h2>
+<label>我决定<input name="choice" required maxlength="24" value="陪她等下一班车" autocomplete="off"></label>
+<label>她会怎么回答？<textarea name="reply" maxlength="65" rows="2" required>可下一班，是明天早上哦。</textarea></label>
+<p class="hint">内容只在本页显示，不上传，也不保存。</p>
+<div class="links"><button type="submit" class="light">读你的结局</button><button type="button" data-mode="story">重新选择</button></div>
+</form></article></template>
+<template id="ending">
+<article class="story" data-image="rail"><div class="script">
+<div class="lead" id="which"></div><h2 id="panelTitle" tabindex="-1"></h2>
+<p id="finale"></p>
+<div class="links"><button data-mode="story" class="light">再选一次</button><button data-mode="follow">关注引擎开发 ↗</button></div>
+<div class="subline">这是为 Caesura 制作的网页互动番外。<a href="letter.ks" download="letter.ks">下载预设 KAG 剧本</a></div>
+</div></article></template>
+<template id="follow"><article class="panel">
+<div class="lead">Caesura　/　AmeKAG</div><h2 tabindex="-1" id="panelTitle">想写自己的故事？</h2>
+<p>Caesura 是开源视觉小说引擎。用 KAG 写下对白和选择，检查分支，做一份可以交给朋友的试玩。</p>
+<p>在 GitHub 项目页点 Star 收藏。想收到新版本通知，请在 Watch 里选择 Custom，再勾选 Releases。</p>
+<div class="links"><a class="light" href="https://github.com/caesura-team/Caesura-AmeKAG" target="_blank" rel="noopener">前往 GitHub ↗</a><a href="https://github.com/caesura-team/Caesura-AmeKAG/releases/latest" target="_blank" rel="noopener">获取引擎 ↗</a></div>
+</article></template>
+<template id="support"><article class="panel">
+<div class="lead">Caesura　/　自愿赞助</div><h2 id="panelTitle" tabindex="-1">支持引擎继续开发</h2>
+<p>Caesura 采用 MIT 开源许可。自愿赞助用于项目开发与维护，金额随心，使用引擎无需付费。</p>
+<p>目前没有商品预售、筹款目标或回报档位。点击下方按钮，前往项目仓库查看微信、支付宝和 PayPal 赞助方式。</p>
+<div class="links"><a class="light" href="https://github.com/caesura-team/Caesura-AmeKAG/blob/master/docs/guides/sponsorship.md" target="_blank" rel="noopener">查看赞助方式 ↗</a><button data-mode="follow">免费关注进度</button></div>
+</article></template>
+<template id="trailer"><div class="movie">
+<h2 id="panelTitle" class="sr">Caesura 单程回信预告片</h2>
+<video controls playsinline preload="metadata" poster="media/hero.webp" src="media/teaser.mp4" aria-label="预告片，含中文字幕及音乐"></video>
+<a class="moviecta" href="#story">拆开这封信　→</a></div></template>
+</body></html>
