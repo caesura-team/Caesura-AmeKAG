@@ -1,0 +1,19 @@
+.studio-editor-groups, .studio-editor-group { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden }
+.studio-editor-group { flex-direction: column }
+.studio-editor-group .studio-editor { min-width: 0; overflow: hidden }
+.studio-editor-groups[data-split="true"] > .studio-editor-group:first-child { flex: 0 0 calc(var(--studio-split) - 2px) }
+.studio-editor-groups[data-stacked="true"] { flex-direction: column }
+.studio-app .studio-group-title {
+  display: flex; align-items: center; gap: 8px; padding: 3px 10px; height: 26px;
+  border-radius: 0; border: 0; background: var(--bg-input); color: var(--fg-dim);
+}
+.studio-group-title code { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 11px }
+.studio-group-title i { margin-left: auto; font-size: 10px; color: var(--accent); font-style: normal }
+.studio-editor-group[data-current="true"] .studio-group-title {
+  color: var(--accent); background: var(--bg-hover); box-shadow: inset 0 2px var(--accent);
+}
+.studio-group-divider { flex: none; width: 5px; cursor: col-resize; background: var(--border); touch-action: none }
+.studio-group-divider[aria-orientation="horizontal"] { height: 5px; width: auto; cursor: row-resize }
+.studio-group-divider:is(:focus-visible, :hover, :active) { background: var(--accent) }
+.studio-layout-actions .studio-split { display: inline-flex; align-items: center; justify-content: center; padding-inline: 5px }
+.studio-layout-actions .studio-split[aria-pressed="true"] { color: var(--accent) }

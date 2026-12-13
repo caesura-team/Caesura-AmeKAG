@@ -643,26 +643,9 @@ if (existsSync(join(WEB_DIST, 'web-assets'))) {
   copyDirectorySync(join(WEB_DIST, 'web-assets'), join(OUT_PATH, 'web-assets'), stageCopyOptions)
 }
 else pkg('WARN: ' + join(WEB_DIST, 'web-assets') + ' missing — packaged player may ship without wasm/chunks') // t186 NIT: loud WARN, skip semantics kept
-if (existsSync(join(WEB_DIST, 'scripts'))) {
-  copyDirectorySync(join(WEB_DIST, 'scripts'), join(OUT_PATH, 'scripts'), stageCopyOptions)
-}
-
-// Preserve the verified build's script index along with its matching Lua tree.
-
-// prune dev-only artifacts from the packaged script tree
-function pruneTree(dir) {
-  if (!existsSync(dir)) return
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, ent.name)
-    if (ent.isDirectory()) {
-      if (ent.name === '__pycache__') { rmSync(p, { recursive: true, force: true }); continue }
-      pruneTree(p)
-    } else if (ent.name.endsWith('.pyc')) {
-      rmSync(p, { force: true })
-    }
-  }
-}
-pruneTree(join(OUT_PATH, 'scripts'))
+// Both the built and copied player inventories require the same runtime-only
+// scripts tree. Never silently strip unexpected files from a changed build.
+copyDirectorySync(join(WEB_DIST, 'scripts'), join(OUT_PATH, 'scripts'), stageCopyOptions)
 
 // Shared template resources remain available. Author files are copied last,
 // including same-name overrides, and always land under the package's assets/.

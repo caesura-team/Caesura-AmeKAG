@@ -46,6 +46,361 @@ async function open() {
 
 afterEach(cleanup)
 
+describe('Studio workbench', () => {
+  afterEach(() => window.localStorage.clear())
+
+  it('accepts F11 while a read-only stage reveal is awaiting its reply and ignores late errors after a step', async () => {
+    let notify!: Parameters<NonNullable<StudioBridge['onDebugEvent']>>[0]
+    let complete!: (reply: StudioResult<unknown>) => void
+    const pending = new Promise<StudioResult<unknown>>(resolve => { complete = resolve })
+    const start = vi.fn<NonNullable<StudioBridge['debugStart']>>(async (_id, runId) => ok({ runId }))
+    const send = vi.fn<NonNullable<StudioBridge['debugCommand']>>(async (_id, _runId, input) => {
+      if (input.command === 'stage' && input.action.action === 'reveal') return pending
+      if (input.command === 'stack') return ok([])
+      return ok(null)
+    })
+    render(<StudioApp bridge={bridge({ debugStart: start, debugCommand: send,
+      onDebugEvent(listener) { notify = listener; return () => {} } })} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'F5' })
+    await waitFor(() => expect(start).toHaveBeenCalledOnce())
+    const [sessionId, runId] = start.mock.calls[0]
+    await act(async () => {
+      notify({ sessionId, runId, seq: 1, kind: 'stopped', reason: 'breakpoint', pauseId: 8 })
+      notify({ sessionId, runId, seq: 2, kind: 'frame', visual: {
+        revision: 5, width: 1920, height: 1080, file: 'story.ks', waiting: false, reason: 'breakpoint',
+        current: { key: 'current', cmd: 'call', line: 2 },
+        nodes: [], edges: [], actors: [],
+        cues: [{ key: 'c1', cmd: 'csp', line: 1, column: 1, current: false, breakpoint: false }],
+      } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: /\[csp\]/ }))
+    expect(send).toHaveBeenCalledWith(sessionId, runId,
+      { command: 'stage', action: { action: 'reveal', revision: 5, key: 'c1' } })
+    fireEvent.keyDown(window, { key: 'F11' })
+    expect(send).toHaveBeenCalledWith(sessionId, runId, { command: 'stepIn', pauseId: 8 })
+    await act(async () => {
+      notify({ sessionId, runId, seq: 3, kind: 'running' })
+      complete({ ok: false, error: { code: 'STALE_FRAME', message: '过期定位' } })
+      await pending
+    })
+    expect(screen.queryByText('过期定位')).toBeNull()
+  })
+
+
+  it('adds the initial command-line project to the recent list before closing it', async () => {
+    let hasOpened = false
+    const desktop = bridge({
+      recentProjects: async () => ok(hasOpened ? [project] : []),
+      initialProject: async () => { hasOpened = true; return ok(project) },
+    })
+    render(<StudioApp bridge={desktop} />)
+    await screen.findByRole('textbox', { name: '剧本文本' })
+    fireEvent.click(screen.getByRole('button', { name: '关闭工程' }))
+    await screen.findByRole('button', { name: /初次创作/ })
+  })
+
+  it('records edits in the pane focused while an ordinary preview was being prepared', async () => {
+    let release!: () => void
+    const preparing = new Promise<void>(resolve => { release = resolve })
+    const desktop = bridge({ previewStart: async () => { await preparing; return ok({ running: true }) } })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    fireEvent.click(screen.getByRole('button', { name: 'second.ks' }))
+    await screen.findByRole('button', { name: 'second.ks', current: 'page' })
+    fireEvent.click(screen.getByRole('button', { name: '运行预览' }))
+    await screen.findByText('正在启动预览…')
+    const left = screen.getAllByRole('textbox', { name: '剧本文本' })[0]
+    act(() => left.focus())
+    await act(async () => { release(); await preparing })
+    await screen.findByText('预览已启动')
+    fireEvent.change(left, { target: { value: '取消后修改' } })
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(desktop.saveDocument).toHaveBeenCalledWith(project.sessionId, 'story.ks', '\uFEFF取消后修改', 'original'))
+  })
+
+
+  it('offers Stop during preview preparation and does not show a cancelled build as a failure', async () => {
+    let cancel!: (reply: StudioResult<{ running: boolean }>) => void
+    const preparing = new Promise<StudioResult<{ running: boolean }>>(resolve => { cancel = resolve })
+    const desktop = bridge({
+      previewStart: vi.fn(() => preparing),
+      previewStop: vi.fn(async () => {
+        cancel({ ok: false, error: { code: 'CANCELLED', message: 'Preview was stopped.' } })
+        return ok(null)
+      }),
+      previewStatus: vi.fn(async () => ok({ running: false })),
+      debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {},
+    })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'F5', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '停止预览' }).hasAttribute('disabled')).toBe(false)
+    fireEvent.keyDown(window, { key: 'F5', shiftKey: true })
+    await screen.findByText('预览已停止')
+    expect(desktop.previewStop).toHaveBeenCalledWith(project.sessionId)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByRole('button', { name: '运行预览' }).hasAttribute('disabled')).toBe(false)
+  })
+
+
+  it('routes navigation and saving to the focused split without forking a shared document', async () => {
+    const desktop = bridge({ debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {} })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    const editors = () => screen.getAllByRole('textbox', { name: '剧本文本' }) as HTMLTextAreaElement[]
+    expect(editors()).toHaveLength(2)
+    expect(document.querySelectorAll('.studio-editor-groups')).toHaveLength(1)
+    fireEvent.change(editors()[1], { target: { value: '两边看到同一句' } })
+    expect(editors().map(item => item.value)).toEqual(['两边看到同一句', '两边看到同一句'])
+    fireEvent.click(screen.getByRole('button', { name: 'second.ks' }))
+    await waitFor(() => expect(editors()[1].value).toContain('原句'))
+    fireEvent.change(editors()[1], { target: { value: '支线剧本' } })
+    expect(editors()[0].value).toBe('两边看到同一句')
+    fireEvent.focus(editors()[0])
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true })
+    await waitFor(() => expect(desktop.saveDocument).toHaveBeenCalledWith(project.sessionId, 'story.ks', '\uFEFF两边看到同一句', 'original'))
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存全部' }).hasAttribute('disabled')).toBe(false))
+    fireEvent.keyDown(window, { key: '2', ctrlKey: true })
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    expect(editors()).toHaveLength(1)
+    expect(editors()[0].value).toBe('支线剧本')
+    expect(desktop.saveDocument).toHaveBeenCalledTimes(1)
+  })
+
+
+  it('retains separate Native and Web reports and opens diagnostics after the check dialog closes', async () => {
+    const checkProject = vi.fn<NonNullable<StudioBridge['checkProject']>>(async (_owner, target) =>
+      ok({ schema: 1, target, passed: false, diagnostics: [{ severity: 'error', code: 'ERROR',
+        path: 'second.ks', message: '检查结果 ' + target, line: 3, column: 2 }] }))
+    const desktop = bridge({ debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {}, checkProject })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'B', ctrlKey: true, shiftKey: true })
+    await screen.findByText('检查结果 native')
+    expect(checkProject).toHaveBeenCalledWith(project.sessionId, 'native')
+    fireEvent.click(screen.getByRole('button', { name: '问题检查' }))
+    await screen.findByLabelText('检查目标')
+    fireEvent.change(screen.getByLabelText('检查目标'), { target: { value: 'web' } })
+    await screen.findByText('检查结果 web', { selector: '.studio-problems p' })
+    fireEvent.click(screen.getByRole('button', { name: '返回编辑器' }))
+    expect(screen.getByText('检查结果 native')).toBeTruthy()
+    expect(screen.getByText('检查结果 web')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('筛选问题来源'), { target: { value: 'web' } })
+    expect(screen.queryByText('检查结果 native')).toBeNull()
+    fireEvent.click(screen.getByText('检查结果 web'))
+    await screen.findByRole('button', { name: 'second.ks', current: 'page' })
+    fireEvent.click(screen.getAllByRole('button', { name: '输出' }).at(-1)!)
+    await waitFor(() => expect(screen.getByRole('log').textContent).toContain('Web 游戏'))
+  })
+
+
+  it('preserves the hidden terminal, keeps its keystrokes local and never starts it on a shortcut', async () => {
+    const desktop = bridge({ terminal: vi.fn(), onTerminalEvent: () => () => {},
+      debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {} })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: '`', code: 'Backquote', ctrlKey: true })
+    const button = screen.getByRole('button', { name: '新建终端' })
+    fireEvent.keyDown(button, { key: 'F5' })
+    fireEvent.keyDown(button, { key: 'p', ctrlKey: true })
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(desktop.debugStart).not.toHaveBeenCalled()
+    fireEvent.keyDown(button, { key: '`', code: 'Backquote', ctrlKey: true })
+    expect(screen.queryByRole('button', { name: '新建终端' })).toBeNull()
+    expect(button.isConnected).toBe(true)
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true })
+    expect(screen.getByRole('button', { name: '新建终端' })).toBe(button)
+    expect(desktop.terminal).not.toHaveBeenCalled()
+  })
+
+
+  it('runs KAG in Studio without an external editor, rejects retired events and stops on edits', async () => {
+    let notify!: Parameters<NonNullable<StudioBridge['onDebugEvent']>>[0]
+    const start = vi.fn<NonNullable<StudioBridge['debugStart']>>(async (_id, runId) => ok({ runId }))
+    const command = vi.fn<NonNullable<StudioBridge['debugCommand']>>(async (_id, _runId, input) => {
+      if (input.command === 'stack') return ok([{ name: '[ch] story.ks', id: 3, path: 'story.ks', line: 1, column: 1 }])
+      if (input.command === 'scopes') return ok([{ name: 'f', variablesReference: 8 }])
+      if (input.command === 'variables') return ok([{ name: 'score', value: '7', type: 'number', variablesReference: 0, evaluateName: 'f.score' }])
+      return ok(null)
+    })
+    const desktop = bridge({ debugStart: start, debugCommand: command,
+      onDebugEvent(callback) { notify = callback; return () => {} } })
+    render(<StudioApp bridge={desktop} />)
+    const source = await open()
+    expect(desktop.openWorkbench).toBeUndefined()
+    fireEvent.keyDown(window, { key: 'F9' })
+    fireEvent.keyDown(window, { key: 'F5' })
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(1))
+    const [sessionId, runId, options] = start.mock.calls[0]
+    expect(options.breakpoints).toEqual([expect.objectContaining({ path: 'story.ks', line: 1 })])
+    act(() => {
+      notify({ sessionId, runId: 'older', seq: 9, kind: 'output', text: '过期错误', error: true })
+      notify({ sessionId, runId, seq: 1, kind: 'stopped', reason: 'breakpoint', pauseId: 3 })
+    })
+    expect(await screen.findByText('[ch] story.ks')).toBeTruthy()
+    expect(screen.queryByText('过期错误')).toBeNull()
+    fireEvent.keyDown(window, { key: 'F10' })
+    await waitFor(() => expect(command).toHaveBeenCalledWith(sessionId, runId, { command: 'next', pauseId: 3 }))
+    fireEvent.change(source, { target: { value: '编辑新剧本' } })
+    await waitFor(() => expect(command).toHaveBeenCalledWith(sessionId, runId, { command: 'stop' }))
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('asks before saving an unsaved script for a debug build', async () => {
+    const start = vi.fn()
+    const desktop = bridge({ debugStart: start, debugCommand: vi.fn(), onDebugEvent: () => () => {} })
+    render(<StudioApp bridge={desktop} />)
+    const source = await open()
+    fireEvent.change(source, { target: { value: '未确认的新台词' } })
+    fireEvent.keyDown(window, { key: 'F5' })
+    expect(await screen.findByText('保存并调试')).toBeTruthy()
+    expect(start).not.toHaveBeenCalled()
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('opens the full workbench for the current saved project and reloads clean buffers on return', async () => {
+    const launch = vi.fn(async () => ok({ launched: true as const }))
+    const read = vi.fn<StudioBridge['readDocument']>()
+      .mockResolvedValueOnce(ok({ path: 'story.ks', text: '原稿', revision: 'base' }))
+      .mockResolvedValueOnce(ok({ path: 'story.ks', text: '在专业工作区写入', revision: 'advanced' }))
+    const refresh = vi.fn(async () => ok({ ...project, documents: [...project.documents, 'added.ks'] }))
+    const desktop = bridge({ openWorkbench: launch, readDocument: read, refreshProject: refresh })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.click(screen.getByRole('button', { name: '专业工作区' }))
+    await screen.findByText('专业工作区已启动')
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(launch).toHaveBeenCalledWith(project.sessionId)
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect((editor as HTMLTextAreaElement).value).toBe('在专业工作区写入'))
+    await screen.findByRole('button', { name: 'added.ks' })
+    expect(refresh).toHaveBeenCalledWith(project.sessionId)
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('does not hand off a dirty document or overwrite typing that started during a focus refresh', async () => {
+    const launch = vi.fn(async () => ok({ launched: true as const }))
+    let finishRefresh!: (result: StudioResult<StudioDocument>) => void
+    const read = vi.fn<StudioBridge['readDocument']>()
+      .mockResolvedValueOnce(ok({ path: 'story.ks', text: '原稿', revision: 'base' }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve }))
+    const desktop = bridge({ openWorkbench: launch, readDocument: read })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '未保存稿' } })
+    const action = screen.getByRole('button', { name: '专业工作区' }) as HTMLButtonElement
+    expect(action.disabled).toBe(true)
+    fireEvent.click(action)
+    expect(launch).not.toHaveBeenCalled()
+    fireEvent.change(editor, { target: { value: '原稿' } })
+    fireEvent.click(action)
+    await screen.findByText('专业工作区已启动')
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+    fireEvent.change(editor, { target: { value: '返回时的修改' } })
+    await act(async () => finishRefresh(ok({ path: 'story.ks', text: '外部磁盘修改', revision: 'advanced' })))
+    expect((editor as HTMLTextAreaElement).value).toBe('返回时的修改')
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('opens a project script with fuzzy Quick Open using only the keyboard', async () => {
+    const desktop = bridge()
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    const query = screen.getByRole('combobox', { name: '快速打开' })
+    expect(document.activeElement).toBe(query)
+    fireEvent.change(query, { target: { value: 'scnd' } })
+    expect(screen.getByRole('option', { name: 'second.ks' })).toBeTruthy()
+    fireEvent.keyDown(query, { key: 'Enter' })
+    await waitFor(() => expect(desktop.readDocument).toHaveBeenCalledWith(project.sessionId, 'second.ks'))
+    expect(screen.queryByRole('combobox', { name: '快速打开' })).toBeNull()
+  })
+
+  it('opens engineering search by shortcut and finds draft text alongside unopened scripts', async () => {
+    const desktop = bridge({ readDocument: vi.fn(async (_session, path) => ok({
+      path, text: path === 'story.ks' ? '旧的台词' : '未打开的钥匙', revision: 'original',
+    })) })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '待保存的钥匙' } })
+    fireEvent.keyDown(window, { key: 'F', ctrlKey: true, shiftKey: true })
+    const query = screen.getByRole('searchbox', { name: '搜索文字' })
+    expect(document.activeElement).toBe(query)
+    fireEvent.change(query, { target: { value: '钥匙' } })
+    const unopened = await screen.findByRole('button', { name: /second\.ks:1:5/ })
+    expect(screen.getByRole('button', { name: /story\.ks:1:5/ })).toBeTruthy()
+    fireEvent.click(unopened)
+    await waitFor(() => expect((screen.getByRole('textbox', { name: '剧本文本' }) as HTMLTextAreaElement).value).toBe('未打开的钥匙'))
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it('finds KAG scene labels from the current unsaved document', async () => {
+    const sceneBoundaries = vi.fn<NonNullable<StudioBridge['sceneBoundaries']>>(async () => ok({
+      scenes: [{ label: '*start', offset: 7 }, { label: '*新场景', offset: 18 }],
+      labels: ['*start', '*新场景'], appendOffset: 18,
+      graph: { scenes: [{ label: '*start', offset: 0 }, { label: '*新场景', offset: 7 }], links: [] },
+    }))
+    render(<StudioApp bridge={bridge({ sceneBoundaries })} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '*start\n*新场景\n' } })
+    fireEvent.keyDown(window, { key: 'O', ctrlKey: true, shiftKey: true })
+    const query = screen.getByRole('combobox', { name: '转到场景' })
+    fireEvent.change(query, { target: { value: '@场景' } })
+    await screen.findByRole('option', { name: '*新场景' })
+    expect(screen.queryByRole('option', { name: '*start' })).toBeNull()
+    expect(sceneBoundaries).toHaveBeenCalledWith(project.sessionId, { path: 'story.ks', text: '*start\n*新场景\n' })
+  })
+
+  it('can relaunch Quick Open from its own command mode and leaves focus in the fresh field', async () => {
+    render(<StudioApp bridge={bridge()} />)
+    await open()
+    fireEvent.keyDown(window, { key: 'p', ctrlKey: true })
+    fireEvent.change(screen.getByRole('combobox', { name: '快速打开' }), { target: { value: '>快速打开剧本' } })
+    fireEvent.keyDown(screen.getByRole('combobox', { name: '命令面板' }), { key: 'Enter' })
+    const reopened = screen.getByRole('combobox', { name: '快速打开' }) as HTMLInputElement
+    expect(reopened.value).toBe('')
+    expect(document.activeElement).toBe(reopened)
+  })
+
+  it('runs Save All through the command palette and honors the workspace save contract', async () => {
+    const desktop = bridge()
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '从命令面板保存' } })
+    fireEvent.keyDown(window, { key: 'P', ctrlKey: true, shiftKey: true })
+    const query = screen.getByRole('combobox', { name: '命令面板' })
+    fireEvent.change(query, { target: { value: '>保存全部' } })
+    fireEvent.keyDown(query, { key: 'Enter' })
+    await waitFor(() => expect(desktop.saveDocument).toHaveBeenCalledWith(
+      project.sessionId, 'story.ks', '\uFEFF从命令面板保存', 'original',
+    ))
+  })
+
+  it('persists the explorer width and only hides the panel, retaining unsaved script text', async () => {
+    const desktop = bridge()
+    const view = render(<StudioApp bridge={desktop} />)
+    const editor = await open()
+    const divider = screen.getByRole('separator', { name: '调整左侧栏宽度' })
+    const width = Number(divider.getAttribute('aria-valuenow'))
+    fireEvent.keyDown(divider, { key: 'ArrowRight' })
+    expect(Number(divider.getAttribute('aria-valuenow'))).toBeGreaterThan(width)
+    fireEvent.change(editor, { target: { value: '待保存' } })
+    fireEvent.click(screen.getByRole('button', { name: '隐藏左侧栏' }))
+    expect(screen.queryByRole('complementary', { name: '工程剧本' })).toBeNull()
+    expect((editor as HTMLTextAreaElement).value).toBe('待保存')
+    view.unmount()
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    expect(screen.queryByRole('complementary', { name: '工程剧本' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '显示左侧栏' }))
+    expect(Number(screen.getByRole('separator', { name: '调整左侧栏宽度' }).getAttribute('aria-valuenow'))).toBeGreaterThan(width)
+  })
+})
+
 describe('桌面工程编辑', () => {
   it('saves a new line by shortcut, preserving the source BOM and line endings', async () => {
     const desktop = bridge()

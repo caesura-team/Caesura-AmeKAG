@@ -27,14 +27,18 @@ export function registerKagLanguage() {
         // comments: ; ... line
         [/;.*$/, 'comment'],
         // labels: *name at line start
-        [/^\*[a-zA-Z_][\w]*/, 'type.identifier'],
+        [/^\s*\*[a-zA-Z_]\w*/, 'type.identifier'],
+        // Embed Lua inside script blocks and leave KAG-looking text inside
+        // long quoted values untouched, including multiline translations.
+        [/\[iscript\]/, { token: 'tag', next: '@script', nextEmbedded: 'lua' }],
+        [/\[(=+)\[/, { token: 'string', next: '@longValue.$1' }],
         // block text """ ... """
         [/"""/, { token: 'string', next: '@blocktext' }],
         // tags: [command ...] — the command word is captured in group 1 so the
         // @keywords case matches the bare name (Monarch's plain '@keywords'
         // compares the whole '[cmd' text, which never equals a bare keyword).
         [
-          /\[([a-zA-Z_][\w]*)/,
+          /\[\s*([a-zA-Z_]\w*)/,
           {
             cases: {
               '$1@keywords': 'tag',
@@ -44,12 +48,13 @@ export function registerKagLanguage() {
         ],
         [/[\[\]]/, 'delimiter.bracket'],
         // named params: key=value
-        [/([\w_]+)(\s*)(=)/, ['attribute.name', '', 'operator']],
+        [/([a-zA-Z_][\w.]*)(\s*)(=)/, ['attribute.name', '', 'operator']],
         // quoted strings
         [/"(?:[^"\\]|\\.)*"/, 'string'],
-        [/'[^']*'/, 'string'],
+        [/'(?:[^'\\]|\\.)*'/, 'string'],
         // numbers
-        [/\b\d+(?:\.\d+)?\b/, 'number'],
+        [/-?\b\d+(?:\.\d+)?\b/, 'number'],
+        [/\b(?:true|false)\b/, 'keyword'],
         // variables: $f.x / %f.x% / ${expr}
         [/\$\{/, { token: 'variable', next: '@expr' }],
         [/\$[a-zA-Z_][\w]*\.[\w.]+/, 'variable'],
@@ -58,6 +63,17 @@ export function registerKagLanguage() {
         // text content
         [/[^\s\[\]%$"';]+/, 'text'],
         [/\s+/, 'white'],
+      ],
+      script: [
+        [/\[\/?endscript\]/, { token: 'tag', next: '@pop', nextEmbedded: '@pop' }],
+      ],
+      longValue: [
+        [/[^\]]+/, 'string'],
+        [/\](=+)\]/, { cases: {
+          '$1==$S2': { token: 'string', next: '@pop' },
+          '@default': 'string',
+        } }],
+        [/\]/, 'string'],
       ],
       blocktext: [
         [/"""/, { token: 'string', next: '@pop' }],
@@ -79,13 +95,18 @@ export function registerKagLanguage() {
       ['{', '}'],
     ],
     autoClosingPairs: [
-      { open: '[', close: ']' },
-      { open: '"', close: '"' },
-      { open: '{', close: '}' },
+      { open: '[', close: ']', notIn: ['string', 'comment'] },
+      { open: '"', close: '"', notIn: ['string', 'comment'] },
+      { open: "'", close: "'", notIn: ['string', 'comment'] },
+      { open: '{', close: '}', notIn: ['string', 'comment'] },
+      { open: '(', close: ')', notIn: ['string', 'comment'] },
     ],
     surroundingPairs: [
       { open: '[', close: ']' },
       { open: '"', close: '"' },
+      { open: "'", close: "'" },
+      { open: '{', close: '}' },
+      { open: '(', close: ')' },
     ],
   })
 }

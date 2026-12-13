@@ -101,9 +101,10 @@ function playerFiles(root) {
       if (entry.isDirectory()) walk(file)
       else if (entry.isFile()) {
         const key = relative(root, file).split(/[\\/]/).join('/')
-        if (key.startsWith('web-assets/') || key.endsWith('.lua') || key === 'scripts/index.json') {
-          files[key] = hash(file)
+        if (key.startsWith('scripts/') && !key.endsWith('.lua') && key !== 'scripts/index.json') {
+          throw new Error('Unexpected Web runtime script: ' + key)
         }
+        files[key] = hash(file)
       }
     }
   }

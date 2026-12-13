@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Caesura Web Player — G5 MVP</title>
+  <title>Caesura Web Player</title>
   <style>
     /* W3: ship the CJK font with the player. @font-face + a real family means
        the packaged NotoSansCJKsc is used for stage text (font load verified by
@@ -22,13 +22,44 @@
       font-display: swap;
     }
     html, body { margin: 0; background: #111; color: #ddd; font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
-    #stage { position: relative; width: 1280px; height: 720px; margin: 12px auto; background: #000; overflow: hidden;
+    /* Reserve the scaled footprint. Transforms leave layout metrics unchanged
+       so even fixed-size artwork and absolute authored positions scale together. */
+    #stage-frame {
+      position: relative; width: min(100%, 1280px, calc(100vh * 16 / 9)); max-width: calc(100dvh * 16 / 9);
+      aspect-ratio: 16 / 9; margin: 12px auto; overflow: hidden; background: #000;
+    }
+    #stage { position: absolute; top: 0; left: 0; transform-origin: top left; overflow: hidden;
       font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
-    .caesura-message { font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
+    /* This overlay spans the logical stage. The authored textbox (or the
+       fallback renderer) supplies the background under the dialogue. */
+    .caesura-message {
+      position: absolute; inset: 0; padding: 0; background: transparent; color: #fff;
+      font: 20px/1.12 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif;
+      white-space: pre-wrap;
+    }
+    .caesura-message > span { text-shadow: 0 1px 2px #000, 0 0 4px #000b; }
+    .caesura-message > .caesura-choice {
+      line-height: 1; background: #121a26ed; border-radius: 4px;
+      box-shadow: 0 0 0 2px #121a26ed, 8px 0 #121a26ed, -8px 0 #121a26ed;
+    }
+    .has-touch-choices .caesura-choice, .touch-choices:empty { display: none; }
+    .touch-choices {
+      position: absolute; left: 4%; top: 42%; transform: translateY(-50%);
+      display: grid; gap: 8px; width: fit-content; max-height: 72%;
+      min-width: min(72%, 12rem); max-width: min(72%, 20rem);
+      overflow-y: auto; overscroll-behavior: contain;
+    }
+    .touch-choices button {
+      min-height: 44px; border: 1px solid #9fb4c9; border-radius: 6px;
+      padding: 8px 14px; background: #121a26ed; color: #fff; font: inherit;
+      font-size: 16px; line-height: 1.4; text-align: left; overflow-wrap: anywhere;
+      cursor: pointer; touch-action: manipulation;
+    }
+    .touch-choices button:active, .touch-choices button:focus-visible {
+      background: #c6ede3; color: #17232c; outline-offset: -3px;
+    }
     .caesura-layer { position: absolute; }
     .caesura-layer img { width: 100%; height: 100%; object-fit: contain; }
-    .caesura-message { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 24px;
-      background: rgba(0,0,0,0.6); color: #fff; font-size: 20px; white-space: pre-wrap; min-height: 72px; }
     .controls { text-align: center; padding: 8px; }
     .controls button { margin: 0 6px; padding: 6px 14px; cursor: pointer; }
     #log { max-width: 1280px; margin: 8px auto; padding: 8px; font-family: monospace; font-size: 12px;
@@ -143,7 +174,7 @@
     <label>Voice <input id="settings-voice" type="range" min="0" max="1" step="0.05" value="1" /></label>
     <button id="settings-reset" type="button">↺ Reset</button>
   </div>
-  <div id="stage"></div>
+  <div id="stage-frame"><div id="stage"></div></div>
   <div class="status-line">Audio: <span id="audio-status">—</span></div>
   <div class="endings-wrap">
     <div class="backlog-title">Endings (<span id="endings-count">0</span>)</div>

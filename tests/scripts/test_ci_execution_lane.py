@@ -326,6 +326,20 @@ class WorkflowContractTests(unittest.TestCase):
         cls.workflow = yaml.safe_load((ROOT / ".github/workflows/validate-engine.yml").read_text(encoding="utf-8-sig"))
         cls.jobs = cls.workflow["jobs"]
 
+    def test_studio_host_tests_use_the_installed_release_engine_on_all_desktops(self):
+        for job_name in ("release", "release-linux", "release-macos"):
+            with self.subTest(job=job_name):
+                steps = self.jobs[job_name]["steps"]
+                hosts = [step for step in steps if "npm --prefix editor run test:electron" in step.get("run", "")]
+                self.assertEqual(len(hosts), 1)
+                host = hosts[0]
+                self.assertNotIn("continue-on-error", host)
+                self.assertIn("cmake --install build --config Release --prefix", host["run"])
+                self.assertIn("CAESURA_TEST_ENGINE", host["run"])
+                self.assertIn("RUNNER_TEMP", host["run"])
+                self.assertLess(steps.index(host), next(i for i, step in enumerate(steps) if step.get("id") == "package"))
+
+
     def test_ci_is_a_direct_readonly_wrapper_with_prelocked_policy(self):
         self.assertEqual(self.ci["jobs"]["validate"]["uses"], "./.github/workflows/validate-engine.yml")
         self.assertEqual(self.ci["jobs"]["validate"]["name"], "Validate engine")

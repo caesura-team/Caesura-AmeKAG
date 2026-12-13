@@ -11,7 +11,7 @@
 | Module libraries (src/) | 16 |
 | API interface headers (src/*/api/I*.h) | 41 |
 | Pure-virtual interface methods | 470 |
-| Lua binding functions (luaL_Reg entries) | 199 |
+| Lua binding functions (luaL_Reg entries) | 200 |
 | KAG command handler files | 13 |
 | KAG contract commands (command-contracts.md) | 145 |
 | RPC HTTP endpoints (EditorServer) | 36 |
@@ -80,7 +80,7 @@
 | Live2DBinding.cpp | 8 | Live2D |
 | MiniGameBinding.cpp | 5 | mini_game |
 | RenderBinding.cpp | 42 | _ASYNC_CALLBACKS, Render |
-| RestoreBinding.cpp | 6 | Restore |
+| RestoreBinding.cpp | 7 | Restore |
 | SaveBinding.cpp | 12 | KAG |
 | SmaBinding.cpp | 8 | sma |
 | SteamBinding.cpp | 19 | steam |

@@ -1,0 +1,46 @@
+.studio-scm {
+  --scm-code: 'Caesura Studio CJK', Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.5; height: 100%; min-width: 0; overflow: auto;
+  padding-bottom: 12px; scrollbar-width: thin;
+}
+.studio-scm header, .studio-scm .scm-branch, .studio-scm h3 {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px;
+}
+.studio-app .studio-scm h2 { font-size: 13px; margin: 0 }
+.studio-app .studio-scm button { padding: 4px 7px }
+.studio-scm p { padding: 5px 10px 8px; margin: 0; color: var(--fg-dim); overflow-wrap: anywhere }
+.studio-scm p[role=alert] { color: #ff9c96 }
+.studio-scm .scm-branch { padding-top: 0; color: var(--accent) }
+.scm-branch span, .scm-path span, .scm-path small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.studio-scm .scm-branch code { color: var(--fg-dim); font: 11px var(--scm-code); flex: none }
+.studio-scm h3 { margin: 0; font-size: 12px; background: var(--bg-input); border-block: 1px solid var(--border) }
+.studio-scm h3 span { color: var(--fg-dim); font-size: 11px; font-weight: 400 }
+.studio-scm .scm-row { display: flex; align-items: center; padding: 1px 4px; gap: 4px }
+.studio-app .scm-row :is(.scm-path,.scm-add) { background: transparent; border-color: transparent }
+.studio-scm .scm-path { display: flex; align-items: baseline; gap: 6px; text-align: left; min-width: 0; flex: 1 }
+.studio-scm .scm-path small { color: var(--fg-dim); font-size: 10px; flex: 0 2 auto; max-width: 45% }
+.scm-row .scm-flag { font: 12px var(--scm-code); color: #e8bf78 }
+.scm-row:is([data-state="A"], [data-state="?"]) .scm-flag { color: var(--accent) }
+.scm-row[data-state="D"] .scm-flag { color: #ff9c96 }
+.studio-app .scm-row .scm-add { color: var(--fg); font-size: 14px; line-height: 1; width: 26px; padding: 4px }
+.studio-scm .scm-compose { display: grid; gap: 7px; padding: 10px }
+.studio-scm .scm-compose p { padding: 0 }
+.studio-scm textarea {
+  resize: vertical; width: 100%; min-height: 54px; padding: 7px 8px;
+  background: var(--bg-input); color: inherit; border: 1px solid var(--border); border-radius: 4px;
+}
+.studio-scm .scm-inspection { display: flex; flex-direction: column; width: min(920px, 94vw); max-height: 86vh; padding: 0 }
+.scm-inspection header { padding: 12px 16px; border-bottom: 1px solid var(--border) }
+.studio-app .scm-inspection h2 { font-size: 15px }
+.scm-location, .scm-files, .scm-review-message { padding: 9px 16px; overflow-wrap: anywhere; max-height: 12vh; overflow: auto }
+.scm-review-message { white-space: pre-wrap }
+.scm-files { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 0; color: var(--accent) }
+.scm-inspection .studio-dialog-actions { padding: 10px 16px; align-items: center; justify-content: space-between; overflow-wrap: anywhere }
+.studio-scm .scm-patch { font: 13px/1.65 var(--scm-code); background: var(--bg-input); overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 0 }
+.scm-code-line { display: grid; grid-template-columns: 4em 4em 1fr }
+.scm-code-line[data-kind="+"] { background: #1b3b35; color: #baf8d6 }
+.scm-code-line[data-kind="-"] { background: #482831; color: #ffb6ab }
+.studio-app .scm-code-line :is(span,button) { color: var(--fg-dim); border: 0; border-radius: 0; font: inherit; text-align: right; background: #0002; padding: 0 8px }
+.studio-app .scm-code-line button { color: #96c8ff }
+.scm-hunk { color: #96c8ff; padding: 1px 14px }
+.scm-code-line code { padding: 0 9px; font: inherit; tab-size: 4 }

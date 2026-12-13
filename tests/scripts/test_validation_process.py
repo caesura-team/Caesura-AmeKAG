@@ -1,6 +1,7 @@
 """Lifecycle checks for processes owned by one validation invocation."""
 from __future__ import annotations
 
+from concurrent.futures import CancelledError
 from pathlib import Path
 import json
 import os
@@ -18,6 +19,19 @@ import validation_process
 
 
 class ValidationProcessTests(unittest.TestCase):
+
+    def test_preview_helper_preserves_a_read_only_python_installation(self):
+        command = [sys.executable, "-I", "-B", "-c", "import sys; print(sys.dont_write_bytecode)"]
+        with mock.patch.object(validation_process.subprocess, "Popen", wraps=subprocess.Popen) as launch:
+            self.assertEqual(self.invoke(command), 0)
+        self.assertEqual(self.stdout_path.read_text().strip(), "True")
+        argv = launch.call_args.args[0]
+        if os.name == "nt":
+            self.assertIn("-B", argv[:argv.index("--owned-launcher")])
+            self.assertEqual(argv[argv.index("--owned-launcher") + 1:], command)
+        else:
+            self.assertEqual(argv, command)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="caesura-owned-process-")
         self.addCleanup(self.directory.cleanup)
@@ -114,6 +128,29 @@ class ValidationProcessTests(unittest.TestCase):
                         on_process_exit=notifications.append)
         self.assertEqual(notifications, [])
         self.assert_child_gone_and_logs_stable()
+
+    def test_owner_can_cancel_a_blocked_command_after_a_real_child_starts(self):
+        notifications = []
+        with self.stdout_path.open("wb") as out, self.stderr_path.open("wb") as err:
+            with self.assertRaises(CancelledError):
+                run_owned_command(self.parent_with_child(stay_alive=True), self.root, out, err, 8,
+                                  cancelled=self.ready.exists, on_process_exit=notifications.append)
+        self.assertEqual(notifications, [])
+        self.assert_child_gone_and_logs_stable()
+
+    def test_observing_cancellation_preserves_success_exit_and_timeout(self):
+        notifications = []
+        with self.stdout_path.open("wb") as out, self.stderr_path.open("wb") as err:
+            self.assertEqual(run_owned_command([sys.executable, "-c", "import sys;print('done');sys.exit(19)"],
+                                               self.root, out, err, 5, cancelled=lambda: False,
+                                               on_process_exit=notifications.append), 19)
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                run_owned_command([sys.executable, "-c", "import time;time.sleep(10)"],
+                                  self.root, out, err, 0.25, cancelled=lambda: False,
+                                  on_process_exit=notifications.append)
+        self.assertEqual(caught.exception.timeout, 0.25)
+        self.assertEqual(notifications, [19])
+        self.assertIn(b"done", self.stdout_path.read_bytes())
 
     def test_explicit_environment_reaches_owned_target_and_descendant_only(self):
         child = "import json,os; print(json.dumps({'value':os.environ.get('OWNED_ENV_FIXTURE')}))"

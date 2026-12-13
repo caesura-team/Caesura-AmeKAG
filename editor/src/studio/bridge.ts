@@ -1,6 +1,10 @@
 import type { StoryFragment } from './storyGraph'
 import type { TimelineCue } from './timeline'
 import type { PositionedEdit } from './positionedEdits'
+import type { DebugOptions, DebugEvent, DebugCommand } from './debug/types'
+import type { LanguageInput, LanguageResult } from './language'
+import type { ScmReply, ScmRequest } from './scm'
+import type { TerminalBridge } from './terminal'
 
 export type StudioResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
 
@@ -142,7 +146,14 @@ export interface StudioAssetReferenceReport {
   issues: { severity: StudioDiagnostic['severity']; code: string; message: string }[]
 }
 
-export interface StudioBridge {
+export interface StudioBridge extends TerminalBridge {
+  sourceControl?(sessionId: string, input: ScmRequest): Promise<StudioResult<ScmReply>>
+  languageQuery?(sessionId: string, input: LanguageInput): Promise<StudioResult<LanguageResult>>
+  debugStart?(sessionId: string, runId: string, options: DebugOptions): Promise<StudioResult<{ runId: string }>>
+  debugCommand?(sessionId: string, runId: string, input: DebugCommand): Promise<StudioResult<unknown>>
+  onDebugEvent?(callback: (event: DebugEvent) => void): () => void
+  previewStop?(sessionId: string): Promise<StudioResult<unknown>>
+  previewStatus?(sessionId: string): Promise<StudioResult<{ running: boolean }>>
   assetReferences?(sessionId: string, asset: string, newLeaf?: string): Promise<StudioResult<StudioAssetReferenceReport>>
   assetRename?(sessionId: string, asset: string, newLeaf: string, revision: string): Promise<StudioResult<StudioAssetReferenceReport>>
   authorPlatform?: string
@@ -162,6 +173,7 @@ export interface StudioBridge {
   assetPreviewUrl?(sessionId: string, path: string): Promise<StudioResult<string>>
   sceneBoundaries?(sessionId: string, input: { path: string; text: string }): Promise<StudioResult<StudioSceneOutline>>
   openGuide?(): Promise<StudioResult<unknown>>
+  openWorkbench?(sessionId: string): Promise<StudioResult<{ launched: true }>>
   createProject?(template: StudioTemplate): Promise<StudioResult<StudioWorkspace | null>>
   duplicateProject?(sessionId: string): Promise<StudioResult<StudioWorkspace | null>>
   previewStart?(sessionId: string): Promise<StudioResult<{ running: boolean }>>
@@ -171,10 +183,14 @@ export interface StudioBridge {
   confirmWindowClose?(): Promise<StudioResult<unknown>>
   initialProject?(): Promise<StudioResult<StudioWorkspace | null>>
   openProject(): Promise<StudioResult<StudioWorkspace | null>>
+  refreshProject?(sessionId: string): Promise<StudioResult<StudioWorkspace>>
   reopenProject(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   recentProjects(): Promise<StudioResult<StudioRecentProject[]>>
   closeProject(sessionId: string): Promise<StudioResult<unknown>>
   readDocument(sessionId: string, path: string): Promise<StudioResult<StudioDocument>>
+  createDocument?(sessionId: string, path: string, text: string): Promise<StudioResult<StudioDocument & {
+    entry?: string; documents?: string[]; refreshFailed?: boolean
+  }>>
   saveDocument(sessionId: string, path: string, text: string, expectedRevision: string): Promise<StudioResult<StudioDocument>>
   loadDraft(sessionId: string, path: string): Promise<StudioResult<StudioDraft | null>>
   storeDraft(sessionId: string, draft: StudioDraft): Promise<StudioResult<unknown>>

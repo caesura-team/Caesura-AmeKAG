@@ -7,10 +7,51 @@ package.path = "scripts/?.lua;scripts/kag/?.lua;" .. package.path
 local results = {}
 local function check(name, cond, detail)
     if cond then print("PASS " .. name) else print("FAIL " .. name .. " -- " .. tostring(detail)) end
-    results[#results + 1] = cond
+    results[#results + 1] = not not cond
 end
 
 local expr = require("kag.expr")
+
+-- The coalescing token is not a pair of ternary openers. None of the
+-- punctuation inside a string is part of the expression grammar.
+do
+    local ctx = { f = { flag=true, score=7 }, sf={}, tf={}, mp={}, lf={} }
+    local ok, value = expr.evaluate(ctx, "f.missing ?? f.flag ? 1 : 2")
+    check("coalescing in a condition leaves the real ternary intact", ok and value == 1)
+    ok, value = expr.evaluate(ctx, "f.score % 2 == 0 ? 'even' : (f.score > 0 ? 'odd' : 'negative')")
+    check("a nested remainder condition compiles and selects the expected branch", ok and value == "odd")
+    ok, value = expr.evaluate(ctx, "f.flag ? f.missing ?? f.score : 3")
+    check("coalescing in a then branch cannot swallow its colon", ok and value == 7)
+    local comment = "1 -- foo? ] && )\n+ (f.flag ? 1 : 2)"
+    ok, value = expr.evaluate(ctx, comment)
+    check("line comments are opaque to all expression passes", ok and value == 2)
+    local block = "--[=[ ] ?? ? ( ! && = ]=]"
+    local branch = expr.translate("f.flag " .. block .. " ? 2 -- then? \n: 3 -- fallback")
+    local compiled = load("return " .. branch, "=commented", "t", ctx)
+    check("comments cannot consume generated closing syntax",
+          compiled and compiled() == 2 and branch:find(block, 1, true), branch)
+    local assignment = expr.translateAssignment("f.answer " .. block .. " = f.flag ? 9 : 2")
+    compiled = load(assignment, "=assignment", "t", ctx)
+    if compiled then compiled() end
+    check("a comment cannot redirect assignment splitting", ctx.f.answer == 9 and assignment:find(block, 1, true))
+    local call = expr.translate("f.pick(f.flag ? {1,2} : {3,4}, 5)")
+    ctx.f.pick = function(values, index) return values[2] + index end
+    compiled = load("return " .. call, "=arguments", "t", ctx)
+    check("commas in a table literal do not separate the enclosing call", compiled and compiled() == 7, call)
+    local literal = [==[[=[(a,b) ('?' ? f.a : f.b) && ]] 你好]=]]==]
+    local source = 'f.s == ' .. literal .. ' ? 1 : 0'
+    check("long-string parentheses and commas remain byte-exact",
+          expr.translate(source) == '((f.s == ' .. literal .. ') and (1) or (0))')
+    local key = [=[f["字\"=x"]]=]
+    check("an escaped quote in a key cannot redirect assignment splitting",
+          expr.translateAssignment(key .. ' = f.flag ? 1 : 2') == key .. ' = ((f.flag) and (1) or (2))')
+    check("a missing colon still reaches the Lua syntax diagnostic",
+          expr.translate("f.a ? 1"):find("?", 1, true) ~= nil)
+    check("nested argument and index boundaries are independent",
+          expr.translate("f.pick(f.a ? f.list[f.b ? 1 : 2] : f.c, f.d ? 3 : 4)") ==
+          "f.pick(((f.a) and (f.list[((f.b) and (1) or (2))]) or (f.c)), ((f.d) and (3) or (4)))")
+end
+
 
 -- ===========================================================================
 -- (1) Operator precedence chains

@@ -57,7 +57,7 @@ export async function installLayerBridge(lua, core) {
     },
     captureRestoreTree: scalarFields => {
       if (scalarFields !== restoreFieldsArgument) {
-        restoreFields = ['id','name','tag','visible','blend_mode','tex','rt', ...scalarFields.split(',')]
+        restoreFields = ['id','name','tag','visible','blend_mode','tex','rt','character_image', ...scalarFields.split(',')]
         restoreFieldsArgument = scalarFields
       }
       const fields = restoreFields
@@ -122,19 +122,23 @@ export async function installLayerBridge(lua, core) {
   try {
     await lua.doString(`
       local host=__CAESURA_LAYER_HOST
+      -- Resolving a method on Wasmoon's host userdata is itself a bridge
+      -- call. Keep functions local, never the results of a layer lookup.
+      local get,object,keyOf,read,write=host.get,host.object,host.key,host.read,host.write
+      local captureRestoreTree=host.captureRestoreTree
       local cache=setmetatable({}, {__mode='v'})
       local raw=setmetatable({}, {__mode='k'})
       local function unwrap(value) return raw[value] or value end
       local wrap
-      wrap=function(value)
-        if not host.object(value) then return value end
-        local key=host.key(value)
+      wrap=function(value,knownLayer)
+        if value==nil or (not knownLayer and not object(value)) then return value end
+        local key=keyOf(value)
         if cache[key] then return cache[key] end
         local proxy={}
         raw[proxy]=value; cache[key]=proxy
         return setmetatable(proxy, {
-          __index=function(_,field) return wrap(host.read(value,field)) end,
-          __newindex=function(_,field,next) host.write(value,field,unwrap(next)) end,
+          __index=function(_,field) return wrap(read(value,field)) end,
+          __newindex=function(_,field,next) write(value,field,unwrap(next)) end,
           __len=function() return host.size(value) end,
           __pairs=function()
             local fields=host.names(value)
@@ -151,7 +155,7 @@ export async function installLayerBridge(lua, core) {
       local L={Type={LAYER_BASE=1,LAYER_LAYER0=2,LAYER_LAYER1=3,LAYER_FORE=4,
         LAYER_UI=5,LAYER_MESSAGE=6,LAYER_EFFECT=7,LAYER_NORMAL=0,LAYER_BG=1,LAYER_FG=4}}
       function L.get_root() return wrap(host.root()) end
-      function L.get(name) return wrap(host.get(name)) end
+      function L.get(name) return wrap(get(name),true) end
       L.get_layer=L.get
       function L.forEach(callback)
         local nodes=wrap(host.all())
@@ -177,9 +181,10 @@ export async function installLayerBridge(lua, core) {
       function L.add_layer(parent,options) return wrap(host.add(unwrap(parent),options or {})) end
       function L.bg(name) return wrap(host.bg(name or 'bg')) end
       function L.fg(name) return wrap(host.fg(name or 'fg')) end
-      function L.set_layer_image(node,id,ix,iy,iw,ih)
+      function L.set_layer_image(node,id,ix,iy,iw,ih,character)
         if not node then return end
         host.image(unwrap(node),id)
+        if character then node.character_image=true end
         node.imgX=ix; node.imgY=iy; node.imgW=iw; node.imgH=ih
         if iw~=nil and ih~=nil then node.w=iw; node.h=ih end
       end
@@ -213,7 +218,7 @@ export async function installLayerBridge(lua, core) {
       end
       local restore_source,restore_constructor
       function L.capture_restore_tree(fields)
-        local source=host.captureRestoreTree(table.concat(fields,','))
+        local source=captureRestoreTree(table.concat(fields,','))
         if source~=restore_source then
           local constructor=assert(load('return '..source,'@layers.restore-tree','t',{}))
           restore_source,restore_constructor=source,constructor
@@ -236,7 +241,7 @@ export async function installLayerBridge(lua, core) {
         local out={}
         for i,node in ipairs(wrap(host.snapshot())) do
           out[i]={id=node.id,name=node.name,tag=node.tag,x=node.x,y=node.y,w=node.w,h=node.h,
-            visible=node.visible,opacity=node.opacity,z=node.z,texture=node.texture}
+            visible=node.visible,opacity=node.opacity,z=node.z,texture=node.texture,character_image=node.character_image}
         end
         return out
       end

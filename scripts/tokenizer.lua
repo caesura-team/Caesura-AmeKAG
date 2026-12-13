@@ -15,15 +15,25 @@ local tokenizer = { _VERSION = "2.0.0" }
 
 local space   = S(" \t\r\n")^0        -- optional whitespace
 local ws1     = S(" \t\r\n")^1        -- required whitespace
-local dquote  = P('"')
-local squote  = P("'")
 local ident   = R("az", "AZ", "__") * R("az", "AZ", "09", "__")^0
 
--- Quoted value with escape support for \" and \'
-local dq_esc  = P("\\") * P('"')           -- \" escape
-local sq_esc  = P("\\") * P("'")           -- \' escape
-local qval    = dquote * C((dq_esc + (1 - dquote))^0) * dquote
-              + squote * C((sq_esc + (1 - squote))^0) * squote
+-- Skip directly between quote candidates instead of allocating a PEG
+-- capture table per byte of dialogue. KAG consumes a backslash immediately
+-- followed by the matching quote as a pair and retains both bytes.
+local function quoted(mark)
+    return P(mark) * P(function(subject, start)
+        local cursor = start
+        while true do
+            local last = subject:find(mark, cursor, true)
+            if not last then return nil end
+            if subject:byte(last - 1) ~= 92 then
+                return { last + 1, subject:sub(start, last - 1) }
+            end
+            cursor = last + 1
+        end
+    end)
+end
+local qval = quoted('"') + quoted("'")
 -- Named long values use [=[...]=] with one or more equal signs. Unlike the
 -- short quotes, their contents can contain either quote, backslashes, and
 -- bracket commands without the tokenizer stripping or adding any bytes.

@@ -177,9 +177,9 @@ end
 
 local function default_measure(_, codepoint, options)
     local font_size = tonumber(options.font_size) or 24
-    if is_combining(codepoint) then return 0 end
     if codepoint == 0x09 then return font_size * 2 end
-    if codepoint == 0x20 then return font_size * 0.5 end
+    if codepoint < 0x0300 then return font_size * 0.5 end
+    if is_combining(codepoint) then return 0 end
     if is_full_width(codepoint) then return font_size end
     return font_size * 0.5
 end
@@ -406,6 +406,20 @@ function TextLayout.wrap(text, options)
     local max_width = tonumber(options.max_width)
     assert(max_width and max_width > 0,
         "text layout max_width must be a positive number")
+
+    -- For a plain line that fits, no glyph segmentation or break search is
+    -- needed. Use exactly the default per-codepoint widths and accumulation
+    -- order. Callbacks, whitespace trimming and line breaks stay on the full
+    -- path, which may call a custom measurement function more than once.
+    if type(text) == "string" and not options.measure_char and type(options.max_width)=="number"
+        and not text:find("[\r\n]") and not text:find("^[ \t]") and not text:find("[ \t]$") then
+        local width = 0
+        for _, cp in utf8.codes(text) do
+            width = width + math.max(0,default_measure(nil, cp, options))
+            if width > max_width then break end
+        end
+        if width <= max_width then return {{text=text, width=width}} end
+    end
 
     local lines = {}
     local paragraph = {}

@@ -4,6 +4,7 @@ import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { prepareMediaFixture, verifyMediaFixture } from '../editor/electron/asset-preview.smoke.mjs'
@@ -14,7 +15,8 @@ const upgradeFrom = upgradeIndex >= 0 ? modes.splice(upgradeIndex, 2)[1] : undef
 if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an older Studio executable.')
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
-  '--recovery', '--linux-export-dialog', '--linux-cjk-font',
+  '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch', '--integrated',
+  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -86,7 +88,9 @@ async function runStudio(name, action, binary, forceExit) {
   studio.stderr.setEncoding('utf8').on('data', chunk => { logs += chunk })
   const exited = new Promise((resolve, reject) => {
     studio.once('error', reject)
-    studio.once('close', resolve)
+    // The independent workbench window may outlive Studio and inherit a
+    // diagnostic pipe on Windows. Check Studio's actual exit in this case.
+    studio.once(name === 'workbench-launch' ? 'exit' : 'close', resolve)
   })
   exited.catch(() => {})
 
@@ -146,7 +150,7 @@ async function runStudio(name, action, binary, forceExit) {
       // viewport spans. Request a compositor image while boot is settling.
       await call('Page.captureScreenshot', { format: 'png' })
       await until(() => evaluate('Boolean(document.querySelector(".monaco-editor .view-line"))'), 'the Monaco input')
-      await action({ call, evaluate })
+      await action({ call, evaluate, pid: studio.pid })
     } catch (error) {
       const pageText = await evaluate('document.body?.innerText').catch(() => null)
       await writeFile(path.join(evidenceDirectory, name + '-failure.txt'), pageText || '(empty document)')
@@ -170,6 +174,10 @@ async function runStudio(name, action, binary, forceExit) {
     }
   } finally {
     socket?.close()
+    if (name === 'workbench-launch') {
+      studio.stdout.destroy()
+      studio.stderr.destroy()
+    }
     if (studio.exitCode === null && studio.signalCode === null) studio.kill()
     try {
       const closed = await Promise.race([exited.then(() => true, () => true), pause(7000, false, { ref: false })])
@@ -187,12 +195,21 @@ async function runStudio(name, action, binary, forceExit) {
 async function appendSource({ call, evaluate }, text) {
   await call('Page.bringToFront')
   await call('Emulation.setFocusEmulationEnabled', { enabled: true })
-  const point = await evaluate(`(() => {
-    const bounds = document.querySelector(".monaco-editor .view-line").getBoundingClientRect()
-    return { x: bounds.left + 15, y: bounds.top + bounds.height / 2 }
-  })()`)
-  await call('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount: 1 })
-  await call('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount: 1 })
+  // The project tree and composer can still change the editor's bounds once
+  // Monaco has painted its first spans. Do not type until the click really landed.
+  await until(async () => {
+    const point = await evaluate(`(() => {
+      const line = document.querySelector(".monaco-editor .view-line")
+      if (!line || document.fonts.status !== 'loaded') return
+      const bounds = line.getBoundingClientRect()
+      const x = bounds.left + 15, y = bounds.top + bounds.height / 2
+      if (bounds.height && document.elementFromPoint(x,y)?.closest('.monaco-editor')) return { x, y }
+    })()`)
+    if (!point) return false
+    await call('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', buttons: 1, button: 'left', clickCount: 1 })
+    await call('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', buttons: 0, button: 'left', clickCount: 1 })
+    return evaluate('!!document.activeElement?.closest(".monaco-editor")')
+  }, 'a focused Monaco input at its final layout position')
   const end = process.platform === 'darwin'
     ? { key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 4 }
     : { key: 'End', code: 'End', windowsVirtualKeyCode: 35, modifiers: 2 }
@@ -371,6 +388,171 @@ if (checkRecovery) {
     assert.equal(await readFile(filename, 'utf8'), draftText)
   })
   console.log('Studio package recovered an abrupt exit, protected an external edit, and reopened the explicitly saved draft.')
+}
+
+if (modes.includes('--workbench-launch')) {
+  await withStudio('workbench-launch', async ({ evaluate }) => {
+    const launch = '(' + button('外部编辑器') + ' || ' + button('专业工作区') + ')'
+    await until(() => evaluate(`Boolean(${launch}) && !(${launch}).disabled`), 'the bundled workbench action')
+    await evaluate(`(${launch}).click()`)
+    await until(() => evaluate('document.body.innerText.includes("专业工作区已启动")'), 'the workbench process')
+    const storage = path.join(evidenceDirectory, 'profile', 'advanced-workbench', 'user-data', 'User', 'workspaceStorage')
+    await until(async () => {
+      for (const item of await readdir(storage).catch(() => [])) {
+        const metadata = await readFile(path.join(storage, item, 'workspace.json'), 'utf8').catch(() => '')
+        if (metadata) {
+          const folder = JSON.parse(metadata).folder
+          if (folder && path.relative(fileURLToPath(folder), project) === '') return true
+        }
+      }
+      return false
+    }, 'the workbench opening the selected local project')
+    await writeFile(path.join(project, 'new-chapter.ks'), '*next\n[end]\n')
+    await writeFile(filename, '*start\n[ch text="从专业工作区保存"]\n[end]\n')
+    await evaluate('window.dispatchEvent(new Event("focus"))')
+    await until(() => evaluate(`Array.from(document.querySelectorAll('.studio-tree-open')).some(file =>
+      file.title === 'new-chapter.ks') && Array.from(document.querySelectorAll('.monaco-editor .view-line')).some(
+        line => line.textContent.includes('从专业工作区保存'))`), 'external chapter and saved dialogue refresh')
+    console.log('Studio launched Code-OSS for the selected project using the packaged entry point.')
+  })
+}
+
+if (modes.includes('--tasks')) {
+  const { verifyTasks } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyTasks({ project, filename, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--split')) {
+  const { verifyGroups } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyGroups({ project, filename, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--win-terminal')) {
+  assert.equal(process.platform, 'win32')
+  const { verifyWindowsTerminal } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyWindowsTerminal({ project, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--authoring')) {
+  const { verifyAuthoring } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyAuthoring({ project, filename, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--inline')) {
+  const { verifyInline } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyInline({ project, filename, evidenceDirectory, withStudio, until })
+}
+
+if (modes.includes('--language')) {
+  const { verifyLanguage } = await import('../editor/electron/integrated.smoke.mjs')
+  await verifyLanguage({ project, filename, evidenceDirectory, withStudio, until, saveDocument })
+}
+
+if (modes.includes('--integrated')) {
+  const { verifyIntegrated } = await import('../editor/electron/integrated.smoke.mjs')
+  await verifyIntegrated({ project, filename, evidenceDirectory, withStudio, until, saveDocument })
+}
+
+if (modes.includes('--workbench')) {
+  const chapter = '篇章/chapter02.ks'
+  const unopened = '篇章/chapter03.ks'
+  const chapterText = '*turn\r\n[ch text="展开旧地图"]\r\n[end]\r\n'
+  const searchNeedle = '旧书钥匙🌙'
+  await mkdir(path.join(project, '篇章'))
+  await writeFile(path.join(project, chapter), chapterText)
+  await writeFile(path.join(project, unopened), `[ch text="${searchNeedle}"]\r\n[end]\r\n`)
+  const modifier = process.platform === 'darwin' ? 4 : 2
+  const divider = 'document.querySelector(\'[aria-label="调整左侧栏宽度"]\')'
+  const paletteInput = 'document.querySelector(".studio-quick-field input")'
+  let navigatorWidth
+
+  async function press(call, key, code, windowsVirtualKeyCode, modifiers = 0) {
+    const event = { key, code, windowsVirtualKeyCode, modifiers }
+    await call('Input.dispatchKeyEvent', { ...event, type: 'keyDown' })
+    await call('Input.dispatchKeyEvent', { ...event, type: 'keyUp' })
+  }
+
+  async function capture(call, name) {
+    const screenshot = await call('Page.captureScreenshot', { format: 'png' })
+    await writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(screenshot.data, 'base64'))
+  }
+
+  await withStudio('workbench', async ({ call, evaluate }) => {
+    await press(call, 'p', 'KeyP', 80, modifier)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open focus')
+    await call('Input.insertText', { text: 'chpt2:2' })
+    await until(() => evaluate('document.querySelector(".studio-quick [aria-selected=true]")?.innerText.includes("chapter02.ks")'), 'the fuzzy match')
+    await capture(call, 'workbench-quick-open')
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '展开旧地图'), 'quick open at line 2')
+    assert.equal(await evaluate(`document.querySelector('.studio-tree-open[aria-current="page"]').title`), chapter)
+
+    await press(call, 'O', 'KeyO', 79, modifier | 8)
+    await until(() => evaluate('document.querySelector(".studio-quick [aria-selected=true]")?.innerText.includes("turn")'), 'the KAG scene label')
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '*turn'), 'navigation to the actual KAG label')
+
+    await press(call, 'p', 'KeyP', 80, modifier)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open before switching tabs')
+    await call('Input.insertText', { text: 'story:1' })
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '*start'), 'switch to the existing story tab')
+    await press(call, 'p', 'KeyP', 80, modifier)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open for a previously viewed tab')
+    await call('Input.insertText', { text: 'chpt2:2' })
+    await press(call, 'Enter', 'Enter', 13)
+    await until(() => atEditorLine(evaluate, '展开旧地图'), 'exact navigation after restoring a tab view state')
+
+    await appendSource({ call, evaluate }, `; ${searchNeedle}\r\n`)
+    await press(call, 'F', 'KeyF', 70, modifier | 8)
+    await until(() => evaluate('document.activeElement?.classList.contains("studio-search-input")'), 'project search focus')
+    await call('Input.insertText', { text: searchNeedle })
+    await until(() => evaluate('document.querySelectorAll(".studio-search-match").length === 2'), 'matches in the unsaved buffer and unopened file')
+    await capture(call, 'workbench-project-search')
+    const result = `Array.from(document.querySelectorAll('.studio-search-result')).find(button => button.getAttribute('aria-label')?.startsWith(${JSON.stringify(unopened + ':')}))`
+    await evaluate(`(${result}).click()`)
+    await until(() => atEditorLine(evaluate, searchNeedle), 'navigation to the unopened search result')
+    assert.equal(await readFile(path.join(project, chapter), 'utf8'), chapterText, 'Searching must not save a dirty draft')
+
+    await press(call, 'F1', 'F1', 112)
+    await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'the command palette')
+    assert.equal(await evaluate(`Array.from(document.querySelectorAll('.quick-input-widget')).some(widget => widget.getClientRects().length > 0)`), false,
+      'Only the Studio command palette should open over Monaco')
+    await call('Input.insertText', { text: '保存全部' })
+    await press(call, 'Enter', 'Enter', 13)
+    await until(async () => (await readFile(path.join(project, chapter), 'utf8')).includes(searchNeedle), 'save all via the palette')
+
+    navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
+    await evaluate(`${divider}.focus()`)
+    await press(call, 'ArrowRight', 'ArrowRight', 39)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) > ${navigatorWidth}`), 'keyboard-adjusted navigator width')
+    navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
+    await call('Emulation.setDeviceMetricsOverride', { width: 960, height: 600, deviceScaleFactor: 1, mobile: false })
+    await until(() => evaluate('document.querySelector(".studio-editor").clientWidth >= 300 && document.documentElement.scrollWidth === innerWidth'), 'compact workbench layout')
+    await evaluate(`${divider}.focus()`)
+    await press(call, 'End', 'End', 35)
+    const compactWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuemax'))`)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) === ${compactWidth} && document.querySelector('#studio-navigator').clientWidth === ${compactWidth}`),
+      'compact pane width matches its accessible value')
+    await press(call, 'ArrowLeft', 'ArrowLeft', 37)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) < ${compactWidth}`), 'single-key shrink from the compact maximum')
+    await until(() => evaluate(`(() => {
+      const tabs = document.querySelector('.studio-tabs').getBoundingClientRect()
+      const active = document.querySelector('.studio-tab[data-active=true]').getBoundingClientRect()
+      return active.left >= tabs.left - 1 && active.right <= tabs.right + 1
+    })()`), 'active tab stays visible at the compact width')
+    await capture(call, 'workbench-compact')
+    await call('Emulation.clearDeviceMetricsOverride')
+    navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
+    await press(call, 'b', 'KeyB', 66, modifier)
+    await until(() => evaluate('document.querySelector("#studio-navigator").hidden'), 'the collapsed navigator')
+  })
+
+  await withStudio('workbench-reopen', async ({ call, evaluate }) => {
+    assert.equal(await evaluate('document.querySelector("#studio-navigator").hidden'), true)
+    await press(call, 'b', 'KeyB', 66, modifier)
+    await until(() => evaluate(`Number(${divider}.getAttribute('aria-valuenow')) === ${navigatorWidth}`), 'the persisted navigator width')
+  })
 }
 
 if (modes.includes('--visual')) {

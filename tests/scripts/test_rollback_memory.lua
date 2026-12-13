@@ -461,6 +461,76 @@ do
         and target.seen_scenes.story[2] == true)
 end
 
+-- An unpublished runner can accumulate marks without rescanning them. The
+-- first reader must get real mutable tables and every later edit must count.
+do
+    local owner = make_ctx(0, 0)
+    owner.seen_scenes = nil
+    snapshot.begin_seen_batch(owner)
+    snapshot.mark_seen(owner, "story", 1)
+    local first = snapshot.capture(owner)
+    snapshot.mark_seen(owner, "story", 64)
+    snapshot.mark_seen(owner, "story", 64)
+    snapshot.mark_seen(owner, "second", 3001)
+    local second = snapshot.capture(owner)
+    local marks = owner.seen_scenes
+    check("first read publishes ordinary tables", rawget(owner, "seen_scenes") == marks
+          and rawget(marks.story, 64) and getmetatable(marks.story) == nil)
+    rawset(marks.story, 1, nil)
+    marks.story[64] = false
+    snapshot.mark_seen(owner, "story", 9)
+    local third = snapshot.capture(owner)
+    local target = make_ctx(0, 0)
+    snapshot.restore(target, first)
+    check("batch checkpoint excludes later additions", target.seen_scenes.story[1]
+          and target.seen_scenes.story[64] == nil and target.seen_scenes.second == nil)
+    snapshot.restore(target, second)
+    check("batch checkpoint preserves two scenes", target.seen_scenes.story[64]
+          and target.seen_scenes.second[3001])
+    snapshot.restore(target, third)
+    check("released maps retain raw edits", target.seen_scenes.story[1] == nil
+          and target.seen_scenes.story[64] == false and target.seen_scenes.story[9])
+end
+
+do
+    local function fresh()
+        local owner = make_ctx(0, 0)
+        owner.seen_scenes = nil
+        snapshot.begin_seen_batch(owner)
+        snapshot.mark_seen(owner, "first", 17)
+        return owner
+    end
+    local owner = fresh()
+    local iterated
+    for key, value in pairs(owner) do
+        if key == "seen_scenes" then iterated = value end
+    end
+    check("enumerating the context publishes the live map", iterated and iterated.first[17]
+          and iterated == rawget(owner, "seen_scenes") and getmetatable(owner) == nil)
+    for _, replace in ipairs({rawset, function(ctx, k, v) ctx[k] = v end}) do
+        owner = fresh()
+        local replacement = { second = { [2] = true } }
+        replace(owner, "seen_scenes", replacement)
+        snapshot.mark_seen(owner, "second", 3)
+        local copy = make_ctx(0, 0)
+        snapshot.restore(copy, snapshot.capture(owner))
+        check("replacing the map discards private marks", owner.seen_scenes == replacement
+              and not copy.seen_scenes.first and copy.seen_scenes.second[2] and copy.seen_scenes.second[3])
+    end
+    owner = fresh()
+    snapshot.capture(owner)
+    snapshot.mark_seen(owner, "first", 65)
+    local original = string.pack
+    string.pack = function() error("injected packing failure") end
+    local ok = pcall(snapshot.capture, owner)
+    string.pack = original
+    snapshot.mark_seen(owner, "first", 66)
+    local copy = make_ctx(0, 0)
+    snapshot.restore(copy, snapshot.capture(owner))
+    local flags = copy.seen_scenes.first
+    check("failed incremental encoding rebuilds from live marks", not ok and flags[17] and flags[65] and flags[66])
+end
+
 Layers.clear_for_restore()
 
 if failed > 0 then

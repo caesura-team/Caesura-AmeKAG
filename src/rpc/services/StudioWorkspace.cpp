@@ -46,6 +46,8 @@ struct Failure : std::runtime_error {
     const char* code;
 };
 
+enum class ReplaceResult { Published, Busy, Failed };
+
 [[noreturn]] void badPath() {
     throw Failure("INVALID_PATH", "Use a regular project-relative path with forward slashes.");
 }
@@ -108,6 +110,20 @@ fs::path relativePath(std::string_view text) {
         text.remove_prefix(slash + 1);
     }
     return path;
+}
+
+// Creation is deliberately stricter than opening an existing author file.
+// Keep the inventory's exclusions and Windows device-name rules on all hosts.
+void validateNewDocument(const fs::path& relative) {
+    for (const auto& part : relative) {
+        const auto name = utf8(part);
+        const auto stem = std::string_view(name).substr(0, name.find('.'));
+        if (name.empty() || name.size() > 255 || name.front() == '.' || name.front() == ' ' ||
+            name.find('\x7f') != std::string::npos || asciiLower(name) == "node_modules" ||
+            !isPortableComponent(stem) || asciiLower(stem) == "clock$") {
+            badPath();
+        }
+    }
 }
 
 #if defined(_WIN32)
@@ -186,7 +202,7 @@ public:
 #endif
     }
 
-    Directory(const Directory& parent, const fs::path& relative)
+    Directory(const Directory& parent, const fs::path& relative, [[maybe_unused]] bool forCreation = false)
 #if defined(_WIN32)
         : m_path(parent.m_path)
 #else
@@ -196,11 +212,18 @@ public:
         for (const auto& component : relative) {
 #if defined(_WIN32)
             m_path /= component;
-            openDirectory(m_path);
+            openDirectory(m_path, forCreation);
 #else
             Handle child(::openat(descriptor(), component.c_str(),
                                   O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
             if (!child) openFailed();
+#if defined(__APPLE__)
+            if (forCreation) {
+                struct stat status{};
+                if (::fstat(child.get(), &status) != 0) openFailed();
+                if ((status.st_flags & UF_HIDDEN) != 0) badPath();
+            }
+#endif
             m_handles.push_back(std::move(child));
 #endif
         }
@@ -274,17 +297,26 @@ public:
 #endif
     }
 
-    bool replace(const fs::path& staged, const fs::path& destination) const {
+    ReplaceResult replace(const fs::path& staged, const fs::path& destination) const {
 #if defined(_WIN32)
-        return MoveFileExW((m_path / staged).c_str(), (m_path / destination).c_str(),
-                           MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+        const auto source = m_path / staged;
+        const auto target = m_path / destination;
+        if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return ReplaceResult::Published;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED) {
+            return ReplaceResult::Busy;
+        }
+        return ReplaceResult::Failed;
 #else
         const auto parent = descriptor();
-        return ::renameat(parent, staged.c_str(), parent, destination.c_str()) == 0;
+        return ::renameat(parent, staged.c_str(), parent, destination.c_str()) == 0
+            ? ReplaceResult::Published : ReplaceResult::Failed;
 #endif
     }
 
-    Directory ensureChild(const fs::path& leaf) const {
+    Directory ensureChild(const fs::path& leaf, bool forCreation = false) const {
 #if defined(_WIN32)
         const bool created = CreateDirectoryW((m_path / leaf).c_str(), nullptr) != 0;
         const bool exists = !created && GetLastError() == ERROR_ALREADY_EXISTS;
@@ -293,15 +325,16 @@ public:
         const bool exists = !created && errno == EEXIST;
 #endif
         if (!created && !exists) {
-            throw Failure("WRITE_FAILED", "The asset directory could not be created.");
+            throw Failure("WRITE_FAILED", "The project directory could not be created.");
         }
-        return Directory(*this, leaf);
+        return Directory(*this, leaf, forCreation);
     }
 
-    void publishNew(const fs::path& staged, const fs::path& destination) const {
+    // Return false only for an occupied destination. Never check then replace.
+    bool publishNew(const fs::path& staged, const fs::path& destination) const {
 #if defined(_WIN32)
         const auto path = m_path / destination;
-        if (MoveFileExW((m_path / staged).c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) return;
+        if (MoveFileExW((m_path / staged).c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH)) return true;
         const DWORD error = GetLastError();
         if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS ||
             GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
@@ -309,12 +342,12 @@ public:
         const auto parent = descriptor();
         // linkat installs the new name atomically and fails if it already
         // exists. The owned staging name is then removed by its RAII guard.
-        if (::linkat(parent, staged.c_str(), parent, destination.c_str(), 0) == 0) return;
+        if (::linkat(parent, staged.c_str(), parent, destination.c_str(), 0) == 0) return true;
         if (errno == EEXIST) {
 #endif
-            throw Failure("ASSET_EXISTS", "An asset with this name already exists.");
+            return false;
         }
-        throw Failure("WRITE_FAILED", "The asset could not be imported.");
+        throw Failure("WRITE_FAILED", "The new project file could not be published.");
     }
 
     void remove(const fs::path& leaf) const noexcept {
@@ -329,12 +362,23 @@ public:
 
 private:
 #if defined(_WIN32)
-    void openDirectory(const fs::path& path) {
+    void openDirectory(const fs::path& path, bool forCreation = false) {
         Handle folder(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                   nullptr, OPEN_EXISTING,
                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
         if (!folder) openFailed();
-        if ((attributes(folder) & FILE_ATTRIBUTE_DIRECTORY) == 0) badPath();
+        const auto attrs = attributes(folder);
+        if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) badPath();
+        if (forCreation) {
+            if ((attrs & FILE_ATTRIBUTE_HIDDEN) != 0) badPath();
+            // An 8.3 alias may resolve to a hidden or excluded directory.
+            // Require the long spelling returned by workspace.info.
+            WIN32_FIND_DATAW data{};
+            const auto search = FindFirstFileW(path.c_str(), &data);
+            if (search == INVALID_HANDLE_VALUE) openFailed();
+            FindClose(search);
+            if (path.filename().native() != data.cFileName) badPath();
+        }
         m_handles.push_back(std::move(folder));
     }
 
@@ -523,17 +567,19 @@ public:
 #endif
     }
 
-    void publishNew(const fs::path& destination) {
-        m_folder.publishNew(m_leaf, destination);
+    bool publishNew(const fs::path& destination) {
+        if (!m_folder.publishNew(m_leaf, destination)) return false;
 #if defined(_WIN32)
         m_owned = false;
 #endif
+        return true;
     }
 
-    bool publish(const fs::path& destination) {
-        if (!m_owned || !m_folder.replace(m_leaf, destination)) return false;
-        m_owned = false;
-        return true;
+    ReplaceResult publish(const fs::path& destination) {
+        if (!m_owned) return ReplaceResult::Failed;
+        const auto result = m_folder.replace(m_leaf, destination);
+        if (result == ReplaceResult::Published) m_owned = false;
+        return result;
     }
 
 private:
@@ -698,10 +744,11 @@ private:
         if (method == "assets.list") return assets();
         if (method == "assets.import") return importAsset(params);
         if (method == "assets.read") return readAsset(params);
-        if (method == "document.read" || method == "document.save") {
+        if (method == "document.read" || method == "document.save" || method == "document.create") {
             const auto& path = stringArgument(params, "path");
             const auto relative = relativePath(path);
             if (!isDocument(relative)) badPath();
+            if (method == "document.create") return create(params, relative, path);
             if (method == "document.save") return save(params, relative, path);
 
             const Directory folder(m_directory, relative.parent_path());
@@ -821,7 +868,9 @@ private:
         }
         if (copied != length) throw Failure("READ_FAILED", "The selected asset changed while being imported.");
         if (!staged.finish()) throw Failure("WRITE_FAILED", "The staged asset could not be flushed.");
-        staged.publishNew(leaf);
+        if (!staged.publishNew(leaf)) {
+            throw Failure("ASSET_EXISTS", "An asset with this name already exists.");
+        }
         return Asset{utf8(fs::path("assets") / kind / leaf), kind, name}.json();
     }
 
@@ -872,6 +921,43 @@ private:
         return ".caesura-studio-" + hex(random) + ".tmp";
     }
 
+    Json create(const Json& params, const fs::path& relative, const std::string& path) const {
+        validateNewDocument(relative);
+        const auto& text = stringArgument(params, "text");
+        if (text.size() > MaxDocumentBytes) {
+            throw Failure("TOO_LARGE", "Studio documents are limited to 2 MiB.");
+        }
+        if (text.find('\0') != std::string::npos) {
+            throw Failure("INVALID_REQUEST", "Studio scripts cannot contain a NUL byte.");
+        }
+        // Reserve space under the same inventory limit used by workspace.info.
+        std::vector<std::string> documents;
+        std::size_t inventoryBytes = path.size() + 3;
+        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+
+        Json result = {{"path", path}, {"text", text}, {"revision", revision(m_crypto, text)}};
+        const auto publish = [&](const Directory& folder) {
+            StagedFile staged(folder, stagingName());
+            if (!staged.append(text) || !staged.finish()) {
+                throw Failure("WRITE_FAILED", "The new script could not be written.");
+            }
+            if (!staged.publishNew(relative.filename())) {
+                throw Failure("DOCUMENT_EXISTS", "A project file with this name already exists.");
+            }
+        };
+        const auto parent = relative.parent_path();
+        if (parent == fs::path("assets") / "script") {
+            // Empty templates lack the canonical destination of [call] and
+            // [jump]. Keep both parent handles alive through publication.
+            const auto assets = m_directory.ensureChild("assets", true);
+            const auto scripts = assets.ensureChild("script", true);
+            publish(scripts);
+        } else {
+            publish(Directory(m_directory, parent, true));
+        }
+        return result;
+    }
+
     Json save(const Json& params, const fs::path& relative, const std::string& path) {
         const auto& text = stringArgument(params, "text");
         const auto& expected = stringArgument(params, "expectedRevision");
@@ -900,14 +986,26 @@ private:
         };
         checkRevision(current);
 
-        StagedFile staged(folder, stagingName());
-        if (!staged.append(text) || !staged.finish(current.info.permissions)) {
-            throw Failure("WRITE_FAILED", "The staged document could not be written.");
+        const auto publish = [&] {
+            StagedFile staged(folder, stagingName());
+            if (!staged.append(text) || !staged.finish(current.info.permissions)) {
+                throw Failure("WRITE_FAILED", "The staged document could not be written.");
+            }
+            checkRevision(readFile(folder, leaf));
+            return staged.publish(leaf);
+        };
+        auto outcome = publish();
+#if defined(_WIN32)
+        // Scanners and other readers can briefly deny FILE_SHARE_DELETE.
+        // Never wait with a closed staging path outstanding. Every retry
+        // validates the current destination again just before replacement.
+        for (const DWORD delay : {15u, 30u, 60u, 120u, 200u}) {
+            if (outcome != ReplaceResult::Busy) break;
+            Sleep(delay);
+            outcome = publish();
         }
-        checkRevision(readFile(folder, leaf));
-        if (!staged.publish(leaf)) {
-            throw Failure("WRITE_FAILED", "The document could not be replaced.");
-        }
+#endif
+        if (outcome != ReplaceResult::Published) throw Failure("WRITE_FAILED", "The document could not be replaced.");
         return result;
     }
 

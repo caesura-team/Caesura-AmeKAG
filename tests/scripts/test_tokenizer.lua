@@ -18,6 +18,23 @@ end
 
 print("\n=== Tokenizer Tests ===\n")
 
+do
+    for _, quote in ipairs({'"', "'"}) do
+        for _, value in ipairs({"", "对白🌙[]", "a\nb", "a\\" .. quote .. "b",
+                                "a\\\\" .. quote .. "b", "a\\x[cmd];\t "}) do
+            local literal = quote .. value .. quote
+            local src = "[ch text=" .. literal .. "][p]"
+            local tokens = tokenizer.parse(src)
+            local indexed = tokenizer.parse_with_offsets(src, true)
+            local span = indexed[1].param_spans[1]
+            check("quoted parameter preserves bytes and adjacent command offsets",
+                  #tokens == 2 and #indexed == 2 and tokens[1].params[1][2] == value
+                  and indexed[1].params[1][2] == value and indexed[2].offset == #src - 2
+                  and src:sub(span.offset, span.end_offset) == literal, src)
+        end
+    end
+end
+
 -- 1. Basic tag parsing
 do
     local tokens = tokenizer.parse("[bg]")

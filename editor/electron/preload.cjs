@@ -2,9 +2,32 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('caesuraStudio', {
   authorPlatform: process.platform,
+  ...(process.argv.includes('--studio-terminal') && {
+    terminal: (id, input) => ipcRenderer.invoke('studio:terminal', id, input),
+    onTerminalEvent: callback => {
+      const listener = (_event, data) => callback(data)
+      ipcRenderer.on('studio:terminal-event', listener)
+      return () => { ipcRenderer.removeListener('studio:terminal-event', listener) }
+    },
+  }),
+  sourceControl: (id, input) => ipcRenderer.invoke('studio:source-control', id, input),
+  languageQuery: (id, input) => ipcRenderer.invoke('studio:language-query', id, input),
+  debugStart: (id, runId, options) => ipcRenderer.invoke('studio:debug-start', id, runId, options),
+  debugCommand: (id, runId, input) => ipcRenderer.invoke('studio:debug-command', id, runId, input),
+  onDebugEvent: callback => {
+    const listener = (_event, data) => callback(data)
+    ipcRenderer.on('studio:debug-event', listener)
+    return () => { ipcRenderer.removeListener('studio:debug-event', listener) }
+  },
+  previewStop: id => ipcRenderer.invoke('studio:preview-stop', id),
+  previewStatus: id => ipcRenderer.invoke('studio:preview-status', id),
   openGuide: () => ipcRenderer.invoke('studio:open-guide'),
+  ...(process.argv.includes('--studio-workbench') && {
+    openWorkbench: sessionId => ipcRenderer.invoke('studio:open-workbench', sessionId),
+  }),
   initialProject: () => ipcRenderer.invoke('studio:initial-project'),
   openProject: () => ipcRenderer.invoke('studio:open-project'),
+  refreshProject: sessionId => ipcRenderer.invoke('studio:refresh-project', sessionId),
   onCloseRequested: callback => {
     const listener = () => callback()
     ipcRenderer.on('studio:close-requested', listener)
@@ -18,6 +41,7 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   assetPreviewUrl: (sessionId, path) => ipcRenderer.invoke('studio:asset-preview-url', sessionId, path),
   importAsset: (sessionId, kind) => ipcRenderer.invoke('studio:import-asset', sessionId, kind),
   readDocument: (sessionId, path) => ipcRenderer.invoke('studio:read-document', sessionId, path),
+  createDocument: (sessionId, path, text) => ipcRenderer.invoke('studio:create-document', sessionId, path, text),
   saveDocument: (sessionId, path, text, revision) =>
     ipcRenderer.invoke('studio:save-document', sessionId, path, text, revision),
   loadDraft: (sessionId, path) => ipcRenderer.invoke('studio:load-draft', sessionId, path),

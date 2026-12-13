@@ -4,6 +4,8 @@ import { readFileSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPlayer } from './bridge.js'
+import { installCanvasHost } from './test-support/canvas-host.js'
+import { DomRenderer } from './dom-renderer.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const store = new Map()
@@ -30,6 +32,109 @@ const options = {
 }
 let player
 beforeAll(async () => { player = await createPlayer(options) })
+
+it('publishes ordinary mutable read marks and detached undo points after automatic playback', async () => {
+  const isolated = await createPlayer(options)
+  try {
+    const source = Array.from({length:40}, (_,i) => '[ch text="Page ' + i + '"]\n[p]').join('\n')
+    const result = await isolated.runScene(source, 'marks.ks', {autoClick:true})
+    expect(result).toMatch(/^DONE:/)
+    expect(await isolated.lua.doString(`
+      local ctx = __CTXREF
+      local seen = rawget(ctx, 'seen_scenes')
+      assert(getmetatable(ctx) == nil and seen and getmetatable(seen) == nil)
+      local flags = rawget(seen, 'marks.ks')
+      assert(flags and getmetatable(flags) == nil and #ctx._undoStack == 64)
+      local snapshot = require('kag.snapshot')
+      local saved = ctx._undoStack[1]
+      -- Each [ch] and its following [p] share one read position.
+      local count = 0
+      for i in next, flags do count = count + 1 end
+      assert(count == 40)
+      for i = 1, 79, 2 do assert(rawget(flags, i) == true) end
+      rawset(flags, 1, false)
+      local changed = snapshot.capture(ctx)
+      assert(changed.seen_scenes['marks.ks'][1] == false)
+      assert(saved._seen_blocks['marks.ks'] ~= ctx._undoStack[64]._seen_blocks['marks.ks'])
+      return true
+    `)).toBe(true)
+  } finally { await isolated.dispose() }
+})
+
+it('draws named csp layers at intrinsic size across move, deletion, rollback and legacy reload', async () => {
+  const restoreCanvas = installCanvasHost()
+  let reads = 0
+  const stage = document.createElement('div')
+  const path = 'assets/fg/girl_uniform.png'
+  const isolated = await createPlayer({ ...options, assetUrl: name => name,
+    fetchImpl: async url => {
+      if (url !== path) return options.fetchImpl(url)
+      reads++
+      return new Response(readFileSync(join(here, '..', path)))
+    },
+  })
+  const renderer = new DomRenderer(isolated.core, stage, {textureUrl: name => name})
+  const source = [
+    '[csp name=Hero layer=3 x=210 y=170 storage="' + path + '"]', '[ch text="First"]',
+    '[csl name=Hero layer=3 x=410 y=270]', '[ch text="Moved"]',
+    '[csd name=Hero layer=3]', '[ch text="Gone"]', '[end]',
+  ].join('\n')
+  async function actor() {
+    await renderer.render()
+    return stage.querySelector('[data-layer="3"]')
+  }
+  const advance = () => isolated.runScene('', 'hero.ks', {advance:true, advanceScene:'hero.ks'})
+  try {
+    expect(await isolated.runScene(source, 'hero.ks')).toMatch(/^WAIT:/)
+    const initial = await actor()
+    expect(initial?.tagName).toBe('IMG')
+    expect((await isolated.snapshotLayers()).find(layer => layer.id === '3').character_image).toBe(true)
+    expect(initial.getAttribute('src')).toBe(path)
+    expect(initial.style.width).toBe('auto')
+    expect(initial.style.height).toBe('auto')
+    expect(initial.style.left).toBe('210px')
+    expect(reads).toBe(0)
+    expect(await isolated.saveCurrent(89)).toBe(true)
+    const saved = JSON.parse(store.get('caesura.save.89'))
+    const record = saved.state.layer_snapshot.nodes.find(node=>node.id==='3')
+    expect(record.character_image).toBe(true)
+    delete record.character_image
+    store.set('caesura.save.89', JSON.stringify(saved))
+    expect(await advance()).toMatch(/^WAIT:/)
+    expect((await actor()).style.left).toBe('410px')
+    expect(await advance()).toMatch(/^WAIT:/)
+    expect(await actor()).toBeNull()
+    expect(await isolated.lua.doString("local r=require('kag_runner'); return (r.rollback())")).toBe(true)
+    const restored = await actor()
+    expect(restored.tagName).toBe('CANVAS')
+    expect([restored.width, restored.height]).toEqual([840,980])
+    expect(restored.style.width).toBe('840px')
+    expect(restored.style.height).toBe('980px')
+    expect(restored.style.left).toBe('410px')
+    expect(await advance()).toMatch(/^WAIT:/)
+    expect(await actor()).toBeNull()
+    expect(await isolated.loadSlot(89,{sceneSources:{'hero.ks':source},autoClick:false})).toMatch(/^WAIT:/)
+    const legacy = await actor()
+    expect(legacy.style.left).toBe('210px')
+    expect(legacy.style.width).toBe('840px')
+    expect(reads).toBe(2)
+    await isolated.lua.doString(`
+      local l = require("layers")
+      local node = l.get("3")
+      node.w, node.h = 100, 200
+      require("kag").csp(__CTXREF, {layer="3",name="Hero",storage="assets/fg/girl_uniform.png"})
+    `)
+    const explicit = await actor()
+    expect(explicit.style.width).toBe('100px')
+    expect(explicit.style.height).toBe('200px')
+    await isolated.lua.doString('local l=require("layers");local n=l.get("3");l.set_layer_image(n,n.tex)')
+    expect((await actor()).tagName).toBe('DIV')
+  } finally {
+    renderer.destroy()
+    await isolated.dispose()
+    restoreCanvas()
+  }
+})
 
 it('failed external load preserves owner, coroutine, presentation and trusted provider', async () => {
   const source = '[ch text="KEEP"]\n[jump storage="next.ks"]'

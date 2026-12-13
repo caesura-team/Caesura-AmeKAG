@@ -9,8 +9,8 @@
 ## Compatibility with legacy KAG3 / TJS
 
 Legacy KAG3 scripts use TJS-style operators. The engine translates them to
-Lua before compilation, **string-literal aware** (operators inside `'...'`
-and `"..."` are never touched):
+Lua before compilation. The scanner preserves short quoted strings, Lua long
+bracket strings such as `[=[...]=]`, and both line and long comments.
 
 | TJS / KAG3          | Lua translation | Example                     |
 |---------------------|-----------------|-----------------------------|
@@ -21,15 +21,20 @@ and `"..."` are never touched):
 | `cond ? a : b`      | `(cond and (a) or (b))` | `[ch text="Rank ${f.hp > 20 ? 'high' : 'low'}"]` |
 | `a ?? b`            | `a or b`        | `[if exp="f.missing ?? 42"]` — null-coalesce: 0 / "" survive (Lua truthy) |
 
-Nested ternaries and parenthesised sub-expressions are supported. The
-ternary form is exact for numbers and strings; for booleans it follows
-`and/or` semantics (`false` then-branch falls through — use explicit
-`?? ` forms or parenthesised comparisons when that matters).
+Ternaries associate to the right. Index brackets, function arguments and
+parentheses each keep their own expression boundaries. The translator emits
+the Lua `and` and `or` operations directly. A true condition followed by a
+`false` or `nil` value in the middle branch therefore evaluates the fallback.
+Use explicit `[if]` and `[else]` branches to preserve those values.
 
-Ternaries may also appear **inside `[...]` index brackets and `(...)`
-groups** — the translator flattens those innermost-out first, so
-`f.arr[f.flag ? 1 : 2]` and `f.arr[1] + (f.flag ? f.arr[2] : f.arr[3])`
-compile (rounds 61/68).
+The scanner reads `??` as one operator before pairing `?` with `:`.
+For example, `f.score > 5 ? f.bonus ?? 11 : 1` yields 11 when the score
+exceeds 5 and the bonus is missing. The same grouping works in the Studio
+watch pane, breakpoint conditions and logpoints. Debug expressions are
+read-only and reject calls and assignments.
+
+For indexed values, `f.arr[f.flag ? 1 : 2]` selects the first or second item.
+In `f.pick(f.flag ? 1 : 2, 3)` the comma ends the first argument.
 
 ## Variable scopes
 

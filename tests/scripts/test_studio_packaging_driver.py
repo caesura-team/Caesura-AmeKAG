@@ -1,12 +1,19 @@
 """Platform layouts, executable identity, and portable-resource preservation."""
 
 import argparse
+import hashlib
+import json
 import os
+import shutil
 from pathlib import Path
 import struct
 import sys
 import tempfile
+import tarfile
+import io
 import unittest
+from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from package_studio import builder_command, check_inputs, copy_distribution, host_target, matches_target  # noqa: E402
@@ -52,6 +59,215 @@ def windows_image(*imports, delayed=()):
 
 
 class StudioPackagingDriverTests(unittest.TestCase):
+
+    def test_python_stage_omits_machine_local_cache_and_symbols_without_editing_input(self):
+        from package_studio import stage_python
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target = root / "python", root / "clean"
+            cache = source / "Lib/package/__pycache__"
+            cache.mkdir(parents=True)
+            (cache / "load.cpython-312.pyc").write_bytes(b"absolute local path")
+            (source / "python.pdb").write_bytes(b"build symbols")
+            (source / "Lib/package/load.py").write_text("value = 1", encoding="utf-8")
+            (source / "LICENSE.txt").write_text("Python license", encoding="utf-8")
+            (source / "Lib/standalone.pyc").write_bytes(b"standalone bytecode module")
+            stage_python(source, target)
+            self.assertFalse((target / "Lib/package/__pycache__").exists())
+            self.assertFalse((target / "python.pdb").exists())
+            self.assertEqual((target / "Lib/package/load.py").read_text(), "value = 1")
+            self.assertEqual((target / "LICENSE.txt").read_text(), "Python license")
+            self.assertEqual((target / "Lib/standalone.pyc").read_bytes(), b"standalone bytecode module")
+            self.assertTrue((cache / "load.cpython-312.pyc").exists())
+            self.assertTrue((source / "python.pdb").exists())
+
+    def test_terminal_packaging_pins_only_runtime_files_for_the_selected_host(self):
+        from package_studio import stage_terminal, verify_terminal, TERMINAL_JS
+        for system, arch, folder, binaries in (
+                ("win32", "amd64", "prebuilds/win32-x64", ["conpty.node", "conpty_console_list.node"]),
+                ("darwin", "arm64", "prebuilds/darwin-arm64", ["pty.node", "spawn-helper"]),
+                ("linux", "x86_64", "build/Release", ["pty.node"])):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as temporary:
+                target = host_target(system, arch)
+                editor = Path(temporary) / "editor"
+                modules = editor / "node_modules"
+                vendor = modules / "node-pty"
+                payload = editor / "studio-pty"
+                for item in [editor / "professional/terminal-worker.cjs", vendor / "LICENSE",
+                             modules / "@xterm/xterm/LICENSE", modules / "@xterm/addon-fit/LICENSE",
+                             vendor / "lib/injected.js", vendor / "lib/index.test.js",
+                             *(vendor / "lib" / file for file in TERMINAL_JS)]:
+                    item.parent.mkdir(exist_ok=True, parents=True)
+                    item.write_text("pinned", encoding="utf-8")
+                (vendor / folder).mkdir(parents=True)
+                for name in binaries:
+                    (vendor / folder / name).write_bytes(executable_header(target.name))
+                manifest = stage_terminal(editor, payload, target)
+                self.assertIn("terminal-worker.cjs", manifest)
+                self.assertNotIn("lib/injected.js", manifest)
+                self.assertNotIn("lib/index.test.js", manifest)
+                self.assertEqual({Path(name).name for name in manifest if name.startswith("build/")}, set(binaries))
+                verify_terminal(payload, manifest, target, True)
+                (payload / "lib/index.js").write_text("modified", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "terminal"):
+                    verify_terminal(payload, manifest, target, False)
+                (vendor / folder / binaries[0]).write_bytes(bytes(128))
+                with self.assertRaisesRegex(ValueError, "terminal"):
+                    stage_terminal(editor, editor / "bad", target)
+
+    def workbench_fixture(self, root, target="windows-x64"):
+        source = root / "workbench-input"
+        source.mkdir()
+        app = source / "resources/app"
+        app.mkdir(parents=True)
+        (source / "VSCodium.exe").write_bytes(executable_header(target))
+        (source / "VSCodium.exe").chmod(0o755)
+        (app / "product.json").write_text(
+            '{"applicationName":"codium","version":"1.143.17232"}', encoding="utf-8")
+        (app / "package.json").write_text('{"name":"vscodium"}', encoding="utf-8")
+        for name in ("LICENSE.txt", "ThirdPartyNotices.txt"):
+            (app / name).write_text("Vendor notices", encoding="utf-8")
+        archive = root / "workbench.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for file in source.rglob("*"):
+                if file.is_file():
+                    bundle.write(file, file.relative_to(source).as_posix())
+        return archive
+
+    def test_standalone_studio_ships_its_own_tools_and_rejects_a_changed_session(self):
+        from package_studio import stage_professional, verify_professional
+        with tempfile.TemporaryDirectory() as temporary:
+            target = Path(temporary) / "professional"
+            manifest = stage_professional(Path(__file__).resolve().parents[2] / "editor", target)
+            self.assertIn("kag-service.lua", manifest)
+            self.assertIn("session.cjs", manifest)
+            self.assertIn("language.cjs", manifest)
+            self.assertIn("debug-stage.lua", manifest)
+            self.assertFalse(any("node-tests" in key for key in manifest))
+            verify_professional(target, manifest)
+            (target / "session.cjs").write_text("module.exports = {}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Studio"):
+                verify_professional(target, manifest)
+
+    def test_workbench_identity_is_checked_before_extraction_or_output(self):
+        from stage_studio_workbench import stage_workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            archive = self.workbench_fixture(root)
+            output = root / "output"
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                stage_workbench(archive, output, "windows-x64")
+            self.assertFalse(output.exists())
+
+    def test_workbench_installs_extension_helpers_and_preserves_vendor_notices(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            # macOS may create the fixture via /var -> /private/var. Only
+            # canonicalize the test-owned root, never a supplied output path.
+            root = Path(temporary).resolve(strict=True)
+            archive = self.workbench_fixture(root)
+            repository = root / "repo"
+            extension = repository / "editor/workbench-extension"
+            extension.mkdir(parents=True)
+            (extension / "package.json").write_text(
+                '{"name":"studio-workbench","publisher":"caesura","main":"./extension.cjs"}', encoding="utf-8")
+            (extension / "extension.cjs").write_text("module.exports={}", encoding="utf-8")
+            shutil.copytree(Path(__file__).resolve().parents[2] / "editor/professional", repository / "editor/professional")
+            helpers = repository / "editor/electron"
+            helpers.mkdir()
+            for name in workbench.RUNTIME_HELPERS:
+                (helpers / name).write_text("module.exports={}", encoding="utf-8")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
+                output = root / "workbench"
+                result = workbench.stage_workbench(archive, output, "windows-x64", repo=repository)
+                self.assertEqual(result["archiveSha256"], digest)
+                self.assertEqual((output / result["executable"]).read_bytes(), executable_header("windows-x64"))
+                installed = output / result["extension"]
+                self.assertEqual((installed / "professional/session.cjs").read_bytes(),
+                                 (repository / "editor/professional/session.cjs").read_bytes())
+                self.assertFalse(any((installed / "professional").glob("*.node-tests.cjs")))
+                for name in workbench.RUNTIME_HELPERS:
+                    self.assertEqual((installed / "runtime" / name).read_bytes(), (helpers / name).read_bytes())
+                self.assertEqual((output / "resources/app/LICENSE.txt").read_text(), "Vendor notices")
+                self.assertEqual(json.loads((output / "CAESURA-WORKBENCH.json").read_text()), result)
+                with self.assertRaisesRegex(FileExistsError, "exists"):
+                    workbench.stage_workbench(archive, output, "windows-x64", repo=repository)
+                (output / "resources/app/product.json").write_text("changed", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "distribution changed"):
+                    workbench.verify_workbench(output, "windows-x64", expected=result)
+
+    def test_workbench_pinned_archive_still_refuses_member_traversal(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            archive = root / "bad.zip"
+            with zipfile.ZipFile(archive, "w") as bundle:
+                bundle.writestr("../outside", "unexpected")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
+                with self.assertRaisesRegex(RuntimeError, "Unsafe package path component"):
+                    workbench.stage_workbench(archive, root / "output", "windows-x64")
+            self.assertFalse((root / "outside").exists())
+            self.assertFalse((root / "output").exists())
+
+    @unittest.skipIf(os.name == "nt", "Creating a POSIX directory link requires a POSIX host")
+    def test_workbench_refuses_redirected_output_parent(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            archive = self.workbench_fixture(root)
+            destination = root / "destination"
+            destination.mkdir()
+            alias = root / "redirect"
+            alias.symlink_to(destination, target_is_directory=True)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"windows-x64": digest}):
+                with self.assertRaisesRegex(RuntimeError, "Attempt parent must not traverse"):
+                    workbench.stage_workbench(archive, alias / "output", "windows-x64")
+            self.assertEqual(list(destination.iterdir()), [])
+
+    @unittest.skipIf(os.name == "nt", "POSIX archive mode and symlink preservation requires a POSIX host")
+    def test_workbench_tar_preserves_executable_and_relative_links(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            repository = root / "repo"
+            extension = repository / "editor/workbench-extension"
+            extension.mkdir(parents=True)
+            (extension / "package.json").write_text(
+                '{"name":"studio-workbench","publisher":"caesura","main":"./extension.cjs"}')
+            (extension / "extension.cjs").write_text("module.exports={}")
+            shutil.copytree(Path(__file__).resolve().parents[2] / "editor/professional", repository / "editor/professional")
+            helpers = repository / "editor/electron"
+            helpers.mkdir()
+            for name in workbench.RUNTIME_HELPERS:
+                (helpers / name).write_text("module.exports={}")
+            archive = root / "linux.tar.gz"
+            files = {
+                "codium": executable_header("linux-x64"),
+                "resources/app/product.json": b'{"applicationName":"codium","version":"1.143.17232"}',
+                "resources/app/package.json": b'{"name":"VSCodium"}',
+                "resources/app/LICENSE.txt": b"Vendor license",
+                "resources/app/ThirdPartyNotices.txt": b"Vendor notices",
+            }
+            with tarfile.open(archive, "w:gz") as bundle:
+                for name, value in files.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(value)
+                    member.mode = 0o755 if name == "codium" else 0o644
+                    bundle.addfile(member, io.BytesIO(value))
+                link = tarfile.TarInfo("codium-alias")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "codium"
+                bundle.addfile(link)
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            with patch.dict(workbench.ARCHIVE_SHA256, {"linux-x64": digest}):
+                output = root / "workbench"
+                workbench.stage_workbench(archive, output, "linux-x64", repo=repository)
+                self.assertTrue(os.access(output / "codium", os.X_OK))
+                self.assertEqual((output / "codium-alias").readlink(), Path("codium"))
+
     def test_target_profiles_use_native_bin_and_builder_architecture(self):
         args = argparse.Namespace(out=Path("out"), unpacked=False, electron_dist=None)
         profiles = [
@@ -113,6 +329,10 @@ class StudioPackagingDriverTests(unittest.TestCase):
                     path.write_bytes(windows_image("KERNEL32.dll"))
                     if path.suffix == ".exe":
                         path.chmod(0o700)
+            for script in ("studio_preview_build.py", "validation_process.py"):
+                with self.assertRaisesRegex(ValueError, script):
+                    check_inputs(engine, python, None, target)
+                (engine / "scripts" / script).write_text("# bundled tool", encoding="utf-8")
             check_inputs(engine, python, None, target)
 
             (engine / target.engine).write_bytes(windows_image("KERNEL32.dll", "MSVCP140.dll"))

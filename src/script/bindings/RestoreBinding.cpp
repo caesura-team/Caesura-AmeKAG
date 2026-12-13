@@ -182,6 +182,26 @@ int pushSource(lua_State* state) {
     return 1;
 }
 
+// Query already decoded dimensions without retaining the texture, opening
+// the asset again or exposing a graphics backend handle to the script.
+int textureSize(lua_State* state) {
+    int valid = 0;
+    const auto id = lua_tointegerx(state, 1, &valid);
+    if (lua_type(state, 1) != LUA_TNUMBER || !valid || id <= 0 || id > UINT32_MAX)
+        return failure(state, "Invalid texture ID");
+    uint16_t width = 0, height = 0;
+    try {
+        if (auto* textures = BackendRegistry::instance().getTextureManager())
+            textures->getTextureSizeById(static_cast<uint32_t>(id), width, height);
+    } catch (...) {
+        width = height = 0;
+    }
+    if (!width || !height) return failure(state, "Texture size unavailable");
+    lua_pushinteger(state, width);
+    lua_pushinteger(state, height);
+    return 2;
+}
+
 int describeTexture(lua_State* state) {
     int valid = 0;
     const auto id = lua_tointegerx(state, 1, &valid);
@@ -220,6 +240,7 @@ void registerRestoreBinding(lua_State* state) {
         {"prepare_image", prepareImage}, {"prepare_color", prepareColor},
         {"image_info", imageInfo}, {"materialize_image", materializeImage},
         {"discard_image", discardImage}, {"describe_texture", describeTexture},
+        {"texture_size", textureSize},
         {nullptr, nullptr}
     };
     luaL_newlib(state, functions);

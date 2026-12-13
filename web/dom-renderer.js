@@ -334,7 +334,7 @@ export class DomRenderer {
       let el = this._els.get(identity)
       const texture = this.core.textures?.get(n.texture)
       const prepared = texture?.prepared
-      const isImage = IMAGE_LAYER_TAGS.has(n.name) || (n.tag && IMAGE_LAYER_TAGS.has(n.tag)) ||
+      const isImage = n.character_image || IMAGE_LAYER_TAGS.has(n.name) || (n.tag && IMAGE_LAYER_TAGS.has(n.tag)) ||
         n.name.startsWith('_char_') || (n.tag && n.tag.startsWith('_char_'))
       const tagName = prepared ? 'CANVAS' : isImage ? 'IMG' : 'DIV'
       if (!el || el.tagName !== tagName) {
@@ -357,8 +357,11 @@ export class DomRenderer {
       setStyle(el, 'transition', 'left 300ms linear, top 300ms linear, opacity 300ms linear')
       setStyle(el, 'left', n.x + 'px')
       setStyle(el, 'top', n.y + 'px')
-      setStyle(el, 'width', n.w + 'px')
-      setStyle(el, 'height', n.h + 'px')
+      // [csp] can target any layer name. Let the browser use its intrinsic
+      // image size on initial load and the prepared pixel size on restore.
+      const natural = n.character_image && n.w === 0 && n.h === 0
+      setStyle(el, 'width', natural && !prepared ? 'auto' : (natural ? prepared.width : n.w) + 'px')
+      setStyle(el, 'height', natural && !prepared ? 'auto' : (natural ? prepared.height : n.h) + 'px')
       // engine opacity is 0..255; DOM wants 0..1
       setStyle(el, 'opacity', String(Number(n.opacity ?? 255) / 255))
       setStyle(el, 'zIndex', String(n.z))
@@ -424,6 +427,7 @@ export class DomRenderer {
         for (const d of draws) {
           const span = document.createElement('span')
           span.textContent = d.t
+          if (d.choice) span.className = 'caesura-choice'
           span.style.position = 'absolute'
           span.style.left = d.x + 'px'
           span.style.top = d.y + 'px'

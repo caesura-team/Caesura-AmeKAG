@@ -150,6 +150,14 @@ run_native_checks() {
     node scripts/studio_game_tasks_smoke.mjs "$resources/engine" \
         "$packaged_python" "$work/native-smoke" --frame || return
     mkdir -p "$result/native" || return
+    "$packaged_node" scripts/studio_debug_smoke.mjs "$resources/engine" \
+        "$packaged_python" "$packaged_node" "$work/integrated-smoke" "$resources/professional" || return
+    cp "$work/integrated-smoke/result.json" "$result/native/integrated-debug.json" || return
+    "$packaged_node" scripts/studio_terminal_smoke.mjs "$resources" "$work/terminal-smoke" || return
+    cp "$work/terminal-smoke/result.json" "$result/native/terminal.json" || return
+    "$packaged_node" scripts/studio_desktop_smoke.mjs "$exe" "$work/desktop-tools" \
+        --tasks --split --authoring --inline --language --integrated || return
+    cp "$work/desktop-tools/"*.png "$work/desktop-tools/"*.log "$result/native/" || return
     cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$work/native-smoke/city.png" "$result/native/" || return
     "$packaged_python" -I -B -X utf8 "$resources/engine/scripts/caesura.py" duplicate \
         "$work/native-smoke/短篇工程" --out "$work/交接副本" || return

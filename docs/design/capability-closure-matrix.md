@@ -2,9 +2,9 @@
 
 > 由 python scripts/capability_closure.py 生成；勿手动编辑。
 > **证据边界：CLOSED / Tested 仅为静态源码扫描与历史人工覆写；本生成器不运行引擎、不读取本轮执行终态，不代表本轮 runtime PASS，也不代表测试覆盖率。**
-> 生成时间（输入源最新 mtime）：2026-12-12T04:23:37Z
+> 生成时间（输入源最新 mtime）：2026-12-13T01:56:23Z
 > 生成命令：python scripts/capability_closure.py
-> 源指纹（输入内容 sha256 前 16 hex）：599a66c7b6d9e46c
+> 源指纹（输入内容 sha256 前 16 hex）：c7cef3fead8ba37c
 > 输出确定性：同源指纹同字节（generated_at 为输入源最新 mtime；跨机 checkout 的 mtime 差异属 by-design，确定性以指纹为准）
 
 ## 概述
@@ -99,42 +99,42 @@
 | add | Y | Y | n | CLOSED ⚠ | 50 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/math.lua:121 |
 | ai_dialog | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/system.lua:671 |
 | assert | Y | Y | n | CLOSED | 7 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:463 |
-| auto | Y | Y | n | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1207 |
+| auto | Y | Y | n | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1209 |
 | bg | Y | Y | Y | CLOSED | 42 | - | - | ? | scripts/kag/commands/layer.lua:122 |
 | bgm | Y | Y | Y | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:498 |
 | blur | Y | Y | Y | CLOSED | 7 | web,win ⚠ | web ⚠ | VERIFIED ⚠ | scripts/kag/commands/transition.lua:293 |
 | br | Y | Y | n | CLOSED | 3 | - ⚠ | - ⚠ | VERIFIED（位置级） ⚠ | scripts/kag.lua:212 |
-| button | Y | Y | n | CLOSED ⚠ | 39 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1438 |
+| button | Y | Y | n | CLOSED ⚠ | 39 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1440 |
 | call | n | Y | n | EXTRA | 87 | - | - | ? | scripts/kag.lua:520 |
 | camera | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/transition.lua:503 |
 | cancel | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag.lua:222 |
 | capture_state | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/save.lua:261 |
-| ch | Y | Y | Y | CLOSED | 713 | - | - | ? | scripts/kag/commands/text.lua:651 |
+| ch | Y | Y | Y | CLOSED | 735 | - | - | ? | scripts/kag/commands/text.lua:653 |
 | chapter | Y | Y | Y | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:323 |
 | cl | Y | Y | Y | CLOSED | 14 | - | - | ? | scripts/kag/commands/layer.lua:185 |
 | clear | n | Y | Y | EXTRA | 3 | - | - | ? | scripts/kag.lua:352 |
 | clearscreen | n | Y | Y | EXTRA | - | - | - | ? | scripts/kag.lua:209 |
 | close | Y | Y | Y | CLOSED | 3 | - | - | ? | scripts/kag.lua:230 |
-| cps | Y | Y | n | CLOSED | 25 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1316 |
-| csd | Y | Y | Y | CLOSED | 9 | - | - | ? | scripts/kag/commands/character.lua:174 |
-| csl | Y | Y | Y | CLOSED | 14 | - | - | ? | scripts/kag/commands/character.lua:190 |
-| csp | Y | Y | Y | CLOSED | 27 | - | - | ? | scripts/kag/commands/character.lua:141 |
+| cps | Y | Y | n | CLOSED | 25 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1318 |
+| csd | Y | Y | Y | CLOSED | 10 | - | - | ? | scripts/kag/commands/character.lua:174 |
+| csl | Y | Y | Y | CLOSED | 15 | - | - | ? | scripts/kag/commands/character.lua:197 |
+| csp | Y | Y | Y | CLOSED | 29 | - | - | ? | scripts/kag/commands/character.lua:141 |
 | ct | n | Y | Y | EXTRA | 3 | - | - | ? | scripts/kag.lua:355 |
 | dec | Y | Y | n | CLOSED ⚠ | 19 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/math.lua:129 |
 | delay | Y | Y | n | CLOSED | 33 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:340 |
 | div | Y | Y | n | CLOSED ⚠ | 15 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/math.lua:124 |
-| edit | Y | Y | Y | CLOSED | 1 | - | - | ? | scripts/kag/commands/text.lua:2099 |
+| edit | Y | Y | Y | CLOSED | 1 | - | - | ? | scripts/kag/commands/text.lua:2101 |
 | emb | Y | Y | n | CLOSED | 16 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:103 |
-| end | n | Y | n | EXTRA | 373 | - | - | ? | scripts/kag.lua:86 |
-| endbutton | Y | Y | n | CLOSED | 32 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1472 |
+| end | n | Y | n | EXTRA | 384 | - | - | ? | scripts/kag.lua:86 |
+| endbutton | Y | Y | n | CLOSED | 32 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1474 |
 | endform | n | Y | n | EXTRA | 1 | - | - | ? | scripts/kag.lua:363 |
 | ending | Y | Y | n | CLOSED ⚠ | 25 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:339 |
 | endmacro | n | Y | n | EXTRA | 68 | - | - | ? | scripts/kag.lua:245 |
-| endselect | Y | Y | n | CLOSED | 27 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1617 |
+| endselect | Y | Y | n | CLOSED | 30 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1619 |
 | endtag | n | Y | n | EXTRA | 1 | - | - | ? | scripts/kag.lua:359 |
-| er | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/text.lua:1018 |
+| er | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/text.lua:1020 |
 | erasemacro | n | Y | n | EXTRA | 8 | - | - | ? | scripts/kag.lua:246 |
-| eval | Y | Y | n | CLOSED | 115 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:198 |
+| eval | Y | Y | n | CLOSED | 116 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:198 |
 | fade | Y | Y | Y | CLOSED | 3 | - | - | ? | scripts/kag/commands/transition.lua:576 |
 | fadebgm | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/audio.lua:177 |
 | fadeout | Y | Y | n | CLOSED ⚠ | 3 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:374 |
@@ -142,7 +142,7 @@
 | fg | Y | Y | Y | CLOSED | 4 | - | - | ? | scripts/kag/commands/layer.lua:158 |
 | flash | Y | Y | Y | CLOSED | 8 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/vfx.lua:383 |
 | flush_cache | n | Y | Y | EXTRA | 2 | - | - | ? | scripts/kag/commands/resource.lua:261 |
-| font | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/text.lua:1163 |
+| font | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/text.lua:1165 |
 | g | n | Y | n | EXTRA | 2 | - | - | ? | scripts/kag.lua:366 |
 | gallery | Y | Y | Y | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:307 |
 | get_texture | n | Y | Y | EXTRA | - | - | - | ? | scripts/kag/commands/resource.lua:233 |
@@ -152,11 +152,11 @@
 | i18n | Y | Y | n | CLOSED ⚠ | 62 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:648 |
 | image | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/layer.lua:219 |
 | inc | Y | Y | n | CLOSED | 30 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:445 |
-| input | Y | Y | Y | CLOSED | 2 | - | - | ? | scripts/kag/commands/text.lua:1757 |
+| input | Y | Y | Y | CLOSED | 2 | - | - | ? | scripts/kag/commands/text.lua:1759 |
 | is_loaded | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/resource.lua:242 |
 | is_pending | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/resource.lua:251 |
 | jump | n | Y | n | EXTRA | 189 | - | - | ? | scripts/kag.lua:509 |
-| l | Y | Y | Y | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED（位置级） ⚠ | scripts/kag/commands/text.lua:960 |
+| l | Y | Y | Y | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED（位置级） ⚠ | scripts/kag/commands/text.lua:962 |
 | layfade | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/layer.lua:339 |
 | layopt | Y | Y | Y | CLOSED | 1 | - | - | ? | scripts/kag/commands/layer.lua:313 |
 | layout | Y | Y | Y | CLOSED | 26 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/layout.lua:169 |
@@ -164,13 +164,13 @@
 | layout_slot | Y | Y | Y | CLOSED | 25 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/layout.lua:204 |
 | ld | Y | Y | Y | CLOSED | 3 | - | - | ? | scripts/kag.lua:400 |
 | listsaves | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/save.lua:499 |
-| live2d_expression | Y | Y | Y | CLOSED ⚠ | 11 | win ⚠ | win ⚠ | VERIFIED ⚠ | scripts/kag/commands/character.lua:218 |
-| live2d_hide | Y | Y | Y | CLOSED | 2 | - | - | ? | scripts/kag/commands/character.lua:262 |
-| live2d_lip_sync | Y | Y | Y | CLOSED ⚠ | 24 | win ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/character.lua:275 |
-| live2d_load | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/character.lua:239 |
-| live2d_motion | Y | Y | Y | CLOSED ⚠ | 12 | win ⚠ | win ⚠ | VERIFIED ⚠ | scripts/kag/commands/character.lua:228 |
-| live2d_show | Y | Y | Y | CLOSED | 2 | - | - | ? | scripts/kag/commands/character.lua:254 |
-| live2d_unload | Y | Y | Y | CLOSED | 1 | - | - | ? | scripts/kag/commands/character.lua:268 |
+| live2d_expression | Y | Y | Y | CLOSED ⚠ | 11 | win ⚠ | win ⚠ | VERIFIED ⚠ | scripts/kag/commands/character.lua:225 |
+| live2d_hide | Y | Y | Y | CLOSED | 2 | - | - | ? | scripts/kag/commands/character.lua:269 |
+| live2d_lip_sync | Y | Y | Y | CLOSED ⚠ | 24 | win ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/character.lua:282 |
+| live2d_load | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/character.lua:246 |
+| live2d_motion | Y | Y | Y | CLOSED ⚠ | 12 | win ⚠ | win ⚠ | VERIFIED ⚠ | scripts/kag/commands/character.lua:235 |
+| live2d_show | Y | Y | Y | CLOSED | 2 | - | - | ? | scripts/kag/commands/character.lua:261 |
+| live2d_unload | Y | Y | Y | CLOSED | 1 | - | - | ? | scripts/kag/commands/character.lua:275 |
 | load | Y | Y | Y | CLOSED | 65 | - | - | ? | scripts/kag/commands/save.lua:405 |
 | loadplace | Y | Y | Y | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/save.lua:530 |
 | macro | n | Y | n | EXTRA | 71 | - | - | ? | scripts/kag.lua:244 |
@@ -179,15 +179,15 @@
 | moveto | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/layer.lua:290 |
 | mul | Y | Y | n | CLOSED ⚠ | 11 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/math.lua:123 |
 | music | Y | Y | n | CLOSED ⚠ | 5 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:317 |
-| nameplate | Y | Y | n | CLOSED | 9 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:460 |
+| nameplate | Y | Y | n | CLOSED | 9 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:462 |
 | notify | Y | Y | n | CLOSED | 38 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:605 |
-| nvl | Y | Y | Y | CLOSED | 28 | - | - | ? | scripts/kag/commands/text.lua:1071 |
-| p | Y | Y | Y | CLOSED | 343 | - | - | ? | scripts/kag/commands/text.lua:1037 |
+| nvl | Y | Y | Y | CLOSED | 28 | - | - | ? | scripts/kag/commands/text.lua:1073 |
+| p | Y | Y | Y | CLOSED | 346 | - | - | ? | scripts/kag/commands/text.lua:1039 |
 | palette | Y | Y | n | CLOSED ⚠ | 29 | win ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/vfx.lua:468 |
 | particle_weather | Y | Y | Y | CLOSED | 3 | - | - | ? | scripts/kag/commands/vfx.lua:611 |
 | particles | Y | Y | Y | CLOSED | 3 | - | - | ? | scripts/kag/commands/vfx.lua:399 |
 | play | Y | Y | Y | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:470 |
-| playbgm | Y | Y | Y | CLOSED | 24 | - | - | ? | scripts/kag/commands/audio.lua:121 |
+| playbgm | Y | Y | Y | CLOSED | 25 | - | - | ? | scripts/kag/commands/audio.lua:121 |
 | playbgmstop | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/audio.lua:156 |
 | playse | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/audio.lua:225 |
 | playstop | Y | Y | Y | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:430 |
@@ -199,8 +199,8 @@
 | preload_transition | n | Y | Y | EXTRA | - | - | - | ? | scripts/kag/commands/resource.lua:287 |
 | prepare_load | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/save.lua:386 |
 | promote_transition_slot | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/resource.lua:301 |
-| pt | Y | Y | n | CLOSED | 17 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1250 |
-| push_backlog | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/text.lua:368 |
+| pt | Y | Y | n | CLOSED | 18 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1252 |
+| push_backlog | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/text.lua:370 |
 | quake | Y | Y | n | CLOSED | 3 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:424 |
 | quickmenu_auto | Y | n | n | CLOSED ⚠ | 2 | - ⚠ | - ⚠ | VERIFIED ⚠ | - |
 | quickmenu_config | Y | n | n | CLOSED ⚠ | 2 | - ⚠ | - ⚠ | VERIFIED ⚠ | - |
@@ -211,51 +211,51 @@
 | quickmenu_title | Y | n | n | CLOSED ⚠ | 2 | - ⚠ | - ⚠ | VERIFIED ⚠ | - |
 | r | Y | Y | Y | CLOSED | 3 | - ⚠ | - ⚠ | VERIFIED（位置级） ⚠ | scripts/kag.lua:291 |
 | random | Y | Y | n | CLOSED | 14 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:485 |
-| relocalize_backlog | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/text.lua:1640 |
-| relocalize_page | n | Y | Y | EXTRA | - | - | - | ? | scripts/kag/commands/text.lua:1698 |
+| relocalize_backlog | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/text.lua:1642 |
+| relocalize_page | n | Y | Y | EXTRA | - | - | - | ? | scripts/kag/commands/text.lua:1700 |
 | render | n | Y | Y | EXTRA | - | - | - | ? | scripts/kag/commands/video.lua:130 |
 | replay | Y | Y | n | CLOSED | 5 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:536 |
-| reset | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/text.lua:1231 |
+| reset | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/text.lua:1233 |
 | return_to_caller | n | Y | n | EXTRA | - | - | - | ? | scripts/kag.lua:536 |
 | rollback | Y | Y | n | CLOSED | 9 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:363 |
-| ruby | Y | Y | Y | CLOSED | 8 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1130 |
+| ruby | Y | Y | Y | CLOSED | 8 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1132 |
 | s | Y | Y | n | CLOSED | 7 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:306 |
 | save | Y | Y | Y | CLOSED | 112 | - | - | ? | scripts/kag/commands/save.lua:276 |
 | saveload | Y | Y | n | CLOSED | 12 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/save.lua:471 |
 | saveplace | Y | Y | n | CLOSED ⚠ | 7 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/save.lua:526 |
 | scroll | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/transition.lua:217 |
 | se | n | Y | Y | EXTRA | 6 | - | - | ? | scripts/kag.lua:446 |
-| sel | n | Y | n | EXTRA | 75 | - | - | ? | scripts/kag/commands/text.lua:1615 |
-| select | Y | Y | n | CLOSED ⚠ | 41 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1611 |
-| set | Y | Y | n | CLOSED | 243 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:427 |
+| sel | n | Y | n | EXTRA | 81 | - | - | ? | scripts/kag/commands/text.lua:1617 |
+| select | Y | Y | n | CLOSED ⚠ | 44 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1613 |
+| set | Y | Y | n | CLOSED | 247 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:427 |
 | setbgmvolume | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/audio.lua:390 |
 | setsevolume | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/audio.lua:395 |
 | setvoicevolume | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/audio.lua:400 |
 | shake | Y | Y | n | CLOSED | 2 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:420 |
 | showtext | n | Y | Y | EXTRA | 1 | - | - | ? | scripts/kag.lua:206 |
-| skip | Y | Y | n | CLOSED | 18 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1177 |
+| skip | Y | Y | n | CLOSED | 18 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1179 |
 | sma_anim | Y | Y | n | CLOSED | - | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/sma.lua:727 |
 | sma_ik | Y | Y | n | CLOSED | - | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/sma.lua:737 |
 | sma_play | Y | Y | n | CLOSED | 6 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/sma.lua:716 |
 | sma_stop | Y | Y | n | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/sma.lua:751 |
 | sma_variant | Y | Y | n | CLOSED | - | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/sma.lua:745 |
-| sprite_fade | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/text.lua:508 |
-| sprite_move | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/text.lua:548 |
-| sprite_scale | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/text.lua:587 |
-| sprite_swap | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/text.lua:629 |
+| sprite_fade | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/text.lua:510 |
+| sprite_move | Y | Y | Y | CLOSED | 5 | - | - | ? | scripts/kag/commands/text.lua:550 |
+| sprite_scale | Y | Y | Y | CLOSED | 6 | - | - | ? | scripts/kag/commands/text.lua:589 |
+| sprite_swap | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/text.lua:631 |
 | steam_achievement | Y | Y | Y | CLOSED | 5 | - ⚠ | - ⚠ | ? ⚠ | scripts/kag/commands/system.lua:748 |
 | stopbgm | Y | Y | Y | CLOSED | 8 | - | - | ? | scripts/kag/commands/audio.lua:143 |
 | stopse | Y | Y | Y | CLOSED | 7 | - | - | ? | scripts/kag/commands/audio.lua:245 |
 | stopvideo | Y | Y | Y | CLOSED ⚠ | 4 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/video.lua:124 |
 | stopvoice | Y | Y | Y | CLOSED | 1 | - | - | ? | scripts/kag/commands/audio.lua:340 |
 | sub | Y | Y | n | CLOSED ⚠ | 8 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/math.lua:122 |
-| text | Y | Y | Y | CLOSED ⚠ | 70 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:887 |
-| textbox | Y | Y | Y | CLOSED | 9 | - | - | ? | scripts/kag/commands/text.lua:417 |
-| textspeed | Y | Y | n | CLOSED | 42 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1312 |
+| text | Y | Y | Y | CLOSED ⚠ | 70 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:889 |
+| textbox | Y | Y | Y | CLOSED | 10 | - | - | ? | scripts/kag/commands/text.lua:419 |
+| textspeed | Y | Y | n | CLOSED | 42 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1314 |
 | trans | Y | Y | Y | CLOSED ⚠ | 17 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/transition.lua:300 |
 | tween | Y | Y | Y | CLOSED | 15 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/tween.lua:201 |
-| typewriter | Y | Y | n | CLOSED ⚠ | 7 | win ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1370 |
-| typewriter_sound | Y | Y | n | CLOSED ⚠ | 6 | - ⚠ | - ⚠ | ? ⚠ | scripts/kag/commands/text.lua:1384 |
+| typewriter | Y | Y | n | CLOSED ⚠ | 7 | win ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1372 |
+| typewriter_sound | Y | Y | n | CLOSED ⚠ | 6 | - ⚠ | - ⚠ | ? ⚠ | scripts/kag/commands/text.lua:1386 |
 | unlock | Y | Y | n | CLOSED | 55 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:373 |
 | update | n | Y | n | EXTRA | - | - | - | ? | scripts/kag/commands/tween.lua:165 |
 | vfx | Y | Y | Y | CLOSED | 13 | - | - | ? | scripts/kag/commands/vfx.lua:292 |
@@ -263,7 +263,7 @@
 | vibrate | Y | Y | Y | CLOSED | 13 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/vfx.lua:512 |
 | video | Y | Y | Y | CLOSED | 13 | - | - | ? | scripts/kag/commands/video.lua:62 |
 | voice | Y | Y | Y | CLOSED | 4 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:436 |
-| voice_off | Y | Y | n | CLOSED | 3 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1221 |
+| voice_off | Y | Y | n | CLOSED | 3 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/text.lua:1223 |
 | voice_wait | Y | Y | n | CLOSED | 5 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag.lua:300 |
 | wait | Y | Y | n | CLOSED | 70 | - ⚠ | - ⚠ | VERIFIED ⚠ | scripts/kag/commands/system.lua:51 |
 | wait_click | n | Y | n | EXTRA | - | - | - | ? | scripts/kag.lua:326 |
@@ -600,13 +600,13 @@
 - preload_transition - scripts/kag/commands/resource.lua:287；B:api-helper-export（已注册但无合约条目）
 - prepare_load - scripts/kag/commands/save.lua:386；B:api-helper-export（已注册但无合约条目）
 - promote_transition_slot - scripts/kag/commands/resource.lua:301；B:api-helper-export（已注册但无合约条目）
-- push_backlog - scripts/kag/commands/text.lua:368；B:api-helper-export（已注册但无合约条目）
-- relocalize_backlog - scripts/kag/commands/text.lua:1640；B:api-helper-export（已注册但无合约条目）
-- relocalize_page - scripts/kag/commands/text.lua:1698；B:api-helper-export（已注册但无合约条目）
+- push_backlog - scripts/kag/commands/text.lua:370；B:api-helper-export（已注册但无合约条目）
+- relocalize_backlog - scripts/kag/commands/text.lua:1642；B:api-helper-export（已注册但无合约条目）
+- relocalize_page - scripts/kag/commands/text.lua:1700；B:api-helper-export（已注册但无合约条目）
 - render - scripts/kag/commands/video.lua:130；B:api-helper-export（已注册但无合约条目）
 - return_to_caller - scripts/kag.lua:536；A:user-command-missing-contract（已注册但无合约条目）
 - se - scripts/kag.lua:446；A:user-command-missing-contract（已注册但无合约条目）
-- sel - scripts/kag/commands/text.lua:1615；B:api-helper-export（已注册但无合约条目）
+- sel - scripts/kag/commands/text.lua:1617；B:api-helper-export（已注册但无合约条目）
 - showtext - scripts/kag.lua:206；A:user-command-missing-contract（已注册但无合约条目）
 - update - scripts/kag/commands/tween.lua:165；B:api-helper-export（已注册但无合约条目）
 - wait_click - scripts/kag.lua:326；A:user-command-missing-contract（已注册但无合约条目）
@@ -614,11 +614,11 @@
 ## 私有辅助（_ 前缀，注册但不属命令面）
 
 - _clear_runtime_state - vfx.lua:606
-- _hideHr - text.lua:997
+- _hideHr - text.lua:999
 - _postfx - vfx.lua:287
-- _relocalizeCC - text.lua:1681
-- _relocalizeChoices - text.lua:1656
-- _renderNameplate - text.lua:473
+- _relocalizeCC - text.lua:1683
+- _relocalizeChoices - text.lua:1658
+- _renderNameplate - text.lua:475
 - _safeScenePath - save.lua:35
 
 ## 数据与判级局限（v5）

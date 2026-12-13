@@ -159,7 +159,9 @@ end
 --    parse < 10s, run < 10s, full stream walked (no premature halt).
 -- ---------------------------------------------------------------------------
 do
-    local kag_orig = package.loaded["kag"]
+    -- Load the public command contracts before substituting the counting
+    -- handlers. A standalone run cannot rely on an earlier suite doing it.
+    local kag_orig = require("kag")
     local kmock = {}
     kmock.ch = function(ctx, p) ctx._ch = (ctx._ch or 0) + 1 end
     kmock.p  = function() end

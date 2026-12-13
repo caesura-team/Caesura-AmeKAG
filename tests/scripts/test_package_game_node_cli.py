@@ -66,6 +66,14 @@ class PackageGameCliTest(unittest.TestCase):
         self.assertTrue((self.out_path / "demo" / "first_vn" / "story.ks").exists())
         self.assertTrue((self.out_path / "MANIFEST.txt").exists())
         self.assertTrue((self.out_path / "scripts" / "index.json").exists())
+        # The Lua index is the browser's runtime contract. The host's
+        # development utilities and local caches must not be shipped.
+        for base in (ROOT / "web/dist", self.out_path):
+            scripts = base / "scripts"
+            modules = json.loads((scripts / "index.json").read_text(encoding="utf-8"))
+            expected = {"index.json"} | {key.replace(".", "/") + ".lua" for key in modules}
+            actual = {path.relative_to(scripts).as_posix() for path in scripts.rglob("*") if path.is_file()}
+            self.assertEqual(actual, expected, str(base))
 
         offline = (self.out_path / 'offline-assets.js').read_text(encoding='utf-8')
         prefix = 'self.__CAESURA_OFFLINE_MANIFEST__ = '
@@ -599,6 +607,17 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         import hashlib
         for file, digest in profile["bundle_files"].items():
             self.assertEqual(hashlib.sha256((self.out / file).read_bytes()).hexdigest(), digest, file)
+
+    def test_unprofiled_tool_or_bytecode_cannot_be_forwarded_by_offline_export(self):
+        scripts = self.fixture / "web/dist/scripts"
+        for name in ("private-helper.py", "eas/__pycache__/local.cpython-312.pyc"):
+            with self.subTest(name=name):
+                stray = scripts / name
+                stray.parent.mkdir(parents=True, exist_ok=True)
+                stray.write_bytes(b"machine-local tool")
+                self.unchanged(self.cli(self.project), "Unexpected Web runtime script: scripts/" + name)
+                self.assertEqual(stray.read_bytes(), b"machine-local tool")
+                stray.unlink()
 
     def test_modified_built_runtime_rejects_before_replacing_output(self):
         with (self.fixture / "web/dist/scripts/capability_runtime.lua").open("a", encoding="utf-8") as stream:

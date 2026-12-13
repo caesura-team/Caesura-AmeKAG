@@ -45,6 +45,11 @@ public:
 
 class RestoreTextures final : public TextureManager {
 public:
+    void getTextureSizeById(uint32_t id, uint16_t& width, uint16_t& height) const override {
+        if (id == 93) throw std::runtime_error("injected size failure");
+        width = id == 90 ? 840 : 0;
+        height = id == 90 ? 980 : 0;
+    }
     bool describeTexture(uint32_t id, TextureSourceInfo& output) const override {
         if (id == 90) {
             output = {TextureSourceKind::Asset, "assets/background.bmp", {}};
@@ -175,6 +180,21 @@ TEST_CASE("U11 RestoreBinding: discard and failed materialization consume owners
         assert(Restore.materialize_image(ticket) == nil)
     )lua");
     CHECK(fixture.textures.uploads == 2);
+}
+
+TEST_CASE("RestoreBinding: character size uses the texture cache without another read or upload") {
+    RestoreFixture fixture;
+    fixture.run(R"lua(
+        local w,h = Restore.texture_size(90)
+        assert(w == 840 and h == 980)
+        for _, id in ipairs({0,-1,1.5,4294967296,"90",false,92,93}) do
+            local value,err = Restore.texture_size(id)
+            assert(value == nil and type(err) == "string")
+        end
+        assert(Restore.texture_size(90) == 840)
+    )lua");
+    CHECK(fixture.reader.reads == 0);
+    CHECK(fixture.textures.uploads == 0);
 }
 
 TEST_CASE("U11 RestoreBinding: exposes serializable origins and rejects unknown textures") {

@@ -117,6 +117,9 @@ end
 --  original command/param-only behaviour.
 function lsp.completion(lineText, cursorCol)
     local items = {}
+    if type(cursorCol) == "number" then
+        lineText = lineText:sub(1, math.max(0, cursorCol - 1))
+    end
     -- command-name context: "[ch " -> params; "[c" -> commands
     local openBracket = lineText:find("[", 1, true)
     if not openBracket then return items end
@@ -127,7 +130,7 @@ function lsp.completion(lineText, cursorCol)
     -- param completion.
     local afterName = afterBracket:match("^%s*[%w_]+(.*)$")
     local nameComplete = afterName ~= nil
-        and (afterName:sub(1, 1) == " " or afterName:sub(1, 1) == "]")
+        and (afterName:match("^%s") or afterName:sub(1, 1) == "]")
     if not cmdName or not nameComplete then
         -- prefix of a command name: "[ch" or "[pla"
         local prefix = afterBracket:match("^%s*([%w_]*)")
@@ -159,8 +162,8 @@ function lsp.completion(lineText, cursorCol)
     -- suggestions below instead of returning empty.
     local EXPR_CMDS = { ["if"] = true, ["while"] = true, eval = true, emb = true }
     if not specs and not EXPR_CMDS[cmdName] then return items end
-    -- prefix after the command name (leading space consumed)
-    local prefix = (afterName or ""):match("^%s*([%w_]*)")
+    -- Only the key being typed matters, including after earlier parameters.
+    local prefix = afterName:match("%s([%w_]*)$") or ""
     if specs then
         local function add_param(pname, spec, alias_of)
             if prefix ~= "" and pname:find(prefix, 1, true) ~= 1 then return end
@@ -171,7 +174,7 @@ function lsp.completion(lineText, cursorCol)
             items[#items + 1] = {label=pname, kind=KIND.Field, detail=detail, insertText=pname .. "="}
         end
         for pname, spec in pairs(specs) do
-            if pname ~= "_meta" then
+            if pname:sub(1, 1) ~= "_" then
                 add_param(pname, spec)
                 for _, alias in ipairs(spec.aliases or {}) do
                     if not specs[alias] then add_param(alias, spec, pname) end
@@ -183,16 +186,12 @@ function lsp.completion(lineText, cursorCol)
     -- suggest the variable table prefixes (f./sf./tf./mp./lf.), filtered by
     -- the current word prefix. Cursor column optional; without it the scan
     -- falls back to the whole line so a CLI caller sees the same hints.
-    local upToCursor = lineText
-    if type(cursorCol) == "number" then
-        upToCursor = lineText:sub(1, math.max(0, cursorCol - 1))
-    end
-    local inExpr = upToCursor:find("${", 1, true) ~= nil
-        or upToCursor:match("%f[%w]exp%s*=") ~= nil
+    local inExpr = lineText:find("${", 1, true) ~= nil
+        or lineText:match("%f[%w]exp%s*=") ~= nil
     if inExpr then
         -- filter by the word being typed AT the cursor (not the param-name
         -- prefix): e.g. [if exp="f -> "f", [ch text="hp ${t -> "t".
-        local wordPrefix = upToCursor:match("([%w_]*)$") or ""
+        local wordPrefix = lineText:match("([%w_]*)$") or ""
         for _, tbl in ipairs({ "f", "sf", "tf", "mp", "lf" }) do
             if wordPrefix == "" or tbl:find(wordPrefix, 1, true) == 1 then
                 items[#items + 1] = {
@@ -272,6 +271,7 @@ end
 function lsp.diagnostics(text)
     local issues = {}
     if not text or text == "" then return issues end
+    if text:sub(1, 3) == "\239\187\191" then text = text:sub(4) end
     local ok, tokens = pcall(tokenizer.parse_with_offsets, text)
     if not ok or not tokens then return issues end
 
@@ -290,9 +290,12 @@ function lsp.diagnostics(text)
     end
 
     local contracts = schemaModule.dumpContracts()
-    local function addIssue(line, col, message, severity)
+    local normalize = require("kag.compiler").normalize_params
+    -- Columns are one-based UTF-8 byte positions like definition/rename.
+    local function addIssue(offset, message, severity)
+        local line = lineOf(offset)
         issues[#issues + 1] = {
-            line = line, col = col or 1,
+            line = line, col = offset - lineStarts[line] + 1,
             message = message, severity = severity or 1,
         }
     end
@@ -302,18 +305,13 @@ function lsp.diagnostics(text)
     -- instead of reporting clean. Comments are consumed by the grammar's
     -- skip, so a scene ending in "; done" does not false-positive.
     local consumed = tokens[#tokens] and tokens[#tokens].end_offset or 0
-    if consumed > 0 then
-        local tail = text:sub(consumed + 1)
-        while true do
-            local stripped = tail:gsub("^%s*;[^\r\n]*", "")
-            if stripped == tail then break end
-            tail = stripped
-        end
-        local first = tail:find("%S")
-        if first then
-            addIssue(lineOf(consumed + first), 1,
-                "parse stream stopped before end of input", 1)
-        end
+    local first = text:find("%S", consumed + 1)
+    while first and text:byte(first) == 59 do -- ';' comment
+        local eol = text:find("[\r\n]", first + 1)
+        first = eol and text:find("%S", eol + 1)
+    end
+    if first then
+        addIssue(first, "parse stream stopped before end of input", 1)
     end
 
     for _, tok in ipairs(tokens) do
@@ -351,7 +349,7 @@ function lsp.diagnostics(text)
                             "=ks_expr_check", "t", {})
                     end
                     if not fn then
-                        addIssue(lineOf(tok.offset), 1,
+                        addIssue(tok.offset,
                             "expression in [" .. cmd .. "] does not compile: " .. exp, 1)
                     end
                 end
@@ -362,7 +360,7 @@ function lsp.diagnostics(text)
             -- runtime (Schema.checkInterp). Flag each failed span so a
             -- bad interpolation fails in the editor instead of silently
             -- rendering the verbatim ${...} at run time. Reported at the
-            -- command's offset/col 1, matching the exp= check above.
+            -- command's offset, matching the exp= check above.
             if specs then
                 local supplied = {}
                 for _, pair in ipairs(tok.params or {}) do
@@ -391,7 +389,7 @@ function lsp.diagnostics(text)
                             local problems = schemaModule.checkInterp(pval)
                             if problems then
                                 for _, pr in ipairs(problems) do
-                                    addIssue(lineOf(tok.offset), 1,
+                                    addIssue(tok.offset,
                                         "[" .. cmd .. "] " .. pname .. " " .. pr.error, pr.severity or 1)
                                 end
                             end
@@ -401,16 +399,16 @@ function lsp.diagnostics(text)
             end
             if specs then
                 local present = {}
-                for _, pair in ipairs(tok.params or {}) do
-                    if type(pair) == "table" and type(pair[1]) == "string" then
-                        local _, canonical = parameter_contract(specs, pair[1])
-                        present[canonical or pair[1]] = true
+                for name in pairs(normalize(cmd, tok.params)) do
+                    if type(name) == "string" then
+                        local _, canonical = parameter_contract(specs, name)
+                        present[canonical or name] = true
                     end
                 end
                 -- required params
                 for pname, spec in pairs(specs) do
                     if pname ~= "_meta" and spec.required and not present[pname] then
-                        addIssue(lineOf(tok.offset), 1,
+                        addIssue(tok.offset,
                             "[" .. cmd .. "] missing required param '" .. pname .. "'", 1)
                     end
                 end
@@ -421,7 +419,7 @@ function lsp.diagnostics(text)
                         if present[name] then found = true break end
                     end
                     if not found then
-                        addIssue(lineOf(tok.offset), 1,
+                        addIssue(tok.offset,
                             "[" .. cmd .. "] requires one of {"
                             .. table.concat(specs._require_any, ",") .. "}", 1)
                     end
@@ -438,7 +436,7 @@ function lsp.diagnostics(text)
                 --     metadata are not params)
                 --   - flow commands      (no contract entry -> specs nil,
                 --     so they route to the unknown-command branch above)
-                -- Warning (severity 2), line = command's own line, col 1,
+                -- Warning (severity 2), at the command's own position,
                 -- matching the exp/interp checks. Sorted for determinism.
                 local unknown = {}
                 for _, pair in ipairs(tok.params or {}) do
@@ -466,7 +464,7 @@ function lsp.diagnostics(text)
                         if target then
                             hint = "（KAG3 别名：建议用 " .. target .. "= 代替 " .. pname .. "=）"
                         end
-                        addIssue(lineOf(tok.offset), 1,
+                        addIssue(tok.offset,
                             "unknown param '" .. pname .. "' for [" .. cmd .. "]" .. hint, 2)
                     end
                 end
@@ -474,7 +472,7 @@ function lsp.diagnostics(text)
                 -- unknown command (not flow, not alias): warn like ks_check
                 local known = ensure_index()[cmd]
                 if not known then
-                    addIssue(lineOf(tok.offset), 1,
+                    addIssue(tok.offset,
                         "unknown KAG command '" .. cmd .. "' (will render as text)", 2)
                 end
             end

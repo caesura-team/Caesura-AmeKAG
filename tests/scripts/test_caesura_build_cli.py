@@ -605,6 +605,10 @@ class TestGameOnlyBuild(unittest.TestCase):
         stray = [p.name for p in (self.out / "scripts").rglob("*")
                  if p.is_file() and p.suffix.lower() in caesura_build.DEV_SCRIPT_SUFFIXES]
         self.assertEqual(stray, [], "dev-only files leaked into the player package")
+        for tool in ("eas/simulator_cwd_probe.c", "release_input_policy.json", "validation_profiles.json",
+                     "schemas/validation-evidence.schema.json", "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt"):
+            self.assertFalse((self.out / "scripts" / tool).exists(), tool)
+        self.assertTrue((self.out / "scripts/kag/init.lua").is_file())
 
     def test_no_stray_dash_p_directory_in_package(self):
         """t24 sentinel: compiler.lua's Windows 'mkdir -p' defect was fixed in

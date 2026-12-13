@@ -1,28 +1,18 @@
-import { useEffect, useState } from 'react'
-import { request, type StudioBridge, type StudioCheckReport, type StudioCheckTarget, type StudioWorkspace } from './bridge'
+import { useState } from 'react'
+import type { StudioCheckTarget, StudioWorkspace } from './bridge'
+import type { ProjectChecks } from './projectChecks'
 
 const severityLabel = { error: '错误', warning: '警告', info: '提示' }
 
-export function ProblemsView({ bridge, project, onClose, onNavigate }: {
-  bridge: StudioBridge
+export function ProblemsView({ checks, project, onClose, onNavigate }: {
+  checks: ProjectChecks
   project: StudioWorkspace
   onClose: () => void
   onNavigate: (path: string, line: number, column?: number) => void
 }) {
   const [target, setTarget] = useState<StudioCheckTarget>('native')
-  const [generation, setGeneration] = useState(0)
-  const [result, setResult] = useState<{ report: StudioCheckReport } | { error: string }>()
-
-  useEffect(() => {
-    const check = bridge.checkProject
-    if (!check) return
-    let superseded = false
-    void request(() => check(project.sessionId, target)).then((reply) => {
-      if (!superseded) setResult(reply.ok ? { report: reply.value } : { error: reply.error.message })
-    })
-    return () => { superseded = true }
-  }, [bridge, project.sessionId, target, generation])
-
+  const current = checks.reports[target]
+  const result = current?.pending ? undefined : current
   const report = result && 'report' in result ? result.report : undefined
   return (
     <div className="studio-dialog-backdrop">
@@ -33,17 +23,15 @@ export function ProblemsView({ bridge, project, onClose, onNavigate }: {
           <div className="studio-dialog-actions">
             <label>检查目标
               <select value={target} onChange={(event) => {
-                setResult(undefined)
-                setTarget(event.target.value as StudioCheckTarget)
+                const next = event.target.value as StudioCheckTarget
+                setTarget(next)
+                void checks.run(next)
               }}>
                 <option value="native">本机游戏</option>
                 <option value="web">Web 游戏</option>
               </select>
             </label>
-            <button type="button" disabled={!result} onClick={() => {
-              setResult(undefined)
-              setGeneration((value) => value + 1)
-            }}>重新检查</button>
+            <button type="button" disabled={!result} onClick={() => void checks.run(target)}>重新检查</button>
             <button type="button" autoFocus onClick={onClose}>返回编辑器</button>
           </div>
         </header>

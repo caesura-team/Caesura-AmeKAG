@@ -1,6 +1,7 @@
 """Run a validation command and finish its owned process tree before returning."""
 from __future__ import annotations
 
+from concurrent.futures import CancelledError
 import os
 import math
 from pathlib import Path
@@ -215,7 +216,8 @@ def _cleanup_posix_group(process: subprocess.Popen) -> None:
 def run_owned_command(argv: Sequence[str], cwd: str | Path, stdout: BinaryIO,
                       stderr: BinaryIO, timeout: float, *,
                       env: Mapping[str, str] | None = None,
-                      on_process_exit: Callable[[int], None] | None = None) -> int:
+                      on_process_exit: Callable[[int], None] | None = None,
+                      cancelled: Callable[[], bool] | None = None) -> int:
     """Return the command's exit code only after its remaining children stop.
 
     TimeoutExpired names the original argv. KeyboardInterrupt is propagated
@@ -226,6 +228,8 @@ def run_owned_command(argv: Sequence[str], cwd: str | Path, stdout: BinaryIO,
     An optional parent-local notification follows the retained Popen wait and
     precedes cleanup. It is not passed to the child, does not assert cleanup,
     and exceptions from it still unwind through the original cleanup below.
+    A caller that supplies a cancellation probe receives CancelledError after
+    owned-tree cleanup. Other callers retain their single timed wait.
     """
     command = list(argv)
     if not command or not all(isinstance(arg, str) for arg in command):
@@ -234,15 +238,21 @@ def run_owned_command(argv: Sequence[str], cwd: str | Path, stdout: BinaryIO,
         raise ValueError("timeout must be positive")
     if on_process_exit is not None and not callable(on_process_exit):
         raise ValueError("on_process_exit must be callable")
+    if cancelled is not None and not callable(cancelled):
+        raise ValueError("cancelled must be callable")
     if os.name == "nt" and Path(command[0]).suffix.lower() in {".cmd", ".bat"}:
         raise ValueError("Use an executable rather than a Windows shell wrapper")
 
+    if cancelled is not None and cancelled():
+        raise CancelledError()
     process = None
     job = _WindowsJob() if os.name == "nt" else None
     started = time.monotonic()
     try:
         if job is not None:
-            launcher = [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+            # The helper can run inside a read-only Studio installation.
+            # The command's own -B applies only to its child interpreter.
+            launcher = [sys.executable, "-I", "-B", "-S", str(Path(__file__).resolve()),
                         "--owned-launcher", *command]
             process = subprocess.Popen(
                 launcher, cwd=cwd, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
@@ -257,7 +267,16 @@ def run_owned_command(argv: Sequence[str], cwd: str | Path, stdout: BinaryIO,
                 shell=False, start_new_session=True, env=env,
             )
         try:
-            exit_code = process.wait(timeout=max(0, timeout - (time.monotonic() - started)))
+            while True:
+                if cancelled is not None and cancelled():
+                    raise CancelledError()
+                remaining = max(0, timeout - (time.monotonic() - started))
+                try:
+                    exit_code = process.wait(timeout=remaining if cancelled is None else min(remaining, 0.05))
+                    break
+                except subprocess.TimeoutExpired:
+                    if cancelled is None or time.monotonic() - started >= timeout:
+                        raise
             if on_process_exit is not None:
                 on_process_exit(exit_code)
             return exit_code

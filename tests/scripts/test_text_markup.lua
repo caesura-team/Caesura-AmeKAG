@@ -30,6 +30,30 @@ local TextCommands = require("kag.commands.text")
 local Schema = require("kag.schema")
 local layers = require("layers")
 
+-- A full line that already fits needs only a result table and a line.
+-- The general line breaker still owns wrapping, spaces and custom metrics.
+do
+    local sample = ("同é文「Hi」\t"):rep(4) .. "end"
+    local options = {font_size=20, max_width=1600}
+    local expected = TextLayout.measure(sample,options)
+    local earlier = TextLayout.wrap(sample, options)
+    earlier[1].text = "mutated"
+    local was_running = collectgarbage("isrunning")
+    collectgarbage("stop")
+    local before = collectgarbage("count")
+    local latest
+    for i=1,128 do latest=TextLayout.wrap(sample, options) end
+    local kb = collectgarbage("count") - before
+    if was_running then collectgarbage("restart") end
+    check("fitting lines do not rebuild glyph records",kb < 128)
+    check("UTF-8 inline widths and independent results",#latest==1 and latest[1].text==sample
+        and latest[1].width==expected and latest[1]~=earlier[1])
+    local custom = TextLayout.wrap("abc", {max_width=20,measure_char=function() return 10 end})
+    check("custom width still wraps",#custom==2 and custom[1].text=="ab" and custom[2].text=="c")
+    local trimmed = TextLayout.wrap("  a  \n\tb\t",options)
+    check("layout boundaries still trim both lines",#trimmed==2 and trimmed[1].text=="a" and trimmed[2].text=="b")
+end
+
 -- ---------------------------------------------------------------------------
 -- 1. parse_markup
 -- ---------------------------------------------------------------------------

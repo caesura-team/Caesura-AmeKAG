@@ -832,6 +832,14 @@ jobs:
         cd editor
         npm ci --no-audit --no-fund
         npm run build
+    - name: Exercise Studio services with the installed Windows engine
+      shell: pwsh
+      run: |
+        $env:CAESURA_TEST_ENGINE = Join-Path $env:RUNNER_TEMP 'studio-host-engine'
+        cmake --install build --config Release --prefix "$env:CAESURA_TEST_ENGINE"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        npm --prefix editor run test:electron
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Validate final Windows ZIP outside the checkout
       id: package
       shell: pwsh
@@ -983,6 +991,12 @@ jobs:
         cd editor
         npm ci --no-audit --no-fund
         npm run build
+    - name: Exercise Studio services with the installed Linux engine
+      run: |
+        set -euo pipefail
+        export CAESURA_TEST_ENGINE="$RUNNER_TEMP/studio-host-engine"
+        cmake --install build --config Release --prefix "$CAESURA_TEST_ENGINE"
+        npm --prefix editor run test:electron
     - name: Download and verify pinned AppImage builder and runtime
       env:
         APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
@@ -1134,6 +1148,12 @@ jobs:
         cd editor
         npm ci --no-audit --no-fund
         npm run build
+    - name: Exercise Studio services with the installed macOS engine
+      run: |
+        set -euo pipefail
+        export CAESURA_TEST_ENGINE="$RUNNER_TEMP/studio-host-engine"
+        cmake --install build --config Release --prefix "$CAESURA_TEST_ENGINE"
+        npm --prefix editor run test:electron
     - name: Validate final macOS TGZ and DMG outside the checkout
       id: package
       run: |

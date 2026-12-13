@@ -41,9 +41,77 @@ local function deep_copy(orig, copies)
 end
 
 -- Private, weakly keyed work buffers never become part of a snapshot and
--- never change the live maps. Each capture still scans every live entry:
--- existing-value edits and removals must be observed, not just appends.
+-- never change the live maps. Once a map is exposed we must check every
+-- entry, including removals and edits to previously true values.
 local seen_cache = setmetatable({}, { __mode = "k" })
+
+-- A fresh Web drive may advance many pages before publishing its first
+-- context. While the marks have never escaped, only mark_seen can add to
+-- them. A read, iteration, replacement or publication permanently releases
+-- that ownership. Save/load and callers then see ordinary mutable tables.
+local batches = setmetatable({}, { __mode = "k" })
+local batch_mt = {}
+
+function snapshot.end_seen_batch(ctx)
+    local batch = batches[ctx]
+    if not batch then return end
+    batches[ctx] = nil
+    if getmetatable(ctx) == batch_mt then setmetatable(ctx, nil) end
+    if rawget(ctx, "seen_scenes") == nil then rawset(ctx, "seen_scenes", batch.marks) end
+end
+
+function batch_mt.__index(ctx, key)
+    if key == "seen_scenes" then
+        snapshot.end_seen_batch(ctx)
+        return rawget(ctx, key)
+    end
+end
+
+function batch_mt.__newindex(ctx, key, value)
+    if key == "seen_scenes" then snapshot.end_seen_batch(ctx) end
+    rawset(ctx, key, value)
+end
+
+function batch_mt.__pairs(ctx)
+    snapshot.end_seen_batch(ctx)
+    return next, ctx, nil
+end
+
+function snapshot.begin_seen_batch(ctx)
+    assert(getmetatable(ctx) == nil and rawget(ctx, "seen_scenes") == nil)
+    batches[ctx] = { marks = {}, additions = {} }
+    setmetatable(ctx, batch_mt)
+end
+
+local function owned_batch(ctx)
+    local batch = batches[ctx]
+    if batch and (rawget(ctx, "seen_scenes") ~= nil or getmetatable(ctx) ~= batch_mt) then
+        snapshot.end_seen_batch(ctx)
+        return nil
+    end
+    return batch
+end
+
+function snapshot.mark_seen(ctx, scene, index)
+    local batch = owned_batch(ctx)
+    if batch and type(scene) == "string" and index >= 1 and index <= 2147483647 and index % 1 == 0 then
+        local flags = batch.marks[scene]
+        if not flags then
+            flags = {}
+            batch.marks[scene], batch.additions[scene] = flags, {}
+        end
+        if not flags[index] then
+            local added = batch.additions[scene]
+            added[#added + 1] = index
+            flags[index] = true
+        end
+        return
+    end
+    ctx.seen_scenes = ctx.seen_scenes or {}
+    local flags = ctx.seen_scenes[scene]
+    if type(flags) ~= "table" then flags = {}; ctx.seen_scenes[scene] = flags end
+    flags[index] = true
+end
 
 local function set_seen_bit(cache, index, present)
     local block, mask = (index - 1) // 64, 1 << ((index - 1) % 64)
@@ -67,21 +135,23 @@ local function set_seen_bit(cache, index, present)
     end
 end
 
-local function pack_seen_flags(flags)
+local function pack_seen_flags(flags, additions)
     local cache = seen_cache[flags]
         or { flags = {}, count = 0, words = {}, slots = {}, blocks = {}, chunks = {}, packed = "" }
     local cached_flags=cache.flags
     local added, count = {}, 0
-    for index, value in next, flags do
-        count = count + 1
-        -- The private map contains only true entries; next never yields nil
-        -- values. Equality proves both "already known" and "still true" in
-        -- one comparison, while every changed/new value still validates.
-        if cached_flags[index] ~= value then
-            if value ~= true then return nil end
-            if type(index) ~= "number" or index % 1 ~= 0
-                or index < 1 or index > 2147483647 then return nil end
-            added[#added + 1] = index
+    if additions and seen_cache[flags] then
+        added, count = additions, cache.count + #additions
+    else
+        -- Includes the first capture and recovery after an encoding error.
+        for index, value in next, flags do
+            count = count + 1
+            if cached_flags[index] ~= value then
+                if value ~= true then return nil end
+                if type(index) ~= "number" or index % 1 ~= 0
+                    or index < 1 or index > 2147483647 then return nil end
+                added[#added + 1] = index
+            end
         end
     end
     local removed = count ~= cache.count + #added
@@ -97,19 +167,24 @@ local function pack_seen_flags(flags)
     if removed or #added > 0 then cache.packed = table.concat(cache.chunks) end
     cache.count = count
     seen_cache[flags] = cache
+    if additions then
+        for i = #additions, 1, -1 do additions[i] = nil end
+    end
     return cache.packed
 end
 
 -- Standard maps use immutable sparse 64-bit block strings. Unchanged scenes
 -- share that immutable encoding across snapshots. Nonstandard graphs retain
 -- the original deep-copy behavior, including aliases and arbitrary values.
-local function pack_seen(seen)
+local function pack_seen(ctx)
+    local batch = owned_batch(ctx)
+    local seen = batch and batch.marks or ctx.seen_scenes
     if type(seen) ~= "table" then return nil end
     local packed, visited = {}, {}
     for scene, flags in next, seen do
         if type(scene) ~= "string" or type(flags) ~= "table" or visited[flags] then return nil end
         visited[flags] = true
-        local bytes = pack_seen_flags(flags)
+        local bytes = pack_seen_flags(flags, batch and batch.additions[scene])
         if not bytes then return nil end
         packed[scene] = bytes
     end
@@ -207,7 +282,7 @@ function snapshot.capture(ctx)
         resume_page_wait = ctx._executing_command == "p",
         call_stack = deep_copy(ctx.call_stack),
         control = require("kag.save_state").capture_control(ctx),
-        _seen_blocks = pack_seen(ctx.seen_scenes),
+        _seen_blocks = pack_seen(ctx),
         backlog_len = type(ctx.backlog) == "table" and #ctx.backlog or 0,
         text_speed = ctx.text_speed,
         skip_mode = ctx.skip_mode,

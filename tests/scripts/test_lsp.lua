@@ -42,6 +42,17 @@ for _, it in ipairs(cp) do
 end
 check("completion includes text param", hasText)
 
+local cp2 = lsp.completion('[ch text="你好 🎬" na')
+check("completion follows second parameter after a quoted value",
+      #cp2 == 1 and cp2[1].label == "name")
+local cp3 = lsp.completion('[ch text="你好" na other]', #'[ch text="你好" na' + 1)
+check("completion ignores characters after the cursor",
+      #cp3 == 1 and cp3[1].label == "name")
+local cp4 = lsp.completion("[playbgm ")
+local leaked = false
+for _, it in ipairs(cp4) do if it.label:sub(1, 1) == "_" then leaked = true end end
+check("contract metadata is never a suggested parameter", not leaked)
+
 -- ---------------------------------------------------------------------------
 -- 3. hover: command contract + param details
 -- ---------------------------------------------------------------------------
@@ -231,12 +242,23 @@ local du2 = lsp.diagnostics('[ch text="x"]\n')
 check("known param text clean", #du2 == 0)
 local du3 = lsp.diagnostics('[if exp="f.x"]\n')
 check("flow command [if] no false positive", #du3 == 0)
--- Positional args (numeric slots) must NOT be flagged as unknown
--- params. (The pre-existing required-param check still reports missing
--- required params here because it does not map positional slots to named
--- params -- that is out of scope for this round; only assert no
--- "unknown param" warning.)
+-- Positional and assignment-sugar forms use the compiler's normalization.
 local du4 = lsp.diagnostics('[set f.hp 30]\n')
+check("positional set satisfies both required parameters", #du4 == 0)
+check("dotted set assignment satisfies both required parameters",
+      #lsp.diagnostics('[set f.hp = 10]') == 0)
+check("positional csp name satisfies its contract",
+      #lsp.diagnostics('[csp Aina layer=2 x=1 y=2]') == 0)
+local incomplete = lsp.diagnostics('[set f.hp]')
+check("positional set still reports the missing value",
+      #incomplete == 1 and incomplete[1].message:find("'value'", 1, true))
+local inline = lsp.diagnostics('[ch text="台词🎞"][set var=f.score]')
+check("diagnostic column points at the second tag, in UTF-8 bytes",
+      #inline == 1 and inline[1].line == 1 and inline[1].col == #'[ch text="台词🎞"]' + 1)
+local broken = lsp.diagnostics(' ; preceding comment\n  [ch text="unfinished"')
+check("truncated first command is visible even with a leading comment",
+      #broken == 1 and broken[1].line == 2 and broken[1].col == 3)
+check("whitespace and comments remain clean", #lsp.diagnostics(' \t;note\n\n; trailing') == 0)
 local du4unknown = false
 for _, it in ipairs(du4) do
     if it.message:find("unknown param", 1, true) then du4unknown = true break end
