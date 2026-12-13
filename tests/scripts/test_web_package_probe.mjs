@@ -34,10 +34,10 @@ function packet(value) {
   else { head[1] = 127; head.writeBigUInt64BE(BigInt(payload.length), 2) }
   return Buffer.concat([head, payload])
 }
-// An OS-assigned port can be Fetch/WebSocket-blocked on hosts whose ephemeral
-// range includes low ports. Ordinary protocol tests need a usable WebSocket;
-// the explicit blocked-port tests below keep their own deliberate selections.
-const ordinaryFixturePorts = Array.from({ length: 64 }, (_, index) => 49152 + index)
+// Stay above Fetch/WebSocket-blocked ports and spread the 64 attempts over
+// the high range. Windows runners may exclude an entire contiguous block.
+// The deliberate restricted-port tests supply their own candidates.
+const ordinaryFixturePorts = Array.from({ length: 64 }, (_, index) => 49152 + 256 * index)
 async function protocolFixture(t, responder, versionOverride, ports = ordinaryFixturePorts, upgradeResponse = null) {
   const commands = [], requests = [], upgrades = [], sockets = new Set()
   const server = createServer((req, res) => {
@@ -218,6 +218,15 @@ test('returned remote browser websocket cannot redirect the explicit endpoint', 
   const f = await protocolFixture(t, () => null, { webSocketDebuggerUrl: 'ws://example.invalid/devtools/browser/no' })
   const result = await invoke(fixtureArgs(out, f)); assert.notEqual(result.code, 0); assert.equal(f.commands.length, 0); assert.match(JSON.stringify(readReport(out)), /endpoint|WebSocket/i)
 })
+test('ordinary CDP fixtures can own ports in separate ranges at the same time', async t => {
+  const first = await protocolFixture(t, () => null)
+  const second = await protocolFixture(t, () => null)
+  const ports = [first, second].map(f => Number(new URL(f.cdp).port))
+  assert.ok(Math.abs(ports[0] - ports[1]) >= 64, 'One excluded block could deny both ports: ' + ports)
+  assert.deepEqual(first.requests, [])
+  assert.deepEqual(second.requests, [])
+})
+
 test('wrong browser PID is rejected before any Target or Runtime mutation', async t => {
   const base = directory(t), out = join(base, 'wrong-pid')
   const f = await protocolFixture(t, call => call.method === 'SystemInfo.getProcessInfo' ? { result: { processInfo: [{ type: 'browser', id: 9999 }] } } : { error: { message: 'Unexpected command' } })

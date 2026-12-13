@@ -4,7 +4,7 @@ generated_document: "docs/status/platform-status.md"
 # Review synchronization anchor only; execution commits and dates remain per capability.
 # U29 integration and U28 declaration validation are in progress.
 # A docs-only sync does not revalidate packages, devices, releases, or the code anchor.
-evidence_head_commit: 6e995f26d70da8b485cb655115d7d4f8444982bc
+evidence_head_commit: d7e50978f51080b6eb3dfd625da733a3cbaa24ed
 
 allowed_status_enums:
   - verified
