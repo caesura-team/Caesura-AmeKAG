@@ -1,5 +1,20 @@
 # Getting Started with Caesura (AmeKAG)
 
+<a id="mac-finder"></a>
+## 在 Mac 上打开示例和开发工具
+
+在 [Releases](https://github.com/caesura-team/Caesura-AmeKAG/releases) 选择适用于 Apple 芯片的版本。以下安装步骤适用于 v1.2.1 及以上的引擎包。
+
+1. 下载文件名以 `Darwin-arm64.dmg` 结尾的磁盘映像，打开后把左侧的 **Caesura.app** 拖到右侧的 **应用程序**。
+2. 推出磁盘映像，在“应用程序”里打开 **Caesura**。示例会从包内加载剧本、场景和中文字体。无需逐个打开动态库。
+3. 存档和日志分别保存在 `~/Library/Application Support/Caesura/com.caesura.amekag/saves/` 和同级的 `logs/`。在 Finder 按 ⌘⇧G 可以前往该目录。升级时替换应用即可，请保留用户目录。
+
+当前引擎包使用本地签名，尚未经过 Developer ID 签名和 Apple 公证。macOS 可能拦截首次打开。请先核对下载来源和同一发行页的 `SHA256SUMS.txt`，不要关闭系统安全保护。
+
+**要创建工程或运行脚本工具**，请把 `Darwin-arm64.tar.gz` 解压到自己的可写目录，在解压后的引擎目录运行 `python3 scripts/caesura.py --help`。启动播放器用 `./CaesuraAmeKAG`，启动内置 HTTP 编辑器用 `./CaesuraAmeKAG --editor`。独立的 [Studio 工作台](studio-getting-started.md) 有单独的安装与构建流程。
+
+**仍在使用 v1.2.0 时**，如果日志显示找不到 `scripts/config.lua` 和 `scripts/kag/init.lua`，可以先将同版开发包完整解压到可写目录，在终端进入同时包含 `scripts`、`assets` 和可执行文件的目录，再运行 `./CaesuraAmeKAG --resource-root "$PWD"`。旧版在该目录中生成的 `saves` 不会自动移入新应用，迁移前请单独备份。
+
 ## 脚本工具与引擎入口
 
 Lua工具脚本由真正的Lua解释器运行：源码构建使用`build/lua/Debug/lua.exe`，发布包使用`external/lua/lua.exe`；工具中的Lua查找不应选择Caesura引擎可执行文件。目录扫描需要运行时`KAG.list_assets`，或独立CLI可用的LuaFileSystem，不能在沙箱中打开popen作为补救。

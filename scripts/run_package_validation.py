@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import json
 import os
@@ -18,7 +19,7 @@ import re
 import sys
 import uuid
 
-from package_verification import prepare_package, verify_stable, PackageVerificationError, _sha256_file
+from package_verification import inspect_inventory, prepare_package, verify_stable, PackageVerificationError, _sha256_file
 from package_containers import prepare_container, verify_container_stable
 from run_validation import _source_identity
 
@@ -183,8 +184,14 @@ def run_package_validation(*, input_path, expected_sha256=None, expected_invento
             requirements = {**requirements, 'audio_output':report['audio_output']}
         if container_format is not None:
             _require(source.is_file(), "Final container input must be a file")
+            inspector = None
+            if container_format == "dmg":
+                from macos_finder_bundle import APP, inspect_dmg
+                _require(payload_relative_path == APP, "DMG validation requires the exact application root")
+                inspector = partial(inspect_dmg, metadata=requirements)
             container = prepare_container(source, attempt / "container", container_format=container_format,
                 expected_sha256=expected_sha256, payload_relative_path=payload_relative_path,
+                inspect_dmg=inspector,
                 hdiutil_executable=report["tools"]["hdiutil"]["path"] if container_format == "dmg" else None)
             report["container"] = container
             _require(container.get("status") == "CONTAINER_PREPARED", "Final container preparation did not pass")
@@ -208,11 +215,32 @@ def run_package_validation(*, input_path, expected_sha256=None, expected_invento
             payload = payload / stem
         _require(payload.is_dir(), "Explicit package payload root is missing")
         report["payload"] = str(payload)
-        report["static"] = _static_stage(platform, payload, requirements, report["tools"])
+        toolkit = payload
+        if container_format == "dmg":
+            # Retain the complete application. The authoring suite additionally
+            # exercises a flat copy made exclusively from its verified bytes.
+            from macos_finder_bundle import project_toolkit
+            app = container["finder_app"]
+            _require(app["status"] == "BUNDLE_VERIFIED"
+                     and app["app_inventory_sha256"] == prepared["inventory"]["sha256"],
+                     "Mounted application differs from the prepared payload")
+            toolkit = attempt / "toolkit"
+            report["toolkit_inventory_sha256"] = project_toolkit(payload, toolkit, requirements)
+        report["static"] = _static_stage(platform, toolkit, requirements, report["tools"])
         _save(attempt / "static.json", report["static"])
         report["evidence"]["static.json"] = _digest(attempt / "static.json")
         _require(report["static"].get("status") == "STATIC_PASS", "Required static stage did not pass")
-        report["runtime"] = _runtime_stage(platform, payload, requirements, attempt / "runtime", report["tools"])
+        if container_format == "dmg":
+            from macos_app_smoke import run_app_smoke
+            launch = run_app_smoke(payload, attempt / "app-launch", audio_output=report["audio_output"])
+            _require(launch.get("status") == "APP_LAUNCH_PASS" and all(
+                launch.get(key) == app[key] for key in ("app_inventory_sha256", "engine_sha256")),
+                "Launch did not verify the mounted application identity")
+            report["app_launch"] = launch
+            for relative in ("app-launch/app-launch.json", "app-launch/commands/app/stdout.log",
+                             "app-launch/commands/app/stderr.log", "app-launch/commands/app/control/run.json"):
+                report["evidence"][relative] = _digest(attempt / relative)
+        report["runtime"] = _runtime_stage(platform, toolkit, requirements, attempt / "runtime", report["tools"])
         _save(attempt / "runtime.json", report["runtime"])
         report["evidence"]["runtime.json"] = _digest(attempt / "runtime.json")
         _require(report["runtime"].get("status") == "RUNTIME_PASS", "Required runtime stage did not pass")
@@ -226,6 +254,9 @@ def run_package_validation(*, input_path, expected_sha256=None, expected_invento
         try:
             if report["container"] and report["container"].get("status") == "CONTAINER_PREPARED":
                 report["stability"] = verify_container_stable(report["container"])
+                if "toolkit_inventory_sha256" in report:
+                    _require(inspect_inventory(toolkit)["sha256"] == report["toolkit_inventory_sha256"],
+                             "Application toolkit copy changed during validation")
             elif report["preparation"] and report["preparation"].get("status") == "PREPARED":
                 report["stability"] = verify_stable(report["preparation"])
             if "source_before" in report:

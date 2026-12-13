@@ -293,16 +293,16 @@ class PackageLaneTests(unittest.TestCase):
         self.assertEqual(len(validations), 2)
         dmg = next(args for args in validations if '--container-format' in args)
         self.assertEqual(dmg[dmg.index('--container-format') + 1], 'dmg')
-        self.assertEqual(dmg[dmg.index('--payload-relative-path') + 1], '.')
+        self.assertEqual(dmg[dmg.index('--payload-relative-path') + 1], 'Caesura.app')
         self.assertEqual(dmg[dmg.index('--hdiutil') + 1], str(self.python))
 
-    def test_dmg_creation_does_not_add_an_absolute_applications_symlink(self):
+    def test_dmg_has_a_drag_target_outside_the_selected_application(self):
         self.metadata('macos')
         result = self.native('macos', hdiutil_executable=self.python)
         self.assertEqual(result['status'], 'PASS')
         command = next(args for name, args in self.commands if name == 'cpack-dmg')
-        self.assertIn('CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK=ON', command)
-        self.assertEqual(command[command.index('CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK=ON') - 1], '-D')
+        self.assertNotIn('CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK=ON', command)
+        self.assertEqual(command[command.index('-G') + 1], 'DragNDrop')
 
     def test_linux_prelocks_builder_inputs_and_validates_the_transformed_appimage(self):
         self.metadata('linux')

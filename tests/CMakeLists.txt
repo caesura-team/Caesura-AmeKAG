@@ -733,7 +733,8 @@ if(Python3_EXECUTABLE)
                               package_validation_runner native_package_runtime
                               web_package_runtime package_containers appimage_build_contract ci_package_lane
                               package_runtime_install macos_runtime_install macos_openssl_metadata
-                              macos_runtime_coordinator apple_player android_package_contract android_validation android_output_copy)
+                              macos_runtime_coordinator macos_finder_bundle macos_finder_layout macos_app_smoke
+                              apple_player android_package_contract android_validation android_output_copy)
         add_test(
             NAME CaesuraPackage_${_package_contract}
             COMMAND ${CMAKE_COMMAND} -E env

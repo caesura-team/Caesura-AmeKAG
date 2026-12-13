@@ -349,16 +349,15 @@ def run_native_lane(*, build_dir, requirements_path, platform, source_sha, work_
                     "--runtime-sha256", runtime["sha256"], "--work", Path(report["work"]) / "appimage-build",
                     "--output", output], ROOT)
             else:
-                # This engine is a relocatable directory, not an .app bundle.
-                # DragNDrop otherwise adds an absolute /Applications shortcut,
-                # which violates the complete contained-package inventory.
-                cpack_options = ["-D", "CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK=ON"] if fmt == "dmg" else []
                 _run(report, "cpack-" + fmt, [cpack, "--config", config["path"], "-C", "Release", "-G",
-                    {"zip": "ZIP", "tgz": "TGZ", "dmg": "DragNDrop"}[fmt], "-B", outputs, *cpack_options], build)
+                    {"zip": "ZIP", "tgz": "TGZ", "dmg": "DragNDrop"}[fmt], "-B", outputs], build)
             artifact = _lock(report, output)
             selected = list(extra)
             if fmt in ("dmg", "appimage"):
-                selected.extend(["--container-format", fmt, "--payload-relative-path", "."])
+                # The absolute Applications drag target is verified separately
+                # at the volume root. Never traverse it as package content.
+                selected.extend(["--container-format", fmt, "--payload-relative-path",
+                                 "Caesura.app" if fmt == "dmg" else "."])
             if fmt == "dmg": selected.extend(["--hdiutil", hdiutil])
             _validate(report, "validate-" + fmt, artifact, python, selected)
             artifacts.append(artifact)

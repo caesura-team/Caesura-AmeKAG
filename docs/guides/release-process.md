@@ -360,6 +360,15 @@ verify_release_package.sh 的 30 断言以 ZIP/TGZ 为对象，AppImage 的 veri
 
 ---
 
+### 4.2 macOS Finder disk image
+
+Run the normal macOS Release build with the editor assets present. The `DragNDrop` generator runs the Finder staging hook after the runtime install coordinator. The TGZ and `cmake --install` keep the portable CLI layout. Use `cpack --config build/CPackConfig.cmake -C Release -G DragNDrop` for a local DMG build. The release lane additionally verifies the exact resulting disk image.
+
+- Only `Caesura.app` and the `Applications` drag target are visible at the volume root. CPack reads the Finder window layout from `cmake/macos/CaesuraFinder.dsstore`. To change the layout, see `scripts/macos_finder_layout.py`. No Finder automation or Python package install is needed to build from the checked-in template.
+- The app contains the native engine in `Contents/MacOS`, dylibs in `Contents/Frameworks`, the Lua helper in `Contents/Helpers` and read-only data in `Contents/Resources/CaesuraContent`. Internal loader aliases point only to the corresponding library. The verifier checks the drag target without following it.
+- The Mac job verifies the sealed bundle and dependencies on the locked, read-only mount. It copies the app, detaches the owned volume, starts the copied app from a different working directory and checks the demo on Metal. A separate Launch Services probe observes a new instance and a visible window. The existing native package tests also exercise project creation and playback using the same verified binaries and resources.
+- The engine uses ad hoc signatures. Do not claim Developer ID distribution, notarization, physical audio playback or first launch of a quarantined download from these checks. The signed Studio distribution procedure below is separate.
+
 ## 5. Verify the ZIP contents
 
 Before publishing, confirm the archive is complete and runnable:
@@ -554,7 +563,7 @@ at `e4e40be2`; scope record: [U31](../plans/2026-10-26-002-i8-candidate-scope-ac
 1. **G1 version decision applied.** `CMakeLists.txt` must contain the decided
    `project(CaesuraAmeKAG VERSION <x.y.z> ...)`;
    `scripts/prepare_release_policy.py` requires `release_tag == "v" + engine_version`
-   exactly. The repository is currently at `1.0.1` (§7).
+   exactly. Read the version from the specific commit being validated (§7).
 2. **G2 tag authorization.** The tag must be numeric
    `v<major>.<minor>.<patch>` (workflow regex
    `v[0-9]+(?:\.[0-9]+){2,3}`) and must resolve to the exact source commit of the
@@ -579,7 +588,7 @@ git tag -a v1.1.0 -m "Caesura (AmeKAG) v1.1.0"
 git push origin v1.1.0        # triggers "Release input dry-run"
 
 # 3) Alternatively dispatch the existing workflow with an existing matching tag:
-gh workflow run release.yml -f version=v1.1.0
+gh workflow run release.yml --ref v1.1.0 -f version=v1.1.0
 
 # 4) Read-only checks (no release is created)
 gh run list --workflow release.yml --limit 5
@@ -634,20 +643,14 @@ gh release delete-tag v1.0.1 --yes   # delete the tag separately
 ## 7. Versioning
 
 - The engine version lives in `CMakeLists.txt`
-  (`project(CaesuraAmeKAG VERSION ...)`), currently **`1.0.1`**. It flows into
+  (`project(CaesuraAmeKAG VERSION ...)`). It flows into
   CPack package names and into `scripts/release_input_policy.json`
   `required_files`; the release tag must equal `v<version>` (§6.2).
-- Existing tags: `v1.0.0`, `v1.0.0-alpha`, and `v1.0.1` (annotated, commit
-  `9aa299d4`, 2026-08-21). `v1.0.1` predates all current candidate work; no tag
-  matches the current candidate yet.
-- Next version recommendation: **1.1.0** (new capabilities and behaviour changes
-  after `v1.0.1`); fallback **1.0.2** only if the release is judged fix-only.
-  The choice is a user decision (G1) recorded in
-  [2026-10-26-004](../plans/2026-10-26-004-i8-release-1.1.0-prep.md).
-- The bump changes package names and release-policy expectations, so it must
-  land on `master` before the G2 tag; never tag from an unversioned tree.
-- The `[Unreleased]` draft in `CHANGELOG.md` is prepared for either choice;
-  rename the section only after G1 decides.
+- Check the existing release and remote tags before choosing a new version.
+  Keep published tags immutable. For a packaging fix, use a new patch release.
+- Land the version and matching `CHANGELOG.md` section on `master` before
+  tagging the exact verified merge commit. The older commands below use
+  example versions and must never be used to move a published tag.
 
 See also: `docs/guides/getting-started.md` (build/runtime), `AGENTS.md` §12
 (docs layout). Commit conventions: `type(scope): description` with types

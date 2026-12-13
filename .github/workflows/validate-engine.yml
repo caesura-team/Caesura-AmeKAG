@@ -1162,6 +1162,11 @@ jobs:
           --build "$PWD/build" --requirements "$PWD/build/package-requirements-Release.json" \
           --python "$(command -v python3)" --cpack "$(command -v cpack)" --hdiutil /usr/bin/hdiutil \
           --github-output "$GITHUB_OUTPUT"
+    - name: Open the installed DMG application through macOS Launch Services
+      run: |
+        python3 -B scripts/macos_app_smoke.py \
+          --app "$PACKAGE_WORK/validate-dmg/app-launch/Applications/试用 Caesura.app" \
+          --attempt "$PACKAGE_WORK/launch-services"
     - name: Recheck accepted bytes immediately before upload
       env:
         RECEIPT: ${{ steps.package.outputs.receipt }}

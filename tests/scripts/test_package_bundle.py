@@ -119,6 +119,44 @@ class PackageBundleTests(unittest.TestCase):
         (self.root/self.name).write_bytes(b'replaced final package')
         with self.assertRaises(ValueError): self.verify()
 
+    def test_dmg_requires_the_mounted_app_and_launch_to_bind_the_same_engine(self):
+        value = self.receipt
+        value.update(platform='macos', container_format='dmg')
+        final = dict(name='Caesura.dmg', kind='file', sha256=self.final_sha)
+        selected = dict(path='/output/Caesura.dmg', sha256_before=self.final_sha, sha256_after=self.final_sha)
+        engine, app, toolkit = '1'*64, '2'*64, '3'*64
+        value['preparation']['inventory'] = dict(sha256=app)
+        value['container'] = dict(format='dmg', status='CONTAINER_PREPARED', input=selected,
+                                  expected_sha256=self.final_sha, preparation=value['preparation'],
+                                  payload_relative_path='Caesura.app')
+        def verify_dmg():
+            bundle._receipt(value, final, 'macos', SOURCE, 'Release', self.requirements,
+                            value['requirements']['sha256'])
+        with self.assertRaises(ValueError):
+            verify_dmg()
+        value['container']['finder_app'] = dict(status='BUNDLE_VERIFIED', signature='AD_HOC_VERIFIED',
+            version=VERSION, bundle_id='com.caesura.amekag', applications_link='/Applications',
+            macho_closure='MACHO_DEPENDENCY_CLOSURE_VERIFIED', app_inventory_sha256=app,
+            engine_sha256=engine, layout_sha256='4'*64)
+        value['static'].update(inventory_after_sha256=toolkit, binaries=dict(engine=dict(sha256=engine)))
+        value['runtime'].update(input_after_sha256=toolkit, binaries=dict(engine=dict(sha256=engine)))
+        value['toolkit_inventory_sha256'] = toolkit
+        value['app_launch'] = dict(status='APP_LAUNCH_PASS', engine_sha256=engine,
+                                   app_inventory_sha256=app, renderer='Metal')
+        value['evidence']['app-launch/app-launch.json'] = '6'*64
+        verify_dmg()
+        for section, key, replacement in (
+                (value['container'], 'payload_relative_path', '.'),
+                (value['container']['finder_app'], 'applications_link', '/tmp'),
+                (value['container']['finder_app'], 'engine_sha256', 'a'*64),
+                (value['runtime'], 'input_after_sha256', 'b'*64),
+                (value['app_launch'], 'status', 'NOT_RUN'),
+                (value['app_launch'], 'app_inventory_sha256', 'c'*64)):
+            previous, section[key] = section[key], replacement
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                verify_dmg()
+            section[key] = previous
+
     def test_new_manifest_package_digest_cannot_reuse_old_receipt(self):
         (self.root/self.name).write_bytes(b'resigned or recompressed package')
         new_digest = digest(self.root/self.name)

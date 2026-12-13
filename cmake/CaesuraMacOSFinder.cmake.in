@@ -1,0 +1,23 @@
+# CPack runs this after the normal install coordinator and before hdiutil.
+if(NOT CPACK_GENERATOR STREQUAL "DragNDrop")
+    return()
+endif()
+if(NOT CMAKE_HOST_APPLE OR CPACK_ARCHIVE_COMPONENT_INSTALL
+   OR NOT IS_DIRECTORY "${CPACK_TEMPORARY_DIRECTORY}"
+   OR IS_SYMLINK "${CPACK_TEMPORARY_DIRECTORY}"
+   OR NOT CPACK_TEMPORARY_DIRECTORY STREQUAL "${CPACK_TOPLEVEL_DIRECTORY}/${CPACK_PACKAGE_FILE_NAME}")
+    message(FATAL_ERROR "Unexpected macOS Finder staging layout")
+endif()
+set(config "${CPACK_BUILD_CONFIG}")
+if(NOT config)
+    set(config "@CMAKE_BUILD_TYPE@")
+endif()
+if(NOT config MATCHES "^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+    message(FATAL_ERROR "Expected a single macOS build configuration")
+endif()
+file(REAL_PATH "${CPACK_TOPLEVEL_DIRECTORY}" parent)
+execute_process(
+    COMMAND "@Python3_EXECUTABLE@" -B "@CMAKE_CURRENT_SOURCE_DIR@/scripts/macos_finder_bundle.py"
+            --stage "${parent}/${CPACK_PACKAGE_FILE_NAME}"
+            --requirements "@CMAKE_BINARY_DIR@/package-requirements-${config}.json"
+    COMMAND_ERROR_IS_FATAL ANY)

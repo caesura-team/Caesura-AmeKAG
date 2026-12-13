@@ -2,12 +2,12 @@
 #include "entry/Engine.h"
 #include "entry/EngineConfig.h"
 #include "script/vm/LuaManager.h"
-#if defined(__APPLE__)
 #include "entry/ApplePlayerPaths.h"
-#include "di/BackendRegistry.h"
-#include "resource/api/IAssetReader.h"
 #include "TestPaths.h"
 #include <fstream>
+#if defined(__APPLE__)
+#include "di/BackendRegistry.h"
+#include "resource/api/IAssetReader.h"
 #endif
 
 #include <string>
@@ -142,6 +142,91 @@ TEST_CASE("Galgame startup smoke: headless loads config, KAG init, and configure
         lua_pop(L, 1);
     }
     CHECK(status == LUA_OK);
+}
+
+TEST_CASE("macOS desktop: renamed applications select their own resources or fail closed") {
+    namespace fs = std::filesystem;
+    TestPaths::ScopedTempDir scope("apple-finder");
+    const auto app = fs::canonical(scope.path()) / fs::path(u8"改名 后.app");
+    const auto executable = app / "Contents/MacOS/CaesuraAmeKAG";
+    const auto content = app / "Contents/Resources/CaesuraContent";
+    fs::create_directories(executable.parent_path());
+    std::ofstream(executable) << "engine";
+    for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua",
+                                 "demo/entry.lua", "demo/galgame_demo.ks", "assets/fonts/NotoSansCJKsc-Regular.otf"}) {
+        fs::create_directories((content / relative).parent_path());
+        std::ofstream(content / relative) << "resource";
+    }
+
+    SUBCASE("bundle name is independent of binary and volume names") {
+        CHECK(macApplicationContent(executable) == content);
+    }
+    SUBCASE("the launcher cannot fall through to another project when its KAG entry is missing") {
+        fs::remove(content / "scripts/kag/init.lua");
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+    }
+    SUBCASE("a directory posing as the font is not a valid resource") {
+        const auto font = content / "assets/fonts/NotoSansCJKsc-Regular.otf";
+        fs::remove(font);
+        fs::create_directory(font);
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+    }
+    SUBCASE("a missing or empty initial scene cannot silently open a blank window") {
+        fs::resize_file(content / "demo/galgame_demo.ks", 0);
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+        fs::remove(content / "demo/galgame_demo.ks");
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+    }
+    SUBCASE("an incomplete editor must not resolve templates from outside the app") {
+        const auto profile = scope.path() / "profile";
+        fs::create_directory(profile);
+        fs::create_directory(content / "tools");
+        CHECK_THROWS_AS(prepareApplePlayerRoot(content, profile, true), fs::filesystem_error);
+        CHECK(fs::is_empty(profile));
+    }
+#ifndef _WIN32
+    SUBCASE("the HTTP editor keeps projects writable without changing signed templates") {
+        const auto profile = scope.path() / "profile";
+        fs::create_directory(profile);
+        fs::create_directories(content / "tools/project_templates");
+        fs::create_directories(content / "web-editor/dist");
+        std::ofstream(content / "web-editor/dist/index.html") << "editor";
+        prepareApplePlayerRoot(content, profile / "", true);
+        CHECK(fs::equivalent(profile / "tools/project_templates", content / "tools/project_templates"));
+        CHECK(fs::is_directory(profile / "projects"));
+        CHECK_FALSE(fs::is_symlink(profile / "projects"));
+        CHECK_FALSE(fs::exists(content / "projects"));
+    }
+    SUBCASE("the Resources directory cannot redirect the player outside the app") {
+        const auto other = scope.path() / "elsewhere";
+        fs::rename(content.parent_path(), other);
+        fs::create_directory_symlink(other, content.parent_path());
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+    }
+#endif
+}
+
+TEST_CASE("macOS desktop: a portable CLI can launch from an unrelated folder or an author project") {
+    namespace fs = std::filesystem;
+    TestPaths::ScopedTempDir scope("mac-portable");
+    const auto installed = fs::canonical(scope.path()) / "Developer kit";
+    const auto executable = installed / "CaesuraAmeKAG";
+    const auto project = fs::canonical(scope.path()) / "work";
+    const auto launch = project / "nested";
+    fs::create_directories(launch / "assets");
+    fs::create_directories(installed / "assets");
+    fs::create_directories(installed / "scripts/kag");
+    std::ofstream(executable) << "engine";
+    std::ofstream(installed / "scripts/config.lua") << "config";
+    std::ofstream(installed / "scripts/kag/init.lua") << "init";
+    CHECK(macApplicationContent(executable).empty());
+    CHECK(macCliResourceRoot(executable, launch) == installed);
+
+    fs::create_directories(project / "assets");
+    fs::create_directories(project / "scripts/kag");
+    std::ofstream(project / "scripts/config.lua") << "config";
+    std::ofstream(project / "scripts/kag/init.lua") << "init";
+    CHECK(macCliResourceRoot(executable, launch) == project);
 }
 
 #if defined(__APPLE__)
