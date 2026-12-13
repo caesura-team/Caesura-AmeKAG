@@ -33,6 +33,34 @@ const options = {
 let player
 beforeAll(async () => { player = await createPlayer(options) })
 
+it('publishes ordinary mutable read marks and detached undo points after automatic playback', async () => {
+  const isolated = await createPlayer(options)
+  try {
+    const source = Array.from({length:40}, (_,i) => '[ch text="Page ' + i + '"]\n[p]').join('\n')
+    const result = await isolated.runScene(source, 'marks.ks', {autoClick:true})
+    expect(result).toMatch(/^DONE:/)
+    expect(await isolated.lua.doString(`
+      local ctx = __CTXREF
+      local seen = rawget(ctx, 'seen_scenes')
+      assert(getmetatable(ctx) == nil and seen and getmetatable(seen) == nil)
+      local flags = rawget(seen, 'marks.ks')
+      assert(flags and getmetatable(flags) == nil and #ctx._undoStack == 64)
+      local snapshot = require('kag.snapshot')
+      local saved = ctx._undoStack[1]
+      -- Each [ch] and its following [p] share one read position.
+      local count = 0
+      for i in next, flags do count = count + 1 end
+      assert(count == 40)
+      for i = 1, 79, 2 do assert(rawget(flags, i) == true) end
+      rawset(flags, 1, false)
+      local changed = snapshot.capture(ctx)
+      assert(changed.seen_scenes['marks.ks'][1] == false)
+      assert(saved._seen_blocks['marks.ks'] ~= ctx._undoStack[64]._seen_blocks['marks.ks'])
+      return true
+    `)).toBe(true)
+  } finally { await isolated.dispose() }
+})
+
 it('draws named csp layers at intrinsic size across move, deletion, rollback and legacy reload', async () => {
   const restoreCanvas = installCanvasHost()
   let reads = 0

@@ -97,6 +97,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
 
     local function publish()
       local ctx = runner.get_ctx()
+      if ctx then require('kag.snapshot').end_seen_batch(ctx) end
       if not ctx or not ctx._audio_wait then audio_wait_owner, audio_wait_clock = nil, nil end
       __CTXREF, __LAST_CTX, __CO = ctx, ctx, ctx and ctx.co
       publishText(ctx)
@@ -261,7 +262,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
             if not ok then require('kag.presentation').discard(prepared._presentation) end
           end
         else
-          ok, reason = runner.start(name, {replace=true})
+          ok, reason = runner.start(name, {replace=true, batch_seen=opts.autoClick or opts.skip})
         end
         if not ok then
           __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = old_loader, old_has

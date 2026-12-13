@@ -591,6 +591,10 @@ function kag_runner.start(scene_path, options)
     end
 
     local candidate = make_context()
+    if type(options) == "table" and options.batch_seen then
+        candidate.seen_scenes = nil
+        require("kag.snapshot").begin_seen_batch(candidate)
+    end
     local playback_settings = type(options) == "table" and options.playback_settings
     if type(playback_settings) == "table" then
         for _, key in ipairs({"text_speed", "auto_mode", "skip_mode", "skip_auto", "cc_mode"}) do
@@ -1235,10 +1239,7 @@ function kag_runner.on_click()
     if not primed then return false, prime_error end
     local scene = ctx.current_scene or ctx.currentScene or ""
     if scene ~= "" and type(ctx.token_index) == "number" then
-        ctx.seen_scenes = ctx.seen_scenes or {}
-        local st = ctx.seen_scenes[scene]
-        if type(st) ~= "table" then st = {}; ctx.seen_scenes[scene] = st end
-        st[ctx.token_index] = true
+        require("kag.snapshot").mark_seen(ctx, scene, ctx.token_index)
     end
 
     -- Push a rollback snapshot BEFORE advancing: restore returns to the
