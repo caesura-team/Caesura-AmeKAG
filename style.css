@@ -84,3 +84,20 @@ footer{font-size:clamp(13px,3.4vw,17px);letter-spacing:.05em;padding-bottom:max(
 @media(max-width:370px){.acts{gap:4.6vw}.primary,.watch{font-size:14px}.primary{padding-inline:.85em}.caption:after{width:7vw}}
 @media(max-height:600px) and (min-aspect-ratio:1/1){.stage{min-height:375px}.acts{margin-top:21px}main{padding-block:4px;transform:none}footer{padding-bottom:10px}h1{font-size:clamp(35px,5vw,53px)}main p{font-size:15px}.primary,.watch{font-size:15px}.logo{font-size:24px}.tagline{display:none}}
 @media(max-aspect-ratio:1/1) and (max-height:745px){main{padding-bottom:4vh}main p{margin-top:1.5vh}.acts{margin-top:3vh}h1{font-size:min(10vw,64px)}}
+
+@media(max-width:590px) and (max-aspect-ratio:1/1) {
+ .identity{flex-direction:column;align-items:start;gap:4px}
+ .tagline{display:block;border:none;margin:0;padding-left:1px;font-size:11px;letter-spacing:.175em;white-space:nowrap}
+ .logo{font-size:clamp(22px,6.6vw,31px)}
+ header{gap:4px}
+ .support,.caption,footer a,.primary,.watch{white-space:nowrap}
+}
+@media(max-width:370px) and (max-aspect-ratio:1/1) {
+ .stage{min-height:max(525px,100svh)}
+ header{padding:12px 4.4vw 0}
+ nav{gap:4px}.support{padding:.46em .62em;font-size:13px;gap:6px}
+ .git{min-width:36px}.git .ico{width:22px;height:22px}
+ main{padding-inline:6vw}.acts{gap:5vw}.primary,.watch{min-height:44px}
+ footer{padding-bottom:10px}
+ .tagline{font-size:10px}.logo{font-size:21px}
+}
