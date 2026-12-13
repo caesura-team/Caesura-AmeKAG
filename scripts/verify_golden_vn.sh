@@ -102,14 +102,16 @@ else
 fi
 
 # ---- 2. Headless full run to [end] ----
+# Feed captured logs directly to grep. With pipefail, grep -q can finish
+# before printf has written the full log and turn a match into SIGPIPE.
 note "Step 2: headless full run to [end] (frame budget=$FRAME_BUDGET)"
 MAIN_OUT="$(SAMPLE_STORY="$STORY" SAMPLE_FRAMES="$FRAME_BUDGET" "$LUA" "$DRIVER" 2>&1)"
 MAIN_RC=$?
 printf "%s\n" "$MAIN_OUT" | grep -E "RESULT|ENDING|FATAL" | sed "s/^/  /" || true
-if [ "$MAIN_RC" -eq 0 ] && printf "%s\n" "$MAIN_OUT" | grep -q "RESULT DONE"; then
+if [ "$MAIN_RC" -eq 0 ] && grep -q "RESULT DONE" <<< "$MAIN_OUT"; then
     check "headless: golden project runs to DONE" 0
 else
-    check "headless: golden project runs to DONE" "$MAIN_RC"
+    check "headless: golden project runs to DONE" 1 "rc=$MAIN_RC"
 fi
 
 # ---- 3. Choice-route reachability ----
@@ -128,14 +130,14 @@ for b in $BRANCHES; do
     # longer inflate the count. Require the route variable AND a fully revealed
     # branch line, with real completion and the original terminal-token guard.
     # A staged-but-unexecuted jump, wrong branch, or nonzero driver exit fails.
-    if [ "$RL_RC" -eq 0 ] && printf "%s\n" "$RL" | grep -q "RESULT DONE"; then
+    if [ "$RL_RC" -eq 0 ] && grep -q "RESULT DONE" <<< "$RL"; then
         TOK="$(printf "%s\n" "$RL" | grep -o 'token=[0-9]*' | grep -o '[0-9]*' | head -1)"
-        if [ "${TOK:-0}" -ge 100 ] && printf "%s\n" "$RL" | grep -Fxq "BRANCH_PROGRESS route=$EXPECT_ROUTE text=true"; then
+        if [ "${TOK:-0}" -ge 100 ] && grep -Fxq "BRANCH_PROGRESS route=$EXPECT_ROUTE text=true" <<< "$RL"; then
             check "$b branch reachable -> DONE" 0
         else
             check "$b branch reachable -> DONE" 1 "missing branch progress: token=${TOK:-?}"
         fi
-    elif printf "%s\n" "$RL" | grep -q "ENDING_NOT_FOUND"; then
+    elif grep -q "ENDING_NOT_FOUND" <<< "$RL"; then
         check "$b branch reachable -> DONE" 2
     else
         check "$b branch reachable -> DONE" 1
@@ -154,8 +156,8 @@ for mismatch in route text; do
     NEG_OUT="$(SAMPLE_STORY="$STORY" SAMPLE_ENDING=route_forest SAMPLE_FRAMES="$FRAME_BUDGET" \
         SAMPLE_BRANCH_ROUTE="$EXPECT_ROUTE" SAMPLE_BRANCH_TEXT="$EXPECT_TEXT" "$LUA" "$DRIVER" 2>&1)"
     NEG_RC=$?
-    if [ "$NEG_RC" -eq 1 ] && printf "%s\n" "$NEG_OUT" | grep -q "RESULT DONE" \
-        && printf "%s\n" "$NEG_OUT" | grep -Fxq "BRANCH_PROGRESS route=forest text=false"; then
+    if [ "$NEG_RC" -eq 1 ] && grep -q "RESULT DONE" <<< "$NEG_OUT" \
+        && grep -Fxq "BRANCH_PROGRESS route=forest text=false" <<< "$NEG_OUT"; then
         check "branch proof rejects mismatched $mismatch after a complete run" 0
     else
         check "branch proof rejects mismatched $mismatch after a complete run" 1 "rc=$NEG_RC"
@@ -189,11 +191,11 @@ else
         printf "  [route=%s] %s\n" "$route" "$(printf '%s\n' "$V1_OUT" | grep -E "RESULT|ROUTE|EVAL_OK|LOAD_MISS_OK|MACRO_OK" | tr '\n' ' ')"
         ROUTE_EXPECT=$([ "$route" = "1" ] && echo forest || echo city)
         if [ "$V1_RC" -eq 0 ] \
-           && printf '%s\n' "$V1_OUT" | grep -q "RESULT DONE" \
-           && printf '%s\n' "$V1_OUT" | grep -q "ROUTE $ROUTE_EXPECT" \
-           && printf '%s\n' "$V1_OUT" | grep -q "EVAL_OK" \
-           && printf '%s\n' "$V1_OUT" | grep -q "LOAD_MISS_OK" \
-           && printf '%s\n' "$V1_OUT" | grep -q "MACRO_OK"; then
+           && grep -q "RESULT DONE" <<< "$V1_OUT" \
+           && grep -q "ROUTE $ROUTE_EXPECT" <<< "$V1_OUT" \
+           && grep -q "EVAL_OK" <<< "$V1_OUT" \
+           && grep -q "LOAD_MISS_OK" <<< "$V1_OUT" \
+           && grep -q "MACRO_OK" <<< "$V1_OUT"; then
             check "v1 flags route=$route (eval/save-load/macro, route=$ROUTE_EXPECT)" 0
         else
             V1_OK=0
@@ -205,8 +207,8 @@ else
     XRC=$?
     printf "  [cross] %s\n" "$(printf '%s\n' "$XOUT" | grep -E "RESULT|XSCENE_OK|XSCENE_REMAP" | tr '\n' ' ')"
     if [ "$XRC" -eq 0 ] \
-       && printf '%s\n' "$XOUT" | grep -q "RESULT DONE" \
-       && printf '%s\n' "$XOUT" | grep -q "XSCENE_OK"; then
+       && grep -q "RESULT DONE" <<< "$XOUT" \
+       && grep -q "XSCENE_OK" <<< "$XOUT"; then
         check "v1 cross-scene jump (scene_b executed, XSCENE_OK)" 0
     else
         check "v1 cross-scene jump (scene_b executed, XSCENE_OK)" 1 "rc=$XRC"
@@ -219,12 +221,12 @@ RBOUT="$(GOLDEN_RB=1 SAMPLE_FRAMES="$FRAME_BUDGET" "$LUA" tests/scripts/golden_v
 RBRC=$?
 printf "  [rollback] %s\n" "$(printf '%s\n' "$RBOUT" | grep -E "RB_|RESULT" | tr '\n' ' ')"
 if [ "$RBRC" -eq 0 ] \
-   && printf '%s\n' "$RBOUT" | grep -q "RESULT DONE" \
-   && printf '%s\n' "$RBOUT" | grep -q "RB_FORWARD rb=2 observedB=true" \
-   && printf '%s\n' "$RBOUT" | grep -q "RB_POP1 ok=true rb=2 rewind=true" \
-   && printf '%s\n' "$RBOUT" | grep -q "RB_POP2 ok=true rb=1" \
-   && printf '%s\n' "$RBOUT" | grep -q "RB_POP2_A" \
-   && printf '%s\n' "$RBOUT" | grep -q "RB_REPLAY_END"; then
+   && grep -q "RESULT DONE" <<< "$RBOUT" \
+   && grep -q "RB_FORWARD rb=2 observedB=true" <<< "$RBOUT" \
+   && grep -q "RB_POP1 ok=true rb=2 rewind=true" <<< "$RBOUT" \
+   && grep -q "RB_POP2 ok=true rb=1" <<< "$RBOUT" \
+   && grep -q "RB_POP2_A" <<< "$RBOUT" \
+   && grep -q "RB_REPLAY_END" <<< "$RBOUT"; then
     check "v2 rollback semantic (pop1 rewinds token + f.rb=2, pop2 restores f.rb=1)" 0
 else
     check "v2 rollback semantic (pop1 rewinds token + f.rb=2, pop2 restores f.rb=1)" 1 "rc=$RBRC"
@@ -233,10 +235,10 @@ HIOUT="$(GOLDEN_HISTORY=1 SAMPLE_FRAMES="$FRAME_BUDGET" "$LUA" tests/scripts/gol
 HIRC=$?
 printf "  [history] %s\n" "$(printf '%s\n' "$HIOUT" | grep -E "HISTORY|BACKLOG|RESULT" | tr '\n' ' ')"
 if [ "$HIRC" -eq 0 ] \
-   && printf '%s\n' "$HIOUT" | grep -q "RESULT DONE" \
-   && printf '%s\n' "$HIOUT" | grep -q "HISTORY_OPEN backlog=2" \
-   && printf '%s\n' "$HIOUT" | grep -q "BACKLOG_OK" \
-   && printf '%s\n' "$HIOUT" | grep -q "HISTORY_OK"; then
+   && grep -q "RESULT DONE" <<< "$HIOUT" \
+   && grep -q "HISTORY_OPEN backlog=2" <<< "$HIOUT" \
+   && grep -q "BACKLOG_OK" <<< "$HIOUT" \
+   && grep -q "HISTORY_OK" <<< "$HIOUT"; then
     check "v2 history/backlog semantic (overlay opens, 2 verifiable entries, Esc close, story continues)" 0
 else
     check "v2 history/backlog semantic (overlay opens, 2 verifiable entries, Esc close, story continues)" 1 "rc=$HIRC"
@@ -248,13 +250,13 @@ printf "  [roundtrip] %s\n" "$(printf '%s\n' "$RTOUT" | grep -E "RT_|ROUNDTRIP|R
 # continuation. The consumed save command must not write the slot a second time.
 RTSAVES=$(printf '%s\n' "$RTOUT" | grep -c "\[SaveCmd\] Saved to slot 9")
 if [ "$RTRC" -eq 0 ] \
-   && printf '%s\n' "$RTOUT" | grep -q "RESULT DONE" \
-   && printf '%s\n' "$RTOUT" | grep -q "RT_FORWARD marker=POST_SAVE_MUTATED counter=2" \
-   && printf '%s\n' "$RTOUT" | grep -q "ROUNDTRIP_OK" \
-   && printf '%s\n' "$RTOUT" | grep -q "RT_RESUME_ARMED" \
+   && grep -q "RESULT DONE" <<< "$RTOUT" \
+   && grep -q "RT_FORWARD marker=POST_SAVE_MUTATED counter=2" <<< "$RTOUT" \
+   && grep -q "ROUNDTRIP_OK" <<< "$RTOUT" \
+   && grep -q "RT_RESUME_ARMED" <<< "$RTOUT" \
    && [ "$RTSAVES" -eq 1 ] \
-   && printf '%s\n' "$RTOUT" | grep -q "RT_CONTINUATION_OK" \
-   && printf '%s\n' "$RTOUT" | grep -q "RT_REPLAY_END"; then
+   && grep -q "RT_CONTINUATION_OK" <<< "$RTOUT" \
+   && grep -q "RT_REPLAY_END" <<< "$RTOUT"; then
     check "v2 save->load roundtrip (restored state + active continuation, no duplicate save)" 0
 else
     check "v2 save->load roundtrip (restored state + active continuation, no duplicate save)" 1 "rc=$RTRC saves=$RTSAVES"
@@ -266,12 +268,12 @@ NVLOUT="$(GOLDEN_NVL=1 SAMPLE_FRAMES="$FRAME_BUDGET" "$LUA" tests/scripts/golden
 NVLRC=$?
 printf "  [nvl] %s\n" "$(printf '%s\n' "$NVLOUT" | grep -E "NVL_|RESULT" | tr '\n' ' ')"
 if [ "$NVLRC" -eq 0 ] \
-   && printf '%s\n' "$NVLOUT" | grep -q "RESULT DONE" \
-   && printf '%s\n' "$NVLOUT" | grep -q "NVL_ACCUM_OK" \
-   && printf '%s\n' "$NVLOUT" | grep -q "NVL_PAGE_OK" \
-   && printf '%s\n' "$NVLOUT" | grep -q "NVL_SAVE_OK" \
-   && printf '%s\n' "$NVLOUT" | grep -q "NVL_OFF_OK" \
-   && printf '%s\n' "$NVLOUT" | grep -q "NVL_REPLAY_END"; then
+   && grep -q "RESULT DONE" <<< "$NVLOUT" \
+   && grep -q "NVL_ACCUM_OK" <<< "$NVLOUT" \
+   && grep -q "NVL_PAGE_OK" <<< "$NVLOUT" \
+   && grep -q "NVL_SAVE_OK" <<< "$NVLOUT" \
+   && grep -q "NVL_OFF_OK" <<< "$NVLOUT" \
+   && grep -q "NVL_REPLAY_END" <<< "$NVLOUT"; then
     check "v3 NVL semantic (accum/page/save/off)" 0
 else
     check "v3 NVL semantic (accum/page/save/off)" 1 "rc=$NVLRC"
@@ -283,11 +285,11 @@ VOOUT="$(GOLDEN_VOICE=1 SAMPLE_FRAMES="$FRAME_BUDGET" "$LUA" tests/scripts/golde
 VORC=$?
 printf "  [voice] %s\n" "$(printf '%s\n' "$VOOUT" | grep -E "VOICE_|RESULT" | tr '\n' ' ')"
 if [ "$VORC" -eq 0 ] \
-   && printf '%s\n' "$VOOUT" | grep -q "RESULT DONE" \
-   && printf '%s\n' "$VOOUT" | grep -q "VOICE_BL_OK" \
-   && printf '%s\n' "$VOOUT" | grep -q "VOICE_SAVE_OK" \
-   && printf '%s\n' "$VOOUT" | grep -q "VOICE_DISPATCH_OK" \
-   && printf '%s\n' "$VOOUT" | grep -q "VOICE_REPLAY_END"; then
+   && grep -q "RESULT DONE" <<< "$VOOUT" \
+   && grep -q "VOICE_BL_OK" <<< "$VOOUT" \
+   && grep -q "VOICE_SAVE_OK" <<< "$VOOUT" \
+   && grep -q "VOICE_DISPATCH_OK" <<< "$VOOUT" \
+   && grep -q "VOICE_REPLAY_END" <<< "$VOOUT"; then
     check "v3 voice semantic (backlog/save/dispatch)" 0
 else
     check "v3 voice semantic (backlog/save/dispatch)" 1 "rc=$VORC"

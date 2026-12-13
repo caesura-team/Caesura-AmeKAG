@@ -203,6 +203,25 @@ class OutputPaths(unittest.TestCase):
             self.assertRegex(log, rf"FAIL\s+route_{route} branch reachable -> DONE")
             self.assertNotRegex(log, rf"PASS\s+route_{route} branch reachable -> DONE")
 
+    def test_golden_markers_survive_output_larger_than_a_pipe(self):
+        script, selected = self.golden_fixture()
+        self.binary("tests/scripts/golden_vn_headless.lua", b"-- sentinel")
+        # Both probes print more than a pipe buffer after the markers. Only
+        # the first supplies all the required results.
+        selected.write_text("""#!/bin/sh
+echo 'RESULT DONE:100 token=122'
+case "$GOLDEN_ROUTE" in
+    1) echo 'ROUTE forest EVAL_OK LOAD_MISS_OK MACRO_OK' ;;
+    2) echo 'ROUTE city EVAL_OK LOAD_MISS_OK' ;;
+    *) exit 0 ;;
+esac
+printf '%524288s\\n' x
+""", encoding="utf-8", newline="\n")
+        result = self.run_golden(script, str(selected))
+        log = result.stdout + result.stderr
+        self.assertRegex(log, r"PASS\s+v1 flags route=1")
+        self.assertRegex(log, r"FAIL\s+v1 flags route=2")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
