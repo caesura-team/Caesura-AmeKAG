@@ -178,6 +178,28 @@ def _source(value, source_sha):
     _sha(value['worktree_fingerprint'], 'source fingerprint')
 
 
+def _finder_receipt(value, container, version):
+    app = _object(container.get('finder_app'), 'mounted Mac application')
+    launch = _object(value.get('app_launch'), 'Mac application launch')
+    _need(container.get('payload_relative_path') == 'Caesura.app'
+          and app.get('status') == 'BUNDLE_VERIFIED' and app.get('version') == version
+          and app.get('bundle_id') == 'com.caesura.amekag' and app.get('applications_link') == '/Applications'
+          and app.get('signature') == 'AD_HOC_VERIFIED'
+          and app.get('macho_closure') == 'MACHO_DEPENDENCY_CLOSURE_VERIFIED',
+          'Missing Finder volume, signature or dependency verification')
+    _sha(app.get('layout_sha256'), 'Finder layout')
+    _sha(value.get('evidence', {}).get('app-launch/app-launch.json'), 'Mac app launch evidence')
+    inventory = _sha(app.get('app_inventory_sha256'), 'mounted app')
+    engine = _sha(app.get('engine_sha256'), 'mounted executable')
+    _need(launch.get('status') == 'APP_LAUNCH_PASS' and launch.get('renderer') == 'Metal'
+          and launch.get('app_inventory_sha256') == inventory == value['preparation']['inventory']['sha256']
+          and launch.get('engine_sha256') == engine, 'Application launch does not match the mounted Mac app')
+    toolkit = _sha(value.get('toolkit_inventory_sha256'), 'Mac toolkit inventory')
+    _need(toolkit == value['static'].get('inventory_after_sha256') == value['runtime'].get('input_after_sha256')
+          and all(value[step]['binaries']['engine']['sha256'] == engine for step in ('static', 'runtime')),
+          'Application and authoring checks refer to different engine bytes')
+
+
 def _receipt(value, final, platform, source_sha, configuration, requirements, requirements_sha):
     _need(value.get('schema') == 'caesura.package-validation.v1' and value.get('status') == 'PASS'
           and value.get('accepted') is True and value.get('diagnostic') is False,
@@ -203,6 +225,8 @@ def _receipt(value, final, platform, source_sha, configuration, requirements, re
         _need(container.get('expected_sha256') == selected.get('sha256_before') == selected.get('sha256_after') == final['sha256'],
               'Container receipt does not bind final bytes')
         _need(_same(container.get('preparation'), prep), 'Container and top-level preparation disagree')
+        if container_format == 'dmg':
+            _finder_receipt(value, container, requirements['version'])
     else:
         _need(value.get('container') is None and value.get('container_format') is None, 'Unexpected container receipt')
         selected = _object(prep.get('input'), 'prepared input')

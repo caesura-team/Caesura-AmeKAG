@@ -227,10 +227,28 @@ class PackageValidationRunner(unittest.TestCase):
         source = self.root / 'simulated extracted volume'
         source.mkdir()
         (source / 'required.lua').write_bytes(b'return true')
+        selected = 'Caesura.app' if format == 'dmg' else '.'
+        if format == 'dmg':
+            def project(app, destination, metadata):
+                import shutil
+                shutil.copytree(app, destination)
+                return inspect_inventory(destination)['sha256']
+            def launch(app, attempt, *, audio_output):
+                attempt.mkdir()
+                value = dict(status='APP_LAUNCH_PASS', engine_sha256='c'*64,
+                             app_inventory_sha256=inspect_inventory(app)['sha256'])
+                (attempt / 'app-launch.json').write_text(json.dumps(value), encoding='utf-8')
+                logs = attempt / 'commands/app'
+                (logs / 'control').mkdir(parents=True)
+                for name in ('control/run.json', 'stdout.log', 'stderr.log'):
+                    (logs / name).write_bytes(b'fixture')
+                return value
+            mock.patch('macos_finder_bundle.project_toolkit', side_effect=project).start()
+            self.launch = mock.patch('macos_app_smoke.run_app_smoke', side_effect=launch).start()
         def prepare(input_path, attempt, **kwargs):
             self.assertEqual(kwargs['container_format'], format)
             self.assertEqual(kwargs['expected_sha256'], self.digest)
-            self.assertEqual(kwargs['payload_relative_path'], '.')
+            self.assertEqual(kwargs['payload_relative_path'], selected)
             attempt.mkdir()
             execution = attempt / 'locked-container'
             execution.write_bytes(self.archive.read_bytes())
@@ -242,12 +260,16 @@ class PackageValidationRunner(unittest.TestCase):
                 'execution_input':{'path':str(execution)}, 'preparation':prepared,
                 'package_path':prepared['package_path'], 'tools':{}, 'evidence':{},
                 'cleanup':{'status':'DETACHED' if format == 'dmg' else 'NO_MOUNT'}}
+            if format == 'dmg':
+                self.assertTrue(callable(kwargs['inspect_dmg']))
+                report['finder_app'] = dict(status='BUNDLE_VERIFIED', engine_sha256='c'*64,
+                                            app_inventory_sha256=prepared['inventory']['sha256'])
             (attempt / 'container-preparation.json').write_text(
                 json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True)+'\n', encoding='utf-8', newline='\n')
             return report
         mock.patch.object(runner, '_host_platform', return_value=platform).start()
         mock.patch.object(runner, 'prepare_container', side_effect=prepare).start()
-        return dict(platform=platform, container_format=format, payload_relative_path='.',
+        return dict(platform=platform, container_format=format, payload_relative_path=selected,
             tool_paths={'python':Path(sys.executable), **({'hdiutil':Path(sys.executable)} if format == 'dmg' else {})})
 
     def test_container_payload_keeps_exact_root_and_verifies_retained_bytes(self):
@@ -258,6 +280,28 @@ class PackageValidationRunner(unittest.TestCase):
         self.assertEqual(result['stability']['status'], 'STABLE')
         self.assertTrue((Path(result['payload']) / 'required.lua').is_file())
         self.assertNotIn('Engine', Path(result['payload']).parts)
+        self.launch.assert_called_once()
+        self.assertEqual(result['app_launch']['status'], 'APP_LAUNCH_PASS')
+        self.assertNotEqual(self.runtime.call_args.args[1], Path(result['payload']))
+
+    def test_dmg_cannot_accept_a_different_apps_launch(self):
+        options = self.container_fixture('dmg')
+        def swapped(app, attempt, *, audio_output):
+            return dict(status='APP_LAUNCH_PASS', engine_sha256='d'*64,
+                        app_inventory_sha256='e'*64)
+        self.launch.side_effect = swapped
+        result = self.run_attempt(**options)
+        self.assertEqual(result['status'], 'FAIL')
+        self.assertIn('application identity', ' '.join(result['errors']))
+        self.runtime.assert_not_called()
+
+    def test_dmg_rejects_a_flat_root_before_mounting(self):
+        options = self.container_fixture('dmg')
+        options['payload_relative_path'] = '.'
+        result = self.run_attempt(**options)
+        self.assertEqual(result['status'], 'FAIL')
+        runner.prepare_container.assert_not_called()
+        self.launch.assert_not_called()
 
     def test_appimage_marks_apprun_entry_for_runtime(self):
         options = self.container_fixture('appimage')

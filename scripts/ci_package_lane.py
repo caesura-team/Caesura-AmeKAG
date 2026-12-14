@@ -25,7 +25,7 @@ import time
 import uuid
 import zipfile
 
-from package_verification import _component, _plain_root, _sha256_file, inspect_inventory
+from package_verification import _component, _plain_root, _reparse, _sha256_file, inspect_inventory
 from run_validation import _source_identity
 from validation_process import run_owned_command
 
@@ -229,8 +229,52 @@ def _execute(report, name, argv, cwd, *, env_delta=None, timeout=900):
 
 
 def _run(report, name, argv, cwd, **kwargs):
-    _require(_execute(report, name, [str(arg) for arg in argv], cwd, **kwargs) == 0,
-             f"Command failed: {name}; see its original logs")
+    if _execute(report, name, [str(arg) for arg in argv], cwd, **kwargs) == 0:
+        return
+    detail = f"Command failed: {name}; see its original logs"
+    # Report the failing tool even if the runner never finishes uploading the
+    # diagnostic artifact. Keep the unmodified files as the source of record.
+    if name in ("cpack-dmg", "cpack-tgz", "validate-dmg", "validate-tgz"):
+        work = Path(report["work"])
+        try:
+            if name.startswith("cpack-"):
+                with (work / "commands" / (name + ".stderr.log")).open("rb") as stream:
+                    stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
+                    detail += ": " + stream.read(4096).decode("utf-8", "replace")
+            else:
+                receipt = _read(work / name / "package-run.json")
+                for part in (receipt, receipt.get("container"), receipt.get("static"), receipt.get("runtime")):
+                    if isinstance(part, dict) and part.get("errors"):
+                        detail += ": " + str(part["errors"])[:2048]
+        except (OSError, ValueError):
+            pass  # Do not replace the original command failure.
+    raise ValueError(detail)
+
+
+def copy_package_diagnostics(work: Path, destination: Path):
+    """Collect regular evidence files without following CPack's Applications link."""
+    root = _plain_root(work, directory=True)
+    _require(destination.parent.resolve(strict=True) == root.parent,
+             "Package evidence must be a new sibling of the packaging attempt")
+    destination.mkdir(mode=0o700)
+
+    def collect(folder):
+        for item in folder.iterdir():
+            info = item.lstat()
+            if stat.S_ISLNK(info.st_mode) or _reparse(item):
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                # Never walk a still-mounted volume after a failed detach.
+                if item.name != "mount" and not item.is_mount():
+                    collect(item)
+            elif (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                  and item.suffix.lower() in (".json", ".log", ".png")):
+                target = destination / item.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with item.open("rb") as source, target.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+
+    collect(root)
 
 
 def _validate(report, name, artifact, python, extra):
@@ -349,16 +393,15 @@ def run_native_lane(*, build_dir, requirements_path, platform, source_sha, work_
                     "--runtime-sha256", runtime["sha256"], "--work", Path(report["work"]) / "appimage-build",
                     "--output", output], ROOT)
             else:
-                # This engine is a relocatable directory, not an .app bundle.
-                # DragNDrop otherwise adds an absolute /Applications shortcut,
-                # which violates the complete contained-package inventory.
-                cpack_options = ["-D", "CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK=ON"] if fmt == "dmg" else []
                 _run(report, "cpack-" + fmt, [cpack, "--config", config["path"], "-C", "Release", "-G",
-                    {"zip": "ZIP", "tgz": "TGZ", "dmg": "DragNDrop"}[fmt], "-B", outputs, *cpack_options], build)
+                    {"zip": "ZIP", "tgz": "TGZ", "dmg": "DragNDrop"}[fmt], "-B", outputs], build)
             artifact = _lock(report, output)
             selected = list(extra)
             if fmt in ("dmg", "appimage"):
-                selected.extend(["--container-format", fmt, "--payload-relative-path", "."])
+                # The absolute Applications drag target is verified separately
+                # at the volume root. Never traverse it as package content.
+                selected.extend(["--container-format", fmt, "--payload-relative-path",
+                                 "Caesura.app" if fmt == "dmg" else "."])
             if fmt == "dmg": selected.extend(["--hdiutil", hdiutil])
             _validate(report, "validate-" + fmt, artifact, python, selected)
             artifacts.append(artifact)

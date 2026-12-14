@@ -1162,6 +1162,11 @@ jobs:
           --build "$PWD/build" --requirements "$PWD/build/package-requirements-Release.json" \
           --python "$(command -v python3)" --cpack "$(command -v cpack)" --hdiutil /usr/bin/hdiutil \
           --github-output "$GITHUB_OUTPUT"
+    - name: Open the installed DMG application through macOS Launch Services
+      run: |
+        python3 -B scripts/macos_app_smoke.py \
+          --app "$PACKAGE_WORK/validate-dmg/app-launch/Applications/试用 Caesura.app" \
+          --attempt "$PACKAGE_WORK/launch-services"
     - name: Recheck accepted bytes immediately before upload
       env:
         RECEIPT: ${{ steps.package.outputs.receipt }}
@@ -1223,6 +1228,18 @@ jobs:
         print(json.dumps({'status': 'DIAGNOSTIC_ONLY', 'report': str(output / 'report.json')}))
         PY
 
+    - name: Stage macOS diagnostics without following the Applications link
+      if: always() && env.PACKAGE_WORK != '' && steps.package.outcome != 'skipped'
+      run: |
+        python3 -B - <<'PY'
+        import os, sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path.cwd() / 'scripts'))
+        from ci_package_lane import copy_package_diagnostics
+        work = Path(os.environ['PACKAGE_WORK'])
+        if work.is_dir():
+            copy_package_diagnostics(work, work.with_name(work.name + '-evidence'))
+        PY
     - name: Preserve first package attempt evidence
       if: always() && env.PACKAGE_WORK != ''
       uses: actions/upload-artifact@v4
@@ -1233,9 +1250,7 @@ jobs:
           build/openssl-selection-*.json
           build/package-requirements-*.json
           build-macos-install-reports/
-          ${{ env.PACKAGE_WORK }}/**/*.json
-          ${{ env.PACKAGE_WORK }}/**/*.log
-          ${{ env.PACKAGE_WORK }}/**/*.png
+          ${{ env.PACKAGE_WORK }}-evidence/
         if-no-files-found: warn
     - name: Preserve macOS Release runtime failure evidence
       if: failure()

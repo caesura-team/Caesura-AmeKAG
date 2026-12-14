@@ -21,9 +21,12 @@ extern "C" {
 #include "script/vm/LuaManager.h"
 #include "script/vm/ManagedCoroutine.h"
 #include "entry/Engine.h"
-#if defined(CAESURA_APPLE_PLAYER_ID)
+#if defined(__APPLE__)
 #include "entry/ApplePlayerPaths.h"
-#include <memory>
+#if !defined(CAESURA_APPLE_PLAYER_ID)
+#include <fcntl.h>
+#include <mach-o/dyld.h>
+#endif
 #endif
 #if defined(SDL_PLATFORM_IOS)
 #include <SDL3/SDL_main.h>
@@ -78,6 +81,7 @@ static void caesura_tee_stderr() {
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -100,6 +104,40 @@ std::unique_ptr<carc::ICryptoEngine> createCryptoEngine();
 }
 
 namespace {
+
+#if defined(__APPLE__) && !defined(CAESURA_APPLE_PLAYER_ID)
+std::filesystem::path macExecutablePath() {
+    uint32_t size = 1024;
+    std::string path(size, '\0');
+    if (_NSGetExecutablePath(path.data(), &size) != 0) {
+        path.resize(size);
+        if (_NSGetExecutablePath(path.data(), &size) != 0) {
+            throw std::filesystem::filesystem_error("Cannot locate application executable",
+                std::make_error_code(std::errc::filename_too_long));
+        }
+    }
+    // dyld can return an alias, a relative path or an unnormalized path.
+    return std::filesystem::canonical(path.c_str());
+}
+
+// Launch Services doesn't give its caller the game's console streams. For
+// opt-in GUI diagnostics, retain them under the application's private logs
+// directory. Never take an output path from the caller or replace old logs.
+bool macFinderLog() {
+    const auto enabled = std::getenv("CAESURA_MACOS_LAUNCH_LOG");
+    if (!enabled || std::string_view(enabled) != "1") return true;
+    const int directory = ::open("logs", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (directory < 0) return false;
+    const auto name = "finder-" + std::to_string(::getpid()) + ".log";
+    const int fd = ::openat(directory, name.c_str(),
+                            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    ::close(directory);
+    if (fd < 0) return false;
+    const bool ok = ::dup2(fd, STDOUT_FILENO) >= 0 && ::dup2(fd, STDERR_FILENO) >= 0;
+    if (fd > STDERR_FILENO) ::close(fd);
+    return ok;
+}
+#endif
 
 bool commandLinePath(int argc, char* argv[], int optionIndex, const char* option,
                      std::filesystem::path& path) {
@@ -1136,7 +1174,7 @@ bool runStdioRpc(Caesura::Engine& engine, Caesura::RpcServer& rpc) {
 }
 
 bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
-                   bool insecureNoAuth) {
+                   bool insecureNoAuth, const std::filesystem::path& applicationContent) {
     auto dispatcher = std::make_shared<EngineRpcDispatcher>(engine);
     Caesura::EditorServer editor;
     editor.setDispatcher(dispatcher);
@@ -1155,7 +1193,10 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
     // SDL_GetBasePath returns UTF-8 -- convert via std::u8string so non-ASCII
     // paths survive the ANSI code page on Windows (same route the removed
     // executableDirectory() used).
-    if (const char* base = SDL_GetBasePath()) {
+    if (!applicationContent.empty()) {
+        // The profile owns projects; its tools link points at the templates.
+        editor.setSourceAnchor(std::filesystem::current_path());
+    } else if (const char* base = SDL_GetBasePath()) {
         const std::string utf8(base);
         std::filesystem::path exeDir = std::filesystem::path(
             std::u8string(reinterpret_cast<const char8_t*>(utf8.data()),
@@ -1174,7 +1215,9 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
         std::error_code ec;
         // Three levels up from the binary covers the macOS bundle layout
         // (.app/Contents/MacOS/), which BUNDLE DESTINATION . already produces.
-        if (const char* base = SDL_GetBasePath()) {
+        if (!applicationContent.empty()) {
+            webRoot = (applicationContent / "web-editor/dist").string();
+        } else if (const char* base = SDL_GetBasePath()) {
             // SDL returns UTF-8: route through char8_t so non-ASCII install
             // paths survive the ANSI code page (mirrors setSourceAnchor above).
             // Note the trailing separator is kept here on purpose -- this probe
@@ -1265,7 +1308,8 @@ extern "C" int main(int argc, char* argv[]) {
     bool editorStdio = false;
     bool studioPreviewStdio = false;
     std::string resourceRoot;
-#if defined(CAESURA_APPLE_PLAYER_ID)
+    std::filesystem::path desktopContent;
+#if defined(__APPLE__)
     std::string bundledAssets;
 #endif
     bool rootExplicit = false;
@@ -1480,10 +1524,8 @@ extern "C" int main(int argc, char* argv[]) {
         archivePublisherKey = key;
     }
 
-    // Resource root resolution (Track I3 / Android R6):
-    // Explicit CLI / environment roots win. Apple players must never scan
-    // the launcher's working directory for scripts. Other hosts retain
-    // the legacy walk up to the nearest assets/ directory.
+    // Explicit CLI / environment roots win. Apple applications never scan
+    // the launcher's working directory for scripts.
     {
         namespace fs = std::filesystem;
         const char* envRoot = std::getenv("CAESURA_RESOURCE_ROOT");
@@ -1500,20 +1542,39 @@ extern "C" int main(int argc, char* argv[]) {
                         resourceRoot.c_str());
                 return 1;
             }
-#if defined(CAESURA_APPLE_PLAYER_ID)
+#if defined(__APPLE__)
         } else {
-            const char* resources = SDL_GetBasePath();
-            std::unique_ptr<char, decltype(&SDL_free)> prefs(
-                SDL_GetPrefPath("Caesura", CAESURA_APPLE_PLAYER_ID), SDL_free);
-            if (!resources || !prefs) {
-                fprintf(stderr, "[main] Cannot locate Apple player paths: %s\n", SDL_GetError());
-                return 1;
-            }
             try {
-                target = prefs.get();
+#if defined(CAESURA_APPLE_PLAYER_ID)
+                const char* resources = SDL_GetBasePath();
+                if (!resources) {
+                    fprintf(stderr, "[main] Cannot locate Apple player resources: %s\n", SDL_GetError());
+                    return 1;
+                }
+                constexpr auto playerId = CAESURA_APPLE_PLAYER_ID;
+                constexpr bool desktopEditor = false;
                 const auto content = fs::path(resources) / "CaesuraContent";
-                Caesura::prepareApplePlayerRoot(content, target);
-                bundledAssets = fs::canonical(content).string();
+#else
+                constexpr auto playerId = "com.caesura.amekag";
+                const bool desktopEditor = editorMode && !editorStdio && !studioPreviewStdio;
+                const auto executable = macExecutablePath();
+                desktopContent = Caesura::macApplicationContent(executable);
+                const auto& content = desktopContent;
+                if (content.empty()) {
+                    target = Caesura::macCliResourceRoot(executable, fs::current_path());
+                }
+#endif
+                if (!content.empty()) {
+                    std::unique_ptr<char, decltype(&SDL_free)> prefs(
+                        SDL_GetPrefPath("Caesura", playerId), SDL_free);
+                    if (!prefs) {
+                        fprintf(stderr, "[main] Cannot locate Apple player profile: %s\n", SDL_GetError());
+                        return 1;
+                    }
+                    target = prefs.get();
+                    Caesura::prepareApplePlayerRoot(content, target, desktopEditor);
+                    bundledAssets = fs::canonical(content).string();
+                }
             } catch (const fs::filesystem_error& e) {
                 fprintf(stderr, "[main] Cannot prepare Apple player: %s\n", e.what());
                 return 1;
@@ -1538,6 +1599,16 @@ extern "C" int main(int argc, char* argv[]) {
             fprintf(stderr, "[main] Cannot use resource root: %s\n", ec.message().c_str());
             return 1;
         } else {
+#if defined(__APPLE__) && !defined(CAESURA_APPLE_PLAYER_ID)
+            if (!desktopContent.empty()) {
+                if (!editorMode && !headless && !studioPreviewStdio && !macFinderLog()) {
+                    fprintf(stderr, "[main] Cannot create a private Finder launch log.\n");
+                    return 1;
+                }
+                fprintf(stderr, "[main] macOS application resources: %s\n",
+                        nativePathLabel(desktopContent).c_str());
+            }
+#endif
             // path.string() uses the Windows ANSI code page and can throw for
             // a valid native directory. Logging must not abort game startup.
             fprintf(stderr, "[main] Working directory: %s\n", nativePathLabel(target).c_str());
@@ -1567,9 +1638,13 @@ extern "C" int main(int argc, char* argv[]) {
 
     Caesura::EngineConfig config;
     config.title      = "Caesura (AmeKAG)";
-#if defined(CAESURA_APPLE_PLAYER_ID)
+#if defined(__APPLE__)
     config.assetRoot = std::move(bundledAssets);
+#if defined(CAESURA_APPLE_PLAYER_ID)
     config.fixedCanvas = true;
+#else
+    config.fixedCanvas = !desktopContent.empty();
+#endif
 #endif
     config.width      = resW;
     config.height     = resH;
@@ -1606,21 +1681,31 @@ extern "C" int main(int argc, char* argv[]) {
     }
     CAESURA_LOGI("[main] Engine init OK");
 
+    // The desktop application has already verified its own script directory.
+    // Never search parents of Application Support if an update breaks a link.
+    const std::string scriptDir = desktopContent.empty()
+        ? Caesura::discoverStartupScriptDir() : "scripts/";
+    const auto bootstrapRpc = [&]() {
+        Caesura::configureStartupLuaPath(engine.lua().state(), scriptDir);
+        const bool configLoaded = engine.lua().loadScript((scriptDir + "config.lua").c_str());
+        const bool kagLoaded = engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
+        engine.lua().lockdownScriptEnv();
+        // Minimal CLI fixtures may deliberately omit these files. The
+        // Finder application must not claim a healthy RPC session without them.
+        return desktopContent.empty() || (configLoaded && kagLoaded);
+    };
+
     // -- Editor mode: hidden window + owner-thread RPC dispatcher ----------
     if (editorMode && !studioPreviewStdio) {
         fprintf(stderr, editorStdio
             ? "[main] Editor mode: JSON-RPC on stdin/stdout (GPU enabled)\n"
             : "[main] Editor mode: HTTP editor (default 127.0.0.1:9876; GPU enabled)\n");
 
-        std::string scriptDir = Caesura::discoverStartupScriptDir();
-        Caesura::configureStartupLuaPath(engine.lua().state(), scriptDir);
-        engine.lua().loadScript((scriptDir + "config.lua").c_str());
-        engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
-        engine.lua().lockdownScriptEnv();
+        if (!bootstrapRpc()) return 1;
 
         const bool editorOk = editorStdio
             ? runStdioRpc(engine, *stdioRpc)
-            : runHttpEditor(engine, editorToken, editorInsecure);
+            : runHttpEditor(engine, editorToken, editorInsecure, desktopContent);
         if (!editorOk || engine.hasRenderFailure()) return 1;
         printf("Caesura (AmeKAG) shut down cleanly.\n");
         return 0;
@@ -1630,12 +1715,7 @@ extern "C" int main(int argc, char* argv[]) {
     if (headless) {
         fprintf(stderr, "[main] Headless mode: JSON-RPC on stdin/stdout\n");
 
-        // Load minimal config for Lua VM
-        std::string scriptDir = Caesura::discoverStartupScriptDir();
-        Caesura::configureStartupLuaPath(engine.lua().state(), scriptDir);
-        engine.lua().loadScript((scriptDir + "config.lua").c_str());
-        engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
-        engine.lua().lockdownScriptEnv();
+        if (!bootstrapRpc()) return 1;
 
         if (!runStdioRpc(engine, *stdioRpc)) return 1;
         if (engine.hasRenderFailure()) return 1;
@@ -1643,7 +1723,6 @@ extern "C" int main(int argc, char* argv[]) {
         return 0;
     }
 
-    std::string scriptDir = Caesura::discoverStartupScriptDir();
     lua_State* L = engine.lua().state();
     Caesura::configureStartupLuaPath(L, scriptDir);
     if (studioPreviewStdio &&
@@ -1653,13 +1732,16 @@ extern "C" int main(int argc, char* argv[]) {
     }
 
     // Load config first (backend selection happens here)
-    engine.lua().loadScript((scriptDir + "config.lua").c_str());
+    if (!engine.lua().loadScript((scriptDir + "config.lua").c_str()) && !desktopContent.empty()) {
+        return 1;
+    }
 
     // [10.2.57] Apply dev mode to placeholder texture
     Caesura::applyDevModeToTextureManager(L);
 
     // Load KAG init (loads all Lua libraries)
     if (!engine.lua().loadScript((scriptDir + "kag/init.lua").c_str())) {
+        if (!desktopContent.empty()) return 1;
         fprintf(stderr, "Warning: Failed to load KAG init.\n");
     }
 

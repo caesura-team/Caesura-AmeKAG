@@ -56,6 +56,8 @@ Caesura 是面向程序员与独立团队的开源视觉小说引擎。剧本语
 
 **路径 A —— 引擎发布包**：从 [Releases](https://github.com/caesura-team/Caesura-AmeKAG/releases) 下载引擎发行版（各版本世代差异见入门指南）。已收到 Studio 试用安装包的作者可按 [Studio 创作入门](docs/guides/studio-getting-started.md) 开始。
 
+**Apple 芯片 Mac** 从 v1.2.1 起，打开 `Darwin-arm64.dmg`，把左侧的 `Caesura.app` 拖入右侧“应用程序”，再打开应用运行示例。要创建工程或使用命令行工具，请下载同版本的 `Darwin-arm64.tar.gz`。[安装、存档位置与旧版处理](docs/guides/getting-started.md#mac-finder)
+
 **路径 B —— 源码构建**（下例用 vcpkg 提供 SDL3；Windows 未指定工具链或 SDL3_DIR 时可选用仓库内 SDL3，Linux / macOS 见指南）：
 
 ```bash

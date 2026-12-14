@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.1]
+
+### Fixed
+
+- The Apple Silicon disk image now opens to a single `Caesura.app` and an Applications shortcut. The app loads its own scripts, demo and CJK font even when launched from a different folder, and keeps saves and logs in Application Support.
+- The macOS command-line kit falls back to the resources beside the executable when started outside a project. Explicit resource roots still take precedence.
+- Package validation now checks the mounted application, its nested code and a relocated copy launched through macOS Launch Services. The bundle uses ad hoc signing and has no Apple notarization ticket.
+
 ## [1.2.0]
 
 ### Added
