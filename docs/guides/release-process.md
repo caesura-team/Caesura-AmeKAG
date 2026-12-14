@@ -362,6 +362,12 @@ verify_release_package.sh 的 30 断言以 ZIP/TGZ 为对象，AppImage 的 veri
 
 ### 4.2 macOS Finder disk image
 
+For a focused check of a small Mac packaging change, run
+`gh workflow run macos-finder-check.yml --ref <branch>`. This single macOS
+job builds only the disk image, preserves CPack output, and exercises direct
+and Launch Services startup. It records diagnostic evidence without creating
+release assets. Use the complete PR, master and tag checks for publication.
+
 Run the normal macOS Release build with the editor assets present. The `DragNDrop` generator runs the Finder staging hook after the runtime install coordinator. The TGZ and `cmake --install` keep the portable CLI layout. Use `cpack --config build/CPackConfig.cmake -C Release -G DragNDrop` for a local DMG build. The release lane additionally verifies the exact resulting disk image.
 
 - Only `Caesura.app` and the `Applications` drag target are visible at the volume root. CPack reads the Finder window layout from `cmake/macos/CaesuraFinder.dsstore`. To change the layout, see `scripts/macos_finder_layout.py`. No Finder automation or Python package install is needed to build from the checked-in template.
