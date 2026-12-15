@@ -1,7 +1,7 @@
 const { execFile } = require('node:child_process')
 const path = require('node:path')
 
-const methods = new Set(['completion', 'hover', 'index', 'diagnostics'])
+const methods = new Set(['completion', 'hover', 'index', 'diagnostics', 'semantics'])
 const maxBytes = 2 * 1024 * 1024
 const failure = (code, message) => Object.assign(new Error(message), { code })
 const cancelled = () => failure('LANGUAGE_CANCELLED', '语言请求已过期。')
@@ -44,7 +44,7 @@ function prepare(workspace, input) {
   if (Buffer.byteLength(input.text) > maxBytes) throw failure('LANGUAGE_TOO_LARGE', '语言分析支持 2 MiB 以内的剧本。')
   const { method, path: file } = input
   const text = input.text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
-  if (method === 'index' || method === 'diagnostics') return { method, file, text }
+  if (method === 'index' || method === 'diagnostics' || method === 'semantics') return { method, file, text }
   if (text.includes('\n') || (method === 'hover' && !Number.isSafeInteger(input.column))) throw invalid()
   const cursor = method === 'completion' ? text.length : input.column - 1
   if (!Number.isInteger(cursor) || cursor < 0 || cursor > text.length) throw invalid()
@@ -102,8 +102,33 @@ function mapPositions(text, entries) {
   })
 }
 
+function checkSemantics(source, data) {
+  const bytes = Buffer.from(source)
+  if (!data || data.schema !== 1 || data.bytes !== bytes.length || typeof data.complete !== 'boolean') throw unavailable()
+  for (const kind of ['tokens', 'definitions', 'edges', 'assets', 'issues', 'exits']) {
+    if (!Array.isArray(data[kind])) throw unavailable()
+    for (const row of data[kind]) {
+      const { start, end, token, cmd, expected } = row
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > bytes.length ||
+          (bytes[start] & 0xc0) === 0x80 || (bytes[end] & 0xc0) === 0x80 ||
+          !Number.isSafeInteger(token) || token < 0 || typeof cmd !== 'string' ||
+          (kind !== 'tokens' && (typeof expected !== 'string' || bytes.toString('utf8', start, end) !== expected))) throw unavailable()
+      if (kind === 'definitions' && (typeof row.name !== 'string' || row.name !== expected)) throw unavailable()
+      if (kind === 'edges' && (!['next', 'jump', 'call', 'choice', 'link'].includes(row.kind) ||
+          !['label', 'file', 'dynamic', 'invalid'].includes(row.mode) || typeof row.target !== 'string' ||
+          (row.mode === 'file' && !validFile(row.path)) ||
+          (row.mode === 'label' && (row.name !== expected || !/^[A-Za-z_]\w*$/.test(row.name) ||
+            (row.path === undefined ? row.target !== '*' + row.name :
+              !validFile(row.path) || !row.path.startsWith('assets/script/') ||
+              (row.kind === 'choice' ? row.target : 'assets/script/' + row.target) !== row.path + '::*' + row.name))))) throw unavailable()
+    }
+  }
+  return data
+}
+
 function decode(request, stdout) {
   const rows = JSON.parse(stdout)
+  if (request.method === 'semantics') return { method: 'semantics', data: checkSemantics(request.text, rows) }
   if (!Array.isArray(rows)) throw unavailable()
   const { method, file, text, startColumn, endColumn } = request
   switch (method) {
@@ -188,7 +213,7 @@ class StudioLanguage {
       try {
         job.child = this.launch(this.lua, ['-E', path.join(__dirname, 'kag-service.lua'), method, param ?? ''], {
           cwd: this.engineRoot, encoding: 'utf8', shell: false, windowsHide: true,
-          timeout: 8000, maxBuffer: 4 * 1024 * 1024,
+          timeout: 8000, maxBuffer: (method === 'semantics' ? 12 : 4) * 1024 * 1024,
         }, job.done)
         job.child.stdin.on('error', () => job.child.kill('SIGKILL'))
         job.child.stdin.end(text)
@@ -196,6 +221,10 @@ class StudioLanguage {
         job.done(error)
       }
     }
+  }
+
+  cancelIndex() {
+    for (const [key, job] of this.current) if (key.startsWith('semantics:')) job.cancel()
   }
 
   async dispose() {

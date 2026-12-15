@@ -1,4 +1,5 @@
 import type * as Monaco from 'monaco-editor'
+import type { Semantics } from '../../../professional/semantic-index.mjs'
 import { request, type StudioDiagnostic, type StudioResult } from '../bridge'
 
 type Model = Monaco.editor.ITextModel
@@ -15,10 +16,11 @@ type Span = { startColumn: number; endColumn: number }
 type Item = { label: string; kind: number; detail?: string; insertText?: string }
 
 export type LanguageInput = { path: string; text: string } & (
-  | { method: 'completion' | 'index' | 'diagnostics' }
+  | { method: 'completion' | 'index' | 'diagnostics' | 'semantics' }
   | { method: 'hover'; column: number }
 )
 export type LanguageResult =
+  | { method: 'semantics'; data: Semantics }
   | ({ method: 'completion'; items: Item[] } & Span)
   | { method: 'hover'; hover?: { title: string; text: string } & Span }
   | { method: 'index'; locations: Location[] }

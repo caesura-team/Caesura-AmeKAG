@@ -72,6 +72,12 @@ class StudioTools {
     return result
   }
 
+  cancelIndex(id) {
+    this.projects.require(id)
+    this.languages.get(id)?.cancelIndex()
+    return true
+  }
+
   async retire(id) {
     if (this.checking?.id === id) this.checking = null
     const language = this.languages.get(id)

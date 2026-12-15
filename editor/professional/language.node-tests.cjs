@@ -24,6 +24,24 @@ function fixture() {
   return { service, calls, query: request => service.query(workspace, request) }
 }
 
+test('semantic service accepts normalized UTF-8 offsets only if they match the supplied source', async () => {
+  const { query, calls } = fixture()
+  const text = '🙂\n*start'
+  const entry = { token: 2, cmd: 'label', start: 6, end: 11, expected: 'start', name: 'start' }
+  const data = { schema: 1, bytes: Buffer.byteLength(text), complete: true, tokens: [],
+    definitions: [entry], edges: [], assets: [], exits: [], issues: [] }
+  const pending = query(input('semantics', '\ufeff🙂\r\n*start'))
+  assert.equal(calls[0]?.text, text)
+  calls[0].reply(data)
+  assert.deepEqual(await pending, { method: 'semantics', data })
+  for (const change of [{ bytes: 9 }, { schema: 2 }, { definitions: [{ ...entry, start: 2 }] },
+    { definitions: [{ ...entry, expected: 'old' }] }, { issues: [{}] }]) {
+    const rejected = query(input('semantics', text))
+    calls.at(-1).reply({ ...data, ...change })
+    await assert.rejects(rejected, { code: 'LANGUAGE_UNAVAILABLE' })
+  }
+})
+
 test('only KAG documents in the current project may call fixed language operations', async () => {
   const { query, calls } = fixture()
   const request = input('diagnostics', 'text')
