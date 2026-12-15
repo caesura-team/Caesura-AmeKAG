@@ -38,6 +38,24 @@ class AssetReferences(unittest.TestCase):
         self.assertEqual(report["schema"], 1)
         return report
 
+    def test_read_only_review_recognizes_only_an_unchanged_starter_bootstrap(self):
+        entry = self.project / "entry.lua"
+        for template in ("basic", "blank", "showcase"):
+            data = (ROOT / "tools/project_templates" / template / "entry.lua").read_bytes()
+            entry.write_bytes(data)
+            clean = self.call()
+            self.assertTrue(clean["passed"])
+            self.assertEqual(clean["unproven"], [])
+            self.assertEqual(len(clean["references"]), 2)
+            self.assertTrue(self.call("--rename", "新场景.png")["retainsOriginal"])
+            entry.write_bytes(data + b"\nlocal art = 'assets/bg/example.png'\n")
+            changed = self.call()
+            self.assertNotEqual(changed["revision"], clean["revision"])
+            self.assertEqual(changed["unproven"][0]["path"], "entry.lua")
+        entry.write_bytes(data)
+        (self.project / "extra.lua").write_bytes(data)
+        self.assertEqual(self.call()["unproven"][0]["path"], "extra.lua")
+
     def test_reviewed_exact_asset_rename_preserves_offsets_quotes_and_unrelated_source(self):
         preview = self.call("--rename", "新场景.png")
         self.assertTrue(preview["passed"])

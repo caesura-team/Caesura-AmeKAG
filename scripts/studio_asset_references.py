@@ -60,9 +60,25 @@ def _state(project, old, new):
     return asset, files
 
 
-def _review(project, asset, files):
+def _starter_entry(path, content):
+    # Only the fixed launch shims shipped with Studio start the author-selected
+    # scene without touching media. A single edited byte restores the Lua warning.
+    if path != "entry.lua":
+        return False
+    for template in ("basic", "blank", "showcase"):
+        source = build.ROOT / "tools/project_templates" / template / "entry.lua"
+        try:
+            if source.is_file() and not source.is_symlink() and content == source.read_bytes():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _review(project, asset, files, *, allow_starter=False):
     unproven = [{"path": path, "reason": "author_lua_may_reference_asset"}
-                for path in files if not path.lower().endswith(".ks")]
+                for path, data in files.items() if not path.lower().endswith(".ks")
+                and not (allow_starter and _starter_entry(path, data))]
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("LUA_INIT", "LUA_PATH", "LUA_CPATH"))}
     with tempfile.TemporaryDirectory(prefix="caesura-asset-review-") as scratch_name:
@@ -145,7 +161,7 @@ def asset_references(project, asset, *, rename=None, apply=False, expected=None)
     result["revision"] = revision
     if apply and revision != expected:
         return error("STALE_ASSET_REVIEW", "The project changed. Review the rename again.")
-    found, unproven = _review(project, asset, files)
+    found, unproven = _review(project, asset, files, allow_starter=rename is None)
     result["unproven"] = unproven
     result["retainsOriginal"] = bool(unproven)
     updates = {}
