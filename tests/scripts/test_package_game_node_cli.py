@@ -419,6 +419,7 @@ class PackageLuaSelectionCliTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.fixture = Path(self.temporary.name)
         for relative in ("scripts/package_game.mjs", "scripts/copy_tree.mjs", "scripts/offline_manifest.mjs",
+                         "scripts/player_payload.json",
                          "scripts/web_capability_profile.mjs", "web/lua-value.js",
                          "web/capability-catalog.js", "web/package.json",
                          "config/runtime-capabilities.json"):
@@ -728,6 +729,41 @@ class PackageEntryAssetsCliTest(unittest.TestCase):
 
     cli = PackageWebCapabilitiesCliTest.cli
     declare = PackageWebCapabilitiesCliTest.declare
+
+    def test_private_source_material_is_absent_from_archive_manifest_and_offline_cache(self):
+        marker = b"PRIVATE_MARKER_FOR_TESTS"
+        for assets in (self.fixture / "assets", self.project / "assets"):
+            for relative in (".env", "bg/key.properties", "bg/leaked.p8", "bg/hidden.jks",
+                             "voice/owner.keystore", "credentials.json", "packer.exe", "lib.so.1",
+                             "release.mobileprovision", "archive.p12", "session.local.json"):
+                file = assets / relative
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_bytes(marker)
+        for extension in ("psd", "pnm", "hdr", "pic", "bin", "mov"):
+            (self.project / "assets" / ("scene." + extension)).write_bytes(b"ordinary public bytes")
+        (self.project / "settings").mkdir()
+        (self.project / "settings/debug.ks").write_bytes(marker)
+        archive = self.fixture / "delivered.zip"
+        result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(archive) as package:
+            for name in package.namelist():
+                self.assertNotIn(marker, package.read(name), name)
+            for extension in ("psd", "pnm", "hdr", "pic", "bin", "mov"):
+                self.assertEqual(package.read("assets/scene." + extension), b"ordinary public bytes")
+            for report in ("MANIFEST.txt", "offline-assets.js", "CAPABILITIES.json"):
+                data = package.read(report)
+                self.assertNotIn(b"hidden.jks", data)
+                self.assertNotIn(b"settings/debug.ks", data)
+        previous = archive.read_bytes()
+        unknown = self.project / "assets/bg/unfinished.unknownart"
+        unknown.write_bytes(b"not for release")
+        denied = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("Unsupported player asset", denied.stdout + denied.stderr)
+        self.assertEqual(archive.read_bytes(), previous)
+        self.assertEqual(unknown.read_bytes(), b"not for release")
+        self.assertEqual((self.project / "assets/.env").read_bytes(), marker)
 
     def test_delivered_html_and_offline_inventory_bind_the_same_escaped_game_identity(self):
         class Tags(HTMLParser):

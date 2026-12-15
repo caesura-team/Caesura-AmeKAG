@@ -104,6 +104,35 @@ class StudioExportStageTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), b"recover me")
                 path.unlink()
 
+    def test_export_filters_inputs_before_hashing_or_freezing_and_rechecks_disguised_media(self):
+        source = self.root / "source"
+        source.mkdir()
+        (source / "story.ks").write_bytes(b"[end]")
+        (source / "assets").mkdir()
+        (source / "assets/board.psd").write_bytes(b"8BPS")
+        private = [source / "assets/owner.p8", source / "keys.jks", source / "config.local.json",
+                   source / "assets/.env", source / "assets/owner.p8.bak"]
+        for file in private:
+            file.write_bytes(b"private test marker")
+        for web in (True, False):
+            tree = build._output_tree(source, player=True, web=web)
+            assets = build._player_assets(source / "assets", web)
+            self.assertEqual(set(tree["files"]), {"assets/board.psd", "story.ks"})
+            self.assertEqual(set(assets["files"]), {"board.psd"})
+            inputs = {"project": tree, "project_assets": assets, "delivery_web": web}
+            frozen = export.freeze_project(source, self.root / str(web), inputs)
+            self.assertEqual(set(build._output_tree(frozen)["files"]), set(tree["files"]))
+            self.assertTrue(all(file.read_bytes() == b"private test marker" for file in private))
+        (source / "assets/credits.txt").write_bytes(b"MZ Studios")
+        self.assertIn("assets/credits.txt", build._output_tree(source, player=True)["files"])
+        executable = b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0"
+        for payload in (executable, b"\x7fELFbinary", b"\xfe\xed\xfe\xedkey", b"-----BEGIN PRIVATE KEY-----\nfixture"):
+            disguised = source / "assets/ordinary.bin"
+            disguised.write_bytes(payload)
+            with self.assertRaisesRegex(build.BuildError, "Executable or signing data"):
+                build._output_tree(source, player=True)
+            self.assertEqual(disguised.read_bytes(), payload)
+
     def test_archive_seal_refuses_foreign_bytes_extra_files_and_duplicate_names(self):
         import warnings
         directory = self.root / "game"

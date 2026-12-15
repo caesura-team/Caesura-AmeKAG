@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "extensions": [
+    ".ks", ".lua", ".ksc", ".json", ".xml", ".csv", ".tsv", ".ini", ".toml", ".yaml", ".yml",
+    ".txt", ".md", ".vtt", ".srt", ".ass", ".ssa", ".po", ".mo",
+    ".png", ".apng", ".jpg", ".jpeg", ".jpe", ".bmp", ".tga", ".psd", ".gif", ".hdr", ".pic",
+    ".pnm", ".pbm", ".pgm", ".ppm", ".webp", ".avif", ".svg", ".ico", ".icns", ".dds", ".ktx", ".ktx2",
+    ".otf", ".ttf", ".ttc", ".woff", ".woff2", ".fnt",
+    ".wav", ".flac", ".ogg", ".mp3", ".m4a", ".aac", ".opus", ".oga", ".aiff", ".aif", ".caf",
+    ".mp4", ".webm", ".mov", ".mkv", ".avi", ".ogv", ".mpg", ".mpeg", ".mpe", ".m4v", ".m2v",
+    ".3gp", ".3g2", ".m2ts", ".mts", ".mpeg1", ".mpeg2", ".h264", ".h265", ".hevc", ".wmv", ".flv", ".vob",
+    ".moc3", ".model3", ".physics3", ".motion3", ".exp3", ".glb", ".gltf", ".obj", ".mtl",
+    ".bin", ".atlas", ".carc"
+  ],
+  "publicNames": ["readme", "license", "licence", "copying", "notice", "credits"],
+  "profileRoots": ["saves", "settings", "logs", "cache", "legacy-backups", "build", "dist", "node_modules", "tools"],
+  "privateDirectories": ["__pycache__", "node_modules", "cmakefiles", "keystores", "certificates", "signing", "credentials", "secrets", "private-keys"],
+  "privateNames": [
+    "key.properties", "local.properties", "gradle.properties", "signing.properties", "credentials.json",
+    "google-services.json", "googleservice-info.plist", "service-account.json", "client_secret.json",
+    "thumbs.db", "desktop.ini", "id_rsa", "id_ed25519", "id_ecdsa", "studio-text-transactions.key",
+    "caesuramobile.json", "caesuraplayer.json", "studio-toolchain.json", "package.json", "package-lock.json",
+    "cmakelists.txt", "cmakecache.txt"
+  ],
+  "privateSuffixes": [
+    ".keystore", ".jks", ".jceks", ".bks", ".p8", ".p12", ".pfx", ".pem", ".key", ".pk8", ".pkcs12",
+    ".mobileprovision", ".provisionprofile", ".cer", ".crt", ".der", ".csr", ".gpg", ".kdbx", ".env",
+    ".exe", ".dll", ".com", ".dylib", ".so", ".node", ".pyd", ".msi", ".msix", ".appx", ".appimage", ".dmg",
+    ".apk", ".aab", ".apks", ".aar", ".jar", ".class", ".dex", ".ipa", ".wasm", ".lnk", ".url", ".scr",
+    ".py", ".pyc", ".pyo", ".pyw", ".js", ".jsx", ".cjs", ".mjs", ".swift", ".java", ".kt", ".bat", ".cmd",
+    ".ps1", ".sh", ".bash", ".zsh", ".vbs", ".hta", ".gradle", ".rb", ".pl", ".php", ".html", ".htm",
+    ".zip", ".7z", ".tar", ".gz", ".rar", ".properties", ".plist", ".xcconfig", ".entitlements"
+  ],
+  "privateStems": [
+    "secret", "secrets", "credential", "credentials", "private-key", "private_key", "privatekey",
+    "keystore", "signing", "apikey", "api-key", "api_key", "access-token", "access_token", "oauth",
+    "service-account", "service_account", "client_secret", "aws-credentials", "appsettings.development"
+  ],
+  "deniedMagic": ["7f454c46", "feedfacf", "cffaedfe", "feedface", "cefaedfe", "cafebabe", "feedfeed", "cececece", "0061736d"]
+}

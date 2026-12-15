@@ -47,7 +47,7 @@
 //  Exit: 0 = packaged, 1 = any step failed.
 // ==============================================================================
 
-import { existsSync, readdirSync, statSync, copyFileSync, readFileSync,
+import { existsSync, readdirSync, statSync, copyFileSync, readFileSync, openSync, readSync, closeSync, fstatSync,
          mkdirSync, mkdtempSync, rmSync, writeFileSync, lstatSync, renameSync, rmdirSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -220,6 +220,62 @@ if (POSITIONAL.length === 0) POSITIONAL.push(DEFAULT_INPUT)
 const KAGS = []          // absolute paths (for spawn/fs)
 const KAGS_DISPLAY = []  // args as the .sh would echo them (relative, forward slash)
 const excluded = new Set(['node_modules', '.git', '.svn', '__pycache__'])
+const policy = JSON.parse(readFileSync(join(HERE, 'player_payload.json'), 'utf8'))
+if (policy.schema !== 1) fail('Unsupported player_payload.json version. Reinstall the authoring tools.')
+const PRIVATE = new Set([...policy.privateDirectories, ...policy.privateNames])
+const PUBLIC = new Set([...policy.extensions, ...policy.publicNames])
+const MAGICS = policy.deniedMagic.map(value => Buffer.from(value, 'hex'))
+function privateInput(name) {
+  const lower = name.toLowerCase()
+  const index = lower.lastIndexOf('.')
+  const stem = index < 0 ? lower : lower.slice(0, index)
+  return lower.startsWith('.') || PRIVATE.has(lower) || policy.privateStems.includes(stem) ||
+    /\.(?:local|private|secret|secrets)$/.test(stem) ||
+    policy.privateSuffixes.some(ext => lower.endsWith(ext) || lower.includes(ext + '.'))
+}
+function privateScene(relativeName) {
+  const names = toPosix(relativeName).split('/')
+  return policy.profileRoots.includes(names[0].toLowerCase()) || names.some(privateInput)
+}
+
+function checkPayloadFile(file) {
+  const observed = lstatSync(file, { bigint: true })
+  if (!observed.isFile() || observed.nlink !== 1n) throw new Error('Refusing linked player input: ' + file)
+  const fd = openSync(file, 'r')
+  try {
+    const current = fstatSync(fd, { bigint: true })
+    if (current.dev !== observed.dev || current.ino !== observed.ino) throw new Error('Player input changed: ' + file)
+    const bytes = Buffer.alloc(1024)
+    const header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0))
+    if (header.length >= 64 && header.subarray(0, 2).toString('latin1') === 'MZ') {
+      const offset = header.readUInt32LE(60)
+      const signature = Buffer.alloc(4)
+      if (offset >= 64 && BigInt(offset + 4) <= current.size && readSync(fd, signature, 0, 4, offset) === 4 &&
+          signature.toString('latin1') === 'PE\0\0') throw new Error('Executable or signing data in player input: ' + file)
+    }
+    if (MAGICS.some(magic => header.subarray(0, magic.length).equals(magic)) ||
+        /-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|CERTIFICATE)-----/.test(header.toString('latin1'))) {
+      throw new Error('Executable or signing data in player input: ' + file)
+    }
+  } finally { closeSync(fd) }
+}
+
+function deliverMedia(file, entry) {
+  const name = entry.name.toLowerCase()
+  checkMediaEntry(entry.name, entry)
+  const ordinary = !entry.isDirectory() && /^\.caesura-studio-[0-9a-f]{1,31}\.tmp$/.test(name)
+  if (!ordinary && privateInput(name)) return false
+  if (entry.isDirectory()) return true
+  if (!entry.isFile()) throw new Error('Refusing linked or non-regular player input: ' + file)
+  const ext = name.slice(name.lastIndexOf('.'))
+  if (ext === '.tmp' || ext === '.bak') {
+    if (!ordinary && privateInput(name.slice(0, -4))) return false
+  } else if (!PUBLIC.has(ext) && !PUBLIC.has(name)) {
+    throw new Error('Unsupported player asset: ' + file + '. Move source files outside assets/ or export supported media.')
+  }
+  checkPayloadFile(file)
+  return true
+}
 function checkStudioEntry(name) {
   if (/^\.caesura-(?:studio-transaction$|studio-tx-|identity-.*\.bak$)/i.test(name)) {
     throw new Error('Unfinished Studio transaction: ' + name + '. Keep the recovery files and reopen the project before exporting.')
@@ -238,6 +294,7 @@ function sceneFiles(directory, prefix = '') {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (excluded.has(entry.name)) continue
     const name = prefix + entry.name
+    if (privateScene(name)) continue
     if (entry.isDirectory()) files.push(...sceneFiles(join(directory, entry.name), name + '/'))
     else if (entry.isFile() && entry.name.endsWith('.ks')) files.push(name)
   }
@@ -348,8 +405,15 @@ function checkMediaSource(directory) {
   if (!source.isDirectory()) throw new Error('Copy source is not a directory: ' + directory)
   checkMediaEntry(basename(directory), source)
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isDirectory()) checkMediaSource(join(directory, entry.name))
-    else checkMediaEntry(entry.name, entry)
+    const file = join(directory, entry.name)
+    if (deliverMedia(file, entry) && entry.isDirectory()) checkMediaSource(file)
+  }
+}
+function checkDeliveredMedia(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const file = join(directory, entry.name)
+    if (!deliverMedia(file, entry)) throw new Error('Unexpected private file in the staged Web player.')
+    if (entry.isDirectory()) checkDeliveredMedia(file)
   }
 }
 function outputTree(directory, omitLedger = false) {
@@ -484,7 +548,14 @@ const projectRoots = new Set(declaration ? [projectRoot] : POSITIONAL.map(value 
   return statSync(path).isDirectory() ? path : dirname(path)
 }))
 function checkStudioInputs() {
-  try { for (const directory of projectRoots) checkStudioTree(directory) }
+  try {
+    for (const directory of projectRoots) checkStudioTree(directory)
+    for (const scene of KAGS) {
+      const root = [...projectRoots].find(directory => isBelow(directory, scene))
+      if (privateScene(root ? relative(root, scene) : basename(scene))) throw new Error('Private project file is not a scene')
+      checkPayloadFile(scene)
+    }
+  }
   catch (error) { fail(error.message) }
 }
 checkStudioInputs()
@@ -722,7 +793,7 @@ copyDirectorySync(join(WEB_DIST, 'scripts'), join(OUT_PATH, 'scripts'), stageCop
 // Shared template resources remain available. Author files are copied last,
 // including same-name overrides, and always land under the package's assets/.
 for (const source of ASSET_ROOTS) {
-  copyDirectorySync(source, join(OUT_PATH, 'assets'), stageCopyOptions)
+  copyDirectorySync(source, join(OUT_PATH, 'assets'), { ...stageCopyOptions, include: deliverMedia })
   pkg('asset source: ' + toPosix(source) + ' -> assets/')
 }
 if (!ASSET_ROOTS.length) pkg('WARN: no shared or project assets found')
@@ -809,6 +880,7 @@ function packageLocations(value) {
   Object.values(value).forEach(packageLocations)
 }
 packageLocations(CAPABILITY_REPORT)
+checkDeliveredMedia(join(OUT_PATH, 'assets'))
 const offlineManifest = writeOfflineManifest(OUT_PATH, { requiredAssets: ASSET_DEPENDENCIES.static })
 if (offlineManifest.gameId !== projectDocument.gameId) fail('Offline gameId differs from the project')
 CAPABILITY_REPORT.profile = createPackagedWebCapabilityProfile(OUT_PATH, BUILT_PROFILE, { indexHtml: configuredHtml })
@@ -918,6 +990,7 @@ if (ZIP_ARCHIVE) {
 }
 try {
   inputsUnchanged()
+  checkDeliveredMedia(join(OUT_PATH, 'assets'))
   prepareOutput(OUT_PATH)
   promotions.push([OUT_PATH, FINAL_OUT, previousOutput])
   publishOutputs(promotions)

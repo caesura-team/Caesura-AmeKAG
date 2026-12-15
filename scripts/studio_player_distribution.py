@@ -29,7 +29,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from caesura_build import (BuildError, _lua_str, _no_output_links, _player_module,
-                           _private_project_file, _publish_outputs)
+                           _check_player_file, player_file_allowed, _publish_outputs)
 from package_verification import (PackageVerificationError, _name, _sha256_file, inspect_inventory,
                                   prepare_package, verify_stable)
 from studio_game_identity import validate_identity
@@ -68,12 +68,6 @@ APPIMAGE = {
               "207f8955500cfe8dd5b824ca7514787c023975e083b0269fc14600c380111d85"),
 }
 LAYOUT = "71da274debf97fde2a18d50baf3634160d3bd16f3c87dfd94775b82a2f43a8f5"
-PAYLOAD_SUFFIXES = frozenset("""
-    .lua .ks .ksc .json .txt .md .csv .tsv .xml .ini .toml .yaml .yml .otf .ttf .ttc
-    .woff .woff2 .png .jpg .jpeg .webp .bmp .gif .tga .avif .svg .ico .icns
-    .wav .flac .ogg .mp3 .m4a .aac .opus .mp4 .webm .mov .mkv .avi .ogv
-    .moc3 .model3 .physics3 .motion3 .exp3 .glb .gltf .obj .mtl .bin .carc
-""".split())
 
 
 class DistributionError(RuntimeError):
@@ -174,21 +168,16 @@ def _allowed(name, project, top):
     if name in top:
         return True
     path = Path(name)
-    if any(_private_project_file(p) or p.casefold().startswith(".caesura-") for p in path.parts):
-        return False
     if path.parts[0] == "scripts":
-        return _player_module(path.relative_to("scripts"))
+        return player_file_allowed(path) and _player_module(path.relative_to("scripts"))
     if path.parts[0] == "cache":
         return path.parent == Path("cache/ksc") and path.suffix == ".ksc"
     if path.parts[0] == "shaders":
         return path.suffix.lower() in {".metallib", ".metal", ".bin", ".glsl", ".frag", ".vert"}
     if path.parts[0] == "projects":
-        if len(path.parts) < 3 or path.parts[1] != project or path.parts[2].casefold() in (
-                "saves", "settings", "logs", "cache", "tools", "node_modules"):
-            return False
-    elif path.parts[0] != "assets":
-        return False
-    return path.suffix.casefold() in PAYLOAD_SUFFIXES
+        return (len(path.parts) >= 3 and path.parts[1] == project and
+                player_file_allowed(Path(*path.parts[2:])))
+    return path.parts[0] == "assets" and player_file_allowed(path)
 
 
 def _validate(root, fingerprint, prepared):
@@ -235,6 +224,8 @@ def _validate(root, fingerprint, prepared):
     for name in files:
         _need(_allowed(name, project, top), "UNEXPECTED_FILE",
               "包中含未获准的开发工具、私有文件或未知格式，请重新导出游戏。")
+        if name.startswith(("projects/", "assets/", "scripts/")):
+            _check_player_file(root / name, name)
     capabilities = info["capabilities"]
     _need(capabilities["passed"] is True and capabilities["profile"]["binary_sha256"] == files[engine])
     config = (root / "scripts/config.lua").read_text(encoding="utf-8")
@@ -788,6 +779,16 @@ def build_distribution(*, archive, sha256, format, work, output, tool_root=None,
                       entry=package.entry, boot=package.boot)
         checks = report["checks"]
         checks.update(source="verified", files=len(package.files))
+        groups = {}
+        for relative in package.files:
+            folder = relative.split("/", 1)[0]
+            category = ("字体" if relative.startswith("assets/fonts/") else
+                        "美术与音频" if relative.startswith("assets/") or "/assets/" in relative else
+                        "故事与配置" if folder == "projects" else
+                        "运行脚本" if folder == "scripts" else
+                        "预编译缓存" if folder == "cache" else "播放器与运行库")
+            groups[category] = groups.get(category, 0) + (package.root / relative).stat().st_size
+        report["sizeGroups"] = groups
         icon_path = _file(icon if icon is not None else ROOT / "assets/icon-512.png", limit=8 * 1024 * 1024,
                           code="INVALID_ICON")
         source_icon = icon_path.read_bytes()

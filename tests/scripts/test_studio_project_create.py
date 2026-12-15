@@ -48,7 +48,8 @@ class CreateTests(unittest.TestCase):
     def install(self):
         tools = self.work / "install"
         (tools / "scripts").mkdir(parents=True)
-        for file in ("caesura.py", "caesura_build.py", "studio_export.py", "studio_game_identity.py", "cubism_assets.py"):
+        for file in ("caesura.py", "caesura_build.py", "studio_export.py", "studio_game_identity.py",
+                     "player_payload.json", "cubism_assets.py"):
             shutil.copyfile(CLI.parent / file, tools / "scripts" / file)
         shutil.copytree(TEMPLATES, tools / "tools/project_templates")
         return tools

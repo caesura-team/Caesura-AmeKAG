@@ -17,7 +17,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from caesura_build import (  # noqa: E402
-    ROOT, BuildError, _file_sha256, _no_output_links, _output_state, _output_tree,
+    ROOT, BuildError, _file_sha256, _no_output_links, _output_state, _output_tree, _player_assets,
     _prepare_out, _prepare_zip, _publish_outputs, _reserve_output_directory, _zip_receipt, find_engine,
     find_lua, find_node, resolve_project, runtime_libs,
 )
@@ -74,10 +74,12 @@ def prepare_output(selected, project):
 
 
 def snapshot_inputs(project, engine, target):
+    web = target == "web"
     result = {
-        "project": _output_tree(project, ignore_junk=True),
-        "project_assets": _output_state(project / "assets"),
-        "shared_assets": _output_state(ROOT / "assets"),
+        "delivery_web": web,
+        "project": _output_tree(project, player=True, web=web),
+        "project_assets": _player_assets(project / "assets", web),
+        "shared_assets": _player_assets(ROOT / "assets", web),
         "runtime": _output_tree(ROOT / "scripts", ignore_junk=True),
         "lua": _file_sha256(Path(find_lua(offline=True))),
     }
@@ -103,8 +105,8 @@ def _copy_project(project, frozen, inputs):
     directories, files = set(tree["directories"]), set(tree["files"])
     assets = inputs["project_assets"]
     if isinstance(assets, dict):
-        # Web copies the complete asset pool. Include asset files that the
-        # native development-file filter would otherwise skip.
+        # Creation and duplication retain their original authoring contract.
+        # Export snapshots already exclude local/private inputs.
         directories.update("assets/" + name for name in assets["directories"])
         files.update("assets/" + name for name in assets["files"])
 
@@ -125,8 +127,14 @@ def _copy_project(project, frozen, inputs):
             with destination.open("xb") as writer:
                 shutil.copyfileobj(reader, writer)
 
-    if (_output_tree(frozen, ignore_junk=True) != tree or
-            _output_state(frozen / "assets") != assets):
+    if "delivery_web" in inputs:
+        web = inputs["delivery_web"]
+        observed = _output_tree(frozen, player=True, web=web, require_approved=True)
+        media = _player_assets(frozen / "assets", web)
+    else:
+        observed = _output_tree(frozen, ignore_junk=True)
+        media = _output_state(frozen / "assets")
+    if observed != tree or media != assets:
         raise ExportError("INPUT_CHANGED", "The project changed while it was being copied. Export again.")
     return frozen
 
@@ -141,6 +149,13 @@ def validate_candidate(directory, archive, kind):
     if not all((directory / file).is_file() for file in required):
         raise ExportError("VERIFY_FAILED", "The completed package is missing required files.")
     candidate = _prepare_out(directory, kind=kind)
+    if (directory / "assets").is_dir():
+        _output_tree(directory / "assets", assets=True, web=not native, require_approved=True)
+    if native and (directory / "projects").is_dir():
+        for game in (directory / "projects").iterdir():
+            if not game.is_dir():
+                raise ExportError("VERIFY_FAILED", "Unexpected item in the project payload.")
+            _output_tree(game, player=True, require_approved=True)
     digest, receipt = _prepare_zip(archive)
     if not isinstance(digest, str) or not isinstance(receipt, str):
         raise ExportError("VERIFY_FAILED", "The completed package is missing an archive or its receipt.")

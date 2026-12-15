@@ -277,7 +277,7 @@ class TestCreateCommand(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             pkg = Path(td) / "pkg"
             (pkg / "scripts").mkdir(parents=True)
-            for name in ("caesura.py", "caesura_build.py", "studio_game_identity.py", "cubism_assets.py",
+            for name in ("caesura.py", "caesura_build.py", "studio_game_identity.py", "cubism_assets.py", "player_payload.json",
                          "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt"):
                 shutil.copy2(ROOT / "scripts" / name, pkg / "scripts" / name)
             shutil.copytree(ROOT / "demo" / "example_game", pkg / "demo" / "example_game")
@@ -727,6 +727,65 @@ class TestGameOnlyBuild(unittest.TestCase):
 
 @unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
 class TestStudioMediaTransaction(unittest.TestCase):
+    def test_player_payload_excludes_private_inputs_in_every_copy_and_check(self):
+        with tempfile.TemporaryDirectory(prefix="studio-player-filter-") as temp:
+            project = Path(temp) / "legacy"
+            target = Path(temp) / "published"
+            project.mkdir()
+            (project / "story.ks").write_text("[end]\n", encoding="utf-8")
+            (project / "caesura.project.json").write_text("{}", encoding="utf-8")
+            marker = b"PRIVATE_MARKER_FOR_TESTS"
+            private = ("settings/config.lua", "logs/hidden.ks", "cache/author.lua", "saves/save_3.json",
+                       "config/music_room.lua", "Android/signing.keystore", "Android/release.JKS",
+                       "Android/key.properties", "iOS/Upload.P8", "iOS/team.mobileprovision",
+                       "nested/config.local.json", "notes/private.pem", "assets/private.jks",
+                       "assets/bg/publish.EXE", "assets/voice/apple.p8", "assets/bg/tool.so.1",
+                       "assets/production.p12", "assets/.env", "assets/credentials.json", ".idea/temp.lua")
+            for relative in private:
+                file = project / relative
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_bytes(marker)
+            for name in ("scene.psd", "sky.hdr", "image.pnm", "effects.pic", "bg.mp4", "game.bin"):
+                (project / "assets" / name).write_bytes(b"ordinary public bytes")
+            original = {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+            rc, log = run_cli("package", project, "--target", "native", "--out", target)
+            self.assertEqual(rc, 0, log)
+            archive, = target.glob("*.zip")
+            with zipfile.ZipFile(archive) as package:
+                top = archive.stem + "/"
+                for name in package.namelist():
+                    self.assertNotIn(marker, package.read(name), name)
+                for name in ("scene.psd", "sky.hdr", "image.pnm", "effects.pic", "bg.mp4", "game.bin"):
+                    self.assertEqual(package.read(top + "assets/" + name), b"ordinary public bytes")
+                provenance = json.loads(package.read(top + "BUILD-INFO.json"))
+                self.assertEqual(set(provenance["capabilities"]["inputs"]["project_files"]),
+                                 {"story.ks", "caesura.project.json"})
+                self.assertEqual(provenance["scenes"], ["story.ks"])
+                self.assertFalse(any("settings/config.lua" in path for path in package.namelist()))
+            self.assertEqual({p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}, original)
+
+            old = {p.relative_to(target): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in target.rglob("*") if p.is_file()}
+            unknown = project / "assets/unfinished.unknownart"
+            unknown.write_bytes(b"user source art")
+            rc, log = run_cli("package", project, "--target", "native", "--out", target)
+            self.assertNotEqual(rc, 0, log)
+            self.assertIn("Unsupported player asset", log)
+            self.assertEqual(unknown.read_bytes(), b"user source art")
+            self.assertEqual(old, {p.relative_to(target): hashlib.sha256(p.read_bytes()).hexdigest()
+                                   for p in target.rglob("*") if p.is_file()})
+
+    def test_referenced_private_files_cannot_reenter_through_dependency_resolution(self):
+        with tempfile.TemporaryDirectory(prefix="studio-private-dependency-") as temp:
+            project, output = Path(temp) / "project", Path(temp) / "output"
+            (project / "assets/bg").mkdir(parents=True)
+            for name in ("signer.p8", "installer.exe", "scene.jks"):
+                ref = "assets/bg/" + name
+                (project / ref).write_bytes(b"synthetic marker")
+                with self.assertRaises(caesura_build.BuildError):
+                    caesura_build.resolve_referenced_assets([ref], project, output)
+                self.assertFalse((output / ref).exists())
+
     def test_game_identity_is_in_the_player_not_in_legacy_or_preview(self):
         with tempfile.TemporaryDirectory(prefix="studio-identity-") as temp:
             project = Path(temp) / "late"
