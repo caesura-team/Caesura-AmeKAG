@@ -2,7 +2,11 @@
 from pathlib import Path
 import argparse
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from validation_process import run_owned_command
 
 
 def main():
@@ -26,7 +30,13 @@ def main():
         for expected in (0, 7):
             if expected:
                 header.write_text("#define VALUE 7\n", encoding="ascii")
-            subprocess.run([args.cmake, "--build", str(build), "--config", "Debug"], check=True)
+            # The Windows validation launcher has a private console. Its cl
+            # output must still match the prefix detected by the parent.
+            with (root / "build.log").open("wb") as log:
+                code = run_owned_command([args.cmake, "--build", str(build), "--config", "Debug"],
+                                         root, log, log, 45)
+            if code:
+                raise RuntimeError((root / "build.log").read_bytes()[-4096:])
             result = subprocess.run([str(binary)], cwd=root)
             if result.returncode != expected:
                 raise AssertionError(f"Stale binary, expected {expected}, received {result.returncode}")

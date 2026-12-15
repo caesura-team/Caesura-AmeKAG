@@ -460,7 +460,9 @@ test('actions keep a failed final receipt when the real locked input is deleted 
   assert.match(JSON.stringify(report.errors), /actions final identity.*ENOENT/)
 })
 
-for (const onlineAfterReload of [false, true]) test('actions offline validates the same locked file without replaying its boot UI sequence' + (onlineAfterReload ? ' and rejects restored online state' : ''), async t => {
+for (const [onlineAfterReload,wrongGame] of [[false,false],[true,false],[false,true]]) test(
+  'actions offline validates the same locked file without replaying its boot UI sequence' +
+  (onlineAfterReload ? ' and rejects restored online state' : wrongGame ? ' and rejects identical bytes from another game' : ''), async t => {
   const base = directory(t), out = join(base, 'offline-actions'), action = actionsFile(base), previous = join(base, 'boot-session.json')
   const slot = JSON.stringify({ scene: 'story', token: 1 }), clicks = []
   let selected = null, frames = 0
@@ -479,7 +481,8 @@ for (const onlineAfterReload of [false, true]) test('actions offline validates t
       if (expression.includes('navigator.serviceWorker.ready')) return { error: { message: 'fixture ends after offline slot verification' } }
       if (expression.includes('document.elementFromPoint')) return { result: { result: { value: { x: 50, y: 50, w: 20, h: 20, visible: true, inside: true, matches: 1, vw: 1280, vh: 900 } } } }
       return { result: { result: { value: { url: 'http://127.0.0.1:12345/games/example/', ready: 'complete', status: 'parked: l', scene: 'story',
-        errors: [], coreErrors: [], log: '', slot, slotInput: '1', online: onlineAfterReload, wasmPin: 'http://127.0.0.1:12345/games/example/web-assets/glue.wasm',
+        errors: [], coreErrors: [], log: '', gameId:wrongGame ? 'a423072f-a1c9-4793-bdaa-3e1c1846caf2' : null,
+        slot, slotInput: '1', online: onlineAfterReload, wasmPin: 'http://127.0.0.1:12345/games/example/web-assets/glue.wasm',
         audio: { hook: true, state: 'running' }, viewport: { width: 1280, height: 900 },
         presentation: [{ tag: 'DIV', text: 'Visible fixture', rect: { x: 0, y: 0, width: 100, height: 50, display: 'block', visibility: 'visible', opacity: '1' } }] } } } }
     }
@@ -491,7 +494,8 @@ for (const onlineAfterReload of [false, true]) test('actions offline validates t
   const result = await invoke([...fixtureArgs(out, f), '--phase', 'offline', '--target-id', 'owned-target', '--previous', previous, ...action.args])
   const report = readReport(out, result)
   assert.notEqual(result.code, 0, 'fixture does not simulate service worker/game acceptance')
-  assert.match(JSON.stringify(report.errors), onlineAfterReload ? /offline document reports network disabled/ : /fixture ends after offline slot verification/)
+  assert.match(JSON.stringify(report.errors), wrongGame ? /offline reload retained the original saved bytes/
+    : onlineAfterReload ? /offline document reports network disabled/ : /fixture ends after offline slot verification/)
   assert.equal(report.offline_controls.after_override.online, false)
   assert.equal(report.offline_controls.after_reload.online, onlineAfterReload)
   assert.deepEqual(clicks, ['#refresh-slots'])

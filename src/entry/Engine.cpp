@@ -542,7 +542,11 @@ bool Engine::initPlatformPhase() {
     BackendRegistry::instance().setTextureManager(m_textureManager.get());
     BackendRegistry::instance().setDebugManager(&DebugManager::instance());
     BackendRegistry::instance().setAsyncLoader(m_asyncLoader.get());
-    m_saveManager->init(m_config.playerProfile ? m_config.playerProfile->saveDirectory() : "saves/");
+    if (m_config.playerProfile) {
+        m_saveManager->init(m_config.playerProfile->saveDirectory());
+    } else {
+        m_saveManager->init("saves/");
+    }
     m_saveManager->setEncryptionPolicy(m_config.saveEncryptionPolicy);
     BackendRegistry::instance().setSaveManager(m_saveManager.get());
     if (!m_particleSystem) {

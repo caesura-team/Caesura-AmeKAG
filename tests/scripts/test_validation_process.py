@@ -20,6 +20,17 @@ import validation_process
 
 class ValidationProcessTests(unittest.TestCase):
 
+    if os.name == "nt":
+        def test_hidden_launcher_preserves_the_configure_console_output_codepage(self):
+            import ctypes
+            before = ctypes.windll.kernel32.GetConsoleOutputCP()
+            status = self.invoke([sys.executable, "-I", "-B", "-c",
+                                  "import ctypes; print(ctypes.windll.kernel32.GetConsoleOutputCP())"])
+            self.assertEqual(status, 0)
+            if before:
+                self.assertEqual(int(self.stdout_path.read_text()), before)
+            self.assertEqual(ctypes.windll.kernel32.GetConsoleOutputCP(), before)
+
     def test_preview_helper_preserves_a_read_only_python_installation(self):
         command = [sys.executable, "-I", "-B", "-c", "import sys; print(sys.dont_write_bytecode)"]
         with mock.patch.object(validation_process.subprocess, "Popen", wraps=subprocess.Popen) as launch:

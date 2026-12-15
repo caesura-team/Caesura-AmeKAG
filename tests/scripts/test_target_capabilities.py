@@ -290,8 +290,8 @@ class AuthorCapabilityEntrypoints(unittest.TestCase):
                 # by cmd_build/cmd_package (macOS temp roots may use /var).
                 output = caesura_build._canonical_output_path(self.directory / ("new-copy-" + mutation))
                 changed = []
-                def corrupt_owned_copy(source, destination):
-                    original_copy(source, destination)
+                def corrupt_owned_copy(source, destination, *, player_project=False):
+                    original_copy(source, destination, player_project=player_project)
                     if mutation == "runtime" and source.resolve() == (ROOT / "scripts").resolve():
                         with (destination / "backend.lua").open("a", encoding="utf-8") as file:
                             file.write("\n-- changed after preflight\n")
