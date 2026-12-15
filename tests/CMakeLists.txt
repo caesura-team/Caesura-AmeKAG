@@ -763,7 +763,7 @@ if(Python3_EXECUTABLE)
         TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
-    foreach(studio_script IN ITEMS text_transaction game_identity)
+    foreach(studio_script IN ITEMS text_transaction game_identity player_distribution mobile_project android_unsigned upgrade)
         add_test(NAME CaesuraStudio_${studio_script}
             COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_${studio_script}.py)
         set_tests_properties(CaesuraStudio_${studio_script} PROPERTIES
@@ -774,6 +774,16 @@ if(Python3_EXECUTABLE)
                 ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_semantics.py)
     set_tests_properties(CaesuraStudioSemantics PROPERTIES
         LABELS "qa;cli;studio" TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME CaesuraStudioUiTheme
+        COMMAND ${CMAKE_COMMAND} -E env "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui_theme.py)
+    set_tests_properties(CaesuraStudioUiTheme PROPERTIES
+        LABELS "qa;cli;studio" TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME CaesuraStudioRouteExplorer
+        COMMAND ${CMAKE_COMMAND} -E env "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_route_explorer.py)
+    set_tests_properties(CaesuraStudioRouteExplorer PROPERTIES
+        LABELS "qa;cli;studio" TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME CaesuraStudioStress
         COMMAND ${CMAKE_COMMAND} -E env
                 "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
@@ -884,6 +894,11 @@ if(Python3_EXECUTABLE)
         message(FATAL_ERROR "Complete validation requires Node 22+ for package probe contracts")
     endif()
     if(CAESURA_NODE_PROGRAM)
+        add_test(NAME CaesuraStudioPlayerUpdate
+            COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_player_update.py
+                    --node "${CAESURA_NODE_PROGRAM}")
+        set_tests_properties(CaesuraStudioPlayerUpdate PROPERTIES
+            LABELS "qa;package;studio" TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME CaesuraPackage_web_probe
             COMMAND ${CAESURA_NODE_PROGRAM} --test
                     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_web_package_probe.mjs)
