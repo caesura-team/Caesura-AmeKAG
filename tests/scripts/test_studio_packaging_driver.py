@@ -77,14 +77,21 @@ class StudioPackagingDriverTests(unittest.TestCase):
         engine = resources / "engine"
         python = resources / "toolchain/python"
         for name in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
-                     "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py",
+                     "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
+                     "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
+                     "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
+                     "scripts/player_payload.json",
+                     "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py",
+                     "scripts/mobile_templates/ios/CMakeLists.txt", "scripts/mobile_templates/android/MainActivity.java",
+                     "scripts/studio_route_explorer.lua", "scripts/studio_route_guard.lua",
+                     "scripts/studio_route_trace.lua", "scripts/studio_route_random.lua",
                      "scripts/studio_preview_build.py", "scripts/studio_preview_layers.lua", "scripts/validation_process.py",
                      "scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua", "scripts/kag.lua",
                      "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua", "scripts/studio_diagnostics.py",
                      "scripts/studio_asset_references.py", "scripts/studio_asset_references.lua",
                      "scripts/studio_localization.py", "scripts/studio_localization.lua",
                      "scripts/package_game.mjs", "scripts/web_capability_profile.mjs",
-                     "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt",
+                     "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt", "assets/icon-512.png",
                      "LICENSE", target.sdl_pattern.replace("*", "1")):
             item = engine / name
             item.parent.mkdir(parents=True, exist_ok=True)

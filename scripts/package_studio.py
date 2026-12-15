@@ -23,7 +23,7 @@ if __name__ == "__main__" and sys.flags.isolated:
 TOOLCHAIN_SCHEMA = 1
 STUDIO_PROTOCOL = 1
 TOOLCHAIN_FILE = "STUDIO-TOOLCHAIN.json"
-SCRIPT_TYPES = (".py", ".lua", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt")
+SCRIPT_TYPES = (".py", ".lua", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt", ".java")
 TEMPLATE_TYPES = (".json", ".lua", ".ks", ".png")
 
 
@@ -254,7 +254,9 @@ def inventory(root, files):
 def deployment_files(engine, python, web):
     scripts = engine / "scripts"
     templates = engine / "tools/project_templates"
-    runtime = [engine / "assets/fonts/NotoSansCJKsc-Regular.otf"]
+    runtime = [engine / "assets/fonts/NotoSansCJKsc-Regular.otf", engine / "assets/icon-512.png",
+               engine / "cmake/macos/CaesuraFinder.dsstore"]
+    runtime.extend((engine / "android/app/src/main/java/org/libsdl/app").glob("*.java"))
     for directory in (engine, engine / "external/lua"):
         runtime.extend(file for file in directory.iterdir()
                        if file.suffix.lower() in (".dll", ".dylib", ".so") or ".so." in file.name)
@@ -514,7 +516,14 @@ def check_windows_crt(executable, target):
 
 def check_inputs(engine, python, node, target):
     for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
-                    "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py",
+                    "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
+                    "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
+                    "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
+                    "scripts/player_payload.json",
+                    "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py",
+                    "scripts/mobile_templates/ios/CMakeLists.txt", "scripts/mobile_templates/android/MainActivity.java",
+                    "scripts/studio_route_explorer.lua", "scripts/studio_route_guard.lua",
+                    "scripts/studio_route_trace.lua", "scripts/studio_route_random.lua",
                     "scripts/studio_preview_build.py", "scripts/config.lua", "scripts/kag/init.lua",
                     "scripts/kag_runner.lua", "scripts/studio_preview_layers.lua",
                     "scripts/kag.lua", "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua",
@@ -522,7 +531,7 @@ def check_inputs(engine, python, node, target):
                     "scripts/studio_localization.py", "scripts/studio_localization.lua", "scripts/studio_diagnostics.py",
                     "scripts/validation_process.py", "tools/project_templates/manifest.json",
                     "tools/project_templates/basic/assets/bg/station.png",
-                    "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt"):
+                    "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt", "assets/icon-512.png"):
         require_file(engine / reading)
     # Match the three templates offered by GameTasks.createProject, even in native-only packages.
     for template in ("blank", "basic", "showcase"):
@@ -556,8 +565,9 @@ def builder_command(args, target, editor):
 
 
 STUDIO_SERVICES = (
+    "inspection-worker.cjs",
     "language.cjs", "kag-service.lua", "session.cjs", "debug-expression.cjs",
-    "debug-model.cjs", "debug-visual.cjs", "debug-session.lua", "debug-stage.lua",
+    "debug-model.cjs", "debug-visual.cjs", "debug-session.lua", "debug-stage.lua", "debug-route.lua",
     "debug-history.lua", "debug-breakpoints.lua", "placement.cjs", "placement.lua", "semantic-index.mjs",
 )
 
@@ -720,6 +730,12 @@ def package(args, target):
         staged = payload / "engine"
         python_stage = payload / "python"
         copy_distribution(args.engine, staged)
+        if target.name == "macos-arm64":
+            layout = staged / "cmake/macos/CaesuraFinder.dsstore"
+            layout.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(layout):
+                raise ValueError("Unexpected pre-existing Studio Finder layout in the engine payload.")
+            shutil.copy2(ROOT / "cmake/macos/CaesuraFinder.dsstore", layout)
         stage_python(args.python, python_stage)
         python_license = license_file(python_stage, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
         if python_license.parent != python_stage:
