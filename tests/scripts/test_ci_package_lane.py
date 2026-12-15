@@ -867,7 +867,9 @@ class RealWebPackerBoundaryTests(unittest.TestCase):
             (player / 'sw.js').write_text('const REQUIRE_OFFLINE_MANIFEST = true;', encoding='utf-8')
             (player / 'web-assets/player.js').write_text('// synthetic player boundary', encoding='utf-8')
             (player / 'web-assets/glue.wasm').write_bytes(b'\0asm\1\0\0\0')
-            for source in (repo / 'scripts').rglob('*.lua'):
+            policy = json.loads((repo / 'scripts/player_payload.json').read_bytes())
+            for name in policy['runtimeScripts']:
+                source = repo / 'scripts' / name
                 target = player / 'scripts' / source.relative_to(repo / 'scripts')
                 target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(source, target)
             generated = subprocess.run([str(node), str(repo / 'web/gen-index.mjs'),
@@ -882,8 +884,10 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
                 capture_output=True, text=True, encoding='utf-8', timeout=30)
             self.assertEqual(profiled.returncode, 0, profiled.stdout + profiled.stderr)
         (repo / 'assets').mkdir()
-        for name in ('icon-192.png', 'icon-512.png'):
-            shutil.copy2(ROOT / 'assets' / name, repo / 'assets' / name)
+        for name in ('icon-192.png', 'icon-512.png', 'fonts/NotoSansCJKsc-Regular.otf'):
+            target = repo / 'assets' / name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy2(ROOT / 'assets' / name, target)
         game = repo / 'chosen'; game.mkdir()
         (game / 'story.ks').write_text('[end]\n', encoding='utf-8')
         (game / 'caesura.project.json').write_text('{"capabilities":{}}\n', encoding='utf-8')

@@ -30,12 +30,12 @@ class AndroidUnsignedTests(unittest.TestCase):
         self.expected = {key: digest(data) for key, data in self.payload.items()}
         self.expected["classes.dex"] = digest(b"dex")
 
-    def make(self, kind, *, missing=None, changed=None, extra=None):
+    def make(self, kind, *, missing=None, changed=None, extra=None, resources=b"\x12\x01X"):
         if kind == "apk":
             files = {"AndroidManifest.xml": b"manifest", "resources.arsc": b"resources",
                      "classes.dex": b"dex", **self.payload}
         else:
-            files = {"base/manifest/AndroidManifest.xml": b"manifest", "base/resources.pb": b"resources",
+            files = {"base/manifest/AndroidManifest.xml": b"manifest", "base/resources.pb": resources,
                      "base/dex/classes.dex": b"dex", "BundleConfig.pb": b"config",
                      **{"base/" + k: v for k, v in self.payload.items()}}
         if missing:
@@ -49,6 +49,23 @@ class AndroidUnsignedTests(unittest.TestCase):
             for key, data in files.items():
                 archive.writestr(key, data)
         return output
+
+    def test_bundle_must_not_distribute_the_resource_compilers_source_pool(self):
+        # AAPT2 ResourceTable: package=2, source_pool=1, tool_fingerprint=4.
+        # Source paths can occur after the package. Inspect the encoded table,
+        # not a list of familiar host names or only its first field.
+        package = b"\x12\x05fileX"
+        fingerprint = b"\x22\x04aapt"
+        self.assertFalse(builder.verify_unsigned(
+            self.make("aab", resources=package + fingerprint), self.expected)["signed"])
+        for path in (b"X:\\author\\private\\res\\mipmap\\a.png", b"/srv/build/owner/res/icon.png"):
+            pool = b"\x0a" + bytes([len(path)]) + path
+            for data in (pool + package, package + pool + fingerprint, b"\x12\xff", b"\x12\x08bad"):
+                with self.subTest(data=data):
+                    with self.assertRaises(builder.AndroidBuildError) as raised:
+                        builder.verify_unsigned(self.make("aab", resources=data), self.expected)
+                    self.assertNotIn("author", str(raised.exception))
+                    self.assertNotIn("owner", str(raised.exception))
 
     def test_verifier_requires_all_assets_jni_and_byte_identical_dex(self):
         for kind in ("apk", "aab"):

@@ -73,12 +73,12 @@ def prepare_output(selected, project):
     return output
 
 
-def snapshot_inputs(project, engine, target):
+def snapshot_inputs(project, engine, target, *, warn_media=False):
     web = target == "web"
     result = {
         "delivery_web": web,
         "project": _output_tree(project, player=True, web=web),
-        "project_assets": _player_assets(project / "assets", web),
+        "project_assets": _player_assets(project / "assets", web, warn_media=warn_media),
         "shared_assets": _player_assets(ROOT / "assets", web),
         "runtime": _output_tree(ROOT / "scripts", ignore_junk=True),
         "lua": _file_sha256(Path(find_lua(offline=True))),
@@ -457,7 +457,7 @@ def run_export(args):
     for leftover in output.glob(STAGE_PREFIX + "*"):
         print("[studio] Previous unfinished export scratch: %s" % leftover, file=sys.stderr)
     previous = destination_state(delivery, archive, kind)
-    inputs = snapshot_inputs(project, engine, args.target)
+    inputs = snapshot_inputs(project, engine, args.target, warn_media=True)
 
     checkpoint("building")
     try:

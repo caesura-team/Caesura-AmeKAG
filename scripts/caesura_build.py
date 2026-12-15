@@ -153,7 +153,7 @@ def player_payload_policy():
         spec = json.loads(Path(__file__).with_name("player_payload.json").read_bytes())
         if spec.pop("schema") != 1:
             raise ValueError("version")
-        return {key: frozenset(spec[key]) for key in ("extensions", "publicNames", "profileRoots",
+        return {key: frozenset(spec[key]) for key in ("runtimeScripts", "extensions", "publicNames", "profileRoots",
                 "privateDirectories", "privateNames", "privateSuffixes", "privateStems", "deniedMagic")}
     except (OSError, TypeError, ValueError, KeyError) as error:
         raise BuildError("Missing or invalid player_payload.json. Reinstall the authoring tools.") from error
@@ -223,7 +223,7 @@ def _check_player_file(path, relative):
         raise BuildError(f"Executable or signing data in player input: {relative}")
 
 
-def _exclude_player(root, current, names, *, asset_root=False, web=False):
+def _exclude_player(root, current, names, *, asset_root=False, web=False, warn_media=False):
     current = Path(current)
     ignored = []
     for name in names:
@@ -237,6 +237,15 @@ def _exclude_player(root, current, names, *, asset_root=False, web=False):
             raise BuildError(f"Refusing linked player input: {relative}")
         elif not folder:
             _check_player_file(path, relative)
+    # Studio snapshots exclude these names before invoking the child CLI.
+    # Report likely media collisions without echoing private names or bytes.
+    if warn_media and any(not name.startswith(".") and
+                          name.casefold() not in player_payload_policy()["privateNames"] and
+                          Path(name).suffix.casefold() in player_payload_policy()["extensions"]
+                          for name in ignored):
+        print("[MEDIA_NAME_EXCLUDED] Reserved names in assets/ were excluded. "
+              "Rename public media or its folder and update references. Check dynamic references too.",
+              file=sys.stderr)
     return ignored
 
 
@@ -244,7 +253,7 @@ def _copy_tree(src: Path, dst: Path, *, player_project=False, asset_root=False) 
     def exclude(directory, names):
         _check_media_transactions(src, directory, names)
         if player_project or asset_root:
-            return _exclude_player(src, directory, names, asset_root=asset_root)
+            return _exclude_player(src, directory, names, asset_root=asset_root, warn_media=asset_root)
         return _ignore_junk(directory, names)
 
     if player_project or asset_root:
@@ -320,13 +329,13 @@ def _no_output_links(path: Path) -> None:
 
 
 def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False, player=False, assets=False,
-                 web=False, require_approved=False) -> dict:
+                 web=False, require_approved=False, warn_media=False) -> dict:
     files, directories = {}, []
     for current, dirs, names in os.walk(out, followlinks=False):
         # Studio snapshots and final delivery inventories share this path.
         _check_media_transactions(out, current, dirs + names)
         if player or assets or ignore_junk:
-            ignored = set(_exclude_player(out, current, dirs + names, asset_root=assets, web=web)
+            ignored = set(_exclude_player(out, current, dirs + names, asset_root=assets, web=web, warn_media=warn_media)
                           if player or assets else _ignore_junk(current, dirs + names))
             if require_approved and ignored:
                 raise BuildError("Unexpected private or developer file in the staged game. Rebuild the player.")
@@ -348,13 +357,13 @@ def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False, player=Fals
     return {"files": files, "directories": sorted(directories)}
 
 
-def _player_assets(path, web=False):
+def _player_assets(path, web=False, *, warn_media=False):
     _no_output_links(path)
     if not path.exists():
         return None
     if not path.is_dir():
         raise BuildError("The assets input must be an ordinary directory.")
-    return _output_tree(path, assets=True, web=web)
+    return _output_tree(path, assets=True, web=web, warn_media=warn_media)
 
 
 def _output_state(path: Path):
@@ -1115,7 +1124,8 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
     copied, missing = [], []
     for ref in refs:
         if not player_file_allowed(ref):
-            raise BuildError(f"Private or unsupported media is not a player dependency: {ref}")
+            raise BuildError("[MEDIA_NAME_REQUIRED] Referenced media has a reserved file or folder name. "
+                             "Rename the public asset and update its script reference before exporting.")
         dst = out / ref
         if dst.is_file():
             _check_player_file(dst, ref)
@@ -1135,28 +1145,14 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
     return copied, missing
 
 
-# Developer-only files that live in scripts/ but are never loaded by the engine
-# runtime (build/CI helpers). A player package has no use for them.
+# Kept for CLI consumers auditing final trees. The policy below is stricter.
 DEV_SCRIPT_SUFFIXES = {".py", ".sh", ".bat", ".mjs", ".vdf", ".bak", ".pyc", ".pyo"}
 
 
 # This allowlist applies to the engine's scripts/, never user files in
 # projects/. The player also supports explicit preview-stdio playback.
-PLAYER_MODULES = frozenset("""
-audio backend backend_factory blend capability_backend capability_catalog capability_json
-capability_runtime chapter_select config fileutil flow gallery history_ui i18n kag kag_debug
-kag_runner layers lpeg mods music_room palette pool replay resource rtt sandbox saveload_menu
-scheduler settings studio_preview_layers system target_capabilities title_menu toast tokenizer
-transform transition vfx viewport
-""".split())
-
-
 def _player_module(path: Path) -> bool:
-    if path.suffix != ".lua":
-        return False
-    if path.parent == Path("kag") or path.parent == Path("kag/commands"):
-        return True
-    return len(path.parts) == 1 and path.stem in PLAYER_MODULES
+    return path.as_posix() in player_payload_policy()["runtimeScripts"]
 
 
 def prune_dev_scripts(scripts_dir: Path) -> int:

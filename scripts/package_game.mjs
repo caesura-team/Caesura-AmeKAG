@@ -47,7 +47,7 @@
 //  Exit: 0 = packaged, 1 = any step failed.
 // ==============================================================================
 
-import { existsSync, readdirSync, statSync, copyFileSync, readFileSync, openSync, readSync, closeSync, fstatSync,
+import { existsSync, readdirSync, statSync, copyFileSync, readFileSync,
          mkdirSync, mkdtempSync, rmSync, writeFileSync, lstatSync, renameSync, rmdirSync, realpathSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -57,7 +57,8 @@ import { validateGameId, writeOfflineManifest } from './offline_manifest.mjs'
 import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { webCatalogSha256, verifyWebCapabilityProfile, createPackagedWebCapabilityProfile } from './web_capability_profile.mjs'
+import { webCatalogSha256, verifyWebCapabilityProfile, createPackagedWebCapabilityProfile,
+  checkPayloadFile, checkStudioEntry, checkMediaEntry, privateInput, privateScene, webPlayerInput } from './web_capability_profile.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -220,66 +221,9 @@ if (POSITIONAL.length === 0) POSITIONAL.push(DEFAULT_INPUT)
 const KAGS = []          // absolute paths (for spawn/fs)
 const KAGS_DISPLAY = []  // args as the .sh would echo them (relative, forward slash)
 const excluded = new Set(['node_modules', '.git', '.svn', '__pycache__'])
-const policy = JSON.parse(readFileSync(join(HERE, 'player_payload.json'), 'utf8'))
-if (policy.schema !== 1) fail('Unsupported player_payload.json version. Reinstall the authoring tools.')
-const PRIVATE = new Set([...policy.privateDirectories, ...policy.privateNames])
-const PUBLIC = new Set([...policy.extensions, ...policy.publicNames])
-const MAGICS = policy.deniedMagic.map(value => Buffer.from(value, 'hex'))
-function privateInput(name) {
-  const lower = name.toLowerCase()
-  const index = lower.lastIndexOf('.')
-  const stem = index < 0 ? lower : lower.slice(0, index)
-  return lower.startsWith('.') || PRIVATE.has(lower) || policy.privateStems.includes(stem) ||
-    /\.(?:local|private|secret|secrets)$/.test(stem) ||
-    policy.privateSuffixes.some(ext => lower.endsWith(ext) || lower.includes(ext + '.'))
-}
-function privateScene(relativeName) {
-  const names = toPosix(relativeName).split('/')
-  return policy.profileRoots.includes(names[0].toLowerCase()) || names.some(privateInput)
-}
-
-function checkPayloadFile(file) {
-  const observed = lstatSync(file, { bigint: true })
-  if (!observed.isFile() || observed.nlink !== 1n) throw new Error('Refusing linked player input: ' + file)
-  const fd = openSync(file, 'r')
-  try {
-    const current = fstatSync(fd, { bigint: true })
-    if (current.dev !== observed.dev || current.ino !== observed.ino) throw new Error('Player input changed: ' + file)
-    const bytes = Buffer.alloc(1024)
-    const header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0))
-    if (header.length >= 64 && header.subarray(0, 2).toString('latin1') === 'MZ') {
-      const offset = header.readUInt32LE(60)
-      const signature = Buffer.alloc(4)
-      if (offset >= 64 && BigInt(offset + 4) <= current.size && readSync(fd, signature, 0, 4, offset) === 4 &&
-          signature.toString('latin1') === 'PE\0\0') throw new Error('Executable or signing data in player input: ' + file)
-    }
-    if (MAGICS.some(magic => header.subarray(0, magic.length).equals(magic)) ||
-        /-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|CERTIFICATE)-----/.test(header.toString('latin1'))) {
-      throw new Error('Executable or signing data in player input: ' + file)
-    }
-  } finally { closeSync(fd) }
-}
-
+let excludedMedia = false
 function deliverMedia(file, entry) {
-  const name = entry.name.toLowerCase()
-  checkMediaEntry(entry.name, entry)
-  const ordinary = !entry.isDirectory() && /^\.caesura-studio-[0-9a-f]{1,31}\.tmp$/.test(name)
-  if (!ordinary && privateInput(name)) return false
-  if (entry.isDirectory()) return true
-  if (!entry.isFile()) throw new Error('Refusing linked or non-regular player input: ' + file)
-  const ext = name.slice(name.lastIndexOf('.'))
-  if (ext === '.tmp' || ext === '.bak') {
-    if (!ordinary && privateInput(name.slice(0, -4))) return false
-  } else if (!PUBLIC.has(ext) && !PUBLIC.has(name)) {
-    throw new Error('Unsupported player asset: ' + file + '. Move source files outside assets/ or export supported media.')
-  }
-  checkPayloadFile(file)
-  return true
-}
-function checkStudioEntry(name) {
-  if (/^\.caesura-(?:studio-transaction$|studio-tx-|identity-.*\.bak$)/i.test(name)) {
-    throw new Error('Unfinished Studio transaction: ' + name + '. Keep the recovery files and reopen the project before exporting.')
-  }
+  return webPlayerInput(file, entry, 'assets', () => { excludedMedia = true })
 }
 function checkStudioTree(directory) {
   checkStudioEntry(basename(directory))
@@ -387,17 +331,6 @@ function noOutputLinks(path) {
       if (lstatSync(current).isSymbolicLink()) throw new Error('refusing linked output path: ' + current)
     } catch (error) { if (error.code !== 'ENOENT') throw error }
     if (dirname(current) === current) break
-  }
-}
-function checkMediaEntry(name, info) {
-  checkStudioEntry(name)
-  if (/^\.caesura-project-[0-9a-f]{64}\.bak$/i.test(name)) {
-    throw new Error('Private Studio project backup in assets: ' + name)
-  }
-  const marker = /^\.caesura-studio-[0-9a-f]{32}\.(tmp|bak)$/.exec(name)
-  if (marker && (marker[1] === 'tmp' ? info.isFile() : info.isDirectory())) {
-    // outputTree also runs inside publishOutputs, which must unwind on failure.
-    throw new Error('Unfinished Studio asset transaction: ' + name + '. Keep the recovery files and restore the asset before exporting.')
   }
 }
 function checkMediaSource(directory) {
@@ -668,6 +601,17 @@ assert(file:close())
     fail('invalid media dependency report')
   }
   if (ASSET_DEPENDENCIES.invalid.length) fail('invalid static media paths: ' + ASSET_DEPENDENCIES.invalid.map(item => item.path).join(', '))
+  for (const reference of ASSET_DEPENDENCIES.static) {
+    const parts = toPosix(reference).split('/')
+    const leaf = parts.pop()
+    if (parts.some(privateInput) ||
+        (!/^\.caesura-studio-[0-9a-f]{1,31}\.tmp$/i.test(leaf) && privateInput(leaf))) {
+      fail('[MEDIA_NAME_REQUIRED] Referenced media has a reserved file or folder name. ' +
+        'Rename the public asset and update its script reference before exporting.')
+    }
+  }
+  if (excludedMedia) pkg('[MEDIA_NAME_EXCLUDED] Reserved names in assets/ were excluded. ' +
+    'Rename public media or its folder and update references. Check dynamic references too.')
   BUNDLE_SHA256 = sha256(BUNDLE)
 } catch (e) {
   rmSync(STAGE, { recursive: true, force: true })

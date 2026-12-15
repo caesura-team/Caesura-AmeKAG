@@ -1,6 +1,6 @@
 // Build-time identity for the actual Web player and its Lua runtime.
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, existsSync, lstatSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, lstatSync, openSync, readSync, closeSync, fstatSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { catalogSha256 } from '../web/capability-catalog.js'
@@ -12,10 +12,128 @@ const sorted = value => Object.fromEntries(Object.entries(value).sort(([a], [b])
 const verifiedProfiles = new WeakSet()
 const excludedWebDirectories = new Set(['dist', 'node_modules', 'test', 'tests', 'test-support',
   'test-results', 'playwright-report', 'coverage', 'artifacts', '__pycache__'])
-const buildHelpers = ['scripts/copy_tree.mjs', 'scripts/offline_manifest.mjs', 'scripts/web_capability_profile.mjs', 'config/runtime-capabilities.json']
+const buildHelpers = ['scripts/copy_tree.mjs', 'scripts/offline_manifest.mjs', 'scripts/web_capability_profile.mjs',
+  'scripts/player_payload.json', 'config/runtime-capabilities.json']
+const policy = JSON.parse(readFileSync(new URL('./player_payload.json', import.meta.url), 'utf8'))
+if (policy.schema !== 1 || !Array.isArray(policy.runtimeScripts) || !policy.runtimeScripts.length ||
+    !policy.runtimeScripts.every(name => /^(?:kag\/(?:commands\/)?)?[a-z0-9_]+\.lua$/.test(name))) {
+  throw new Error('Invalid Web runtime script inventory. Reinstall the authoring tools.')
+}
+export const playerRuntimeScripts = Object.freeze(policy.runtimeScripts.map(name => 'scripts/' + name))
+export const playerResourceTrees = Object.freeze(['demo', 'assets', 'cache/story'])
+
+const PRIVATE = new Set([...policy.privateDirectories, ...policy.privateNames])
+const PUBLIC = new Set([...policy.extensions, ...policy.publicNames])
+const MAGICS = policy.deniedMagic.map(value => Buffer.from(value, 'hex'))
+export function privateInput(name) {
+  const lower = name.toLowerCase()
+  const index = lower.lastIndexOf('.')
+  const stem = index < 0 ? lower : lower.slice(0, index)
+  return lower.startsWith('.') || PRIVATE.has(lower) || policy.privateStems.includes(stem) ||
+    /\.(?:local|private|secret|secrets)$/.test(stem) ||
+    policy.privateSuffixes.some(ext => lower.endsWith(ext) || lower.includes(ext + '.'))
+}
+export function privateScene(relativeName) {
+  const names = relativeName.split(/[\\/]/)
+  return policy.profileRoots.includes(names[0].toLowerCase()) || names.some(privateInput)
+}
+
+export function checkPayloadFile(file) {
+  const observed = lstatSync(file, { bigint: true })
+  if (!observed.isFile() || observed.nlink !== 1n) throw new Error('Refusing linked player input: ' + file)
+  const fd = openSync(file, 'r')
+  try {
+    const current = fstatSync(fd, { bigint: true })
+    if (current.dev !== observed.dev || current.ino !== observed.ino) throw new Error('Player input changed: ' + file)
+    const bytes = Buffer.alloc(1024)
+    const header = bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, 0))
+    if (header.length >= 64 && header.subarray(0, 2).toString('latin1') === 'MZ') {
+      const offset = header.readUInt32LE(60)
+      const signature = Buffer.alloc(4)
+      if (offset >= 64 && BigInt(offset + 4) <= current.size && readSync(fd, signature, 0, 4, offset) === 4 &&
+          signature.toString('latin1') === 'PE\0\0') throw new Error('Executable or signing data in player input: ' + file)
+    }
+    if (MAGICS.some(magic => header.subarray(0, magic.length).equals(magic)) ||
+        /-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|CERTIFICATE)-----/.test(header.toString('latin1'))) {
+      throw new Error('Executable or signing data in player input: ' + file)
+    }
+  } finally { closeSync(fd) }
+}
+
+// Both the Vite player and the author game pass through this filter.
+// Cache output has just one generated file and must not carry stale stories.
+export function webPlayerInput(file, entry, kind, onExcluded) {
+  const name = entry.name.toLowerCase()
+  checkMediaEntry(entry.name, entry)
+  if (kind === 'cache/story' && (entry.name !== 'story.lua' || !entry.isFile())) return false
+  if (kind === 'demo' && policy.profileRoots.includes(name)) return false
+  const ordinary = kind === 'assets' && !entry.isDirectory() && /^\.caesura-studio-[0-9a-f]{1,31}\.tmp$/.test(name)
+  const ext = name.slice(name.lastIndexOf('.'))
+  if (!ordinary && privateInput(name)) {
+    if (!name.startsWith('.') && !PRIVATE.has(name) && policy.extensions.includes(ext)) onExcluded?.()
+    return false
+  }
+  if (entry.isDirectory()) return true
+  if (!entry.isFile()) throw new Error('Refusing linked or non-regular player input: ' + file)
+  if (kind === 'assets' && (ext === '.tmp' || ext === '.bak')) {
+    if (!ordinary && privateInput(name.slice(0, -4))) return false
+  } else if (!PUBLIC.has(ext) && !PUBLIC.has(name)) {
+    if (kind === 'demo') return false
+    throw new Error('Unsupported player asset: ' + file + '. Move source files outside assets/ or export supported media.')
+  }
+  checkPayloadFile(file)
+  return true
+}
+export function checkStudioEntry(name) {
+  if (/^\.caesura-(?:studio-transaction$|studio-tx-|identity-.*\.bak$)/i.test(name)) {
+    throw new Error('Unfinished Studio transaction: ' + name + '. Keep the recovery files and reopen the project before exporting.')
+  }
+}
+export function checkMediaEntry(name, info) {
+  checkStudioEntry(name)
+  if (/^\.caesura-project-[0-9a-f]{64}\.bak$/i.test(name)) {
+    throw new Error('Private Studio project backup in assets: ' + name)
+  }
+  const marker = /^\.caesura-studio-[0-9a-f]{32}\.(tmp|bak)$/.exec(name)
+  if (marker && (marker[1] === 'tmp' ? info.isFile() : info.isDirectory())) {
+    // outputTree also runs inside publishOutputs, which must unwind on failure.
+    throw new Error('Unfinished Studio asset transaction: ' + name + '. Keep the recovery files and restore the asset before exporting.')
+  }
+}
+
+// A prebuilt Web player can be copied into Studio in its entirety. Check
+// these trees too, even though game exports overlay their own resources.
+function checkResourceTrees(root) {
+  const roots = ['assets', 'cache', 'demo', 'scripts', 'web-assets']
+  const generated = ['index.html', 'manifest.webmanifest', 'offline-assets.js', 'sw.js',
+    'capabilities-build.json', 'CAPABILITIES.json', 'MANIFEST.txt', '.caesura-output.json']
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isDirectory() && roots.includes(entry.name)) continue
+    if (!entry.isFile() || !generated.includes(entry.name)) throw new Error('Unexpected Web runtime input at player root')
+  }
+  const cache = join(root, 'cache')
+  if (existsSync(cache) && readdirSync(cache, { withFileTypes: true }).some(entry =>
+    !entry.isDirectory() || entry.name !== 'story')) throw new Error('Unexpected Web runtime input in cache')
+  function visit(directory, kind) {
+    ordinaryDirectory(directory)
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = join(directory, entry.name)
+      if (!webPlayerInput(file, entry, kind)) throw new Error('Private file in built player')
+      if (entry.isDirectory()) visit(file, kind)
+    }
+  }
+  for (const kind of playerResourceTrees) {
+    const directory = join(root, kind)
+    try {
+      if (lstatSync(directory, { throwIfNoEntry: false })) visit(directory, kind)
+    } catch {
+      throw new Error('Unexpected Web runtime input in ' + kind + '. Rebuild the player from clean source assets.')
+    }
+  }
+}
+
 const requiredSources = ['web/index.html', 'web/vite.config.js', 'web/gen-index.mjs', 'web/package.json',
-  'scripts/capability_catalog.lua', 'scripts/target_capabilities.lua', 'scripts/capability_runtime.lua',
-  'scripts/backend.lua', ...buildHelpers]
+  ...playerRuntimeScripts, ...buildHelpers]
 const pathKey = (root, file) => relative(root, file).split(/[\\/]/).join('/')
 function regularFile(path) {
   if (!lstatSync(path).isFile()) throw new Error('Web profile requires an ordinary file: ' + path)
@@ -91,6 +209,7 @@ export function webCatalogSha256() {
   return catalogSha256
 }
 function playerFiles(root) {
+  checkResourceTrees(root)
   regularFile(join(root, 'index.html'))
   const files = { 'index.html': hash(join(root, 'index.html')) }
   function walk(directory) {
@@ -101,8 +220,11 @@ function playerFiles(root) {
       if (entry.isDirectory()) walk(file)
       else if (entry.isFile()) {
         const key = relative(root, file).split(/[\\/]/).join('/')
-        if (key.startsWith('scripts/') && !key.endsWith('.lua') && key !== 'scripts/index.json') {
+        if (key.startsWith('scripts/') && key !== 'scripts/index.json' && !playerRuntimeScripts.includes(key)) {
           throw new Error('Unexpected Web runtime script: ' + key)
+        }
+        if (key.startsWith('web-assets/') && !/\.(?:js|css|wasm|txt|png|svg|woff2?)$/.test(key)) {
+          throw new Error('Unexpected Web runtime input in web-assets')
         }
         files[key] = hash(file)
       }
@@ -113,9 +235,7 @@ function playerFiles(root) {
   for (const file of ['sw.js', 'manifest.webmanifest']) {
     if (existsSync(join(root, file))) { regularFile(join(root, file)); files[file] = hash(join(root, file)) }
   }
-  for (const required of ['web-assets/glue.wasm', 'scripts/index.json', 'scripts/capability_catalog.lua',
-    'scripts/capability_json.lua', 'scripts/target_capabilities.lua', 'scripts/capability_runtime.lua',
-    'scripts/capability_backend.lua', 'scripts/backend.lua']) {
+  for (const required of ['web-assets/glue.wasm', 'scripts/index.json', ...playerRuntimeScripts]) {
     if (!files[required]) throw new Error('Web capability profile is missing a required runtime file: ' + required)
   }
   if (!Object.keys(files).some(key => key.startsWith('web-assets/') && key.endsWith('.js'))) {

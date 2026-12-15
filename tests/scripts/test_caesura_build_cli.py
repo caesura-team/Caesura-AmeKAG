@@ -611,6 +611,9 @@ class TestGameOnlyBuild(unittest.TestCase):
         stray = [p.name for p in (self.out / "scripts").rglob("*")
                  if p.is_file() and p.suffix.lower() in caesura_build.DEV_SCRIPT_SUFFIXES]
         self.assertEqual(stray, [], "dev-only files leaked into the player package")
+        self.assertEqual({p.relative_to(self.out / "scripts").as_posix()
+                          for p in (self.out / "scripts").rglob("*") if p.is_file()},
+                         caesura_build.player_payload_policy()["runtimeScripts"])
         for tool in ("eas/simulator_cwd_probe.c", "release_input_policy.json", "validation_profiles.json",
                      "schemas/validation-evidence.schema.json", "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt"):
             self.assertFalse((self.out / "scripts" / tool).exists(), tool)
@@ -727,6 +730,33 @@ class TestGameOnlyBuild(unittest.TestCase):
 
 @unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
 class TestStudioMediaTransaction(unittest.TestCase):
+    def test_native_media_directories_and_reserved_asset_names_have_distinct_outcomes(self):
+        with tempfile.TemporaryDirectory(prefix="caesura-reserved-media-") as temp:
+            project, target = Path(temp) / "story", Path(temp) / "delivery"
+            public = project / "assets/music.ogg/intro.OGG"
+            public.parent.mkdir(parents=True)
+            public.write_bytes(b"public audio")
+            hidden = ("secret.png", "secret.ogg/scene.png", "sky.key.frame.png")
+            for relative in hidden:
+                media = project / "assets" / relative
+                media.parent.mkdir(exist_ok=True)
+                media.write_bytes(b"restricted content")
+            scene = project / "story.ks"
+            scene.write_text("[end]\n", encoding="utf-8")
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertEqual(rc, 0, log)
+            self.assertIn("MEDIA_NAME_EXCLUDED", log)
+            self.assertNotIn("restricted content", log)
+            self.assertEqual((target / "assets/music.ogg/intro.OGG").read_bytes(), public.read_bytes())
+            self.assertFalse(any((target / "assets" / name).exists() for name in hidden))
+            previous = (target / ".caesura-output.json").read_bytes()
+            scene.write_text('[bg storage="assets/secret.png"]\n[end]\n', encoding="utf-8")
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("MEDIA_NAME_REQUIRED", log)
+            self.assertNotIn("restricted content", log)
+            self.assertEqual((target / ".caesura-output.json").read_bytes(), previous)
+
     def test_player_payload_excludes_private_inputs_in_every_copy_and_check(self):
         with tempfile.TemporaryDirectory(prefix="studio-player-filter-") as temp:
             project = Path(temp) / "legacy"

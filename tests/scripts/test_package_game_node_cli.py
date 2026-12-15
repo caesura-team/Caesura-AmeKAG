@@ -527,11 +527,13 @@ class PackageWebCapabilitiesCliTest(unittest.TestCase):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, self.fixture / name)
         (self.fixture / "assets").mkdir()
-        # The real copied player now requires the icons declared by its HTML
-        # and PWA manifest. Keep these platform resources in the fixture so
+        # The copied player preloads the CJK font and declares PWA icons.
+        # Keep these platform resources in the fixture so
         # each test reaches its intended author/capability boundary.
-        for icon in ("icon-192.png", "icon-512.png"):
-            shutil.copy2(ROOT / "assets" / icon, self.fixture / "assets" / icon)
+        for media in ("icon-192.png", "icon-512.png", "fonts/NotoSansCJKsc-Regular.otf"):
+            target = self.fixture / "assets" / media
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy2(ROOT / "assets" / media, target)
         self.project = self.fixture / "项目 空格"
         self.project.mkdir()
         (self.project / "story.ks").write_text("[end]\n", encoding="utf-8")
@@ -645,9 +647,54 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         for file, digest in profile["bundle_files"].items():
             self.assertEqual(hashlib.sha256((self.out / file).read_bytes()).hexdigest(), digest, file)
 
+    def test_game_zip_contains_only_runtime_modules_and_a_matching_index(self):
+        self.out = self.fixture / "runtime-only"
+        archive = self.fixture / "runtime-only.zip"
+        result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(archive) as package:
+            files = {name[8:] for name in package.namelist() if name.startswith("scripts/")}
+            for name in ("ks_bake.lua", "ks_check.lua", "kag3_import.lua", "studio_semantics.lua",
+                         "studio_route_trace.lua", "demo/main.lua", "dev/hotreload.lua",
+                         "validation/inspect_web_bundle.lua", "test_demo/main.lua"):
+                self.assertNotIn(name, files)
+                self.assertNotIn(("scripts/" + name).encode(), package.read("offline-assets.js"))
+            self.assertTrue({"index.json", "kag/init.lua", "kag/commands/text.lua", "scheduler.lua"} <= files)
+            self.assertEqual(json.loads(package.read("scripts/index.json")),
+                             {name[:-4].replace("/", "."): True for name in files if name.endswith(".lua")})
+            policy = json.loads((self.fixture / "scripts/player_payload.json").read_bytes())
+            self.assertEqual(files, set(policy["runtimeScripts"]) | {"index.json"})
+            profile = json.loads(package.read("capabilities-build.json"))
+            self.assertIn("scripts/player_payload.json", profile["source_files"])
+            self.assertEqual(files, {name[8:] for name in profile["bundle_files"] if name.startswith("scripts/")})
+
+    def test_web_media_directories_and_reserved_asset_names_have_distinct_outcomes(self):
+        self.out = self.fixture / "media"
+        public = self.project / "assets/music.ogg/intro.OGG"
+        public.parent.mkdir(parents=True)
+        public.write_bytes(b"public audio")
+        hidden = ("secret.png", "secret.ogg/scene.png", "sky.key.frame.png")
+        for relative in hidden:
+            media = self.project / "assets" / relative
+            media.parent.mkdir(exist_ok=True)
+            media.write_bytes(b"restricted content")
+        result = self.cli("--offline", self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("MEDIA_NAME_EXCLUDED", result.stdout + result.stderr)
+        self.assertNotIn("restricted content", result.stdout + result.stderr)
+        self.assertEqual((self.out / "assets/music.ogg/intro.OGG").read_bytes(), public.read_bytes())
+        self.assertFalse(any((self.out / "assets" / name).exists() for name in hidden))
+        previous = (self.out / "MANIFEST.txt").read_bytes()
+        (self.project / "story.ks").write_text('[bg storage="assets/secret.png"]\n[end]\n', encoding="utf-8")
+        result = self.cli("--offline", self.project)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MEDIA_NAME_REQUIRED", result.stdout + result.stderr)
+        self.assertNotIn("restricted content", result.stdout + result.stderr)
+        self.assertEqual((self.out / "MANIFEST.txt").read_bytes(), previous)
+
     def test_unprofiled_tool_or_bytecode_cannot_be_forwarded_by_offline_export(self):
         scripts = self.fixture / "web/dist/scripts"
-        for name in ("private-helper.py", "eas/__pycache__/local.cpython-312.pyc"):
+        for name in ("private-helper.py", "eas/__pycache__/local.cpython-312.pyc", "kag/editor-only.lua"):
             with self.subTest(name=name):
                 stray = scripts / name
                 stray.parent.mkdir(parents=True, exist_ok=True)
@@ -655,6 +702,26 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
                 self.unchanged(self.cli(self.project), "Unexpected Web runtime script: scripts/" + name)
                 self.assertEqual(stray.read_bytes(), b"machine-local tool")
                 stray.unlink()
+
+    def test_private_material_in_prebuilt_web_player_is_rejected_before_publish(self):
+        player = self.fixture / "web/dist"
+        for name, data in (("assets/release.keystore", b"private key bytes"),
+                           ("local.p12", b"private signing data"),
+                           ("cache/legacy.json", b"private notes"),
+                           ("web-assets/developer.py", b"author helper"),
+                           ("demo/stolen.exe", b"private app"),
+                           ("cache/story/old.lua", b"private notes"),
+                           ("assets/disguised.png", b"-----BEGIN PRIVATE KEY-----\nprivate data")):
+            with self.subTest(name=name):
+                path = player / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self.assertFalse(path.exists())
+                path.write_bytes(data)
+                result = self.cli("--offline", self.project)
+                self.unchanged(result, "Unexpected Web runtime input")
+                self.assertNotIn("private data", result.stdout + result.stderr)
+                self.assertEqual(path.read_bytes(), data)
+                path.unlink()
 
     def test_modified_built_runtime_rejects_before_replacing_output(self):
         with (self.fixture / "web/dist/scripts/capability_runtime.lua").open("a", encoding="utf-8") as stream:

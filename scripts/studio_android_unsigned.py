@@ -76,6 +76,34 @@ def tool_digest(sdk, jdk, bundletool):
     return _sha(mobile._canonical(_tools(sdk, jdk, bundletool)[1]))
 
 
+def _verify_resource_table(archive):
+    """Reject AAPT2's optional source pool, including paths on unfamiliar hosts."""
+    table = archive.getinfo("base/resources.pb")
+    # This exporter generates only the fixed icon and app-name resources.
+    _need(0 < table.file_size <= 4 * 1024**2)
+    data = archive.read(table)
+    offset = 0
+    while offset < len(data):
+        # The pinned ResourceTable schema has four length-delimited fields.
+        # Accept packages, overlayables and tool fingerprints. Field 1 is the
+        # source pool. Skip whole nested objects, never scan user-facing text.
+        _need(data[offset] in (0x12, 0x1a, 0x22), "RESOURCE_SOURCE",
+              "应用资源表可能包含构建机路径，未发布。请核对本地 Android 构建工具。")
+        offset += 1
+        size = 0
+        for shift in (0, 7, 14, 21):
+            _need(offset < len(data))
+            byte = data[offset]
+            offset += 1
+            size |= (byte & 0x7f) << shift
+            if byte < 0x80:
+                break
+        else:
+            _need(False)
+        offset += size
+        _need(offset <= len(data))
+
+
 def verify_unsigned(path, expected):
     """Check the immutable dex, JNI and asset entries in a final APK or AAB."""
     try:
@@ -94,6 +122,7 @@ def verify_unsigned(path, expected):
                       not name.upper().startswith("META-INF/"))
             if bundle:
                 _need({"BundleConfig.pb", "base/manifest/AndroidManifest.xml", "base/resources.pb"} <= names)
+                _verify_resource_table(archive)
                 protected = {"base/dex/classes.dex" if key == "classes.dex" else "base/" + key: digest
                              for key, digest in expected.items()}
             else:
@@ -194,7 +223,8 @@ def _compile(work, main, metadata, tools, mode, run):
         run("link-" + kind, tools["aapt2"], "link", "-I", android, "--manifest", generated,
             "--min-sdk-version", "24", "--target-sdk-version", "35", "--version-code", metadata["buildNumber"],
             "--version-name", metadata["version"], "-A", main / "assets",
-            *(["--proto-format"] if kind == "proto" else []), "-o", work / (kind + ".zip"), resources)
+            *(["--proto-format", "--exclude-sources"] if kind == "proto" else []),
+            "-o", work / (kind + ".zip"), resources)
     classes = work / "classes"
     classes.mkdir()
     sources = sorted((main / "java").rglob("*.java"))

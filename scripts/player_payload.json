@@ -1,5 +1,24 @@
 {
   "schema": 1,
+  "runtimeScripts": [
+    "audio.lua", "backend.lua", "backend_factory.lua", "blend.lua", "capability_backend.lua",
+    "capability_catalog.lua", "capability_json.lua", "capability_runtime.lua", "chapter_select.lua",
+    "config.lua", "fileutil.lua", "flow.lua", "gallery.lua", "history_ui.lua", "i18n.lua", "kag.lua",
+    "kag/aidev.lua", "kag/aiwriter.lua", "kag/asset_dependencies.lua", "kag/audio_state.lua",
+    "kag/cancel_token.lua", "kag/commands/audio.lua", "kag/commands/character.lua", "kag/commands/layer.lua",
+    "kag/commands/layout.lua", "kag/commands/math.lua", "kag/commands/resource.lua", "kag/commands/save.lua",
+    "kag/commands/system.lua", "kag/commands/text.lua", "kag/commands/transition.lua", "kag/commands/tween.lua",
+    "kag/commands/vfx.lua", "kag/commands/video.lua", "kag/compiler.lua", "kag/determinism.lua",
+    "kag/expr.lua", "kag/font_state.lua", "kag/init.lua", "kag/layer_state.lua", "kag/layout_math.lua",
+    "kag/live2d_state.lua", "kag/lsp.lua", "kag/operation.lua", "kag/player_menu.lua", "kag/presentation.lua",
+    "kag/quickmenu.lua", "kag/rollback_presentation.lua", "kag/save_state.lua", "kag/schema.lua",
+    "kag/semantic.lua", "kag/sma.lua", "kag/sma_check.lua", "kag/snapshot.lua", "kag/text_layout.lua",
+    "kag/text_scene.lua", "kag/transient_state.lua", "kag/ui_theme.lua", "kag/wait_state.lua",
+    "kag_debug.lua", "kag_runner.lua", "layers.lua", "lpeg.lua", "mods.lua", "music_room.lua", "palette.lua",
+    "pool.lua", "replay.lua", "resource.lua", "rtt.lua", "sandbox.lua", "saveload_menu.lua", "scheduler.lua",
+    "settings.lua", "studio_preview_layers.lua", "system.lua", "target_capabilities.lua", "title_menu.lua",
+    "toast.lua", "tokenizer.lua", "transform.lua", "transition.lua", "vfx.lua", "viewport.lua"
+  ],
   "extensions": [
     ".ks", ".lua", ".ksc", ".json", ".xml", ".csv", ".tsv", ".ini", ".toml", ".yaml", ".yml",
     ".txt", ".md", ".vtt", ".srt", ".ass", ".ssa", ".po", ".mo",
