@@ -1307,7 +1307,9 @@ extern "C" int main(int argc, char* argv[]) {
     bool editorMode = false;
     bool editorStdio = false;
     bool studioPreviewStdio = false;
-    std::string resourceRoot;
+    std::filesystem::path resourceRoot;
+    enum class ScriptRoot { Discover, Required, MinimalRpc };
+    ScriptRoot scriptRoot = ScriptRoot::Discover;
     std::filesystem::path desktopContent;
 #if defined(__APPLE__)
     std::string bundledAssets;
@@ -1421,8 +1423,8 @@ extern "C" int main(int argc, char* argv[]) {
             editorMode = true;
             studioPreviewStdio = true;
         } else if (arg == "--resource-root") {
-            const std::string value = argv[++i];
-            if (!rootExplicit) resourceRoot = value;
+            if (!rootExplicit && !commandLinePath(argc, argv, i, "--resource-root", resourceRoot)) return 1;
+            ++i;
             rootExplicit = true;
         } else if (arg == "--carc-trust") {
             const std::string value = argv[++i];
@@ -1528,20 +1530,65 @@ extern "C" int main(int argc, char* argv[]) {
     // the launcher's working directory for scripts.
     {
         namespace fs = std::filesystem;
+#if defined(_WIN32)
+        const wchar_t* envRoot = _wgetenv(L"CAESURA_RESOURCE_ROOT");
+#else
         const char* envRoot = std::getenv("CAESURA_RESOURCE_ROOT");
+#endif
         if (resourceRoot.empty() && envRoot && *envRoot) {
             resourceRoot = envRoot;
             rootExplicit = true;
         }
 
-        fs::path target;
-        if (rootExplicit) {
-            target = fs::path(resourceRoot);
-            if (!fs::is_directory(target) || !fs::is_directory(target / "assets")) {
-                fprintf(stderr, "[main] ERROR: --resource-root has no assets/ directory: %s\n",
-                        resourceRoot.c_str());
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+        // Post-build development trees also contain assets and scripts. Only
+        // installation/authoring markers distinguish a portable kit or game.
+        // Never decide this by testing the very script that could be missing.
+        const auto isDistribution = [](const fs::path& root) {
+            std::error_code ec;
+            return fs::exists(root / "BUILD-INFO.json", ec) ||
+                   fs::exists(root / ".caesura-output.json", ec) ||
+                   (fs::is_regular_file(root / "HOW-TO-PLAY.txt", ec) &&
+                    fs::is_directory(root / "projects", ec)) ||
+                   fs::is_directory(root / "tools/project_templates", ec) ||
+                   fs::is_regular_file(root / "web-editor/dist/index.html", ec);
+        };
+        if (!rootExplicit) {
+            const char* base = SDL_GetBasePath();
+            if (!base) {
+                fprintf(stderr, "[main] ERROR: Cannot locate executable directory: %s\n", SDL_GetError());
                 return 1;
             }
+            // SDL returns UTF-8 and a trailing separator, independent of argv[0].
+            const auto installed = fs::path(std::u8string(reinterpret_cast<const char8_t*>(base))).parent_path();
+            if (isDistribution(installed)) resourceRoot = installed;
+        }
+#endif
+        fs::path target;
+        if (!resourceRoot.empty()) {
+            target = resourceRoot;
+            std::error_code ec;
+            if (!fs::is_directory(target / "assets", ec)) {
+                fprintf(stderr, "[main] ERROR: --resource-root has no assets/ directory: %s\n",
+                        nativePathLabel(target).c_str());
+                return 1;
+            }
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+            // An explicitly selected assets-only RPC fixture needs no game
+            // bootstrap. It must not borrow a parent project's scripts either.
+            const bool minimal = rootExplicit && (headless || editorMode) && !studioPreviewStdio &&
+                                 !isDistribution(target) && !fs::exists(target / "scripts", ec) && !ec;
+            scriptRoot = minimal ? ScriptRoot::MinimalRpc : ScriptRoot::Required;
+            if (!minimal) {
+                for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua"}) {
+                    if (!fs::is_regular_file(target / relative, ec)) {
+                        fprintf(stderr, "[main] ERROR: Missing required startup script: %s\n",
+                                nativePathLabel(target / relative).c_str());
+                        return 1;
+                    }
+                }
+            }
+#endif
 #if defined(__APPLE__)
         } else {
             try {
@@ -1681,18 +1728,18 @@ extern "C" int main(int argc, char* argv[]) {
     }
     CAESURA_LOGI("[main] Engine init OK");
 
-    // The desktop application has already verified its own script directory.
-    // Never search parents of Application Support if an update breaks a link.
-    const std::string scriptDir = desktopContent.empty()
+    // Parent lookup is for development trees only. A selected desktop root
+    // must keep its own bootstrap even if a file disappears after preflight.
+    const bool requireBootstrap = !desktopContent.empty() || scriptRoot == ScriptRoot::Required;
+    const std::string scriptDir = desktopContent.empty() && scriptRoot == ScriptRoot::Discover
         ? Caesura::discoverStartupScriptDir() : "scripts/";
     const auto bootstrapRpc = [&]() {
         Caesura::configureStartupLuaPath(engine.lua().state(), scriptDir);
-        const bool configLoaded = engine.lua().loadScript((scriptDir + "config.lua").c_str());
-        const bool kagLoaded = engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
+        const bool minimal = scriptRoot == ScriptRoot::MinimalRpc;
+        const bool configLoaded = minimal || engine.lua().loadScript((scriptDir + "config.lua").c_str());
+        const bool kagLoaded = minimal || engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
         engine.lua().lockdownScriptEnv();
-        // Minimal CLI fixtures may deliberately omit these files. The
-        // Finder application must not claim a healthy RPC session without them.
-        return desktopContent.empty() || (configLoaded && kagLoaded);
+        return !requireBootstrap || (configLoaded && kagLoaded);
     };
 
     // -- Editor mode: hidden window + owner-thread RPC dispatcher ----------
@@ -1732,7 +1779,7 @@ extern "C" int main(int argc, char* argv[]) {
     }
 
     // Load config first (backend selection happens here)
-    if (!engine.lua().loadScript((scriptDir + "config.lua").c_str()) && !desktopContent.empty()) {
+    if (!engine.lua().loadScript((scriptDir + "config.lua").c_str()) && requireBootstrap) {
         return 1;
     }
 
@@ -1741,7 +1788,7 @@ extern "C" int main(int argc, char* argv[]) {
 
     // Load KAG init (loads all Lua libraries)
     if (!engine.lua().loadScript((scriptDir + "kag/init.lua").c_str())) {
-        if (!desktopContent.empty()) return 1;
+        if (requireBootstrap) return 1;
         fprintf(stderr, "Warning: Failed to load KAG init.\n");
     }
 

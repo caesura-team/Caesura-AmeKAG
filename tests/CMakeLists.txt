@@ -678,6 +678,21 @@ if(Python3_EXECUTABLE)
         RESOURCE_LOCK "global-singletons"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME CaesuraPackagedStartupCli
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_packaged_startup_cli.py
+                    --engine $<TARGET_FILE:CaesuraAmeKAG>
+        )
+        set_tests_properties(CaesuraPackagedStartupCli PROPERTIES
+            LABELS "qa;cli;paths;package"
+            TIMEOUT 120
+            RUN_SERIAL TRUE
+            RESOURCE_LOCK "global-singletons"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        )
+    endif()
     add_test(
         NAME CaesuraTargetCapabilities
         COMMAND ${CMAKE_COMMAND} -E env
