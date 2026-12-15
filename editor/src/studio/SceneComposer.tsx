@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { request, type StudioAsset, type StudioAssetKind, type StudioAssetReferenceReport, type StudioBridge, type StudioResult, type StudioSceneOutline } from './bridge'
 import { AuthorTimeline } from './AuthorTimeline'
+import { PerformanceLauncher } from './performance/PerformanceEditor'
+import type { Propose } from './navigation/proposal'
 import { AssetConflict } from './AssetConflict'
 import type { ImportResolution, StudioImportConflict } from './bridge'
 import { AssetReferencesView } from './AssetReferencesView'
@@ -19,6 +21,8 @@ interface Props {
   renameAsset?: (asset: string, leaf: string, revision: string) => Promise<StudioResult<StudioAssetReferenceReport>>
   onNavigate?: (path: string, source: string, offset: number) => void
   onChangeSource?: (path: string, source: string, edits: readonly PositionedEdit[]) => void
+  onPropose?: Propose
+  performanceBlocked?: string
   onInsert: (path: string, source: string, byteOffset: number, statement: string) => void
 }
 
@@ -26,7 +30,7 @@ function isAssetAction(action: SceneAction): action is StudioAssetKind {
   return Object.hasOwn(assetActions, action)
 }
 
-export function SceneComposer({ bridge, sessionId, path, source, disabled, onInsert, onChangeSource, onNavigate, projectDocuments, savedForAssetChange, onNavigateReference, renameAsset }: Props) {
+export function SceneComposer({ bridge, sessionId, path, source, disabled, onInsert, onChangeSource, onNavigate, onPropose, performanceBlocked, projectDocuments, savedForAssetChange, onNavigateReference, renameAsset }: Props) {
   const [choice, setChoice] = useState<SceneAction>('dialogue')
   const [scene, setScene] = useState<string>()
   const [assetPath, setAssetPath] = useState('')
@@ -188,6 +192,7 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
   const mediaResult = selectedAsset && assetMedia?.asset === selectedAsset ? assetMedia.result : undefined
   const preview = mediaResult?.ok ? mediaResult.value : undefined
   const timeline = displayOutline?.timeline?.filter((cue) => (cue.label ?? '') === sceneKey) ?? []
+  const performance = outline?.performance?.filter(segment => (segment.label ?? '') === sceneKey)
   return (
     <aside className="studio-composer" aria-label="剧情制作">
       <h2>剧情制作</h2>
@@ -287,9 +292,15 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
           {choice === 'label' ? '添加场景' : '插入动作'}
         </button>
       </form>
+      {performance && onChangeSource && onNavigate && <PerformanceLauncher key={path+'|'+sceneKey}
+        bridge={bridge} sessionId={sessionId} path={path} source={source} assets={assets} sequences={performance}
+        insertAt={outline!.scenes.find(item => (item.label ?? '') === sceneKey)?.offset ?? outline!.appendOffset}
+        disabled={disabled || importing} blocked={performanceBlocked} propose={onPropose} apply={edits=>onChangeSource(path,source,edits)}
+        navigate={offset=>onNavigate(path,source,offset)}/>}
+      {outline?.performanceUnavailable && <p role="status">本章演出数据过多。可以继续编辑剧本，拆分章节后再打开多轨演出。</p>}
       {onChangeSource && outline?.properties?.filter((item) => (item.label ?? '') === sceneKey).map((item) => (
         <PositionFields key={item.offset + ':' + item.x?.expected + ':' + item.y?.expected + ':' + item.z?.expected}
-          item={item} disabled={disabled} onChange={(edits) => onChangeSource(path, source, edits)} />
+          item={item} disabled={disabled || !!item.placementBlocked} onChange={(edits) => onChangeSource(path, source, edits)} />
       ))}
       {onChangeSource && onNavigate && timeline.length > 0 && (
         <AuthorTimeline cues={timeline} disabled={disabled || !outline}

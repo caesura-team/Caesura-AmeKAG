@@ -8,6 +8,7 @@ const cueLabels: Record<string, string> = {
   playbgm: '背景音乐', playse: '音效', playvoice: '语音',
   stopbgm: '停止背景音乐', stopse: '停止音效', stopvoice: '停止语音',
   wait: '等待', trans: '转场', select: '选择', end: '结束',
+  tween:'补间', camera:'镜头', delay:'等待',
   jump: '跳转', goto: '跳转', call: '调用', return: '返回', save: '存档',
 }
 

@@ -1,0 +1,115 @@
+.studio-app button.performance-launch {
+  width:100%; display:flex; align-items:center; justify-content:center; gap:7px;
+  margin-top:12px; color:var(--accent); background:var(--bg-input);
+}
+.studio-app .studio-dialog.performance-editor {
+  width:min(1190px,97vw); max-height:96vh; padding:14px 18px; overflow:auto;
+  font-size:13px; line-height:1.45; box-shadow:0 18px 52px var(--shadow);
+  display:flex; flex-direction:column; gap:10px; font-variant-numeric:tabular-nums;
+}
+.performance-editor *, .performance-editor { box-sizing:border-box }
+.performance-editor > header, .performance-editor > footer, .performance-editor footer > div,
+.performance-inspector nav, .performance-transport, .performance-chooser, .performance-monitor-caption {
+  display:flex; gap:8px; align-items:center; min-width:0;
+}
+.performance-editor > header, .performance-editor > footer, .performance-monitor-caption { justify-content:space-between }
+.performance-editor > header h2 { font-size:18px; margin:0 }
+.performance-editor > header select { margin-right:auto; max-width:50% }
+.studio-app .performance-editor button {
+  border-radius:5px; padding:5px 10px; font-size:12px; min-height:28px; white-space:nowrap;
+}
+.performance-editor :is(input:not([type="range"],[type="checkbox"]),select) {
+  min-width:0; max-width:100%; min-height:28px; padding:3px 7px; border-radius:4px;
+  font:inherit; color:var(--fg); background:var(--bg-input); border:1px solid var(--control-border);
+}
+.performance-editor label { min-width:0; font-size:12px; color:var(--fg-dim); display:grid; gap:3px }
+.performance-editor input:disabled, .performance-editor select:disabled { opacity:.58 }
+.performance-top { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(330px,1fr); gap:16px }
+.performance-monitor { min-width:0; align-self:start; background:#14171b; border-radius:7px; overflow:hidden }
+.performance-preview {
+  width:100%; position:relative; margin:auto; overflow:hidden; aspect-ratio:16/9;
+  max-width:calc(39vh * 16 / 9); background:#292e35; isolation:isolate;
+}
+.performance-preview > div:first-child {
+  position:absolute; left:0; top:0; width:1920px; height:1080px; transform-origin:0 0;
+}
+.performance-preview :is(img,span) { position:absolute; display:block; max-width:none; max-height:none }
+.performance-preview span { background:#152638; border:2px dashed #82adca; font-size:36px; padding:12px; color:white }
+.performance-preview p { text-align:center; color:#d2d9df; margin-top:24% }
+.performance-safe { position:absolute; inset:5%; border:1px dashed #f3f8ff8a; pointer-events:none }
+.performance-safe::after { content:""; position:absolute; inset:5.5556%; border:1px solid #f3f8ff38 }
+.performance-monitor-caption { padding:5px 11px; color:#dce8f3; font-size:12px }
+.performance-monitor-caption label { display:flex; align-items:center; color:#dce8f3 }
+.performance-inspector {
+  min-width:0; min-height:235px; max-height:calc(39vh + 30px); overflow:auto;
+  display:flex; flex-direction:column; align-items:stretch; gap:6px; padding:0 6px 2px 0;
+}
+.performance-inspector nav { gap:4px; padding:3px; background:var(--bg-input); border:1px solid var(--border); border-radius:6px }
+.studio-app .performance-inspector nav button { flex:1; color:var(--fg-dim); background:transparent; border-color:transparent }
+.studio-app .performance-inspector nav button[aria-pressed="true"] { background:var(--highlight); color:var(--accent); font-weight:600 }
+.performance-inspector p, .performance-editor small { margin:0; color:var(--fg-dim); font-size:12px }
+.performance-editor .studio-error { color:var(--danger); padding:6px; margin:0; overflow-wrap:anywhere }
+.performance-chooser select { flex:1 }
+.performance-fields,.performance-curve > div { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.performance-action-values:has(label:nth-child(4)) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.performance-curve { display:grid; gap:10px; grid-template-columns:1.25fr 1fr; align-items:center }
+.performance-curve > svg { width:100%; height:92px; min-width:0; background:var(--bg-input); border-radius:5px; touch-action:none }
+.performance-curve circle { cursor:grab }
+.performance-curve circle:active { cursor:grabbing }
+.performance-curve > div { gap:4px 6px }
+.performance-inspector > button { align-self:flex-end }
+.performance-audio { display:grid; gap:4px; color:var(--accent); font-size:12px }
+.performance-audio span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.performance-audio svg { width:100%; height:48px; background:var(--bg-input) }
+.performance-audio audio { width:100%; height:34px }
+.performance-transport { border-top:1px solid var(--border); padding-top:9px }
+.performance-transport code { white-space:nowrap }
+.performance-transport input { min-width:56px; flex:1 }
+.performance-transport label { display:flex; align-items:center; gap:6px; white-space:nowrap }
+.performance-tracks {
+  position:relative; min-height:110px; max-height:30vh; overflow:auto; background:var(--bg-input);
+  border:1px solid var(--border); border-radius:7px; scrollbar-width:thin;
+}
+.performance-lanes { min-width:650px; padding-right:8px }
+.performance-lane { display:grid; grid-template-columns:142px 1fr; height:31px; --lane:var(--accent) }
+.performance-lane[data-track=character] { --lane:var(--success) }
+.performance-lane[data-track=camera] { --lane:var(--warning) }
+.performance-lane[data-track=voice] { --lane:var(--danger) }
+.performance-lane[data-track=clock] { --lane:var(--fg-dim) }
+.performance-lane > span {
+  font-size:12px; padding:6px 8px; border-bottom:1px solid var(--border); border-right:1px solid var(--border);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; background:var(--bg-panel);
+  position:sticky; left:0; z-index:3;
+}
+.performance-lane > div {
+  position:relative; min-width:0; border-bottom:1px solid var(--border);
+  background:repeating-linear-gradient(to right,transparent 0 calc(5% - 1px),var(--border) calc(5% - 1px) 5%);
+}
+.performance-ruler { position:sticky; top:0; z-index:4; color:var(--fg-dim); height:26px }
+.performance-ruler > span { padding-top:4px }
+.performance-ruler > div {display:flex; align-items:center; justify-content:space-between; padding-left:5px; background:var(--bg-panel); font-size:11px }
+.studio-app .performance-editor button[data-performance-clip] {
+  left:0; top:3px; position:absolute; margin:0; min-width:12px; max-width:100%; min-height:23px; height:23px;
+  border:1px solid color-mix(in srgb,var(--lane) 55%,var(--bg-input)); border-radius:4px;
+  font-size:11px; color:var(--fg); background:color-mix(in srgb,var(--lane) 19%,var(--bg-input));
+  text-align:left; overflow:hidden; cursor:grab; touch-action:none; user-select:none; padding:0 6px;
+}
+.studio-app .performance-editor button[data-performance-clip][data-point=true] { width:20px; padding:0; text-align:center; color:var(--lane) }
+.studio-app .performance-editor button[data-performance-clip][aria-pressed=true] {
+  background:color-mix(in srgb,var(--lane) 34%,var(--bg-input)); border-color:var(--lane); z-index:1;
+}
+.studio-app .performance-editor button[data-locked=true] {opacity:.65;cursor:default;border-style:dashed}
+.performance-lane [data-trim] { position:absolute; top:1px; bottom:1px; right:0; width:8px; cursor:ew-resize; border-right:4px solid var(--lane) }
+.performance-cursor { position:absolute; top:0; bottom:0; border-left:2px solid var(--danger); z-index:2; pointer-events:none }
+.performance-tracks output { position:sticky; left:150px; bottom:2px; border-radius:3px; background:var(--bg); padding:4px 8px }
+.performance-editor footer span { color:var(--fg-dim); overflow-wrap:anywhere; font-size:12px }
+.performance-confirm :is(del,ins) { display:block; white-space:pre-wrap; font:12px/1.5 Consolas,monospace; padding:6px }
+.performance-confirm del { background:color-mix(in srgb,var(--danger) 12%,var(--bg-panel)) }
+.performance-confirm ins { background:color-mix(in srgb,var(--success) 12%,var(--bg-panel)) }
+@media (max-width:760px) {
+  .studio-app .studio-dialog.performance-editor { padding:10px }
+  .performance-top { grid-template-columns:1fr }
+  .performance-inspector { max-height:none }
+  .performance-preview { max-width:calc(26vh * 16 / 9) }
+  .performance-editor > :is(header,footer), .performance-transport { flex-wrap:wrap }
+}

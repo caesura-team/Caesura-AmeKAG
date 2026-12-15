@@ -49,6 +49,16 @@ interface Workbench {
 const empty: Workbench = { project: null, recent: [], files: [], active: null, busy: false }
 const dirty = (file: OpenDocument) => file.text !== file.saved.text
 
+// A focus event may finish refreshing the desktop inventory during disk
+// preflight. Only a changed identity, inventory or recovery state invalidates
+// this operation. Buffer revisions are checked separately, by exact snapshot.
+function sameInventory(before:StudioWorkspace,after:StudioWorkspace|null) {
+  return before === after || (!!after && before.sessionId === after.sessionId && before.projectId === after.projectId &&
+    before.root === after.root && before.entry === after.entry && before.name === after.name && !after.recovery?.blocked &&
+    before.compatibility?.entryMode === after.compatibility?.entryMode && before.compatibility?.version === after.compatibility?.version &&
+    before.documents.length === after.documents.length && before.documents.every((path,i) => after.documents[i] === path))
+}
+
 export function useStudioWorkspace(bridge: StudioBridge) {
   const [state, setState] = useState(empty)
   const live = useRef(state)
@@ -270,7 +280,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     try {
       const {models,updated} = await prepareGroup(bridge,project,files,group,direction)
       const latest = live.current
-      if (latest.project !== project || latest.files !== files || latest.switchRequest || latest.composing) {
+      if (!sameInventory(project,latest.project) || latest.projectError || latest.files !== files ||
+          latest.switchRequest || latest.composing || latest.reading) {
         throw new Error('文稿在核对期间发生变化，请重新预览。')
       }
       commit(models)
@@ -487,7 +498,13 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       })}))
     if (success) await Promise.all(pending.map(f => queueDraft(project,f.saved.path)))
     if (!reply.ok && /conflict|stale_revision|revision_mismatch/i.test(reply.error.code)) {
-      for (const file of pending) await compareDisk(file.saved.path)
+      for (const file of pending) await compareDisk(file.saved.path,true)
+      update(current => {
+        if (current.project?.sessionId !== project.sessionId) return current
+        const conflicts = current.files.filter(f => submitted.has(f.saved.path) && f.conflict).map(f => f.saved.path)
+        if (!conflicts.length) return current
+        return {...current,active:conflicts[0],error:'未保存整组。磁盘版本已变化，请逐份核对 ' + conflicts.join('、') + '。'}
+      })
     }
     return success
   }
@@ -561,7 +578,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     return true
   }
 
-  async function compareDisk(path: string) {
+  async function compareDisk(path: string, checkingGroup = false) {
     const { project, files } = live.current
     const original = files.find(file => file.saved.path === path)
     if (!project || !original || original.saving || original.checkingDisk) return
@@ -574,7 +591,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
         !live.current.files.some(file => file.saved === original.saved && file.checkingDisk)) return
     update(current => ({
       ...current,
-      error: result.ok && result.value.revision === original.saved.revision && dirty(original)
+      error: !checkingGroup && result.ok && result.value.revision === original.saved.revision && dirty(original)
         ? `${path} 的磁盘内容已恢复，本地修改仍未保存。请确认后重新保存。`
         : current.error,
       readError: !result.ok ? { path, message: result.error.message }

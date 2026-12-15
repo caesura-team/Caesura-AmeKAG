@@ -82,3 +82,40 @@ it('keeps both drafts and stops writes when a commit needs recovery',async () =>
   await act(async () => { expect(await result.current.save('0.ks')).toBe(false) })
   expect(bridge.saveDocument).not.toHaveBeenCalled()
 })
+
+it.each([true,false])('compares inventory identity on a focus refresh during undo (equivalent %s)',async equivalent => {
+  const {result,group,bridge,commit}=await setup()
+  await act(async () => result.current.runGroup(group,'apply',commit))
+  const before = result.current.state.project!
+  const refresh = {...before,documents:[...before.documents],entry:equivalent ? before.entry : '1.ks'}
+  let done!:() => void
+  bridge.refreshProject = () => new Promise(resolve => {done=() => resolve(ok(refresh))})
+  const read = bridge.readDocument
+  let inventory!:Promise<boolean>
+  bridge.readDocument = async (...args) => {
+    done()
+    await inventory
+    return read(...args)
+  }
+  await act(async () => {
+    inventory=result.current.refreshInventory()
+    const undo=result.current.runGroup(group,'undo',commit)
+    if (equivalent) await undo
+    else await expect(undo).rejects.toThrow(/核对期间/)
+  })
+  expect(commit).toHaveBeenCalledTimes(equivalent ? 2 : 1)
+  expect(result.current.state.files.every(file => file.text.includes(equivalent ? '*foo' : '*start'))).toBe(true)
+})
+
+it('names the actual foreign edit even when later siblings are unchanged',async () => {
+  const {result,group,bridge,commit,disk} = await setup()
+  await act(async () => result.current.runGroup(group,'apply',commit))
+  disk.set('0.ks','第三方内容')
+  bridge.saveBatch = vi.fn(async () => ({ok:false as const,error:{code:'REVISION_CONFLICT',message:'磁盘版本已变化'}}))
+  await act(async () => { expect(await result.current.saveGroup(group)).toBe(false) })
+  expect(result.current.state.active).toBe('0.ks')
+  expect(result.current.active?.conflict?.text).toBe('第三方内容')
+  expect(result.current.state.error).toContain('0.ks')
+  expect(result.current.state.error).not.toContain('已恢复')
+  expect(result.current.state.files.every(result.current.dirty)).toBe(true)
+})

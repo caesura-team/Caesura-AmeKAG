@@ -13,16 +13,14 @@
 //     that same runner hook. These tests lock parity for BOTH modes, plus easing-
 //     function numeric correctness at a mid-tween sample.
 //
-// Because R106-A has not yet registered tween in kag.lua / regenerated
-// scripts-index.json (shared coupling points), this suite mounts the REAL
-// scripts/kag/commands/tween.lua source into the live VM and registers
-// kag.tween — a test-local registration that exercises the actual shipped
-// implementation without touching the repo registration files.
-import { describe, it, expect, beforeAll } from 'vitest'
+// The production script index and registration must expose this command
+// before either execution mode runs.
+import { describe, it, expect, beforeAll, vi } from 'vitest'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { createPlayer } from './bridge.js'
+import { DomRenderer } from './dom-renderer.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const rootDir = join(here, '..')
@@ -44,21 +42,6 @@ const fileFetch = async (url) => {
 
 let player = null
 
-// Mount the REAL tween module + register kag.tween (test-local, exercises the
-// shipped implementation without touching kag.lua / scripts-index.json).
-async function mountTween(player) {
-  const src = readFileSync(join(rootDir, 'scripts', 'kag', 'commands', 'tween.lua'), 'utf8')
-  player.lua.global.set('__TWEEN_SRC', src)
-  await player.lua.doString([
-    "local chunk = assert(load(_G.__TWEEN_SRC, '@kag/commands/tween.lua', 't', _ENV))",
-    "package.preload['kag.commands.tween'] = function() return chunk() end",
-    "local tw = require('kag.commands.tween')",
-    "require('kag').tween = tw.tween",
-    "_G.__TWEEN_MOUNTED = (type(tw) == 'table' and type(tw.tween) == 'function') and true or false",
-  ].join(String.fromCharCode(10)))
-  return await player.lua.global.get('__TWEEN_MOUNTED') === true
-}
-
 beforeAll(async () => {
   player = await createPlayer({
     scriptsBase: 'http://local/scripts/',
@@ -66,10 +49,91 @@ beforeAll(async () => {
     langBase: 'http://local/assets/lang/',
     wasmFile: join(here, 'node_modules', 'wasmoon', 'dist', 'glue.wasm'),
   })
-  expect(await mountTween(player)).toBe(true)
+  expect(index['kag.commands.tween']).toBe(true)
+  expect(await player.lua.doString([
+    "local registered = require('kag').tween",
+    "local handler = require('kag.commands.tween').tween",
+    "return type(registered)=='function' and registered == require('capability_runtime').wrap_command(handler,'tween')",
+  ].join('\n'))).toBe(true)
 })
 
 describe('web [tween] parity (wasmoon + real tween.lua)', () => {
+  it('presents intermediate frames against elapsed wall time before crossing a timed wait', async () => {
+    const stage = document.createElement('div')
+    const real = await createPlayer({
+      scriptsBase:'http://local/scripts/', fetchImpl:fileFetch, sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm'),
+    })
+    let clock = 0
+    const samples = []
+    const now = vi.spyOn(performance,'now').mockImplementation(() => clock)
+    vi.stubGlobal('requestAnimationFrame', callback => {
+      const seq = samples.length
+      queueMicrotask(() => {
+        clock += 100
+        callback(clock)
+        samples.push(Number.parseFloat(stage.querySelector('[data-layer="front"]')?.style.left))
+      })
+      return seq
+    })
+    try {
+      const ks = '[csp name=Rain layer=front storage="assets/fg/girl_uniform.png" x=0 y=170]\n' +
+        '[tween target=front attr=x from=0 to=100 dur=1000 wait=false]\n[wait ms=1000]\n[p]\n[end]'
+      const result = await real.runScene(ks,'timed.ks',{realtime:true,autoClick:false,maxFrames:200})
+      expect(result).toMatch(/^WAIT:/)
+      expect(samples.length).toBeGreaterThanOrEqual(10)
+      expect(samples.some(x => x >= 40 && x <= 60)).toBe(true)
+      expect(real.core.layers.get('front').x).toBe(100)
+      expect(clock).toBeGreaterThanOrEqual(1000)
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+    }
+  })
+  it('renders camera offset and anchored scale, rotation and local mask on a real character layer', async () => {
+    const stage = document.createElement('div')
+    const renderer = new DomRenderer(player.core, stage)
+    try {
+      const ks = ['[csp name=Rain layer=front storage="assets/fg/girl_uniform.png" x=45 y=82]',
+        ...Object.entries({scale:1.5, rotation:90, anchor_x:120, anchor_y:150, clip_x:12,clip_y:4,clip_w:160,clip_h:220})
+          .map(([attr,value]) => '[tween target=front attr=' + attr + ' dur=0 to=' + value + ']'),
+        '[camera x=20 y=10 time=0]', '[p]', '[end]'].join('\n')
+      expect(await player.runScene(ks,'quad.ks')).toMatch(/^WAIT:/)
+      await renderer.render()
+      const item = stage.querySelector('[data-layer="front"]')
+      expect(item.style.transformOrigin).toBe('120px 150px')
+      expect(item.style.transform).toContain('rotate(90deg)')
+      expect(item.style.transform).toContain('scale(1.5')
+      expect(item.style.clipPath).toContain('inset(4px')
+      expect(item.style.transform).toContain('translate(20px, 10px)')
+      expect(item.style.transition).toBe('none')
+    } finally { renderer.destroy() }
+  })
+
+  it('evaluates the same cubic at the two endpoints and midpoint in Wasmoon, including instantaneous cuts', async () => {
+    const result = await player.lua.doString([
+      "local layers, tw = require('layers'), require('kag.commands.tween')",
+      "local n=layers.ensure({},'motion',2)",
+      "local ctx={tweens={}}",
+      "local p=require('kag.schema').coerce('tween',{target='motion',attr='x',from='20',to='100',dur=1000,wait=false,ease='cubic_bezier',x1=0,x2=1,y1=0,y2=0},{})",
+      "tw.tween(ctx,p); local first=n.x",
+      "tw.update(ctx,500); local middle=n.x; tw.update(ctx,500); local last=n.x",
+      "p.dur=0;p.to='300';tw.tween(ctx,p)",
+      "return {first,middle,last,n.x,#ctx.tweens}",
+    ].join('\n'))
+    expect(result[0]).toBe(20)
+    expect(result[1]).toBeCloseTo(30,5)
+    expect(result.slice(2)).toEqual([100,300,0])
+  })
+
+  it('keeps a held camera on this scene only and removes the offset on session replacement', async () => {
+    const camera = await player.runScene('[camera time=0 x=52 y=27]\n[p]\n[end]', 'held.ks')
+    expect(camera).toMatch(/^WAIT:/)
+    expect(player.core.screenOffset).toEqual({x:52,y:27})
+    expect(await player.runScene('[p]\n[end]', 'fresh.ks')).toMatch(/^WAIT:/)
+    expect(player.core.screenOffset).toEqual({x:0,y:0})
+  })
   it('blocking [tween wait=true] runs to completion and snaps the endpoint (R106)', async () => {
     player.core.events.length = 0
     const ks = [

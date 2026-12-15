@@ -32,6 +32,7 @@ local movable_cue = {
     stopbgm = true, stopse = true, stopvoice = true, wait = true, trans = true,
 }
 local story_cue = {
+    tween = true, camera = true, delay = true,
     ch = true, p = true, text = true, select = true, ["end"] = true,
     jump = true, ["goto"] = true, call = true, ["return"] = true, save = true,
 }
@@ -85,7 +86,8 @@ local function outline(source)
         end
     end
 
-    for token_index, token in ipairs(tokenizer.parse_with_offsets(source, true)) do
+    local positioned = tokenizer.parse_with_offsets(source, true)
+    for token_index, token in ipairs(positioned) do
         if token.type == "label" and #stack == 0 and not buttons then
             finish(token.offset - 1)
             local next_label = "*" .. token.name
@@ -201,7 +203,8 @@ local function outline(source)
     end
     finish(#source)
     if #scenes == 0 then scenes[1] = { label = json.null, offset = #source } end
-    return { scenes = scenes, labels = labels, appendOffset = #source, graph = graph, properties = properties, timeline = timeline }
+    return { scenes = scenes, labels = labels, appendOffset = #source, graph = graph,
+        properties = properties, timeline = timeline, performance = require("studio_timeline").compile(source, positioned) }
 end
 
 if ... == "studio_scene_outline" then return outline end
@@ -242,6 +245,13 @@ if not ok then
     os.exit(1)
 end
 local response, message = json.encode(result)
+if not response and result.performance and tostring(message):find("limit exceeded", 1, true) then
+    -- The legacy outline is also used for navigation and ordinary insertion.
+    -- Never drop those features or raise the codec's input budget merely to
+    -- include additional editable timeline metadata on a very large chapter.
+    result.performance, result.performanceUnavailable = nil, true
+    response, message = json.encode(result)
+end
 if response == nil then
     io.stderr:write(message, "\n")
     os.exit(1)
