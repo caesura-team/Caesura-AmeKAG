@@ -116,6 +116,11 @@ end
 -- ---------------------------------------------------------------------------
 -- 2. Residue safety: reuse must never leak a previous frame's command
 -- ---------------------------------------------------------------------------
+q1.originX, q1.originY, q1.rotation = 10, 5, 90
+layers.render()
+check("scaled clockwise rotation keeps the pivot fixed on the same 16-slot wire",
+      math.abs(lastLive[b1 + 4] - 30) < 0.0001 and math.abs(lastLive[b1 + 5] - 5) < 0.0001)
+q1.originX, q1.originY, q1.rotation = 0, 0, 30
 local firstRef = lastRef
 layers.render()
 check("array object is reused across frames (no per-frame array alloc)",

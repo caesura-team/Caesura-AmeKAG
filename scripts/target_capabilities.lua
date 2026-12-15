@@ -14,7 +14,7 @@ local COMPILED={ffmpeg=true,live2d=true,steam=true}
 local PLATFORMS={windows=true,linux=true,macos=true,ios=true,android=true}
 local PROFILE_KEYS={schema=true,target=true,scope=true,platform=true,catalog_sha256=true,
     compiled=true,available=true,binary_sha256=true,binary=true,bundle_files=true,source_files=true}
-local GUARDED_COMMANDS={postprocess=true,vfx=true,blur=true,particles=true,particle_weather=true,palette=true,
+local GUARDED_COMMANDS={tween=true,postprocess=true,vfx=true,blur=true,particles=true,particle_weather=true,palette=true,
     video=true,xfadebgm=true,fadebgm=true,fadevol=true,stopbgm=true,playstop=true,playbgmstop=true,
     play=true,bgm=true,playbgm=true,playse=true,playvoice=true,se=true,voice=true,
     live2d_load=true,live2d_show=true,live2d_hide=true,live2d_unload=true,
@@ -248,6 +248,8 @@ end
 
 local POSTFX={bloom="render.postfx.bloom",vignette="render.postfx.vignette",
     lut="render.postfx.lut",softblur="render.postfx.softblur"}
+local TRANSFORM={scale=true,scale_x=true,scale_y=true,rotation=true,anchor_x=true,anchor_y=true,
+    clip_x=true,clip_y=true,clip_w=true,clip_h=true}
 local FFMPEG_EXT={mp4=true,m4v=true,mkv=true,mov=true,avi=true,webm=true,flv=true,
     wmv=true,ogv=true,["3gp"]=true,ts=true,m2ts=true}
 local function dynamic(value)
@@ -295,6 +297,12 @@ function M.command_features(command,params,staticMode)
     if command=="eval" or command=="iscript" or command=="emb" then note("dynamic_lua")
     elseif command=="postprocess_off" or command=="stopvideo" then -- teardown is always permitted
     elseif command=="blur" then add("render.blur")
+    elseif command=="tween" then
+        local attr=raw_get(params,"attr")
+        if not selector(attr) then
+            if TRANSFORM[attr] then add("render.layer_transform")
+            elseif attr~="x" and attr~="y" and attr~="alpha" then add(UNKNOWN) end
+        end
     elseif command=="postprocess" then postfx(raw_get(params,"effect") or "bloom")
     elseif command=="vfx" then
         local fx=raw_get(params,"postfx")

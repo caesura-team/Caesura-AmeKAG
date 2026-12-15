@@ -13,9 +13,11 @@
 
 #include "render/BgfxDraw.h"
 #include "render/BgfxQuadBatch.h"
+#include "render/LayerQuadGeometry.h"
 
 #include <vector>
 #include <cstdint>
+#include <limits>
 
 using namespace Caesura;
 
@@ -32,6 +34,76 @@ BatchQuad makeQuad(uint16_t viewId, uint16_t texIdx, uint8_t opacity,
 }
 
 } // namespace
+
+TEST_CASE("Layer quad: rotation, signed scale and a local mask preserve texture coordinates") {
+    RenderLayerQuad quad{100, 80, 80, 40, 128};
+    quad.scaleX = 2;
+    quad.scaleY = 0.5f;
+    quad.rotation = 90;
+    quad.clipX = 20; quad.clipY = 10;
+    quad.clipWidth = 40; quad.clipHeight = 20;
+    LayerVertices out{};
+    REQUIRE(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Ready);
+    // Local (20,10) scales to (40,5), rotates clockwise then translates.
+    CHECK(out[0].x == doctest::Approx(95.0 / 200 - 1));
+    CHECK(out[0].y == doctest::Approx(1 - 120.0 / 200));
+    CHECK(out[2].x == doctest::Approx(85.0 / 200 - 1));
+    CHECK(out[2].y == doctest::Approx(1 - 200.0 / 200));
+    CHECK(out[0].u == doctest::Approx(0.25));
+    CHECK(out[0].v == doctest::Approx(0.25));
+    CHECK(out[2].u == doctest::Approx(0.75));
+    CHECK(out[2].v == doctest::Approx(0.75));
+
+    quad.rotation = 0;
+    quad.scaleX = -1;
+    quad.scaleY = 1;
+    quad.clipX = -10;
+    quad.clipHeight = 100;
+    REQUIRE(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Ready);
+    CHECK(out[0].x > out[1].x);
+    CHECK(out[0].u == 0);
+    CHECK(out[1].u == doctest::Approx(0.375));
+    CHECK(out[2].v == 1);
+}
+
+TEST_CASE("Layer quad: empty masks, zero scale and invalid geometry never submit stale vertices") {
+    RenderLayerQuad quad{5, 15, 40, 20, 200};
+    LayerVertices out{};
+    REQUIRE(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Ready);
+    const auto plain = BgfxQuadBatch::quadToNdc(5, 15, 40, 20, 400, 400);
+    CHECK(out[0].x == plain.nx0);
+    CHECK(out[0].y == plain.ny0);
+    CHECK(out[2].x == plain.nx1);
+    CHECK(out[2].y == plain.ny1);
+    CHECK(projectLayerQuad(quad, 0, 400, out) == LayerQuadStatus::Invalid);
+    quad.clipX = 50; quad.clipWidth = 10; quad.clipHeight = 20;
+    CHECK(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Empty);
+    quad.clipWidth = quad.clipHeight = 0;
+    quad.scaleX = 0;
+    CHECK(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Empty);
+    quad.scaleX = 1;
+    quad.opacity = 0;
+    CHECK(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Empty);
+    quad.opacity = 255;
+    quad.rotation = std::numeric_limits<float>::infinity();
+    CHECK(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Invalid);
+    quad.rotation = 0;
+    quad.x = std::numeric_limits<float>::quiet_NaN();
+    CHECK(projectLayerQuad(quad, 400, 400, out) == LayerQuadStatus::Invalid);
+}
+
+TEST_CASE("Layer quad: per-quad geometry never changes merge order or mixes opacity") {
+    std::vector<BatchQuad> quads{makeQuad(1, 8, 128), makeQuad(1, 8, 128),
+                                 makeQuad(1, 8, 255), makeQuad(1, 8, 128)};
+    quads[1].geometry = 1;
+    quads[2].geometry = 2;
+    std::vector<BgfxQuadBatch::MergeGroup> groups;
+    BgfxQuadBatch::computeMergeGroups(quads, groups);
+    REQUIRE(groups.size() == 3);
+    CHECK(groups[0].quadCount == 2);
+    CHECK(groups[1].startQuad == 2);
+    CHECK(groups[2].startQuad == 3);
+}
 
 TEST_CASE("Quad batch: quadToNdc converts pixel rect to clip space") {
     // Center of a 640x360 screen -> (0,0); 10x10 quad around it.

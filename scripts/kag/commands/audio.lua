@@ -272,6 +272,7 @@ function AudioCommands.playvoice(ctx, params)
 
     -- Play the voice line
     backend.audio_play("voice", file, { volume = params.volume })
+    if params.wait == false then return end
 
     local audio_wait <close> = audio_wait_scope(ctx, "voice")
 
@@ -407,7 +408,8 @@ end
 --  without schema contracts — no type checks, no editor validation).
 -- =============================================================================
 schema.define("playvoice", {
-    _meta = { category = "audio", blocking = true, desc = "play a voiced line (blocks until finished)" },
+    _meta = { category = "audio", blocking = true, desc = "play a voiced line, waiting for completion unless wait=false" },
+    wait = { type = "boolean", default = true },
     storage = { type = "file" },
     file = { type = "file" },
     path = { type = "file" },

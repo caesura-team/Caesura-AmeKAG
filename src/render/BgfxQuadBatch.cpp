@@ -60,6 +60,7 @@ void BgfxQuadBatch::buildGroupIndices(uint32_t quadCount,
 void BgfxQuadBatch::beginBatch() {
     m_state->batching = true;
     m_state->batchQuads.clear();
+    m_state->transformed.clear();
 }
 
 void BgfxQuadBatch::flushBatch() {
@@ -81,7 +82,7 @@ void BgfxQuadBatch::flushBatch() {
     const float sh = (float)m_state->device->getHeight();
     if (sw <= 0.0f || sh <= 0.0f) { m_state->batching = false; return; }
 
-    struct FsVertex { float x, y, u, v; };
+    static_assert(sizeof(LayerVertex) == sizeof(float) * 4);
 
     const uint64_t state = BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A
                          | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA,
@@ -116,7 +117,7 @@ void BgfxQuadBatch::flushBatch() {
 
         bgfx::TransientVertexBuffer gtvb;
         bgfx::allocTransientVertexBuffer(&gtvb, groupVertCount, m_state->posTexLayout);
-        auto* gv = (FsVertex*)gtvb.data;
+        auto* gv = (LayerVertex*)gtvb.data;
 
         bgfx::TransientIndexBuffer gtib;
         bgfx::allocTransientIndexBuffer(&gtib, groupIdxCount);
@@ -124,12 +125,17 @@ void BgfxQuadBatch::flushBatch() {
 
         for (uint32_t qi = 0; qi < g.quadCount; qi++) {
             const auto& quad = m_state->batchQuads[g.startQuad + qi];
-            const NdcRect n = quadToNdc(quad.x, quad.y, quad.w, quad.h, sw, sh);
             const uint32_t bVert = qi * 4;
-            gv[bVert + 0] = { n.nx0, n.ny0, 0.0f, 0.0f };
-            gv[bVert + 1] = { n.nx1, n.ny0, 1.0f, 0.0f };
-            gv[bVert + 2] = { n.nx1, n.ny1, 1.0f, 1.0f };
-            gv[bVert + 3] = { n.nx0, n.ny1, 0.0f, 1.0f };
+            if (quad.geometry) {
+                const auto& corners = m_state->transformed[quad.geometry - 1];
+                std::copy(corners.begin(), corners.end(), gv + bVert);
+            } else {
+                const NdcRect n = quadToNdc(quad.x, quad.y, quad.w, quad.h, sw, sh);
+                gv[bVert + 0] = { n.nx0, n.ny0, 0.0f, 0.0f };
+                gv[bVert + 1] = { n.nx1, n.ny0, 1.0f, 0.0f };
+                gv[bVert + 2] = { n.nx1, n.ny1, 1.0f, 1.0f };
+                gv[bVert + 3] = { n.nx0, n.ny1, 0.0f, 1.0f };
+            }
 
             const uint32_t bIdx = qi * 6;
             gi[bIdx + 0] = (uint16_t)(bVert + 0);

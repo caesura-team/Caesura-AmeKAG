@@ -77,19 +77,19 @@ function Bezier.eval(cp1x, cp1y, cp2x, cp2y, t)
     return x, y
 end
 
---- Solve bezier Y at given X using Newton-Raphson (8 iterations)
+--- Invert a monotone time curve. Bisection also handles flat derivatives
+--- at an endpoint and the cubic with x1=1, x2=0 at the midpoint.
 function Bezier.solve_y(cp1x, cp1y, cp2x, cp2y, x)
-    local t = x  -- initial guess
-    for _ = 1, 8 do
+    assert(cp1x >= 0 and cp1x <= 1 and cp2x >= 0 and cp2x <= 1, "Invalid cubic time controls")
+    if x <= 0 or x >= 1 then return x <= 0 and 0 or 1 end
+    local low, high = 0, 1
+    for _ = 1, 32 do
+        local t = (low + high) * 0.5
         local bx, by = Bezier.eval(cp1x, cp1y, cp2x, cp2y, t)
-        -- Derivative dx/dt
-        local u = 1 - t
-        local dx = 3 * u * u * cp1x + 6 * u * t * (cp2x - cp1x) + 3 * t * t * (1 - cp2x)
-        if math.abs(dx) < 0.0001 then break end
-        t = t - (bx - x) / dx
-        t = math.max(0, math.min(1, t))
+        if bx == x then return by end
+        if bx < x then low = t else high = t end
     end
-    local _, y = Bezier.eval(cp1x, cp1y, cp2x, cp2y, t)
+    local _, y = Bezier.eval(cp1x, cp1y, cp2x, cp2y, (low + high) * 0.5)
     return y
 end
 
@@ -505,11 +505,12 @@ function TransCommands.camera(ctx, params)
     local dur = params.time
     if dur <= 0 then
         backend.set_screen_offset(toX, toY)
+        ctx._cameraOffset = toX ~= 0 or toY ~= 0
         return
     end
     local operation <close> = Operation.start(ctx)
     local ct = operation.token
-    ct:register(function() backend.set_screen_offset(0, 0) end)
+    ct:register(function() backend.set_screen_offset(0, 0); ctx._cameraOffset = nil end)
     local elapsed = 0
     while elapsed < dur and not ct.cancelled do
         local dt = coroutine.yield() or 16
@@ -523,8 +524,10 @@ function TransCommands.camera(ctx, params)
     if not ct.cancelled then
         if params.restore ~= false then
             backend.set_screen_offset(0, 0)  -- drift back after the beat
+            ctx._cameraOffset = nil
         else
             backend.set_screen_offset(toX, toY)  -- hold the offset
+            ctx._cameraOffset = toX ~= 0 or toY ~= 0
         end
         operation:complete()
     end

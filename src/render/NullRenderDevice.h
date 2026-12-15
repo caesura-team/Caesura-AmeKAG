@@ -37,6 +37,7 @@ class NullRenderDevice final : public IRenderDevice {public:
     void blitTexture(uint16_t viewId, uint32_t textureId,
                      float x, float y, float width, float height,
                      uint8_t opacity) override;
+    bool queueLayerQuad(uint16_t, RenderTextureHandle, const RenderLayerQuad&) override { return false; }
     void setDebugName(uint16_t handle, const std::string& name) override;
     void drawDebugOverlay(const std::string& text) override;
     bool requestScreenshot(const std::string& path) override;

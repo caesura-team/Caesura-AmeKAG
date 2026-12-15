@@ -260,10 +260,12 @@ static int lua_Render_submit_batch(lua_State* L) {
 
     // Live length comes from the header slot, NEVER lua_rawlen: the producer's
     // array is reused and its tail intentionally holds stale values.
-    int n = (int)batchNum(L, 1, batchfmt::kCount, 0);
-    if (n < 0) n = 0;
-    if (n > 1024) n = 1024;  // per-frame batch cap: a runaway count must not
-                             // submit thousands of GPU draws in one frame
+    const double count = batchNum(L, 1, batchfmt::kCount, 0);
+    if (!std::isfinite(count) || count < 0 || count != std::trunc(count)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const int n = static_cast<int>(std::min(count, 1024.0));
     if (n == 0) { lua_pushboolean(L, 1); return 1; }
 
     dev->beginBatch();
@@ -279,16 +281,26 @@ static int lua_Render_submit_batch(lua_State* L) {
     static std::unordered_map<uint32_t, RenderTextureHandle> texCache;
     texCache.clear();
 
+    bool accepted = true;
     for (int i = 0; i < n; i++) {
         const int base = batchfmt::kCount + i * batchfmt::kStride;
 
-        uint32_t texId   = (uint32_t)batchNum(L, 1, base + batchfmt::kTex, 0);
+        const double rawTex = batchNum(L, 1, base + batchfmt::kTex, 0);
+        const double rawAlpha = batchNum(L, 1, base + batchfmt::kOpacity, 255);
+        if (!std::isfinite(rawTex) || rawTex < 0 || rawTex > UINT32_MAX || !std::isfinite(rawAlpha)) {
+            accepted = false;
+            continue;
+        }
+        const auto texId = static_cast<uint32_t>(rawTex);
         float    x       = (float)batchNum(L, 1, base + batchfmt::kX, 0);
         float    y       = (float)batchNum(L, 1, base + batchfmt::kY, 0);
         float    w       = (float)batchNum(L, 1, base + batchfmt::kW, 128);
         float    h       = (float)batchNum(L, 1, base + batchfmt::kH, 128);
-        int      opacity = (int)batchNum(L, 1, base + batchfmt::kOpacity, 255);
-        opacity = std::min(std::max(opacity, 0), 255);  // clamp (RD-5)
+        const auto opacity = static_cast<uint8_t>(std::clamp(rawAlpha, 0.0, 255.0));
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h)) {
+            accepted = false;
+            continue;
+        }
 
         RenderTextureHandle tex;
         if (texId != 0) {
@@ -304,18 +316,36 @@ static int lua_Render_submit_batch(lua_State* L) {
         }
         // If no explicit texture or tex is invalid, check if an RTT viewport handle was supplied
         if (!tex.isValid()) {
-            uint32_t rtId = (uint32_t)batchNum(L, 1, base + batchfmt::kRt, 0);
+            const double rawRt = batchNum(L, 1, base + batchfmt::kRt, 0);
+            if (!std::isfinite(rawRt) || rawRt < 0 || rawRt > UINT32_MAX) {
+                accepted = false;
+                continue;
+            }
+            const auto rtId = static_cast<uint32_t>(rawRt);
             if (rtId != 0 && dev) {
                 tex = dev->getViewportTexture(ViewportHandle{ rtId });
             }
         }
         if (tex.isValid()) {
-            dev->blitTexture(VIEW_MAIN, (uint32_t)tex.idx, x, y, w, h, (uint8_t)opacity);
+            RenderLayerQuad quad{x, y, w, h, opacity};
+            quad.scaleX = static_cast<float>(batchNum(L, 1, base + batchfmt::kScaleX, 1));
+            quad.scaleY = static_cast<float>(batchNum(L, 1, base + batchfmt::kScaleY, 1));
+            quad.rotation = static_cast<float>(batchNum(L, 1, base + batchfmt::kRotation, 0));
+            quad.clipWidth = static_cast<float>(batchNum(L, 1, base + batchfmt::kClipW, 0));
+            quad.clipHeight = static_cast<float>(batchNum(L, 1, base + batchfmt::kClipH, 0));
+            if (quad.scaleX == 1 && quad.scaleY == 1 && quad.rotation == 0 &&
+                quad.clipWidth == 0 && quad.clipHeight == 0) {
+                dev->blitTexture(VIEW_MAIN, tex.idx, x, y, w, h, opacity);
+            } else {
+                quad.clipX = static_cast<float>(batchNum(L, 1, base + batchfmt::kClipX, 0));
+                quad.clipY = static_cast<float>(batchNum(L, 1, base + batchfmt::kClipY, 0));
+                if (!dev->queueLayerQuad(VIEW_MAIN, tex, quad)) accepted = false;
+            }
         }
     }
 
     dev->flushBatch();
-    lua_pushboolean(L, 1);
+    lua_pushboolean(L, accepted);
     return 1;
 }
 

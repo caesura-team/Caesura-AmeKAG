@@ -25,6 +25,7 @@ export class AdapterCore {
      *  registered LUT texture id (nil = no LUT), intensity 0..1, size 16/64. */
     this.palette = { handle: null, intensity: 0, size: 0 }
     this.sceneBlur = 0
+    this.screenOffset = { x:0, y:0 }
     this.sceneSnapshots = new Map()
     this.transitionOverlay = null
     this._scenePresenter = null
@@ -40,7 +41,7 @@ export class AdapterCore {
   }
 
   _presentationContent(list = this.renderList()) {
-    return JSON.stringify([list,this.draws,this.textBuffer,this.palette,this.font??null,this.sceneBlur])
+    return JSON.stringify([list,this.draws,this.textBuffer,this.palette,this.font??null,this.sceneBlur,this.screenOffset])
   }
 
   async presentScene(completedTransition = null) {

@@ -442,6 +442,9 @@ RenderUniformHandle BgfxRenderDevice::getDefaultSampler() const { return m_shade
 
 
 void BgfxRenderDevice::blitTexture(uint16_t v, uint32_t tid, float x, float y, float w, float h, uint8_t o) { if (canRender() && m_draw) m_draw->blitTexture(v,tid,x,y,w,h,o); }
+bool BgfxRenderDevice::queueLayerQuad(uint16_t view, RenderTextureHandle texture, const RenderLayerQuad& quad) {
+    return canRender() && m_draw && m_draw->queueLayerQuad(view, texture, quad);
+}
 void BgfxRenderDevice::blitTexture(uint16_t v, bgfx::TextureHandle t, float x, float y, float w, float h, uint8_t o) { if (canRender() && m_draw) m_draw->blitTexture(v,t,x,y,w,h,o); }
 
 

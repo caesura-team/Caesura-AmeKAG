@@ -13,7 +13,7 @@ STATES = {"supported", "approximate", "unsupported"}
 COMPILED = {"ffmpeg", "live2d", "steam"}
 AVAILABLE = {
     "postfx.bloom", "postfx.vignette", "postfx.lut", "postfx.softblur", "scene_blur",
-    "postfx.lut3d", "particles", "video", "audio", "cubism", "steam",
+    "postfx.lut3d", "particles", "video", "audio", "cubism", "steam", "layer_quad",
 }
 
 

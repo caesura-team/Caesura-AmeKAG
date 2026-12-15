@@ -138,6 +138,7 @@ static int lua_Engine_get_capability_profile(lua_State* L) {
         lua_newtable(L);
         auto* render = registry.getRenderDevice();
         const bool rendering = render && render->isInitialized();
+        capabilityBool(L, "layer_quad", rendering && render->getRuntimeInfo().shaderReady);
         using Kind = IRenderDevice::PostFxKind;
         capabilityBool(L, "postfx.bloom", rendering && render->isPostFxSupported(Kind::Bloom));
         capabilityBool(L, "postfx.vignette", rendering && render->isPostFxSupported(Kind::Vignette));

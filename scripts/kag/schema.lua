@@ -294,7 +294,13 @@ local function coerceValue(name, spec, raw, whereFn, ctx, static_fields)
             error(string.format(
                 "%s: param '%s' expects a number, got %q", whereFn(), name, tostring(raw)), 0)
         end
-        if spec.min and v < spec.min then
+        if spec.milliseconds and (v < 0 or v % 1 ~= 0) then
+            error(string.format("%s: param '%s' expects non-negative integer milliseconds", whereFn(), name), 0)
+        end
+        if spec.strict_range and (v ~= v or (spec.min and v < spec.min) or (spec.max and v > spec.max)) then
+            error(string.format("%s: param '%s' is outside its allowed range", whereFn(), name), 0)
+        end
+        if spec.min and v < spec.min and not (spec.allow_zero and v == 0) then
             print(string.format("[schema] %s: '%s' clamped %s -> %s (min)",
                 whereFn(), name, tostring(v), tostring(spec.min)))
             v = spec.min

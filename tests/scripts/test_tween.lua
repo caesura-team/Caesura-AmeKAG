@@ -140,6 +140,40 @@ do
   check("scale tween reaches 2.0", math.abs(node.scaleX - 2.0) < 0.001 and math.abs(node.scaleY - 2.0) < 0.001)
 end
 
+-- A zero interval is an exact cut, including a delayed nonblocking cut at
+-- the inclusive boundary. Ordinary positive times keep their old minimum.
+do
+  local node = {name="sprite", x=40, y=75, scaleX=1, scaleY=1}
+  package.loaded.layers.get = function() return node end
+  local ctx = {tweens={}}
+  local immediate = coroutine.create(function()
+    run_tween(ctx,{target="sprite",attr="x",to="123",dur="0"})
+  end)
+  check("zero duration commits without yielding", coroutine.resume(immediate)
+      and coroutine.status(immediate)=="dead" and node.x==123 and #ctx.tweens==0)
+  run_tween(ctx,{target="sprite",attr="y",to="210",dur="0",delay="50",wait="false"})
+  check("zero duration preserves delayed source", Tween.update(ctx,49)==1 and node.y==75)
+  check("zero duration snaps at exact delay", Tween.update(ctx,1)==0 and node.y==210)
+  for _, invalid in ipairs({{dur="-1"},{delay="-1"},{dur="1.5"},{ease="cubic_bezier",x1="-0.1"},
+       {ease="cubic_bezier",x2="1.01"}}) do
+    local p={target="sprite",attr="x",to="0",dur="100",wait="false"}
+    for k,v in pairs(invalid) do p[k]=v end
+    check("invalid tween does not start",not pcall(run_tween,ctx,p) and #ctx.tweens==0 and node.x==123)
+  end
+  local curve={target="sprite",attr="x",from="20",to="100",dur="1000",wait="false",
+      ease="cubic_bezier",x1="0",y1="0",x2="1",y2="0"}
+  local ok = pcall(run_tween,ctx,curve)
+  check("explicit curve start", ok and node.x==20)
+  check("cubic time inversion at midpoint",ok and Tween.update(ctx,500)==1 and math.abs(node.x-30)<0.00001)
+  check("cubic endpoint is exact",ok and Tween.update(ctx,500)==0 and node.x==100)
+  for _,attr in ipairs({"rotation","anchor_x","anchor_y","clip_x","clip_y","clip_w","clip_h","scale_x","scale_y"}) do
+    local fields={anchor_x="originX",anchor_y="originY",clip_x="clipX",clip_y="clipY",
+                  clip_w="clipW",clip_h="clipH",scale_x="scaleX",scale_y="scaleY"}
+    local wrote = pcall(run_tween,ctx,{target="sprite",attr=attr,to="5",dur="0",wait="false"})
+    check("writes " .. attr,wrote and node[fields[attr] or attr]==5)
+  end
+end
+
 package.loaded["layers"] = layers_backup
 if failed > 0 then print("TWEEN TESTS: " .. failed .. " failed"); os.exit(1) end
 print("TWEEN TESTS DONE (" .. passed .. " passed)")
