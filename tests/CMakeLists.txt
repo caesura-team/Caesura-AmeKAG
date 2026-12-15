@@ -718,6 +718,18 @@ if(Python3_EXECUTABLE)
         TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    add_test(
+        NAME CaesuraStudioSamples
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_samples.py
+    )
+    set_tests_properties(CaesuraStudioSamples PROPERTIES
+        LABELS "qa;cli;studio"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
 
     if(TARGET CaesuraPlayer)
         add_test(NAME CaesuraApplePlayerBundle
