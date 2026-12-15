@@ -105,6 +105,19 @@ function mapPositions(text, entries) {
 function checkSemantics(source, data) {
   const bytes = Buffer.from(source)
   if (!data || data.schema !== 1 || data.bytes !== bytes.length || typeof data.complete !== 'boolean') throw unavailable()
+  const span = part => part && Number.isSafeInteger(part.start) && Number.isSafeInteger(part.end) &&
+    part.start >= 0 && part.start <= part.end && part.end <= bytes.length &&
+    (bytes[part.start] & 0xc0) !== 0x80 && (bytes[part.end] & 0xc0) !== 0x80
+  if (data.cast !== undefined) {
+    if (!Array.isArray(data.cast)) throw unavailable()
+    for (const role of data.cast) {
+      if (!span(role) || typeof role.cmd !== 'string' || !Number.isSafeInteger(role.token) || role.token < 0) throw unavailable()
+      for (const part of [role.speaker,role.text,role.portrait,role.voice]) {
+        if (part !== undefined && (!span(part) || typeof part.field !== 'string' ||
+            bytes.toString('utf8',part.start,part.end) !== part.expected)) throw unavailable()
+      }
+    }
+  }
   for (const kind of ['tokens', 'definitions', 'edges', 'assets', 'issues', 'exits']) {
     if (!Array.isArray(data[kind])) throw unavailable()
     for (const row of data[kind]) {
@@ -114,12 +127,18 @@ function checkSemantics(source, data) {
           !Number.isSafeInteger(token) || token < 0 || typeof cmd !== 'string' ||
           (kind !== 'tokens' && (typeof expected !== 'string' || bytes.toString('utf8', start, end) !== expected))) throw unavailable()
       if (kind === 'definitions' && (typeof row.name !== 'string' || row.name !== expected)) throw unavailable()
+      if (kind === 'edges') for (const part of [row.caption,row.condition]) {
+        if (part !== undefined && (!span(part) ||
+            bytes.toString('utf8',part.start,part.end) !== part.expected)) throw unavailable()
+      }
       if (kind === 'edges' && (!['next', 'jump', 'call', 'choice', 'link'].includes(row.kind) ||
           !['label', 'file', 'dynamic', 'invalid'].includes(row.mode) || typeof row.target !== 'string' ||
           (row.mode === 'file' && !validFile(row.path)) ||
           (row.mode === 'label' && (row.name !== expected || !/^[A-Za-z_]\w*$/.test(row.name) ||
             (row.path === undefined ? row.target !== '*' + row.name :
-              !validFile(row.path) || !row.path.startsWith('assets/script/') ||
+              !validFile(row.path) || (row.kind === 'choice'
+                ? !/^(?:assets\/scripts?|scripts|demo|tests\/(?:scripts|projects)|projects)\//.test(row.path)
+                : !row.path.startsWith('assets/script/')) ||
               (row.kind === 'choice' ? row.target : 'assets/script/' + row.target) !== row.path + '::*' + row.name))))) throw unavailable()
     }
   }

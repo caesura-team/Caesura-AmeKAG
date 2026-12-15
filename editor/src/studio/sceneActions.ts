@@ -22,7 +22,7 @@ export const actionNames = {
 
 export type SceneAction = keyof typeof actionNames
 
-function quoted(value: string) {
+export function quoted(value: string) {
   if (!/["\r\n]/.test(value) && !value.endsWith('\\')) return '"' + value + '"'
   if (!/['\r\n]/.test(value) && !value.endsWith('\\')) return "'" + value + "'"
   // Match the runtime tokenizer's named long value, choosing a delimiter

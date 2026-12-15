@@ -229,6 +229,58 @@ class StudioSemantics(unittest.TestCase):
                 self.assertEqual(fallback["kind"], "next")
                 self.assertTrue(fallback.get("conditional"))
 
+    def test_choice_caption_and_condition_literals_have_their_own_byte_ranges(self):
+        text = ('; 选项 🚆\n[select][sel caption="别名" text="重复" text=[=[再次 "启程"]=] '
+                'target=assets/script/route.ks::*next cond=\'f.points >= 2\']'
+                '[sel target=*local caption="🚂" cond=""][endselect]\n*local\n[stop]')
+        first, second, *_ = self.report(text)["edges"]
+        for link, caption, condition in ((first, '再次 "启程"', "f.points >= 2"), (second, '🚂', '')):
+            for key, value in (("caption", caption), ("condition", condition)):
+                span = link[key]
+                self.assertEqual(span["expected"], value)
+                self.assertEqual(text.encode()[span["start"]:span["end"]].decode(), value)
+        plain = self.report("[button target=*next][endbutton]")["edges"][0]
+        self.assertNotIn("caption", plain)
+        self.assertNotIn("condition", plain)
+
+    def test_cast_spans_follow_effective_dialogue_aliases_and_portrait_precedence(self):
+        script = ('\ufeff*station\r\n[ch character="旧名" name="遥" text="第一句" message=ignored '
+                  'voicefile="assets/voice/1.wav" sprite="" storage="assets/fg/雨.png"]\r\n'
+                  '[ch character=春 message=[=[她说 "🚆"]=] voicefile=ignored voice="assets/voice/2.wav"]'
+                  '[csp 夏 path=assets/fg/show.png file=ignored][csl 夏 x=10][csd 夏]'
+                  '[sprite_swap speaker="夏" sprite=assets/fg/smile.png][text content="旁白"]')
+        rows = self.report(script)["cast"]
+        self.assertEqual([row["cmd"] for row in rows], ["ch","ch","csp","csl","csd","sprite_swap","text"])
+        source = script[1:].replace("\r\n","\n").encode()
+        for row in rows:
+            self.assertEqual(row["from"], "*station")
+            for key in ("speaker", "portrait", "voice", "text"):
+                span = row.get(key)
+                if span:
+                    self.assertTrue(row["start"] <= span["start"] <= span["end"] <= row["end"])
+                    self.assertEqual(source[span["start"]:span["end"]].decode(), span["expected"])
+        self.assertEqual([r["speaker"]["expected"] for r in rows[:6]], ["遥","春","夏","夏","夏","夏"])
+        self.assertEqual([r["text"]["expected"] for r in (rows[0],rows[1],rows[6])], ["第一句",'她说 "🚆"',"旁白"])
+        self.assertEqual([r["portrait"]["field"] for r in (rows[0],rows[2],rows[5])], ["storage","path","sprite"])
+        self.assertEqual([r["voice"]["field"] for r in rows[:2]], ["voicefile","voice"])
+
+    def test_cast_is_read_only_in_macros_raw_text_and_dynamic_dialogue(self):
+        script = ('[macro name=greet][ch name=Sec text=Hi][endmacro]\n'
+                  '旁白 🚆\n"""长句\n下一行"""\n'
+                  '[ch name="$f.actor" text="Hi"][ch name=Shi text="\u0024{f.name}"]'
+                  '[iscript]os.exit(91) -- [ch name=unsafe text=no][endscript]\n[ch name=Shi text=""]')
+        rows = self.report(script)["cast"]
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(row.get("opaque") for row in rows[:-1]))
+        self.assertEqual(rows[1]["text"]["expected"], "旁白 🚆")
+        self.assertEqual(rows[2]["text"]["expected"], "长句\n下一行")
+        self.assertFalse(rows[-1].get("opaque"))
+        self.assertEqual(rows[-1]["text"]["expected"], "")
+        large = self.report('*ok\n[ch name=Line text="' + "a" * 270000 + '"][end]')
+        self.assertTrue(large["complete"])
+        self.assertEqual(large["definitions"][0]["name"], "ok")
+        self.assertNotIn("cast", large)
+
     def test_orphan_branches_do_not_enable_safe_rewrites(self):
         for block in ("[else]", "[elsif exp=1]", "[case 42]", "[default]", "[if exp=1][else][else][endif]"):
             with self.subTest(block=block):

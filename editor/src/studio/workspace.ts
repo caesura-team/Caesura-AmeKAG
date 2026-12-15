@@ -6,6 +6,8 @@ import type { OperationIssue, RunAction } from './RecoveryNotice'
 import type { StudioCreation } from './bridge'
 import type { Opening } from './launcher/intro'
 import { revise } from './navigation/snapshot'
+import { advanceHistory, type Direction, type Group, type History } from './navigation/proposal'
+import { prepareGroup } from './navigation/operation'
 
 export interface OpenDocument {
   version?: number
@@ -22,6 +24,7 @@ type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate'
   | (StudioRecentProject & { recentAction?: 'duplicate' | 'relocate' })
 
 interface Workbench {
+  history?: History
   project: StudioWorkspace | null
   recent: StudioRecentProject[]
   files: OpenDocument[]
@@ -257,9 +260,38 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }
   }
 
+  async function runGroup(group:Group,direction:Direction,commit:(files:readonly ReplacementFile[]) => void) {
+    const {project,files,history,busy,reading,switchRequest,composing} = live.current
+    if (!project || project.recovery?.blocked || busy || reading || switchRequest || composing || files.some(f => f.saving)) {
+      throw new Error('请先结束当前操作或处理工程恢复。')
+    }
+    const next = advanceHistory(history,group,direction)
+    update(current => ({...current,busy:true,error:undefined,projectResult:undefined}))
+    try {
+      const {models,updated} = await prepareGroup(bridge,project,files,group,direction)
+      const latest = live.current
+      if (latest.project !== project || latest.files !== files || latest.switchRequest || latest.composing) {
+        throw new Error('文稿在核对期间发生变化，请重新预览。')
+      }
+      commit(models)
+      const added = [...updated.values()].filter(doc => !files.some(f => f.saved.path === doc.saved.path))
+      update(current => ({...current,history:next,
+        active:current.active && updated.has(current.active) ? current.active : models[0].path,
+        files:[...files.map(file => updated.get(file.saved.path) ?? file),...added],
+        projectResult:{message:({apply:'已应用',undo:'已撤销',redo:'已重做'})[direction] + ' · ' + group.title +
+          ' · ' + models.length + ' 份文稿。磁盘文件未更改。'}}))
+      await Promise.all([...updated.keys()].map(path => queueDraft(project,path)))
+    } catch (error) {
+      update(current => ({...current,error:(error as Error).message}))
+      throw error
+    } finally {
+      if (live.current.project?.sessionId === project.sessionId) update(current => ({...current,busy:false}))
+    }
+  }
+
   async function replaceDocuments(changes: readonly ReplacementFile[], commit: (files: readonly ReplacementFile[]) => void) {
     const { project, files, busy, reading, switchRequest } = live.current
-    if (!project || busy || reading || switchRequest || files.some(file => file.saving)) throw new Error('请先完成当前操作。')
+    if (!project || project.recovery?.blocked || busy || reading || switchRequest || files.some(file => file.saving)) throw new Error('请先完成当前操作。')
     if (!changes.length || changes.length > 32 || new Set(changes.map(item => item.path)).size !== changes.length) {
       throw new Error('请重新选择需替换的文件。')
     }
@@ -406,7 +438,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     const { project, busy } = live.current
     // Monaco mutates the shared model for every preedit. Keep the last
     // committed text (including any unsaved edits) until the IME settles.
-    if (!project || busy || live.current.switchRequest || live.current.composing?.path === path) return
+    if (!project || project.recovery?.blocked || busy || live.current.switchRequest || live.current.composing?.path === path) return
     updateFile(path, (file) => {
       if (file.draft || file.conflict) return file
       const normalized = next.replace(/\r\n?/g, '\n')
@@ -418,11 +450,71 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     void queueDraft(project, path)
   }
 
+  async function saveSet(selected:readonly OpenDocument[]) {
+    const submit = bridge.saveBatch
+    const { project,files,composing } = live.current
+    if (!submit || !project || project.recovery?.blocked || composing || files.some(f => f.saving)) return false
+    const pending = selected.filter(dirty)
+    if (!pending.length) return true
+    if (pending.length > 50 || pending.some(f => !files.includes(f) || f.draft || f.conflict || f.checkingDisk)) {
+      update(current => ({...current,error:'每次最多保存 50 份文稿，请先核对草稿及冲突。'}))
+      return false
+    }
+    const submitted = new Map(pending.map(file => [file.saved.path,file]))
+    update(current => ({...current,error:undefined,projectResult:undefined,
+      files:current.files.map(f => submitted.has(f.saved.path) ? {...f,saving:true} : f)}))
+    // A hard exit during publication must have a recoverable draft even
+    // when an earlier autosave was still queued behind another edit.
+    const backedUp = await Promise.all(pending.map(f => queueDraft(project,f.saved.path)))
+    const reply = backedUp.every(Boolean) ? await request(() => submit(project.sessionId,pending.map(f =>
+      ({path:f.saved.path,text:f.text,expectedRevision:f.saved.revision})))) :
+      {ok:false as const,error:{code:'DRAFT_FAILED',message:'无法保留全部草稿，尚未开始保存。'}}
+    await waitForComposition()
+    if (live.current.project?.sessionId !== project.sessionId) return false
+    const receipts = new Map(reply.ok ? reply.value.files.map(f => [f.path,f.revision] as const) : [])
+    const success = reply.ok && reply.value.status === 'committed' && receipts.size === pending.length &&
+      pending.every(f => !!receipts.get(f.saved.path))
+    const recovery = !reply.ok && ['TEXT_RECOVERY_REQUIRED','TEXT_TRANSACTION_BUSY'].includes(reply.error.code)
+    update(current => ({...current,
+      project:recovery ? {...project,recovery:{blocked:true,message:reply.error.message}} : current.project,
+      error:success ? undefined : reply.ok ? '无法核对保存结果，请重新打开工程。' : reply.error.message,
+      projectResult:success ? {message:'已将 ' + pending.length + ' 份文稿保存到磁盘。'} : undefined,
+      files:current.files.map(file => {
+        const path = file.saved.path
+        const original = submitted.get(path)
+        if (!original) return file
+        return {...file,saving:false,saved:success ? {path,revision:receipts.get(path)!,text:original.text} : file.saved}
+      })}))
+    if (success) await Promise.all(pending.map(f => queueDraft(project,f.saved.path)))
+    if (!reply.ok && /conflict|stale_revision|revision_mismatch/i.test(reply.error.code)) {
+      for (const file of pending) await compareDisk(file.saved.path)
+    }
+    return success
+  }
+
+  async function saveGroup(group:Group) {
+    const {project,files} = live.current
+    if (project?.sessionId !== group.sessionId) return false
+    const members = files.filter(file => group.files.some(plan => plan.path === file.saved.path))
+    if (members.length !== group.files.length) {
+      update(current => ({...current,error:'请先重新打开操作组中已关闭的文稿，核对后再保存。'}))
+      return false
+    }
+    return saveSet(members)
+  }
+
   async function save(path: string) {
     const { project, files } = live.current
     const file = files.find((doc) => doc.saved.path === path)
-    if (!project || !file || live.current.composing || file.saving || file.draft || file.conflict || file.checkingDisk) return false
+    if (!project || project.recovery?.blocked || !file || live.current.composing || file.saving || file.draft || file.conflict || file.checkingDisk) return false
     if (!dirty(file)) return true
+    const history = live.current.history
+    if (bridge.saveBatch && history && [...history.past,...history.future].some(group =>
+      group.files.some(plan => plan.path === path) && group.files.some(plan => plan.path !== path &&
+        files.some(sibling => sibling.saved.path === plan.path && dirty(sibling))))) {
+      update(current => ({...current,error:'此文稿属于未保存的操作组。请使用「保存整组」或「保存全部」。'}))
+      return false
+    }
     const submitted = file.text
     update((current) => ({ ...current, error: undefined, projectResult: undefined }))
     updateFile(path, (current) => ({ ...current, saving: true }))
@@ -449,6 +541,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   async function saveAll() {
     if (live.current.composing) return false
     const { project, files } = live.current
+    if (bridge.saveBatch && files.filter(dirty).length > 1) return saveSet(files)
     for (const { saved } of files.filter(dirty)) {
       if (live.current.project?.sessionId !== project?.sessionId ||
           !live.current.files.some(file => file.saved === saved)) return false
@@ -767,7 +860,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       initialLine.current = undefined
       if (requested.story === text) return requested
     },
-    openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, retryRead, resolveConflict,
+    openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, saveGroup, runGroup,
+    resolveDraft, compareDisk, retryRead, resolveConflict,
     startComposition, endComposition, refreshInventory, askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
     dismissError: () => update(current => ({ ...current, error: undefined })),
     dismissFailedExport: () => update(current => current.exportJob?.phase === 'failed'

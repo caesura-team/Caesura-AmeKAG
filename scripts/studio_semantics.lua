@@ -18,13 +18,13 @@ local closes = { endif=true, endwhile=true, endfor=true, endswitch=true }
 local branches = { ["else"]="if", ["elseif"]="if", case="switch", default="switch" }
 local function report(source)
     return {schema=1, bytes=#source, complete=true, tokens=json.array(), definitions=json.array(),
-            edges=json.array(), assets=json.array(), exits=json.array(), issues=json.array()}
+            edges=json.array(), assets=json.array(), exits=json.array(), issues=json.array(), cast=json.array()}
 end
 
 -- Locations from the grammar include their quote delimiters. Only accept an
 -- exact slice belonging to the effective parameter, never a substring search
 -- across the command or a duplicate parameter.
-local function parameter(source, token, field)
+local function parameter(source, token, field, allow_empty)
     local key = tostring(field)
     local function find(k)
         for index = #token.params, 1, -1 do
@@ -45,9 +45,64 @@ local function parameter(source, token, field)
     if raw ~= value then
         skip = #(raw:match("^%[=+%[") or raw:match("^[\"']") or "")
     end
-    if #value > 0 and #raw == #value + 2 * skip and raw:sub(skip + 1, #raw - skip) == value then
-        return loc.offset - 1 + skip, value
+    if (allow_empty or #value > 0) and #raw == #value + 2 * skip and raw:sub(skip + 1, #raw - skip) == value then
+        return loc.offset - 1 + skip, value, token.params[index][1]
     end
+end
+
+local cast_commands = {ch=true, text=true, csp=true, csl=true, csd=true, sprite_swap=true}
+
+-- Mirror Schema's canonical-before-alias selection without coercion or
+-- interpolation. Preserve the spelling of the actual source parameter.
+local function cast_line(source, tok, params)
+    local cmd = tok.op
+    local row = {token=tok.id, cmd=cmd, start=tok.offset-1, ["end"]=tok.end_offset, from=tok.owner}
+    if tok.type == "text" then
+        local text = source:sub(tok.offset, tok.end_offset)
+        local start = row.start
+        if text:sub(1,3) == '"""' then
+            start = start + (text:sub(4,4) == "\n" and 4 or 3)
+            text = text:sub(4,-4):gsub("^\n", ""):gsub("\n$", "")
+        end
+        row.text = {start=start, ["end"]=start+#text, expected=text, field="raw"}
+        row.opaque = true
+        return row
+    end
+    if tok.opaque then row.opaque = true end
+    local specs = schema.specs(cmd) or {}
+    local function param(key)
+        local field = key
+        if params[key] == nil then
+            for _, alias in ipairs((specs[key] or {}).aliases or {}) do
+                if params[alias] ~= nil then field = alias; break end
+            end
+        end
+        if params[field] == nil then return end
+        local start, value, actual = parameter(source, tok, field, true)
+        if not start or value ~= params[field] then row.opaque = true; return end
+        if value:find("%%[%w_]+%%") or value:find("%$[{]")
+                or (key ~= "text" and (value:find("[$%%]") or value:match("^%s*&"))) then
+            row.opaque = true
+        end
+        return {start=start, ["end"]=start+#value, expected=value, field=actual}
+    end
+    if cmd == "ch" or cmd == "text" then row.text = param("text") end
+    if cmd ~= "text" then row.speaker = param(cmd == "sprite_swap" and "speaker" or "name") end
+    if cmd == "ch" then
+        row.voice = param("voice")
+        if params.sprite and params.sprite ~= "" then row.portrait = param("sprite")
+        else row.portrait = param("storage") or param("file") or param("sprite") end
+    elseif cmd == "csp" then
+        row.portrait = param("storage") or param("path") or param("file")
+    elseif cmd == "sprite_swap" then
+        row.portrait = param("sprite")
+    end
+    return row
+end
+
+local function choice_literal(source, token, field)
+    local start, value = parameter(source, token, field, true)
+    if start then return {start=start, ["end"]=start+#value, expected=value} end
 end
 
 local function location(source, token, start, value)
@@ -119,6 +174,10 @@ local function transfer(source, tok, kind, params)
     local start, value = parameter(source, tok, field)
     local edge = location(source, tok, start, value)
     edge.kind, edge.target, edge.mode = kind, target, "invalid"
+    if kind == "choice" and not tok.opaque then
+        edge.caption = choice_literal(source, tok, params.text and "text" or "caption")
+        edge.condition = choice_literal(source, tok, "cond")
+    end
     if tok.opaque or (start and value ~= target) or target:find("[$%%]") or target:match("^%s*&") then
         edge.mode = "dynamic"
     elseif start and kind ~= "link" and target:match("^%*[%a_][%w_]*$") then
@@ -193,6 +252,7 @@ function M.analyze(source)
         local params = tok.cmd and normalize(cmd, tok.params) or {}
         local conditional = #blocks > 0 or nil
         tok.opaque = #macro > 0 or macros[cmd]
+        if cast_commands[cmd] then result.cast[#result.cast+1] = cast_line(source,tok,params) end
         if tok.type == "syntax" then
             issue(result, source, tok, "syntax")
         elseif tok.type == "iscript" or cmd == "eval" or cmd == "emb" then
@@ -294,7 +354,14 @@ function M.serve()
         os.exit(1)
     end
     source = source:gsub("^\239\187\191", ""):gsub("\r\n?", "\n")
-    local encoded = json.encode(M.analyze(source))
+    local result = M.analyze(source)
+    local encoded = json.encode(result)
+    -- A long line may exceed the JSON literal or response limit. Preserve
+    -- all navigation data and mark cast data unavailable, never truncated.
+    if not encoded and #result.cast > 0 then
+        result.cast = nil
+        encoded = json.encode(result)
+    end
     io.write(encoded or assert(json.encode(oversized(source))))
 end
 

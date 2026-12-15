@@ -126,6 +126,9 @@ export function useSourceEditor(
 
   return {
     bindEditor,
+    position: () => editors.current.get(selected.current)?.getPosition(),
+    runAction: (name:string) => editors.current.get(selected.current)?.getAction(name)?.run(),
+    hasFocus: () => !!editors.current.get(selected.current)?.hasTextFocus(),
     commands: (report: (error: string) => void) => sourceCommands(() => editors.current.get(selected.current), report),
     focusGroup: (pane: EditorGroup) => editors.current.get(pane)?.focus(),
     commitBatch: (plans: readonly ReplacementFile[]) => {

@@ -4,12 +4,20 @@ export type Label = Literal & { name: string }
 export type Edge = Literal & {
   from: string | null; kind: 'next' | 'jump' | 'call' | 'choice' | 'link'; target: string
   mode: 'label' | 'file' | 'dynamic' | 'invalid'; name?: string; path?: string; conditional?: boolean
+  caption?: Pick<Literal,'start'|'end'|'expected'>
+  condition?: Pick<Literal,'start'|'end'|'expected'>
 }
 export type Asset = Literal & { field: string; path: string; mode: 'static' | 'dynamic' | 'invalid' }
+export type Param = Pick<Literal, 'start' | 'end' | 'expected'> & { field: string }
+export type CastLine = Span & {
+  from: string | null; opaque?: boolean
+  speaker?: Param; text?: Param; portrait?: Param; voice?: Param
+}
 export type Issue = Literal & { kind: string; from: string | null }
 export type Semantics = {
   schema: 1; bytes: number; complete: boolean; tokens: Span[]; definitions: Label[]; edges: Edge[]
   assets: Asset[]; issues: Issue[]; exits: (Literal & { from: string | null; conditional?: boolean })[]
+  cast?: CastLine[]
 }
 export type SemanticsSource = { text: string; revision: string; version?: number; dirty?: boolean }
 export type IndexedFile = {
