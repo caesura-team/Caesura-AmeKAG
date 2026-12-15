@@ -44,6 +44,7 @@ export interface WritebackPlan {
 }
 export interface DebugOptions {
   trace?: {seed:number;maxBytes:number;profile:boolean}
+  replay?: true
   stopOnEntry: boolean
   breakOnError: boolean
   breakpoints: SourcePoint[]

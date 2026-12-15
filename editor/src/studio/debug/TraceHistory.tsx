@@ -10,7 +10,7 @@ export interface RouteRecord {
   schema:1;seed:number;steps:Address[];inputs:{step:number;x:number;y:number;choice:boolean}[]
   scriptSha256:string;engineSha256:string;resourceSha256:string
   current:{id:number;state:Record<string,string>}; writes:Record<string,Address>
-  choiceId?:number;barrier?:string;earliest?:number;dropped:number;inputCut:boolean
+  choiceId?:number;barrier?:string;replayLimit?:string;earliest?:number;dropped:number;inputCut:boolean
   maxBytes:number;bytes:number;performance?:Measurement
 }
 const metrics:Record<Metric,string> = {
@@ -59,7 +59,9 @@ export function TraceHistory({debug}:{debug:Debugger}) {
     <p>种子 {report.seed} · {report.inputs.length} 次输入 · {Math.ceil(report.bytes/1024)} / {Math.round(report.maxBytes/1024)} KiB</p>
     <p>最早检查点 {report.earliest ?? '无'}{report.dropped>0 && ' · 已淘汰 ' + report.dropped + ' 步'}</p>
     {report.barrier && <p className="studio-warning">回退边界 · {report.barrier}</p>}
-    {report.inputCut && <p className="studio-warning">输入记录已达上限，无法完整重放。</p>}
+    {(report.inputCut || report.dropped>0 || !!report.barrier || report.replayLimit) &&
+      <p className="studio-warning">{report.replayLimit==='project-lua'?'工程包含未验证的 Lua 文件。':
+        '路线不完整或有回退边界。'}仍可导出记录，无法自动回放。</p>}
     <div className="kag-trace-actions">
       <button type="button" disabled={pending || !choose} onClick={() => {
         if (!choose) return

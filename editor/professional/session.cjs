@@ -9,8 +9,10 @@ const control = "return require('kag_debug').studio."
 async function sessionCode(engine) {
   const read = name => fs.readFile(path.join(__dirname, name + '.lua'), 'utf8')
   let code = await read('debug-session')
-  const random = await fs.readFile(path.join(engine,'scripts','studio_route_random.lua'),'utf8')
-  code = code.replace('-- #include studio_route_random', () => 'local route_random = (function()\n' + random + '\nend)()')
+  for (const [file,name] of [['studio_route_random','route_random'],['studio_route_guard','replay_guard']]) {
+    const body = await fs.readFile(path.join(engine,'scripts',file+'.lua'),'utf8')
+    code = code.replace('-- #include '+file, () => 'local '+name+' = (function()\n'+body+'\nend)()')
+  }
   for (const [name, variable] of [['debug-stage', 'stage'], ['debug-route','route'], ['debug-history', 'history'], ['debug-breakpoints', 'rules']]) {
     const body = await read(name)
     code = code.replace('-- #include ' + name, () => 'local ' + variable + ' = (function()\n' + body + '\nend)()')
@@ -201,6 +203,19 @@ class KagDebugSession {
     const split = packet.indexOf('\n')
     for (const line of JSON.parse(packet.slice(0, split))) this.event('output', { category: 'console', output: line + '\n' })
     return packet.slice(split + 1)
+  }
+
+  async replaySnapshot() {
+    if (this.configured) throw new Error('KAG session already configured.')
+    return parseSnapshot(await this.readEvents('finishReplay()'))
+  }
+
+  async acceptReplay(state) {
+    this.configured = true
+    const previous = this.breakOnError
+    this.breakOnError = true
+    try { await this.stop(state, state.reason) }
+    finally { this.breakOnError = previous }
   }
 
   async edit(args) {

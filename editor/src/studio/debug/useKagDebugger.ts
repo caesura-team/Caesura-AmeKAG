@@ -67,7 +67,7 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
   const [logs, setLogs] = useState<ConsoleItem[]>([])
   const [error, setError] = useState('')
   const [editingPoint, setEditingPoint] = useState<SourcePoint>()
-  const [savePrompt, setSavePrompt] = useState<{ entry: boolean }>()
+  const [savePrompt, setSavePrompt] = useState<{ entry:boolean; replay:boolean }>()
   const [writeback, review] = useState<(WritebackPlan & { source: string; revisionId: number })>()
   const tools = useRef({ editor, showDebug, openPanel })
   tools.current = { editor, showDebug, openPanel }
@@ -243,15 +243,15 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, project?.sessionId])
 
-  async function start(entry = prefs.current.stopOnEntry, confirmed = false) {
-    if (!supported || run.current) return
+  async function start(entry = prefs.current.stopOnEntry, confirmed = false, replay = false) {
+    if (!supported || run.current || (replay && !prefs.current.record)) return
     const before = live.current
     const project = before.project
     if (!project || before.reading || before.busy || before.composing || before.projectError ||
         before.switchRequest || before.files.some(f => f.saving || f.checkingDisk)) return
     if (before.files.some(f => f.draft || f.conflict)) return fail('请先处理草稿或磁盘冲突。')
     if (before.files.some(workspace.dirty)) {
-      if (!confirmed) return setSavePrompt({ entry })
+      if (!confirmed) return setSavePrompt({ entry,replay })
       if (!await workspace.saveAll()) return
     }
     const current = live.current
@@ -263,12 +263,13 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     run.current = owner
     tools.current.showDebug()
     tools.current.openPanel('console')
-    append({ type: 'task', text: '正在构建调试副本 · ' + project.entry })
+    append({ type: 'task', text: (replay ? '选择路线并核对调试副本 · ' : '正在构建调试副本 · ') + project.entry })
     setError('')
     update({ ...idle, phase: 'starting' })
     const response = await request(() => bridge.debugStart!(project.sessionId, owner.runId, {
       breakpoints: prefs.current.points.filter(item => project.documents.includes(item.path)),
       ...(prefs.current.record && {trace:{seed:prefs.current.seed,maxBytes:8*1024*1024,profile:prefs.current.profile}}),
+      ...(replay && {replay:true as const}),
       revisions, stopOnEntry: entry, breakOnError: prefs.current.breakOnError,
     }))
     if (live.current.project?.sessionId !== project.sessionId || (run.current && run.current !== owner)) return
@@ -276,6 +277,7 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
       if (owner === run.current) end(owner)
       if (response.error.code !== 'CANCELLED' && response.error.code !== 'STALE_SESSION') fail(response.error.message)
     } else if (owner === run.current && state.current.phase === 'starting') update({ phase: 'running' })
+    if (replay && response.ok && owner === run.current) append({type:'task',text:'路线与停点状态已核对，可继续调试。'})
   }
 
   async function perform(action: () => Promise<unknown>) {

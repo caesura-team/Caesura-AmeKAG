@@ -2,7 +2,7 @@
 // Real debugger transport, graphics, save barriers and immutable game inputs.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, readdir, writeFile, copyFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -23,7 +23,8 @@ const source = [
   '*start','[set var=f.branch value=0]','[select]','[sel target=*left text="森林"]','[sel target=*right text="城市"]',
   '[endselect]','[end]','*left','[set var=f.branch value=1]','[random var=f.luck min=1 max=10000]',
   '[ch text="左"]','[save slot=3]','[p]','[end]','*right','[set var=f.branch value=2]',
-  '[random var=f.luck min=1 max=10000]','[ch text="右"]','[p]','[end]',
+  '[random var=f.luck min=1 max=10000]','[ch text="右"]','[p]',
+  '[assert exp="f.branch == 1" msg="预置断言"]','[end]',
 ].join('\r\n')+'\n'
 await mkdir(output)
 await mkdir(path.dirname(image),{recursive:true})
@@ -34,11 +35,14 @@ const events = [], cache = path.join(output,'cache')
 const tasks = new StudioGameTasks(engine,python,cache,node,executable)
 const projects = new StudioProjects(path.join(output,'profile'),dir => new WorkspaceWorker(
   spawn(executable,['--studio-workspace',dir],{cwd:engine,stdio:['pipe','pipe','pipe'],windowsHide:true})),id=>tools.retire(id))
-const tools = new StudioTools({professional,projects,tasks:()=>tasks,publish:event=>events.push(event)})
+let selected = path.join(output,'selected-route.json')
+const tools = new StudioTools({professional,projects,tasks:()=>tasks,publish:event=>events.push(event),
+  chooseReplay:async()=>selected})
 const audit = {schema:1,ok:false}
 try {
   const {sessionId:id} = await projects.open(root)
-  const run = randomUUID(),entry = await projects.read(id,'story.ks')
+  const entry = await projects.read(id,'story.ks')
+  let run = randomUUID()
   const config = {stopOnEntry:false,breakOnError:true,revisions:[{path:entry.path,revision:entry.revision}],
     breakpoints:[5,6,11,12,13,18].map(line => ({path:entry.path,line})),trace:{seed:733,maxBytes:1048576,profile:true}}
   await tools.start(id,run,config)
@@ -124,6 +128,14 @@ try {
   assert.equal(right.current.state['f.luck'],left.current.state['f.luck'])
   assert.equal(right.inputs.length,1)
   assert.equal(right.inputs[0].y,500)
+  const exported = await ask('failureRoute')
+  assert.equal(exported.schema,2)
+  assert.equal(exported.stop.logical,exported.steps.length)
+  assert.equal(exported.inputs[0].pick,2)
+  assert.equal(exported.inputs[0].visible,2)
+  assert.ok(!JSON.stringify(exported).includes('城市'))
+  assert.ok(!JSON.stringify(exported).includes('f.branch'))
+  await writeFile(selected,JSON.stringify(exported,null,2)+'\n')
   await ask('rewindChoice',{choiceId:right.choiceId})
   await stop(3)
   await ask('continue')
@@ -146,6 +158,68 @@ try {
   await ask('stop')
   await take('ended')
   assert.deepEqual(await readdir(cache),[])
+  // The second route was reached after rewinding. Its original frame epochs
+  // are no longer valid in a fresh process, and breakpoints must not consume
+  // the recorded input during replay.
+  events.length=0
+  run=randomUUID()
+  await tools.start(id,run,{...config,replay:true,stopOnEntry:true})
+  const reproduced=audit.reproduced=await stop(18)
+  assert.deepEqual(reproduced.current.state,right.current.state)
+  assert.equal(reproduced.inputs.length,1)
+  assert.equal(reproduced.inputs[0].y,500)
+  assert.equal(reproduced.seed,right.seed)
+  await ask('stepBack')
+  await stop(17)
+  await ask('continue')
+  await stop(18)
+  await ask('continue')
+  await choose(200)
+  await choose(200)
+  await stop(20)
+  const exception = audit.exception = await ask('failureRoute')
+  assert.equal(exception.terminal,'exception')
+  assert.equal(exception.stop.command,'assert')
+  assert.equal(exception.replayable,true)
+  assert.ok(!JSON.stringify(exception).includes('预置断言'))
+  await ask('stop')
+  await take('ended')
+  assert.deepEqual(await readdir(cache),[])
+  selected=path.join(output,'exception.json')
+  await writeFile(selected,JSON.stringify(exception))
+  events.length=0
+  run=randomUUID()
+  await tools.start(id,run,{...config,breakOnError:false,replay:true})
+  const failed=await stop(20)
+  assert.equal(failed.terminal,'exception')
+  assert.equal((await ask('failureRoute')).proof,exception.proof)
+  await ask('stop')
+  await take('ended')
+  assert.deepEqual(await readdir(cache),[])
+
+  // A route is untrusted data. A forged checksum must never authorize the
+  // next instruction, even when its source and ordinal are exactly correct.
+  const forged = structuredClone(blocked)
+  delete forged.proof
+  delete forged.barrier
+  forged.replayable=true
+  forged.steps.push({...forged.stop,logical:forged.steps.length+1})
+  forged.stop={...forged.stop,index:13,command:'p',line:13,logical:forged.steps.length+1}
+  forged.steps.push(forged.stop)
+  forged.proof=createHash('sha256').update(JSON.stringify(forged)).digest('hex')
+  selected=path.join(output,'rejected.json')
+  await writeFile(selected,JSON.stringify(forged))
+  events.length=0
+  run=randomUUID()
+  await assert.rejects(tools.start(id,run,{...config,replay:true}),{code:'REPLAY_UNSAFE'})
+  assert.ok(!events.some(item=>item.kind==='stopped'))
+  assert.deepEqual(await readdir(cache),[])
+  selected=path.join(output,'selected-route.json')
+  await writeFile(extra,saved,{flag:'wx'})
+  run=randomUUID()
+  await assert.rejects(tools.start(id,run,{...config,replay:true}),{code:'STALE_SOURCE'})
+  assert.deepEqual(await readdir(cache),[])
+  await unlink(extra)
   assert.equal(await readFile(file,'utf8'),source)
   audit.ok=true
 } catch(error) {

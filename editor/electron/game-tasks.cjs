@@ -532,7 +532,7 @@ class StudioGameTasks {
 
   // Each debugger owns an unpublished build. Never import saves from the
   // interactive preview or promote a debugging session to the next preview.
-  async startDebugRuntime(project, signal, profile = false) {
+  async startDebugRuntime(project, signal, profile = false, beforeLaunch) {
     if (this.verifyLaunch) await this.verifyLaunch(project)
     signal.throwIfAborted()
     await fs.mkdir(this.cache, { recursive: true })
@@ -548,6 +548,10 @@ class StudioGameTasks {
       await this.#buildPreview(project, game, signal)
       const info = JSON.parse(await fs.readFile(path.join(game, 'BUILD-INFO.json'), 'utf8'))
       if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
+      signal.throwIfAborted()
+      // A packaged entry.lua runs before the first KAG breakpoint. A replay
+      // must check the immutable build inputs before starting this process.
+      if (beforeLaunch) await beforeLaunch({game,info})
       signal.throwIfAborted()
       const env = { ...process.env, CAESURA_STUDIO_BREAK_TOKEN: '1', CAESURA_STUDIO_PROFILE: profile ? '1' : '0' }
       delete env.CAESURA_RESOURCE_ROOT

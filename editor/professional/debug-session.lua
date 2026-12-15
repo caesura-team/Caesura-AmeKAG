@@ -35,6 +35,7 @@ local control = {}
 kd.studio = control
 -- #include debug-stage
 -- #include studio_route_random
+-- #include studio_route_guard
 -- #include debug-route
 -- #include debug-history
 -- #include debug-breakpoints
@@ -53,16 +54,21 @@ function control.stage(expected)
 end
 function control.adjust(payload)
     stage.edit(payload)
+    if route.enabled then route.cut("debug-edit") end
     history.edited(runner.get_ctx(), rules.counters())
     return true
 end
 function control.edit(payload)
     rules.edit(payload)
+    -- A page that is already waiting cannot replace its pre-dispatch
+    -- checkpoint, but an edit to that page still invalidates the replay.
+    if route.enabled then route.cut("debug-edit") end
     history.edited(runner.get_ctx(), rules.counters())
     return true
 end
 local reason, limit, pending = "entry", nil, nil
 local hit, description, exception, restoring
+local replaying, replay_failed
 local function trap(_, message)
     exception = type(message) == "string" and message or "KAG command failed"
     if #exception > 4096 or (utf8 and not utf8.len(exception)) then exception = "KAG command failed (invalid or long message)" end
@@ -94,10 +100,48 @@ function control.rewind(previous, choice_id)
     return "ok"
 end
 
+-- Replay owns the scheduler until the host accepts a verified stop. Pause
+-- *before* every dispatch, including commands that cannot be checkpointed.
+-- No breakpoint configuration or saved event is allowed to resume a token.
+local static_style={font=true,pt=true,textbox=true,resetfont=true,nameplate=true}
+local function admitted(ctx)
+    local cmd=ctx._executing_command
+    local params=ctx.tokens[ctx._executing_index][2] or {}
+    -- Studio's three project templates start by selecting a font and text
+    -- speed. These presentation settings have a native checkpoint contract.
+    if static_style[cmd] then
+        for key,value in pairs(params) do
+            if key=="cond" or (type(value)=="string" and
+                (value:find("[$%%&{}%c]") or value:find("..",1,true) or #value>1024)) then return false end
+        end
+        return true
+    end
+    return replay_guard.admit(ctx,cmd,params)==nil
+end
+
+local function replay_visit(ctx, position)
+    if not position or route.guard(ctx) then replay_failed=true;return end
+    local ok, allowed=pcall(admitted,ctx)
+    if not ok or not allowed then replay_failed=true;return end
+    history.record(ctx,false,rules.counters())
+    if route.truncated() then replay_failed=true end
+end
+
+function control.beginReplay()
+    assert(route.enabled and not replaying and first==runner.get_ctx() and first._kag_debug_paused)
+    replaying=true
+    replay_visit(first,origins[first.tokens[first._executing_index]])
+    return true
+end
+
 function kd.check(ctx, command, index)
     epoch = epoch + 1
     arm_error(ctx)
     local position = origins[ctx.tokens[index]]
+    if replaying then
+        replay_visit(ctx,position)
+        return "pause"
+    end
     if not position then history.invalidate(ctx,"generated-token") return end
     if restoring then
         restoring, hit, description, reason = nil, nil, nil, "step"
@@ -156,13 +200,18 @@ function control.pause()
     return true
 end
 
-function control.input(x, y, expected)
+local function apply_input(x, y, expected)
     local ctx = runner.get_ctx()
     if expected ~= epoch or not ctx or ctx._kag_debug_paused or not ctx.waiting_input then return false end
-    route.input(x,y,epoch,ctx._choiceMode)
+    local buttons=ctx._choiceButtonsActive
+    local input=route.input(x,y,epoch,ctx)
     _G._GAME_MOUSE_X, _G._GAME_MOUSE_Y = x, y
     if type(_G._KAG_onClick) == "function" then _G._KAG_onClick() else runner.on_click() end
-    return true
+    return true,route.selected(input,buttons,ctx._selectedChoice)
+end
+
+function control.input(x, y, expected)
+    return (apply_input(x,y,expected))
 end
 
 -- A bounded, raw snapshot. Never invoke project metamethods or evaluate a
@@ -241,5 +290,43 @@ function control.events()
     local state = control.state()
     if state == "waiting" then state = state .. ":" .. epoch end
     return rules.flush() .. "\n" .. state
+end
+
+function control.replayState()
+    local ctx=runner.get_ctx()
+    if not replaying or not ctx or ctx._command_error or ctx._session_active==false then return "ended" end
+    if replay_failed or route.truncated() then return "barrier" end
+    if not ctx._kag_debug_paused and not ctx.waiting_input then return "running" end
+    if not ctx._kag_debug_paused then control.state() end
+    local index=ctx._executing_index or ctx.token_index
+    local token=ctx.tokens[index]
+    local kind=exception and "exception" or (ctx.waiting_input and "waiting" or "token")
+    return (assert(json.encode({kind=kind,logical=route.cursor(),epoch=epoch,
+        index=origins[token] or 0,scene=ctx.current_scene,command=ctx._executing_command or token[1],
+        depth=#(ctx.call_stack or {}),menu=ctx.waiting_input and route.menu(ctx) or nil})))
+end
+
+function control.replayNext(step)
+    assert(replaying and not replay_failed and not exception and step==route.cursor())
+    local ctx=assert(runner.get_ctx())
+    assert(ctx._kag_debug_paused and not ctx.waiting_input and not route.guard(ctx))
+    runner.continue_scene_debugger()
+    return true
+end
+
+function control.replayInput(x,y,expected,step)
+    assert(replaying and not replay_failed and not exception and step==route.cursor())
+    local ok,pick=apply_input(x,y,expected)
+    assert(ok)
+    return pick
+end
+
+function control.finishReplay()
+    assert(replaying and not replay_failed and not route.truncated())
+    local ctx=assert(runner.get_ctx())
+    if not ctx._kag_debug_paused then assert(ctx.waiting_input and control.pause()) end
+    if not exception then reason="step" end
+    replaying=false
+    return control.events()
 end
 return "ready"

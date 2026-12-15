@@ -67,7 +67,7 @@ async function verifySource(run) {
   await run.owner.projects.activeDirectory(run.sessionId)
 }
 
-async function readRoute(run) {
+async function readRoute(run, replaySnapshot) {
   if (!run.recording) throw studioError('NOT_RECORDING','本次调试未启用路线记录。')
   const raw = await run.core.evaluateLua("return require('kag_debug').studio.route()")
   if (!readable(raw) || Buffer.byteLength(raw)>512*1024) throw invalid()
@@ -80,16 +80,16 @@ async function readRoute(run) {
     if (!row || !number(row.id) || !number(row.index) || !readable(row.command) || !number(row.depth)) throw invalid()
     const file = run.core.files.get(row.scene)
     const point = file && (await positions(run.core.session,file,run.core.cancel.signal))[row.index-1]
-    return {id:row.id,command:row.command,depth:row.depth,stopped:row.stopped===true,
+    return {id:row.id,logical:row.logical,index:row.index,command:row.command,depth:row.depth,stopped:row.stopped===true,
       ...(point && {path:run.relative(file.path),line:point.line,column:point.column,revision:run.revisions[file.name]})}
   }
   const steps = []
   for (const row of data.steps) steps.push(await where(row))
   // Irreversible commands intentionally have no checkpoint. The active
   // stack, never the last retained step, identifies the actual failure.
-  const frames = run.core.paused().frames
+  const frames = replaySnapshot?.frames ?? run.core.paused().frames
   const top = frames[0]
-  const stop = top && await where({ ...top,id:data.current.id,depth:frames.length-1,stopped:true })
+  const stop = top && await where({ ...top,id:data.current.id,logical:data.logical,depth:frames.length-1,stopped:true })
   const writes = Object.create(null)
   for (const [key,row] of Object.entries(data.writes || {})) {
     if (key.length>256) throw invalid()
@@ -101,9 +101,10 @@ async function readRoute(run) {
     state[key]=value
   }
   const inputs = data.inputs.map(input => {
-    const {x,y,step,epoch,choice}=input
+    const {x,y,step,epoch,choice,visible,pick,options}=input
     if (![x,y,step,epoch].every(number) || typeof choice!=='boolean') throw invalid()
-    return {x,y,step,epoch,choice}
+    if (!number(visible) || !number(pick) || !readable(options)) throw invalid()
+    return {x,y,step,epoch,choice,visible,pick,options}
   })
   const {engineSha256,scriptSha256,resourceSha256} = run.identity
   let performance
@@ -121,7 +122,9 @@ async function readRoute(run) {
         cacheBytes:stats.async_loader?.supported ? sample(stats.async_loader.cache_bytes) : null}
     }
   }
-  return {schema:1,engineSha256,scriptSha256,resourceSha256,seed:data.seed,steps,stop,writes,inputs,
+  const terminal = (replaySnapshot?.reason ?? run.core.stopReason) === 'exception' ? 'exception' : data.waiting ? 'waiting' : 'token'
+  return {schema:1,engineSha256,scriptSha256,resourceSha256,seed:data.seed,steps,stop,writes,inputs,terminal,waiting:data.waiting,
+    replayLimit:run.bootSupported===false ? 'project-lua' : data.stateCut ? 'state-limit' : undefined,
     performance,
     inputCut:data.inputCut===true,dropped:data.dropped,bytes:data.bytes,maxBytes:data.maxBytes,earliest:data.earliest,
     barrier:readable(data.barrier) ? data.barrier.slice(0,96) : undefined,
@@ -129,8 +132,18 @@ async function readRoute(run) {
 }
 
 function minimalRoute(report) {
-  const {engineSha256,scriptSha256,resourceSha256,seed,inputs,inputCut,dropped,stop,barrier} = report
-  return {schema:1,kind:'caesura-failure-route',engineSha256,scriptSha256,resourceSha256,
-    seed,inputs,inputCut,dropped,barrier,stop,replayable:!!stop?.path && stop.id>0 && !inputCut && !barrier}
+  const {engineSha256,scriptSha256,resourceSha256,seed,maxBytes,inputCut,dropped,stop,terminal,waiting}=report
+  const barrier=report.barrier ?? report.replayLimit
+  const location=({logical,index,path,line,column,revision,command,depth})=>
+    ({logical,index,path,line,column,revision,command,depth})
+  const steps=report.steps.map(location)
+  const inputs=report.inputs.map(({step,x,y,choice,visible,options,pick})=>({step,x,y,choice,visible,options,pick}))
+  const replayable=!!stop?.path && stop.id>0 && !inputCut && !barrier && !dropped && steps.length>0 &&
+    steps.every((step,i)=>step.path && step.logical===i+1) && digest(location(stop))===digest(steps.at(-1))
+  const stateSha256=digest(Object.entries(report.current.state).sort(([a],[b])=>a<b?-1:a>b?1:0))
+  const body={schema:2,kind:'caesura-failure-route',engineSha256,scriptSha256,resourceSha256,
+    seed,maxBytes,steps,inputs,inputCut,dropped,...(barrier && {barrier}),terminal,...(waiting && {waiting}),
+    ...(stop && {stop:location(stop)}),stateSha256,replayable}
+  return {...body,proof:digest(body)}
 }
 module.exports={buildIdentity,verifySource,readRoute,minimalRoute}

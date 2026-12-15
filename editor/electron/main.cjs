@@ -711,6 +711,12 @@ if (!app.requestSingleInstanceLock()) {
     })
     studioTools = new StudioTools({
       projects, tasks: gameTaskService, checkDebug: () => diagnostics?.require('debug', true),
+      chooseReplay: async () => {
+        const result = await dialog.showOpenDialog(mainWindow, {
+          title:'回放调试路线',properties:['openFile'],filters:[{name:'调试路线 JSON',extensions:['json']}],
+        })
+        return result.canceled ? null : result.filePaths[0]
+      },
       professional: path.join(app.isPackaged ? process.resourcesPath : editorRoot, 'professional'),
       publish: event => publishToStudio('studio:debug-event', event),
     })
