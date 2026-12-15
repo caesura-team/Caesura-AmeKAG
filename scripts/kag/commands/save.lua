@@ -111,6 +111,7 @@ local function capture_state(ctx)
                 -- redraw re-localize a restored backlog too. Absent in
                 -- older saves -- those entries keep their stored text.
                 src         = entry.src,
+                line_id     = entry.line_id,
             }
         end
     end

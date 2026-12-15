@@ -5,7 +5,7 @@
 
 > Explicit canonical parameters take precedence over aliases; aliases resolve before defaults and use the same type/range validation.
 
-## Commands (145)
+## Commands (146)
 
 ### `[add]`
 
@@ -91,6 +91,7 @@ _Category: text · Blocking: no (fire-and-forget) · register a choice button la
 |---|---|---|---|---|---|
 | `caption` | string | - | - | - | - |
 | `cond` | string | - | - | - | - |
+| `line_id` | string | - | - | - | - |
 | `target` | string | - | - | - | - |
 | `text` | string |  | - | - | caption |
 | `x` | string | - | - | - | - |
@@ -122,11 +123,15 @@ _Category: text · Blocking: yes (waits for completion) · KAG3-compatible ch co
 | Param | Type | Default | Range / Choices | Required | Aliases |
 |---|---|---|---|---|---|
 | `chars_per_line` | number | 0 | 0..512 | - | - |
+| `line_id` | string | - | - | - | - |
 | `max_width` | number | 0 | 0..4096 | - | - |
 | `name` | string |  | - | - | character |
 | `sprite` | string | - | - | - | - |
 | `text` | string |  | - | - | message |
 | `voice` | string |  | - | - | voicefile |
+| `voice_en` | string | - | - | - | - |
+| `voice_ja` | string | - | - | - | - |
+| `voice_zh` | string | - | - | - | - |
 
 ### `[chapter]`
 
@@ -823,7 +828,7 @@ _Category: audio · Blocking: no (fire-and-forget) · stop BGM playback (KAG3 co
 
 ### `[playvoice]`
 
-_Category: audio · Blocking: yes (waits for completion) · play a voiced line (blocks until finished)_
+_Category: audio · Blocking: yes (waits for completion) · play a voiced line, waiting for completion unless wait=false_
 
 | Param | Type | Default | Range / Choices | Required | Aliases |
 |---|---|---|---|---|---|
@@ -831,6 +836,7 @@ _Category: audio · Blocking: yes (waits for completion) · play a voiced line (
 | `path` | file | - | - | - | - |
 | `storage` | file | - | - | - | - |
 | `volume` | number | 1.0 | 0..1.5 | - | - |
+| `wait` | boolean | true | - | - | - |
 
 ### `[position]`
 
@@ -1271,6 +1277,7 @@ _Category: text · Blocking: no (fire-and-forget) · KAG3-compatible text comman
 |---|---|---|---|---|---|
 | `fade` | number | 0 | 0..30000 | - | - |
 | `fade_time` | number | 0 | 0..30000 | - | - |
+| `line_id` | string | - | - | - | - |
 | `text` | string |  | - | - | message, content |
 
 ### `[textbox]`
@@ -1314,14 +1321,18 @@ _Category: layer · Blocking: yes (waits for completion) · declaratively tween 
 
 | Param | Type | Default | Range / Choices | Required | Aliases |
 |---|---|---|---|---|---|
-| `attr` | enum | - | x, y, alpha, scale | yes | - |
-| `delay` | number | 0 | 0..30000 | - | - |
-| `dur` | number | - | 100..30000 | yes | - |
-| `ease` | enum | linear | linear, ease_in, ease_out, ease_in_out, back_out | - | - |
+| `attr` | enum | - | x, y, alpha, scale, scale_x, scale_y, rotation, anchor_x, anchor_y, clip_x, clip_y, clip_w, clip_h | yes | - |
+| `delay` | number | 0 | 0..30000 (integer ms) | - | - |
+| `dur` | number | - | 0 or 100..30000 (integer ms) | yes | - |
+| `ease` | enum | linear | linear, ease_in, ease_out, ease_in_out, back_out, cubic_bezier | - | - |
 | `from` | string | - | - | - | - |
 | `target` | string | - | - | yes | - |
 | `to` | string | - | - | yes | - |
 | `wait` | boolean | true | - | - | - |
+| `x1` | number | 0.25 | 0..1 | - | - |
+| `x2` | number | 0.25 | 0..1 | - | - |
+| `y1` | number | 0.1 | -4..4 | - | - |
+| `y2` | number | 1 | -4..4 | - | - |
 
 ### `[typewriter]`
 
@@ -1348,6 +1359,14 @@ _Category: text · Blocking: no (fire-and-forget) · Alias for typewriter sound 
 | `interval` | number | 1 | 1..100 | - | - |
 | `sound` | string |  | - | - | file |
 | `volume` | number | 1.0 | 0.0..2.0 | - | - |
+
+### `[ui_theme]`
+
+_Category: ui · Blocking: no (fire-and-forget) · Apply a versioned declarative game UI theme with fixed actions_
+
+| Param | Type | Default | Range / Choices | Required | Aliases |
+|---|---|---|---|---|---|
+| `data` | string | - | - | yes | - |
 
 ### `[unlock]`
 

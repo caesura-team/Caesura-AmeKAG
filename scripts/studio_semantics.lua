@@ -86,10 +86,14 @@ local function cast_line(source, tok, params)
         end
         return {start=start, ["end"]=start+#value, expected=value, field=actual}
     end
-    if cmd == "ch" or cmd == "text" then row.text = param("text") end
+    if cmd == "ch" or cmd == "text" then
+        row.text = param("text")
+        row.lineId = param("line_id")
+    end
     if cmd ~= "text" then row.speaker = param(cmd == "sprite_swap" and "speaker" or "name") end
     if cmd == "ch" then
         row.voice = param("voice")
+        row.voiceEn,row.voiceJa,row.voiceZh = param("voice_en"),param("voice_ja"),param("voice_zh")
         if params.sprite and params.sprite ~= "" then row.portrait = param("sprite")
         else row.portrait = param("storage") or param("file") or param("sprite") end
     elseif cmd == "csp" then
@@ -177,6 +181,8 @@ local function transfer(source, tok, kind, params)
     if kind == "choice" and not tok.opaque then
         edge.caption = choice_literal(source, tok, params.text and "text" or "caption")
         edge.condition = choice_literal(source, tok, "cond")
+        edge.lineId = choice_literal(source, tok, "line_id")
+        if edge.lineId then edge.lineId.field = "line_id" end
     end
     if tok.opaque or (start and value ~= target) or target:find("[$%%]") or target:match("^%s*&") then
         edge.mode = "dynamic"

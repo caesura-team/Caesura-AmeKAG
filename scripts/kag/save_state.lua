@@ -229,7 +229,7 @@ function M.prepare(state, safe_path, loader)
     candidate.sf.save_list = nil -- derived slot listing, never persistent state
     for _, entry in ipairs(array(candidate.backlog, "backlog")) do
         if type(entry) ~= "table" then error("Invalid saved backlog entry", 0) end
-        for _, key in ipairs({"name", "text", "voice", "scene", "src"}) do
+        for _, key in ipairs({"name", "text", "voice", "scene", "src", "line_id"}) do
             if entry[key] ~= nil and type(entry[key]) ~= "string" then
                 error("Invalid saved backlog " .. key, 0)
             end

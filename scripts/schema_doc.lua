@@ -73,6 +73,8 @@ for _, cmd in ipairs(cmds) do
         if spec.min or spec.max then
             range = (spec.min and tostring(spec.min) or "-") .. ".." ..
                     (spec.max and tostring(spec.max) or "-")
+            if spec.allow_zero then range = "0 or " .. range end
+            if spec.milliseconds then range = range .. " (integer ms)" end
         end
         if spec.choices then
             local cs = {}

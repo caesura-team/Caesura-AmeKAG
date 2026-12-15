@@ -33,40 +33,34 @@ local M = {}
 --  bare text tokens become [ch] {text=content} (compiler.to_array_tok),
 --  and [ch]/[text] commands contribute their text/message param.
 -- ---------------------------------------------------------------------------
-function M.extract_messages(ks_text)
-    local msgs = {}
-    local tokens = tokenizer.parse(ks_text)
-    for _, tok in ipairs(tokens) do
-        if tok.type == "text" then
-            if tok.content and #tok.content > 0 then
-                msgs[#msgs + 1] = tok.content
+function M.extract_rows(ks_text)
+    local rows, label, depth = {}, "", 0
+    for index, tok in ipairs(tokenizer.parse(ks_text)) do
+        local cmd = tok.cmd
+        if tok.type == "label" and depth == 0 then label = "*" .. tok.name end
+        if cmd == "macro" then depth = depth + 1 end
+        if cmd == "endmacro" then depth = math.max(0,depth-1) end
+        if tok.type == "text" or cmd == "ch" or cmd == "text" or cmd == "button" or cmd == "sel" then
+            local params, duplicate = {}, false
+            for _,pair in ipairs(tok.params or {}) do
+                if pair[1]=="line_id" and params.line_id then duplicate=true end
+                params[pair[1]]=pair[2]
             end
-        elseif tok.type == "command" then
-            local cmd = tok.cmd
-            -- Tokenizer params are raw pair lists {{key,val},...};
-            -- the runtime compiler converts them to named fields, so
-            -- mirror that here (params.text / params.message).
-            local p = {}
-            for _, pair in ipairs(tok.params or {}) do
-                if type(pair) == "table" and pair[1] then
-                    p[pair[1]] = pair[2]
-                end
-            end
-            if cmd == "ch" or cmd == "text" then
-                local m = p.text or p.message
-                if type(m) == "string" and #m > 0 then
-                    msgs[#msgs + 1] = m
-                end
-            elseif cmd == "button" or cmd == "sel" then
-                -- Choice labels: same content-addressed key space (same
-                -- string in a [ch] and a [button] shares one translation).
-                local m = p.text or p.caption
-                if type(m) == "string" and #m > 0 then
-                    msgs[#msgs + 1] = m
-                end
+            local text = tok.content or params.text
+            if cmd=="sel" or cmd=="button" then text=text or params.caption
+            else text=text or params.message or (cmd=="text" and params.content) end
+            if type(text)=="string" and #text>0 then
+                rows[#rows+1]={text=text,id=params.line_id,duplicate=duplicate,token=index,
+                    cmd=cmd or "ch",speaker=params.name or params.character or "",label=label,macro=depth>0}
             end
         end
     end
+    return rows
+end
+
+function M.extract_messages(ks_text)
+    local msgs={}
+    for i,row in ipairs(M.extract_rows(ks_text)) do msgs[i]=row.text end
     return msgs
 end
 

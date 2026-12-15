@@ -16,6 +16,7 @@ from studio_diagnostics import _linked, _source_files
 
 
 _FIELDS = ("Key", "Scene", "Source", "Translation")
+_STABLE_FIELDS = (*_FIELDS, "Language", "Context", "Review")
 _LOCALE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}\Z")
 _RESERVED = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])\Z", re.I)
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -54,11 +55,12 @@ def _asset_lang(project, language):
 
 def _csv_entries(data):
     reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""), strict=True)
-    if tuple(reader.fieldnames or ()) != _FIELDS:
+    fields = tuple(reader.fieldnames or ())
+    if fields not in (_FIELDS, _STABLE_FIELDS):
         raise ValueError("Use the Key, Scene, Source, Translation columns from Studio's export.")
     result = {}
     for row in reader:
-        if None in row or any(row.get(field) is None for field in _FIELDS) or not row["Key"]:
+        if None in row or any(row.get(field) is None for field in fields) or not row["Key"]:
             raise ValueError("Each translation row needs a key, scene, source and translation column.")
         key = row["Key"]
         if key in result:
@@ -208,7 +210,10 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
 
     raw = _lua_report(project, source, existing, {key: row["Translation"] for key, row in pending.items()})
     if raw.get("problem"):
-        issue("error", raw["problem"], "Save the language dictionary as a literal Lua data table.")
+        message = ("单条台词或工程翻译报告超过容量，请拆分后重试。"
+                   if raw["problem"] == "LOCALIZATION_REPORT_LIMIT"
+                   else "Save the language dictionary as a literal Lua data table.")
+        issue("error", raw["problem"], message)
         return report
     for problem in raw["issues"]:
         code = problem["code"]
@@ -216,8 +221,17 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
             "SCENE_PARSE_FAILED": "Fix the KAG syntax before translating this scene.",
             "TRANSLATION_KEY_COLLISION": "Two lines share the same runtime translation key.",
             "TRANSLATION_ALIAS_CONFLICT": "An earlier locale gives native and Web different translations.",
+            "INVALID_LINE_ID": "台词标识无效、重复声明或位于宏中，请回到源码检查。",
+            "DUPLICATE_LINE_ID": "多条台词使用相同标识，请为副本分配新标识。",
+            "TRANSLATION_SOURCE_CHANGED": "原文已经修改。旧译文保留供对照，重新确认前不用于播放。",
+            "TRANSLATION_AMBIGUOUS_LEGACY": "有多句共用旧译文，请按章节和上下文逐句确认。",
+            "TRANSLATION_MIGRATION_AVAILABLE": "该旧译文唯一匹配原文及来源，导入确认后保存到新标识。",
+            "TRANSLATION_LEGACY_REPEAT": "同章的重句共用旧翻译键。请先分配独立台词标识。",
         }[code]
-        issue("warning" if code == "TRANSLATION_ALIAS_CONFLICT" else "error",
+        warnings = {"TRANSLATION_ALIAS_CONFLICT", "TRANSLATION_SOURCE_CHANGED",
+                    "TRANSLATION_AMBIGUOUS_LEGACY", "TRANSLATION_LEGACY_REPEAT"}
+        severity = "info" if code == "TRANSLATION_MIGRATION_AVAILABLE" else ("warning" if code in warnings else "error")
+        issue(severity,
               code, message, key=problem.get("key"), scene=problem.get("scene"))
 
     if not source:
@@ -226,19 +240,51 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
     lines = dictionary["lines"]
     known = set()
     changed = False
+    terms = dictionary.get("__studio_terms", {})
+    if not isinstance(terms, dict) or any(not isinstance(v, str) for v in terms.values()):
+        issue("error", "LANGUAGE_FORMAT_UNSUPPORTED", "术语表必须只包含原文和译文。")
+        return report
+    incoming_terms = {}
+    for key, row in pending.items():
+        if (key.startswith("@line:") or row.get("Language")) and row.get("Language") != language:
+            issue("error", "TRANSLATION_LOCALE_MISMATCH", "CSV 的语种与当前目标不一致。", key=key)
+        if not key.startswith("@term:"):
+            continue
+        known.add(key)
+        term, value = row["Source"].strip(), row["Translation"].strip()
+        if (row["Scene"] != language or not term or not value or len(term) > 128 or len(value) > 256
+                or any(ord(c) < 32 for c in term + value) or term in incoming_terms):
+            issue("error", "TRANSLATION_TERM_CONFLICT", "请核对术语的语种、原词、译法和重复项。", key=key)
+        else:
+            incoming_terms[term] = value
+    if len(set(terms) | set(incoming_terms)) > 512:
+        issue("error", "TRANSLATION_TERM_LIMIT", "单个语种的术语表最多包含 512 项。")
+        return report
+    for term, value in incoming_terms.items():
+        if terms.get(term) != value:
+            changed = True
+            terms[term] = value
+    if terms:
+        dictionary["__studio_terms"] = terms
+        report["terms"] = [{"source": term, "translation": value} for term, value in sorted(terms.items())]
     for row in raw["entries"]:
         key, scene, text = row["key"], row["scene"], row["source"]
         known.add(key)
         previous = row["previous"]
-        translation = previous
+        translation = "" if row.get("review") else previous
         incoming = pending.get(key)
         if incoming:
             proposed = incoming["Translation"]
-            if incoming["Scene"] != scene or incoming["Source"] != text:
+            if (incoming["Source"] != text or (not row.get("id") and incoming["Scene"] != scene)
+                    or (incoming.get("Context") and incoming["Context"] != row["context"])):
                 issue("error", "STALE_TRANSLATION_ROW", "The CSV line no longer matches the saved scene.",
                       key=key, scene=scene)
             elif proposed and row["dynamic"]:
                 issue("error", "DYNAMIC_TRANSLATION", "Translate computed dialogue in its source expression.",
+                      key=key, scene=scene)
+            elif proposed and row.get("review") and incoming.get("Review") != "confirmed":
+                issue("error", "TRANSLATION_REVIEW_REQUIRED",
+                      "原文已修改或旧译文对应多条台词，逐句核对后请将 Review 填为 confirmed。",
                       key=key, scene=scene)
             elif proposed and (row["proposed_dynamic"] or row["proposed_placeholders"] != row["placeholders"]):
                 issue("error", "PLACEHOLDER_MISMATCH", "Keep the original named placeholders in the translation.",
@@ -250,7 +296,12 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
                 if not isinstance(expansion, dict) or not isinstance(portable, dict):
                     issue("error", "LANGUAGE_FORMAT_UNSUPPORTED", "The Studio placeholder metadata must be a table.")
                     continue
-                if portable.get(key) != 1:
+                if row.get("id"):
+                    originals = dictionary.setdefault("__studio_line_source", {})
+                    if originals.get(key) != text:
+                        originals[key] = text
+                        changed = True
+                elif portable.get(key) != 1:
                     portable[key] = 1
                     changed = True
                 for alias in row["aliases"]:
@@ -260,14 +311,23 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
                     if row["placeholders"] and expansion.get(alias) != 1:
                         expansion[alias] = 1
                         changed = True
-        status = "unproven" if row["dynamic"] else ("translated" if translation else "missing")
+        for term, value in terms.items():
+            if term in text and translation and value not in translation:
+                issue("error" if incoming else "warning", "TRANSLATION_TERM_MISMATCH",
+                      f"请核对术语“{term}”的译法“{value}”。", key=key, scene=scene)
+        if row.get("overflow"):
+            issue("warning", "TRANSLATION_OVERFLOW", "按 1280×720、字号 24 估算超过四行，请预览实际换行。",
+                  key=key, scene=scene)
+        review = bool(row.get("review") and not translation)
+        status = "unproven" if row["dynamic"] or review else ("translated" if translation else "missing")
         if status == "missing":
             issue("warning", "TRANSLATION_MISSING", "This line has no selected-language translation.",
                   key=key, scene=scene)
-        if status == "unproven":
+        if row["dynamic"]:
             issue("info", "DYNAMIC_TRANSLATION", "Preview the computed dialogue in the game.", key=key, scene=scene)
         report["entries"].append({"key": key, "scene": scene, "source": text, "previous": previous,
-                                  "translation": translation, "status": status})
+                                  "translation": translation, "status": status, "context": row["context"],
+                                  "token": row["token"], "review": review, "migration": bool(row.get("migrate"))})
     for key in sorted(set(pending) - known):
         issue("error", "STALE_TRANSLATION_ROW", "This CSV row no longer exists in the saved project.", key=key)
 
@@ -283,11 +343,23 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
     if export:
         output = io.StringIO(newline="")
         writer = csv.writer(output)
-        writer.writerow(_FIELDS)
+        extended = bool(terms) or any(entry["key"].startswith("@line:") for entry in report["entries"])
+        writer.writerow(_STABLE_FIELDS if extended else _FIELDS)
         for entry in report["entries"]:
-            writer.writerow([entry[field] for field in ("key", "scene", "source", "translation")])
+            columns = [entry[field] for field in ("key", "scene", "source", "translation")]
+            if extended:
+                columns.extend([language, entry["context"],
+                                "review" if entry["review"] else ("migrate" if entry["migration"] else "")])
+            writer.writerow(columns)
+        for term, value in sorted(terms.items()):
+            writer.writerow(["@term:" + sha256(term.encode()).hexdigest()[:24], language, term, value, language, "", ""])
+        payload = output.getvalue().encode("utf-8-sig")
+        if len(payload) > _MAX_CSV:
+            issue("error", "TRANSLATION_CSV_LIMIT", "译文表超过导入容量，未写入文件。")
+            report["passed"] = False
+            return report
         try:
-            _write_atomic(Path(export).absolute(), output.getvalue().encode("utf-8-sig"),
+            _write_atomic(Path(export).absolute(), payload,
                           replace=False, guard=validate_revision)
         except FileExistsError:
             issue("error", "CSV_ALREADY_EXISTS", "Choose a new CSV file name.")
@@ -303,6 +375,10 @@ def localize(project, language, *, export=None, import_csv=None, apply=False, ex
             return report
         selected.parent.mkdir(parents=True, exist_ok=True)
         payload = ("-- Caesura Studio line translations\nreturn " + _dictionary_lua(dictionary) + "\n").encode("utf-8")
+        if len(payload) > _MAX_FILE:
+            issue("error", "LANGUAGE_SIZE_LIMIT", "译文超过语言文件的大小上限。")
+            report["passed"] = False
+            return report
         _write_atomic(selected, payload, replace=True, guard=validate_revision)
         report["applied"] = True
     return report

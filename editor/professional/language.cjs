@@ -112,7 +112,8 @@ function checkSemantics(source, data) {
     if (!Array.isArray(data.cast)) throw unavailable()
     for (const role of data.cast) {
       if (!span(role) || typeof role.cmd !== 'string' || !Number.isSafeInteger(role.token) || role.token < 0) throw unavailable()
-      for (const part of [role.speaker,role.text,role.portrait,role.voice]) {
+      for (const part of [role.speaker,role.text,role.portrait,role.voice,role.lineId,
+        role.voiceEn,role.voiceJa,role.voiceZh]) {
         if (part !== undefined && (!span(part) || typeof part.field !== 'string' ||
             bytes.toString('utf8',part.start,part.end) !== part.expected)) throw unavailable()
       }
@@ -127,7 +128,8 @@ function checkSemantics(source, data) {
           !Number.isSafeInteger(token) || token < 0 || typeof cmd !== 'string' ||
           (kind !== 'tokens' && (typeof expected !== 'string' || bytes.toString('utf8', start, end) !== expected))) throw unavailable()
       if (kind === 'definitions' && (typeof row.name !== 'string' || row.name !== expected)) throw unavailable()
-      if (kind === 'edges') for (const part of [row.caption,row.condition]) {
+      if (kind === 'edges' && row.lineId !== undefined && typeof row.lineId?.field !== 'string') throw unavailable()
+      if (kind === 'edges') for (const part of [row.caption,row.condition,row.lineId]) {
         if (part !== undefined && (!span(part) ||
             bytes.toString('utf8',part.start,part.end) !== part.expected)) throw unavailable()
       }

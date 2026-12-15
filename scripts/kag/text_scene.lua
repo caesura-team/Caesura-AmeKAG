@@ -429,7 +429,7 @@ function TextScene.prepare_restore(snapshot)
             or not utf8.len(entry.src) or (entry.kind ~= "ch" and entry.kind ~= "text") then
             error("Invalid saved page source",0)
         end
-        for _,key in ipairs({"scene","speaker"}) do
+        for _,key in ipairs({"scene","speaker","line_id"}) do
             if entry[key]~=nil and (type(entry[key])~="string" or not utf8.len(entry[key])) then
                 error("Invalid saved page "..key,0)
             end

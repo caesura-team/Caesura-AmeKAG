@@ -82,7 +82,8 @@ for _, scene in ipairs(input.scenes) do
             end
             for _, pair in ipairs(token.params or {}) do
                 local key, value = pair[1], pair[2]
-                if (key == "storage" or key == "path" or key == "file" or key == "sprite" or key == "voice")
+                if (key == "storage" or key == "path" or key == "file" or key == "sprite" or key == "voice"
+                    or key == "voicefile" or key == "voice_zh" or key == "voice_en" or key == "voice_ja")
                     and type(value) == "string" and fold(value) == input.asset
                     and not handled[index .. ":" .. tostring(key)] then
                     uncertain(token, "unresolved_media_command")

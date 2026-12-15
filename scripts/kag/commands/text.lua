@@ -199,7 +199,7 @@ local function _drawMessage(ctx, entry, yOverride)
 
     -- Localization pipeline (same as the handlers): per-line translation
     -- then {key} token expansion, before markup parsing.
-    local message = require("i18n").localize(entry.src, entry.scene)
+    local message = require("i18n").localize(entry.src, entry.scene, entry.line_id)
     local spans, plain = nil, message
     if message:find("{", 1, true) then
         local parsed = TextLayout.parse_markup(message)
@@ -354,15 +354,20 @@ local input_layer_serial = 0
 local schema = require("kag.schema")
 schema.define("ch", {
     _meta = { category = "text", blocking = true, desc = "KAG3-compatible ch command" },
+    line_id = { type = "string", desc = "Stable localization identifier for this line" },
     name   = { type = "string", default = "", aliases = {"character"} },
     text   = { type = "string", default = "", interpolate = true, aliases = {"message"} },
     voice  = { type = "string", default = "", aliases = {"voicefile"} },
+    voice_zh = {type="string", desc="Chinese voice override"},
+    voice_en = {type="string", desc="English voice override"},
+    voice_ja = {type="string", desc="Japanese voice override"},
     sprite = { type = "string" },  -- no default: "" is truthy and would shadow storage/file
     max_width = { type = "number", default = 0, min = 0, max = 4096 },
     chars_per_line = { type = "number", default = 0, min = 0, max = 512 },
 })
 schema.define("text", {
     _meta = { category = "text", blocking = false, desc = "KAG3-compatible text command" },
+    line_id = { type = "string", desc = "Stable localization identifier for this line" },
     text = { type = "string", default = "", interpolate = true, aliases = {"message","content"} },
     fade_time = { type = "number", default = 0, min = 0, max = 30000 },
     fade = { type = "number", default = 0, min = 0, max = 30000 },
@@ -408,7 +413,7 @@ schema.define("s", {
     ms = { type = "number", default = 250, min = 0, max = 60000 },
 })
 
-function TextCommands.push_backlog(ctx, speaker, text, voiceFile, src)
+function TextCommands.push_backlog(ctx, speaker, text, voiceFile, src, line_id)
     ctx.backlog = ctx.backlog or {}
     local entry = {
         name        = speaker or "",
@@ -421,6 +426,7 @@ function TextCommands.push_backlog(ctx, speaker, text, voiceFile, src)
         -- Pre-localize message: the language hot-switch redraw re-localizes
         -- the backlog from this source (entries without src keep their text).
         src         = src,
+        line_id     = line_id,
     }
     table.insert(ctx.backlog, entry)
 
@@ -703,7 +709,7 @@ function TextCommands.ch(ctx, params)
     -- then {key} token expansion — applied BEFORE markup parsing so the
     -- translated string may itself carry {color}/{size}/{b}/{i} markup.
     if #message > 0 then
-        message = require("i18n").localize(message, ctx.current_scene)
+        message = require("i18n").localize(message, ctx.current_scene, params.line_id)
     end
 
     local nvl = ctx.nvl_mode == true
@@ -763,7 +769,9 @@ function TextCommands.ch(ctx, params)
     -- Accessibility: with cc_mode enabled the CURRENT line becomes the
     -- closed-caption text (drawn at a fixed bottom position by
     -- kag_runner.render) while a voice line is on screen.
-    local voiceFile = params.voice or params.voicefile or ""
+    local locale = require("i18n").current
+    local override = (locale=="zh" or locale=="en" or locale=="ja") and params["voice_"..locale]
+    local voiceFile = (type(override)=="string" and override~="" and override) or params.voice or params.voicefile or ""
     if #voiceFile > 0 then
         -- Closed captions: with cc_mode enabled the voiced line becomes
         -- the standing caption until the next voiced (or voiceless) line.
@@ -776,6 +784,7 @@ function TextCommands.ch(ctx, params)
                 speaker = speaker, text = plain,
                 -- Pre-localize source for the hot-switch redraw.
                 src = src_message,
+                line_id = params.line_id,
                 scene = ctx.current_scene or ctx.currentScene or "",
             }
         end
@@ -824,7 +833,7 @@ function TextCommands.ch(ctx, params)
     end
 
     -- Store in backlog (src = pre-localize message for hot-switch redraw)
-    TextCommands.push_backlog(ctx, speaker, plain, voiceFile, src_message)
+    TextCommands.push_backlog(ctx, speaker, plain, voiceFile, src_message, params.line_id)
 
     -- Set up message layer if needed
     local msgNode = layers.get("message")
@@ -897,6 +906,7 @@ function TextCommands.ch(ctx, params)
     local entry = {
         kind = "ch",
         src = src_message,
+        line_id = params.line_id,
         scene = ctx.current_scene or ctx.currentScene or "",
         speaker = speaker,
         opts = {
@@ -935,7 +945,7 @@ function TextCommands.text(ctx, params)
 
     -- Localization pipeline (same as [ch]): per-line translation first,
     -- then {key} token expansion, before markup parsing.
-    message = require("i18n").localize(message, ctx.current_scene)
+    message = require("i18n").localize(message, ctx.current_scene, params.line_id)
 
     -- Neo-Genesis inline markup (see [ch]): spans for drawing, plain for
     -- backlog / reveal.
@@ -945,7 +955,7 @@ function TextCommands.text(ctx, params)
         spans, plain = parsed.spans, parsed.plain
     end
 
-    TextCommands.push_backlog(ctx, "", plain, src_message)
+    TextCommands.push_backlog(ctx, "", plain, "", src_message, params.line_id)
 
     local nvl = ctx.nvl_mode == true
     if not nvl then
@@ -974,6 +984,7 @@ function TextCommands.text(ctx, params)
     local entry = {
         kind = "text",
         src = src_message,
+        line_id = params.line_id,
         scene = ctx.current_scene or ctx.currentScene or "",
         speaker = "",
         opts = {
@@ -1455,6 +1466,7 @@ Future enhancement: extract to a standalone ChoiceController Lua class if comple
 -- lacked schema contracts).
 schema.define("button", {
     _meta = { category = "text", blocking = false, desc = "register a choice button label ([endbutton] draws it)" },
+    line_id = { type = "string", desc = "Stable localization identifier for this option" },
     text = { type = "string", default = "", interpolate = true, aliases = {"caption"} },
     caption = { type = "string" },
     target = { type = "string" },
@@ -1488,7 +1500,7 @@ function TextCommands.button(ctx, params)
     -- and hit-testing use the localized label. [sel] (KAG3 alias) shares
     -- this handler.
     if #text > 0 then
-        text = require("i18n").localize(text, ctx.current_scene)
+        text = require("i18n").localize(text, ctx.current_scene, params.line_id)
     end
     -- bare [button *route_a text="..."] -> params[1] as target
     -- (consistency with jump/call/link -- audit)
@@ -1507,6 +1519,7 @@ function TextCommands.button(ctx, params)
         text = text, target = target or "", cond = params.cond,
         -- Pre-localize label source for the hot-switch redraw.
         src = src_text,
+        line_id = params.line_id,
         scene = ctx.current_scene or ctx.currentScene or "",
         x = params.x,
     })
@@ -1708,7 +1721,7 @@ function TextCommands.relocalize_backlog(ctx)
     for _, entry in ipairs(bl) do
         if type(entry.src) == "string" and #entry.src > 0 then
             entry.text = i18nMod.localize(
-                entry.src, entry.scene or ctx.current_scene)
+                entry.src, entry.scene or ctx.current_scene, entry.line_id)
         end
     end
     return true
@@ -1724,7 +1737,7 @@ function TextCommands._relocalizeChoices(ctx)
         for _, choice in ipairs(staging) do
             if type(choice.src) == "string" and #choice.src > 0 then
                 choice.text = i18nMod.localize(
-                    choice.src, choice.scene or ctx.current_scene)
+                    choice.src, choice.scene or ctx.current_scene, choice.line_id)
             end
         end
     end
@@ -1733,7 +1746,7 @@ function TextCommands._relocalizeChoices(ctx)
         for _, choice in ipairs(active) do
             if type(choice.src) == "string" and #choice.src > 0 then
                 choice.text = i18nMod.localize(
-                    choice.src, choice.scene or ctx.current_scene)
+                    choice.src, choice.scene or ctx.current_scene, choice.line_id)
             end
         end
         _renderChoices(ctx, active)
@@ -1748,7 +1761,7 @@ function TextCommands._relocalizeCC(ctx)
         return
     end
     local localized = require("i18n").localize(
-        cc.src, cc.scene or ctx.current_scene)
+        cc.src, cc.scene or ctx.current_scene, cc.line_id)
     local plain = localized
     if localized:find("{", 1, true) then
         plain = TextLayout.parse_markup(localized).plain

@@ -6,12 +6,14 @@ export type Edge = Literal & {
   mode: 'label' | 'file' | 'dynamic' | 'invalid'; name?: string; path?: string; conditional?: boolean
   caption?: Pick<Literal,'start'|'end'|'expected'>
   condition?: Pick<Literal,'start'|'end'|'expected'>
+  lineId?: Param
 }
 export type Asset = Literal & { field: string; path: string; mode: 'static' | 'dynamic' | 'invalid' }
 export type Param = Pick<Literal, 'start' | 'end' | 'expected'> & { field: string }
 export type CastLine = Span & {
   from: string | null; opaque?: boolean
   speaker?: Param; text?: Param; portrait?: Param; voice?: Param
+  lineId?: Param; voiceEn?: Param; voiceJa?: Param; voiceZh?: Param
 }
 export type Issue = Literal & { kind: string; from: string | null }
 export type Semantics = {

@@ -507,9 +507,11 @@ document.getElementById('auto').addEventListener('click', () => {
 const backlogEl = document.getElementById('backlog')
 const backlogCount = document.getElementById('backlog-count')
 let lastBacklogLen = -1
+let lastBacklog
 const syncBacklog = () => {
   const bl = player.core.backlog
-  if (bl.length === lastBacklogLen) return
+  if (bl === lastBacklog && bl.length === lastBacklogLen) return
+  lastBacklog = bl
   lastBacklogLen = bl.length
   backlogCount.textContent = String(bl.length)
   backlogEl.textContent = ''

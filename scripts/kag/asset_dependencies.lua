@@ -120,7 +120,11 @@ function M.collect(tokens, scene)
                     local path,field=first(params,{"storage","file"})
                     add(path,field,true)
                 else add(sprite,"sprite",true) end
-                add(params.voice,"voice",true)
+                if params.voice ~= nil then add(params.voice,"voice",true)
+                else add(params.voicefile,"voicefile",true) end
+                for _,field in ipairs({"voice_zh","voice_en","voice_ja"}) do
+                    add(params[field],field,true)
+                end
             elseif command=="sprite_swap" and specs then
                 add(params.sprite,"sprite")
             elseif command=="csp" and specs then

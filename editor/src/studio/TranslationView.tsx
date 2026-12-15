@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { request, type StudioBridge, type StudioResult, type StudioTranslationReport } from './bridge'
+import { request, type StudioBridge, type StudioResult, type StudioTranslationReport, type StudioWorkspace } from './bridge'
+import { DialogueTools } from './localization/DialogueTools'
+import type { Propose } from './navigation/proposal'
+import type { StoryIndex } from './navigation/useStoryIndex'
+
+type Detail = StudioTranslationReport['entries'][number] & {
+  context?:string; review?:boolean; migration?:boolean
+}
+type LocalizedReport = Omit<StudioTranslationReport,'entries'> & {
+  entries:Detail[]
+  terms?:{source:string;translation:string}[]
+}
 
 type Operation = 'lint' | 'export' | 'preview' | 'apply'
 const progress: Record<Operation, string> = {
@@ -15,11 +26,16 @@ function validLocale(value: string): boolean {
   return /^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(value) && !/^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i.test(value)
 }
 
-export function TranslationView({ bridge, sessionId, onClose }: {
+export function TranslationView({ bridge, sessionId, onClose, project, index, onPropose, onNavigate }: {
   bridge: StudioBridge
   sessionId: string
   onClose: () => void
+  project?:StudioWorkspace
+  index?:StoryIndex
+  onPropose?:Propose
+  onNavigate?:(path:string,source:string,start:number) => void
 }) {
+  const [dialogue,setDialogue] = useState(false)
   const [language, setLanguage] = useState('en')
   const [inputLanguage, setInputLanguage] = useState('en')
   const [generation, setGeneration] = useState(0)
@@ -29,6 +45,7 @@ export function TranslationView({ bridge, sessionId, onClose }: {
   const [missingOnly, setMissingOnly] = useState(false)
   const [changedOnly, setChangedOnly] = useState(true)
   const [page, setPage] = useState(0)
+  const [issueLimit, setIssueLimit] = useState(40)
   const [message, setMessage] = useState<string>()
   const [error, setError] = useState<string>()
   const lifetime = useRef(0)
@@ -83,6 +100,7 @@ export function TranslationView({ bridge, sessionId, onClose }: {
     setMissingOnly(false)
     setChangedOnly(true)
     setPage(0)
+    setIssueLimit(40)
     setLanguage(value)
     setGeneration((count) => count + 1)
   }
@@ -124,12 +142,12 @@ export function TranslationView({ bridge, sessionId, onClose }: {
   }
 
   const existing = useMemo(() => new Map(current?.entries.map((entry) => [entry.key, entry.translation])), [current])
-  const report = review ?? current
+  const report:LocalizedReport|undefined = review ?? current
   const all = report?.entries ?? []
   const missing = all.filter((entry) => entry.status === 'missing').length
   const unproven = all.filter((entry) => entry.status === 'unproven').length
   const visible = all.filter((entry) => (!missingOnly || entry.status !== 'translated')
-    && (!review || !changedOnly || (entry.previous ?? existing.get(entry.key) ?? '') !== entry.translation))
+    && (!review || !changedOnly || entry.migration || entry.review || (entry.previous ?? existing.get(entry.key) ?? '') !== entry.translation))
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE))
   const disabled = !!operation || inputLanguage.trim() !== language
   const close = () => { if (running.current !== 'apply') onClose() }
@@ -149,6 +167,9 @@ export function TranslationView({ bridge, sessionId, onClose }: {
             <option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option>
           </datalist>
           <button type="submit" disabled={!!operation}>检查语种</button>
+          {project?.sessionId === sessionId && index?.supported && onPropose && onNavigate &&
+            <button type="button" aria-expanded={dialogue} disabled={disabled} onClick={() => setDialogue(!dialogue)}>
+              台词标识与配音</button>}
           {bridge.localizeExport && <button type="button" disabled={disabled} onClick={() => {
             void run('export', () => bridge.localizeExport!(sessionId, language), (value) => {
               if (value) setMessage('CSV 已导出到 ' + value.output)
@@ -159,11 +180,22 @@ export function TranslationView({ bridge, sessionId, onClose }: {
             disabled={disabled || !review?.passed || review.applied || !review.revision} onClick={applyReview}>应用已审阅翻译</button>}
         </form>
 
+        {dialogue && !disabled && index && onPropose && onNavigate && (index.view ?
+          <DialogueTools key={index.view.generation + ':' + language} bridge={bridge} index={index} view={index.view}
+            session={sessionId} language={language} propose={onPropose} navigate={onNavigate} /> :
+          <p role="status">{index.error ?? '正在读取台词标识…'}</p>)}
         {operation && <p role="status">{progress[operation]}</p>}
         {message && <p role="status">{message}</p>}
         {error && <p role="alert" className="studio-error">{error}</p>}
         {report && (
           <>
+            <details>
+              <summary>术语表与迁移 · {report.terms?.length ?? 0} 个术语</summary>
+              <p>在导出的 CSV 末尾加入术语行，Key 填写唯一的 @term:名称，Scene 填写 {language}，
+                Source 与 Translation 分别填写原词和统一译法。Language 栏存在时应与目标语种一致。</p>
+              <p>原文变化或旧译文有歧义时，请核对标识、角色与场景，逐条填写译文并将 Review 设为 confirmed。</p>
+              {report.terms?.map(term => <p key={term.source}>{term.source} · {term.translation}</p>)}
+            </details>
             <div className="studio-translation-toolbar">
               <code>{report.targetPath}</code>
               <span>缺译 {missing} 条</span>
@@ -178,11 +210,16 @@ export function TranslationView({ bridge, sessionId, onClose }: {
             </div>
             {report.issues.length > 0 && (
               <ul className="studio-translation-issues" aria-label="译文问题">
-                {report.issues.map((issue, index) => (
+                {report.issues.slice(0,issueLimit).map((issue, index) => (
                   <li key={issue.code + ':' + index} className={issue.severity === 'error' ? 'studio-error' : 'studio-warning'}>
                     {issue.scene && <span>{issue.scene} · </span>}{issue.message} <code>{issue.code}</code>
                   </li>
                 ))}
+                {report.issues.length > issueLimit && <li>
+                  <button type="button" onClick={() => setIssueLimit(value => value + 40)}>
+                    显示更多问题 · 还有 {report.issues.length - issueLimit} 项
+                  </button>
+                </li>}
               </ul>
             )}
             {visible.length === 0 ? <p>没有符合条件的译文条目。</p> : (
@@ -198,11 +235,16 @@ export function TranslationView({ bridge, sessionId, onClose }: {
                       const previous = entry.previous ?? existing.get(entry.key) ?? ''
                       return (
                         <tr key={entry.key} data-changed={review ? previous !== entry.translation : undefined}>
-                          <td title={entry.key}>{entry.scene}</td>
+                          <td title={entry.key}>{entry.scene}
+                            {entry.context && <small>{entry.context}</small>}
+                            {entry.key.startsWith('@line:') && <small>{entry.key.slice(6)}</small>}
+                          </td>
                           <td>{entry.source}</td>
                           {review && <td>{previous || '—'}</td>}
-                          <td>{entry.translation || '—'}</td>
-                          <td>{statuses[entry.status]}</td>
+                          <td>{entry.translation || '—'}
+                            {!review && entry.review && entry.previous && <small>原译文 · {entry.previous}</small>}
+                          </td>
+                          <td>{entry.review ? '需复核' : entry.migration ? '可迁移' : statuses[entry.status]}</td>
                         </tr>
                       )
                     })}
