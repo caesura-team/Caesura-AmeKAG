@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Run one local desktop startup diagnostic. Never produces a release receipt."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(ROOT / "tests/scripts")]
 from ci_package_lane import _execute, _new_work
 from package_verification import _sha256_file
 from run_validation import _git, _validate_environment, _variables
 from validation_sanitizer import plain_path
+from test_packaged_startup_cli import CASES, observe
 
 DRIVER = ROOT / "tests/scripts/test_packaged_startup_cli.py"
 TARGET = "CaesuraAmeKAG"
@@ -29,16 +30,19 @@ def _plain_log(path):
     return path
 
 
+def _read_log(path):
+    with _plain_log(path).open("rb") as source:
+        raw = source.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise ValueError(f"Startup diagnostic exceeds 1 MiB: {path}")
+    return raw
+
+
 def _cases(work, streams):
     # Read only the selected driver's bounded report and its named raw streams.
     # Never glob through unrelated logs or use a path supplied by the report.
-    report = _plain_log(work / "startup/report.json")
-    with report.open("rb") as source:
-        raw = source.read(1024 * 1024 + 1)
-    if len(raw) > 1024 * 1024:
-        raise ValueError("Startup report exceeds 1 MiB")
-    rows = json.loads(raw)
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 512:
+    rows = json.loads(_read_log(work / "startup/report.json"))
+    if not isinstance(rows, list) or not 1 <= len(rows) <= len(CASES):
         raise ValueError("Expected named startup cases")
     cases = {}
     for row in rows:
@@ -46,14 +50,26 @@ def _cases(work, streams):
             raise ValueError("Invalid startup case")
         name = row.get("name")
         passed, timed = row.get("passed"), row.get("timed_out")
-        if (not isinstance(name, str) or not re.fullmatch("[a-z][a-z0-9-]{0,79}", name)
+        if (not isinstance(name, str) or name not in CASES
                 or name in cases or type(passed) is not bool or type(timed) is not bool
                 or (timed and (passed or row.get("exit_code") is not None))
                 or (not timed and type(row.get("exit_code")) is not int)):
             raise ValueError("Invalid startup case name or outcome")
+        raw = {}
         for channel in ("stdout", "stderr"):
             relative = f"startup/{name}/{channel}.log"
             streams[relative] = _sha256_file(_plain_log(work / relative))
+            if passed:
+                raw[channel] = _read_log(work / relative)
+                if hashlib.sha256(raw[channel]).hexdigest() != streams[relative]:
+                    raise ValueError(f"Startup stream changed: {relative}")
+        if passed:
+            # Never promote a reported failure. Verify a success against the
+            # required exit, boot markers, ping and diagnostic from this case.
+            observed = observe(name, row["exit_code"], **raw)
+            passed = observed["passed"] and row.get("ping") is observed["ping"] and row.get("loaded") == observed["loaded"]
+            if not passed:
+                print(f"Startup report disagrees with the required outcome: {name}", file=sys.stderr)
         cases[name] = dict(name=name, passed=passed, timed_out=timed, exit_code=row.get("exit_code"))
     return list(cases.values())
 
@@ -90,6 +106,8 @@ def _run(args, work, summary, commands, streams):
         raise ValueError(f"Startup exited with {code} without complete evidence, see commands/startup.stderr.log") from error
     if any(case["timed_out"] for case in cases):
         summary["result"] = "timed_out"
+    elif missing := CASES.keys() - {case["name"] for case in cases}:
+        raise ValueError("Missing startup cases: " + ", ".join(sorted(missing)))
     elif code == 0 and all(case["passed"] for case in cases):
         if summary["engine_sha256"] != _sha256_file(engine) or summary["driver_sha256"] != _sha256_file(DRIVER):
             raise ValueError("Engine or test driver changed during the check")
@@ -118,7 +136,8 @@ def _finish(work, summary, commands, streams):
         archive.writestr("diagnostic.json", data)
         archive.writestr("streams.sha256", "".join(f"{sha}  {key}\n" for key, sha in sorted(streams.items())))
     cases = summary["cases"]
-    print(f"Local diagnostic only: {summary['result']} ({sum(r['passed'] for r in cases)}/{len(cases)} cases)")
+    print(f"Local diagnostic only: {summary['result']} "
+          f"({sum(r['passed'] for r in cases)}/{len(cases)} reported, {len(CASES)} required)")
     for row in cases:
         if not row["passed"]:
             print(f"First failing case: startup/{row['name']}/stderr.log", file=sys.stderr)
@@ -150,7 +169,7 @@ def main(argv=None):
         streams = {}
         summary = dict(scope=args.check, release_eligible=False, platform=PLATFORM,
                        target=TARGET, input="build" if args.build_dir else "existing",
-                       configuration=args.config, commands=[], cases=[], result="failed")
+                       configuration=args.config, commands=[], expected_cases=len(CASES), cases=[], result="failed")
         try:
             _run(args, work, summary, commands, streams)
         except subprocess.TimeoutExpired as error:

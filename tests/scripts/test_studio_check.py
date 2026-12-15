@@ -13,9 +13,10 @@ from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "scripts")]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "scripts"), str(ROOT / "tests/scripts")]
 import studio_check
 import ci_package_lane
+from test_packaged_startup_cli import CASES
 
 
 class StudioCheck(unittest.TestCase):
@@ -41,14 +42,23 @@ class StudioCheck(unittest.TestCase):
         stdout.write(b"stdout\n")
         stderr.write(self.raw)
         if "--build" not in argv:
-            case = self.logs / "kit-empty"
-            case.mkdir(parents=True)
-            (case / "stdout.log").write_bytes(self.raw)
-            (case / "stderr.log").write_bytes(b"")
+            rows = []
+            for name, expected in CASES.items():
+                case = self.logs / name
+                case.mkdir(parents=True)
+                ping = expected.error is None
+                loaded = ([expected.marker + "_CONFIG", expected.marker + "_KAG"] if expected.marker else [])
+                out = self.raw + (b'{"id":101,"result":"ok"}\n' if ping else b"")
+                (case / "stdout.log").write_bytes(out)
+                diagnostic = "\n".join(loaded)
+                if expected.error:
+                    diagnostic = ("[main] ERROR: Missing required startup script: /test/" + expected.error
+                                  if expected.error.startswith("scripts/") else "[main] ERROR: " + expected.error + ".")
+                (case / "stderr.log").write_text(diagnostic, encoding="utf-8")
+                rows.append(dict(name=name, passed=True, timed_out=False, exit_code=0 if ping else 1,
+                                 ping=ping, loaded=loaded, cwd=str(self.root)))
             (self.logs / "private.log").write_bytes(self.raw)
-            (self.logs / "report.json").write_text(json.dumps([
-                {"name": case.name, "passed": True, "timed_out": False, "exit_code": 0, "cwd": str(self.root)}
-            ]), encoding="utf-8")
+            (self.logs / "report.json").write_text(json.dumps(rows), encoding="utf-8")
         return 0
 
     def report(self):
@@ -74,9 +84,75 @@ class StudioCheck(unittest.TestCase):
         info = self.report()
         self.assertEqual(info["result"], "ok")
         self.assertEqual(info["engine_sha256"], hashlib.sha256(self.engine.read_bytes()).hexdigest())
-        self.assertEqual([case["name"] for case in info["cases"]], ["kit-empty"])
+        self.assertEqual([case["name"] for case in info["cases"]], list(CASES))
         self.assertNotIn("private.log", self.streams)
-        self.assertIn(hashlib.sha256(self.raw).hexdigest() + "  startup/kit-empty/stdout.log", self.streams)
+        digest = hashlib.sha256((self.logs / "kit-empty/stdout.log").read_bytes()).hexdigest()
+        self.assertIn(digest + "  startup/kit-empty/stdout.log", self.streams)
+
+    def alter_report(self, transform):
+        def changed(*args):
+            self.command(*args)
+            report = self.logs / "report.json"
+            original = json.loads(report.read_bytes())
+            report.write_text(json.dumps(transform(original)), encoding="utf-8")
+            return 0
+        self.assertNotEqual(self.invoke("--engine", self.engine, run=changed), 0)
+        result = self.report()
+        self.assertEqual(result["result"], "failed")
+        return result
+
+    def test_zero_driver_exit_and_one_passing_case_do_not_cover_the_matrix(self):
+        result = self.alter_report(lambda rows: [row for row in rows if row["name"] == "kit-empty"])
+        self.assertEqual([case["name"] for case in result["cases"]], ["kit-empty"])
+
+    def test_passing_flag_cannot_override_a_bad_success_exit_code(self):
+        def corrupt(rows):
+            next(row for row in rows if row["name"] == "kit-empty")["exit_code"] = 23
+            return rows
+        result = self.alter_report(corrupt)
+        case = next(row for row in result["cases"] if row["name"] == "kit-empty")
+        self.assertFalse(case["passed"])
+        self.assertEqual(case["exit_code"], 23)
+
+    def test_missing_bootstrap_must_fail_even_if_its_message_was_printed(self):
+        def corrupt(rows):
+            next(row for row in rows if row["name"] == "game-missing-init")["exit_code"] = 0
+            return rows
+        self.alter_report(corrupt)
+
+    def test_matching_count_cannot_substitute_an_unrelated_case(self):
+        def corrupt(rows):
+            (self.logs / "kit-empty").rename(self.logs / "unknown-case")
+            next(row for row in rows if row["name"] == "kit-empty")["name"] = "unknown-case"
+            return rows
+        self.alter_report(corrupt)
+        self.assertNotIn("unknown-case", self.streams)
+
+    def test_a_crashed_process_is_not_an_expected_refusal(self):
+        def corrupt(rows):
+            next(row for row in rows if row["name"] == "game-missing-init")["exit_code"] = -11
+            return rows
+        self.alter_report(corrupt)
+
+    def test_an_unrelated_error_mentioning_the_script_is_not_a_refusal(self):
+        def corrupt(rows):
+            (self.logs / "kit-missing-init/stderr.log").write_bytes(b"probe: scripts/kag/init.lua\n")
+            return rows
+        self.alter_report(corrupt)
+
+    def test_recompute_claimed_success_from_raw_engine_streams(self):
+        def corrupt(rows):
+            (self.logs / "kit-empty/stderr.log").write_bytes(b"DECOY_CONFIG\nDECOY_KAG")
+            return rows
+        result = self.alter_report(corrupt)
+        self.assertFalse(next(row["passed"] for row in result["cases"] if row["name"] == "kit-empty"))
+        self.assertEqual((self.logs / "kit-empty/stderr.log").read_bytes(), b"DECOY_CONFIG\nDECOY_KAG")
+
+    def test_reported_failure_remains_a_failure_when_the_raw_streams_look_correct(self):
+        def corrupt(rows):
+            next(row for row in rows if row["name"] == "explicit")["passed"] = False
+            return rows
+        self.alter_report(corrupt)
 
     def build(self, multi):
         build = self.root / "build"
