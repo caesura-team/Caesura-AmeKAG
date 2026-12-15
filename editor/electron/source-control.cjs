@@ -24,7 +24,7 @@ const utf8 = bytes => {
   } catch { throw bad('无法查看二进制或非 UTF-8 文件。') }
 }
 const fields = Object.freeze({
-  status: [], diff: ['revision', 'path', 'staged'], stage: ['revision', 'path'],
+  status: [], diff: ['revision', 'path', 'staged'], scenes: ['revision', 'path', 'staged'], stage: ['revision', 'path'],
   unstage: ['revision', 'path'], review: ['revision', 'message'], commit: ['ticket'],
 })
 
@@ -241,15 +241,19 @@ class Repository {
     for (const record of report.toString().split('\0')) {
       if (!record) continue
       const row = /^1 (.)(.) (\S+) ([0-7]+) ([0-7]+) ([0-7]+) ([0-9a-f]+) ([0-9a-f]+) ([\s\S]+)$/.exec(record)
-      if (!row && !record.startsWith('? ')) {
+      // Unmerged v2 records contain three index stages and one worktree
+      // mode. Keep the repository locked even when the path is not exposed.
+      const merge = /^u (DD|AU|UD|UA|DU|AA|UU) (\S+) ([0-7]{6}) ([0-7]{6}) ([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([\s\S]+)$/.exec(record)
+      if (merge) this.readOnly = '存在未解决的 Git 冲突。请在外部客户端完成合并并刷新。'
+      if (!row && !merge && !record.startsWith('? ')) {
         this.readOnly = '请先在 Git 中处理冲突或特殊索引。'
         hiddenStaged++
         continue
       }
-      const name = row ? row[9] : record.slice(2)
-      const x = row ? row[1] : '.', y = row ? row[2] : '?'
-      const deleted = y === 'D' || (x === 'D' && y === '.')
-      const modes = row ? row.slice(4, 7) : []
+      const name = row ? row[9] : merge ? merge[10] : record.slice(2)
+      const x = row ? row[1] : '.', y = row ? row[2] : merge ? 'U' : '?'
+      const deleted = merge ? merge[6] === '000000' : y === 'D' || (x === 'D' && y === '.')
+      const modes = row ? row.slice(4, 7) : merge ? merge.slice(3,7) : []
       const shown = scriptName(name) && !name.includes('\ufffd') && (deleted || this.documents.has(name)) &&
         modes.every(mode => ['000000', '100644', '100755'].includes(mode))
       if (!shown) {
@@ -259,13 +263,15 @@ class Repository {
       }
       if (this.rows.size >= maxPaths) throw bad('脚本变更过多，请在 Git 中分批处理。')
       if (x !== '.') staged.push({ path: name, status: x })
-      if (y !== '.') working.push({ path: name, status: y })
+      if (y !== '.') working.push({ path: name, status: y, ...(merge && {conflict:merge[1]}) })
       if (!deleted && y !== '.') {
         const stat = await fs.lstat(path.join(this.root, name), { bigint: true })
         hash.update([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(':'))
       }
       const old = this.rows.get(name) ?? {}
-      this.rows.set(name, { ...old, ...(row ? { original: row[7], mode: row[4] } : {}), untracked: !row })
+      this.rows.set(name, { ...old, ...(row && { original:row[7], indexed:row[8], mode:row[4] }),
+        ...(merge && {original:merge[7],ours:merge[8],theirs:merge[9],conflict:merge[1]}),
+        untracked:!row && !merge, deleted })
     }
     if (hiddenStaged) this.commitBlocked = '暂存区含有未在此列出的文件，请先在外部 Git 中处理。'
     this.report = { kind: 'status', revision: hash.digest('hex'), head: this.head, branch: this.branch,
@@ -286,6 +292,28 @@ class Repository {
     if (/^Binary files /m.test(patch)) throw bad('暂不支持二进制差异。')
     if (!patch) throw changed()
     return patch
+  }
+
+  async scenes(name, staged) {
+    const group = staged ? this.report.staged : this.report.working
+    if (!/\.ks$/i.test(name) || !group.some(item => item.path === name)) throw changed()
+    const row = this.rows.get(name)
+    const blob = async oid => {
+      if (!oid || /^0{40}$/.test(oid)) return ''
+      if (!hex.test(oid)) throw invalid()
+      // Only read the blob Git just reported. A caller can never supply a
+      // revision expression, external diff driver, filename or config here.
+      return utf8(await this.git(['cat-file','blob',oid]))
+    }
+    const before = await blob(staged || row.conflict ? row.original : row.indexed)
+    const after = staged ? await blob(row.indexed) : row.deleted ? '' : utf8(await this.disk(name))
+    const sides = row.conflict ? {
+      conflict:row.conflict,ours:await blob(row.ours),theirs:await blob(row.theirs),
+    } : {}
+    const revision = this.report.revision
+    await this.checkCurrent()
+    if ((await this.status()).revision !== revision) throw changed()
+    return {kind:'scenes',path:name,staged,revision,before,after,...sides}
   }
 
   async checkCurrent() {
@@ -438,7 +466,7 @@ class SourceControl {
     const { root } = workspace
     const action = input.action
     const reviewed = session.review
-    if (action !== 'diff') session.review = null
+    if (action !== 'diff' && action !== 'scenes') session.review = null
     if (action === 'commit' && (!reviewed || reviewed.ticket !== input.ticket)) throw changed()
     if (!path.isAbsolute(root) || /^[\\/]{2}/.test(root) || path.relative(root, await fs.realpath(root)) ||
         !(await inspect(path.join(root, '.git')))?.isDirectory()) return unavailable(scriptsOnly)
@@ -452,6 +480,7 @@ class SourceControl {
       const status = await repo.status()
       if (action === 'status') return status
       if (action !== 'commit' && input.revision !== status.revision) throw changed()
+      if (action === 'scenes') return await repo.scenes(input.path,input.staged)
       if (action === 'diff') {
         const patch = await repo.patch(input.path, input.staged)
         return { kind: 'diff', path: input.path, staged: input.staged, patch }

@@ -22,6 +22,40 @@
 .scm-row .scm-flag { font: 12px var(--scm-code); color: var(--warning) }
 .scm-row:is([data-state="A"], [data-state="?"]) .scm-flag { color: var(--success) }
 .scm-row[data-state="D"] .scm-flag { color: var(--danger) }
+.scm-row[data-state="U"] .scm-flag { color: var(--danger); white-space: nowrap; }
+.studio-scm .scm-handoff-button { margin: 4px 10px 10px; }
+.studio-scm .scm-scenes {
+  display: grid;
+  grid-template-columns: minmax(135px,23%) minmax(0,1fr);
+  min-height: 180px;
+  height: 63vh;
+  border-block: 1px solid var(--border);
+}
+.scm-scenes nav { padding: 8px; overflow: auto; border-right: 1px solid var(--border); }
+.scm-scenes nav button { display: block; text-align: left; width: 100%; margin-bottom: 6px; overflow-wrap: anywhere; }
+.scm-scenes nav button[aria-pressed=true] { border-color: var(--accent); background: var(--bg-hover); color: var(--accent); }
+.scm-versions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow: auto; }
+.scm-versions section { min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--border); }
+.scm-versions h3 { position: sticky; top: 0; }
+.scm-versions pre { margin: 0; padding: 10px; white-space: pre-wrap; font: 13px/1.65 var(--scm-code); overflow-wrap: anywhere; }
+.studio-scm .studio-dialog.scm-handoff { width: min(890px,94vw); max-height: 90vh; overflow: auto; font-size: 13px; }
+.scm-handoff details { max-height: 22vh; overflow: auto; }
+.scm-handoff summary { cursor: pointer; padding: 5px 10px; color: var(--warning); }
+.scm-credits { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.2fr); gap: 18px; padding: 12px 10px; }
+.scm-credits > div { min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.scm-credits label { display: grid; gap: 4px; }
+.scm-credits :is(input,select) {
+  font: inherit; color: var(--fg); border: 1px solid var(--border); background: var(--bg-input);
+  border-radius: 6px; min-width: 0; padding: 6px 8px;
+}
+.scm-credits select[size] { flex: 1; }
+.scm-credits option { padding: 5px; }
+.scm-credits small { color: var(--fg-dim); }
+.scm-credits p { padding: 0; font-size: 12px; }
+@media (max-width:680px) {
+  .scm-credits, .scm-versions { grid-template-columns: minmax(0,1fr); }
+  .scm-versions section { min-height: 150px; }
+}
 .studio-app .scm-row .scm-add { color: var(--fg); font-size: 14px; line-height: 1; width: 26px; padding: 4px }
 .studio-scm .scm-compose { display: grid; gap: 7px; padding: 10px }
 .studio-scm .scm-compose p { padding: 0 }

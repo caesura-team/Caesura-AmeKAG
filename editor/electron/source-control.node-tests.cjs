@@ -45,6 +45,57 @@ async function fixture(t) {
   return { base, root, workspace, scm, git, request, write, status, stage, diff, review, commit }
 }
 
+test('scene review distinguishes HEAD, index and worktree without touching their state', async t => {
+  const {root,write,git,status,request} = await fixture(t)
+  const name='story.ks'
+  await write(name,'*station\n原稿\n[end]\n')
+  git('add','--',name)
+  git('commit','-qm','fixture baseline')
+  await write(name,'*station\n已暂存\n[end]\n')
+  git('add','--',name)
+  await write(name,'*station\n正在编辑\n[end]\n')
+  const fingerprint=await fs.readFile(path.join(root,'.git','index'))
+  const {revision} = await status()
+  const snapshots=staged => request({action:'scenes',path:name,revision,staged})
+  const stage=await snapshots(true), work=await snapshots(false)
+  assert.equal(stage.before,'*station\n原稿\n[end]\n')
+  assert.equal(stage.after,'*station\n已暂存\n[end]\n')
+  assert.equal(work.before,stage.after)
+  assert.equal(work.after,'*station\n正在编辑\n[end]\n')
+  assert.deepEqual(await fs.readFile(path.join(root,'.git','index')),fingerprint)
+  await write(name,'*station\n新的外部编辑\n[end]\n')
+  await assert.rejects(snapshots(false))
+  await assert.rejects(request({action:'scenes',path:'../outside.ks',revision,staged:false}))
+  await assert.rejects(request({action:'scenes',path:name,revision,staged:false,revisionName:'origin/main'}))
+})
+
+test('exposes all three real merge versions and a locked working file, never stages or chooses a side', async t => {
+  const {root,write,git,status,request,stage,review} = await fixture(t)
+  const name='story.ks'
+  for (const [branch,body] of [['','原稿'],['side','另一边'],['剧情','本地']]) {
+    if (branch==='side') git('switch','-qc',branch)
+    else if (branch) git('switch','-q',branch)
+    await write(name,'*station\n'+body+'\n[end]\n')
+    git('add','--',name)
+    git('commit','-qm','fixture '+body)
+  }
+  assert.throws(() => git('merge','--no-commit','side'))
+  const disk=await fs.readFile(path.join(root,name),'utf8')
+  const fingerprint=await fs.readFile(path.join(root,'.git','index'))
+  const view=await status()
+  assert.ok(view.readOnly)
+  assert.deepEqual(view.working,[{path:name,status:'U',conflict:'UU'}])
+  const snapshot=await request({action:'scenes',path:name,revision:view.revision,staged:false})
+  assert.equal(snapshot.before,'*station\n原稿\n[end]\n')
+  assert.equal(snapshot.ours,'*station\n本地\n[end]\n')
+  assert.equal(snapshot.theirs,'*station\n另一边\n[end]\n')
+  assert.equal(snapshot.after,disk)
+  await assert.rejects(stage(name))
+  await assert.rejects(review('no'))
+  assert.deepEqual(await fs.readFile(path.join(root,'.git','index')),fingerprint)
+  assert.equal(await fs.readFile(path.join(root,name),'utf8'),disk)
+})
+
 test('cannot publish an intermediate version that disappeared again before the index lock', async t => {
   const { root, write, git, request, status } = await fixture(t)
   const name = 'story.ks'
