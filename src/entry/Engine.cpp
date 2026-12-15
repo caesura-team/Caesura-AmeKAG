@@ -41,6 +41,7 @@ extern "C" {
 #include "../script/bindings/VFXBinding.h"
 #include "../storage/api/ISaveManager.h"
 #include "../storage/LocalFileSaveProvider.h"
+#include "PlayerProfile.h"
 #include "../archive/api/ICryptoEngine.h"
 #include <SDL3/SDL.h>
 #include <thread>
@@ -325,7 +326,8 @@ bool Engine::init() {
     // root (SaveManager itself stays platform-agnostic — Android/iOS swap
     // this line for their AppStorage provider later).
     if (!m_saveManager->getSaveProvider()) {
-        m_saveManager->setSaveProvider(std::make_unique<LocalFileSaveProvider>());
+        if (m_config.playerProfile) m_saveManager->setSaveProvider(m_config.playerProfile->createSaveProvider());
+        else m_saveManager->setSaveProvider(std::make_unique<LocalFileSaveProvider>());
     }
     if (!m_cryptoEngine) m_cryptoEngine = createCryptoEngine();
 
@@ -371,7 +373,7 @@ bool Engine::init() {
 bool Engine::initPlatformPhase() {
     int width  = m_config.width;
     int height = m_config.height;
-    const char* title = m_config.title;
+    const char* title = m_config.playerProfile ? m_config.playerProfile->name().c_str() : m_config.title;
     const bool gpuMode = !m_config.headless || m_config.editorMode;
 
     if (!m_platformBackend || !m_renderDevice || !m_audioBackend) {
@@ -540,7 +542,7 @@ bool Engine::initPlatformPhase() {
     BackendRegistry::instance().setTextureManager(m_textureManager.get());
     BackendRegistry::instance().setDebugManager(&DebugManager::instance());
     BackendRegistry::instance().setAsyncLoader(m_asyncLoader.get());
-    m_saveManager->init("saves/");
+    m_saveManager->init(m_config.playerProfile ? m_config.playerProfile->saveDirectory() : "saves/");
     m_saveManager->setEncryptionPolicy(m_config.saveEncryptionPolicy);
     BackendRegistry::instance().setSaveManager(m_saveManager.get());
     if (!m_particleSystem) {
@@ -614,6 +616,7 @@ bool Engine::initScriptingPhase() {
         lua_pushlightuserdata(engineL, this);
         lua_pushcclosure(engineL, lua_engine_setAutoSaveInterval, 1);
         lua_setfield(engineL, -2, "setAutoSaveInterval");
+        if (m_config.playerProfile) m_config.playerProfile->installPreferences(engineL);
         lua_setglobal(engineL, "_CAESURA_ENGINE");
     }
 
@@ -1448,6 +1451,7 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
         eventWindow = event.key.windowID;
     else if (event.type == SDL_EVENT_MOUSE_WHEEL) eventWindow = event.wheel.windowID;
     else if (event.type == SDL_EVENT_MOUSE_MOTION) eventWindow = event.motion.windowID;
+    else if (event.type == SDL_EVENT_DROP_FILE) eventWindow = event.drop.windowID;
     else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         eventWindow = event.button.windowID;
     if (eventWindow) {
@@ -1459,6 +1463,16 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
         // or consume another click queued behind the closing window.
         m_platformCloseRequested = true;
         m_running = false;
+        return;
+    }
+    if (event.type == SDL_EVENT_DROP_FILE) {
+        auto* window = getSDLWindow(m_platformBackend.get());
+        if (window && m_config.playerProfile && event.drop.data && *event.drop.data &&
+            !m_config.editorMode && !m_config.headless) {
+            if (auto* crypto = BackendRegistry::instance().getCryptoEngine()) {
+                m_config.playerProfile->importLegacy(std::filesystem::u8path(event.drop.data), *crypto, window);
+            }
+        }
         return;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {

@@ -425,6 +425,7 @@ add_library(CaesuraEntry STATIC
     src/entry/Engine_Backends.cpp
     src/entry/Engine_Gpu.cpp
     src/entry/Engine_LuaRegistry.cpp
+    src/entry/PlayerProfile.cpp
     src/entry/StartupScripts.cpp
     src/entry/StartupValidation.cpp
     src/entry/RuntimeStats.cpp

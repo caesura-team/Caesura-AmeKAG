@@ -12,17 +12,20 @@
 namespace Caesura {
 
 HttpCloudSaveProvider::HttpCloudSaveProvider(std::string endpoint, int timeoutMs,
-                                                   std::string bearerToken)
+                                             std::string bearerToken,
+                                             std::shared_ptr<const PlayerSaveLocation> player)
     : m_endpoint(std::move(endpoint))
     , m_timeoutMs(timeoutMs > 0 ? timeoutMs : 8000)
     , m_bearerToken(std::move(bearerToken))
-    , m_local(std::make_unique<LocalFileSaveProvider>()) {}
+    , m_player(std::move(player))
+    , m_local(std::make_unique<LocalFileSaveProvider>(m_player)) {}
 
 CloudConditionalWriteSupport HttpCloudSaveProvider::conditionalWriteSupport(CloudSide) const {
     return CloudConditionalWriteSupport::Unsupported;
 }
 
-std::string HttpCloudSaveProvider::safeName(const std::string& slotPath) {
+std::string HttpCloudSaveProvider::safeName(const std::string& slotPath) const {
+    if (m_player) return m_player->cloudKey(slotPath);
     // Strip any directory component: "saves/slot_3.json" -> "slot_3.json".
     const auto pos = slotPath.find_last_of("/\\");
     return pos == std::string::npos ? slotPath : slotPath.substr(pos + 1);
@@ -288,11 +291,13 @@ bool HttpCloudSaveProvider::writeLocalFile(const std::string& slotPath, const st
 }
 
 std::string HttpCloudSaveProvider::readCloudFile(const std::string& slotPath) {
-    return httpGet(safeName(slotPath));
+    const auto name = safeName(slotPath);
+    return name.empty() ? std::string{} : httpGet(name);
 }
 
 bool HttpCloudSaveProvider::writeCloudFile(const std::string& slotPath, const std::string& bytes) {
-    return httpPut(safeName(slotPath), bytes);
+    const auto name = safeName(slotPath);
+    return !name.empty() && httpPut(name, bytes);
 }
 
 } // namespace Caesura

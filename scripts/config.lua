@@ -88,6 +88,34 @@ config._MAIN_CONFIG_FILE     = "settings/config.lua"
 -- All file I/O is confined to settings/ directory.
 
 local SAFE_PREFIX = "settings/"
+local load_player = _CAESURA_ENGINE and _CAESURA_ENGINE.loadPreference
+local save_player = _CAESURA_ENGINE and _CAESURA_ENGINE.savePreference
+
+-- Identified players use data-only preferences in their private profile.
+-- Missing or damaged values must not fall through to installation Lua files.
+local function read_settings(group, path)
+    if load_player then return load_player(group) end
+    local file = io.open(path, "r")
+    if not file then return nil end
+    local code = file:read("*a")
+    file:close()
+    local chunk, reason = load(code, path, "t", {})
+    if not chunk then
+        print("[config] Cannot parse " .. path .. ": " .. tostring(reason))
+        return nil
+    end
+    local ok, data = pcall(chunk)
+    if ok and type(data) == "table" then return data end
+end
+
+local function window_values()
+    return {
+        window_width = config.window_width, window_height = config.window_height,
+        fullscreen = config.fullscreen, vsync = config.vsync,
+        thumbnail_quality = config.thumbnail_quality, thumbnail_format = config.thumbnail_format,
+        window_title = config.window_title or "Caesura",
+    }
+end
 
 local function safe_path(path)
     local norm = path:gsub("\\", "/")
@@ -131,20 +159,8 @@ end
 function config.load_volumes()
     local sp = safe_path(config._VOLUME_FILE)
     if not sp then return end
-    local f, err = io.open(sp, "r")
-    if not f then
-        print("[config] No volume file, using defaults.")
-        return
-    end
-    local code = f:read("*a")
-    f:close()
-    local chunk, loadErr = load(code, config._VOLUME_FILE, "t", {})
-    if not chunk then
-        print("[config] Volume file parse error: " .. tostring(loadErr))
-        return
-    end
-    local ok, data = pcall(chunk)
-    if ok and type(data) == "table" then
+    local data = read_settings("volume", sp)
+    if data then
         if not validate_types(data) then return end
         config.bgm_volume   = tonumber(data.bgm_volume)   or config.bgm_volume
         config.voice_volume = tonumber(data.voice_volume) or config.voice_volume
@@ -164,6 +180,10 @@ function config.save_volumes()
     config.bgm_volume   = vol_bgm
     config.voice_volume = vol_voice
     config.se_volume    = vol_se
+
+    if save_player then
+        return save_player("volume", {bgm_volume = vol_bgm, voice_volume = vol_voice, se_volume = vol_se})
+    end
 
     ensure_dir("settings/")
     local sp = safe_path(config._VOLUME_FILE)
@@ -191,20 +211,8 @@ end
 function config.load_window_settings()
     local sp = safe_path(config._WINDOW_SETTINGS_FILE)
     if not sp then return end
-    local f, err = io.open(sp, "r")
-    if not f then
-        print("[config] No window settings file, using defaults.")
-        return
-    end
-    local code = f:read("*a")
-    f:close()
-    local chunk, loadErr = load(code, config._WINDOW_SETTINGS_FILE, "t", {})
-    if not chunk then
-        print("[config] Window settings parse error: " .. tostring(loadErr))
-        return
-    end
-    local ok, data = pcall(chunk)
-    if ok and type(data) == "table" then
+    local data = read_settings("window", sp)
+    if data then
         config.window_width  = tonumber(data.window_width)  or config.window_width
         config.window_height = tonumber(data.window_height) or config.window_height
         config.fullscreen    = data.fullscreen
@@ -218,6 +226,7 @@ end
 
 --- Save current window settings to settings/window.lua
 function config.save_window_settings()
+    if save_player then return save_player("window", window_values()) end
     ensure_dir("settings/")
     local sp = safe_path(config._WINDOW_SETTINGS_FILE)
     if not sp then return false end
@@ -261,23 +270,13 @@ function config.load_all()
         config.load_window_settings()
         return
     end
-    local f, err = io.open(sp, "r")
-    if not f then
+    local data = read_settings("config", sp)
+    if not data then
         config.load_volumes()
         config.load_window_settings()
         return
     end
-    local code = f:read("*a")
-    f:close()
-    local chunk, loadErr = load(code, config._MAIN_CONFIG_FILE, "t", {})
-    if not chunk then
-        print("[config] Main config parse error: " .. tostring(loadErr))
-        config.load_volumes()
-        config.load_window_settings()
-        return
-    end
-    local ok, data = pcall(chunk)
-    if ok and type(data) == "table" then
+    if data then
         if not validate_types(data) then return end
         config.bgm_volume    = tonumber(data.bgm_volume)    or config.bgm_volume
         config.voice_volume  = tonumber(data.voice_volume)  or config.voice_volume
@@ -296,6 +295,13 @@ end
 
 --- Save all settings to settings/config.lua
 function config.save_all()
+    if save_player then
+        local values = window_values()
+        values.bgm_volume = config.bgm_volume
+        values.voice_volume = config.voice_volume
+        values.se_volume = config.se_volume
+        return save_player("config", values)
+    end
     ensure_dir("settings/")
     local sp = safe_path(config._MAIN_CONFIG_FILE)
     if not sp then return false end

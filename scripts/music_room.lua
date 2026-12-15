@@ -17,6 +17,8 @@ local activeRoom = nil
 
 -- [P1-2] Capture os.execute before potential sandboxing
 local _os_execute = os.execute
+local load_player = _CAESURA_ENGINE and _CAESURA_ENGINE.loadPreference
+local save_player = _CAESURA_ENGINE and _CAESURA_ENGINE.savePreference
 
 -- Helper: safe solid texture
 local function solid(r, g, b, a)
@@ -117,6 +119,10 @@ end
 -- MusicRoom._loadFavorites()
 -- ===========================================================================
 function MusicRoom._loadFavorites()
+    if load_player then
+        favorites = load_player("music") or {}
+        return
+    end
     local ok, data = pcall(function()
         local f = io.open("config/music_room.lua", "r")
         if not f then return {} end
@@ -133,6 +139,7 @@ end
 -- MusicRoom._saveFavorites()
 -- ===========================================================================
 function MusicRoom._saveFavorites()
+    if save_player then return save_player("music", favorites) end
     pcall(function()
         -- Cross-platform mkdir (W4)
     local isWindows = (package.config:sub(1,1) == "\\")

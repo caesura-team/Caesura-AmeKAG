@@ -3,6 +3,7 @@
 #include "doctest.h"
 #include "TestPaths.h"
 #include "storage/SaveManager.h"
+#include "entry/PlayerProfile.h"
 #include "storage/api/ICloudSaveCoordinator.h"
 #include "storage/AtomicSaveFile.h"
 #include "storage/CloudConflictStore.h"
@@ -688,6 +689,51 @@ TEST_CASE("U26: unavailable registered Steam keeps the local save provider") {
     CHECK(metadata.sceneName == "chapter_1");
     CHECK(metadata.tokenIndex == 11);
     CHECK(cloudFileBytes(slot) == originalBytes);
+}
+
+TEST_CASE("Storage player profile: switching cloud providers preserves local and per-game keys") {
+    CloudMockSteam steam;
+    auto& registry = BackendRegistry::instance();
+    struct Restore {
+        ISteamBackend* previous;
+        ~Restore() { BackendRegistry::instance().setSteamBackend(previous); }
+    } restore{registry.getSteamBackend()};
+    registry.setSteamBackend(&steam);
+    TestPaths::ScopedTempDir directory("cloud_games");
+    const auto root = std::filesystem::canonical(directory.path());
+    const std::array<std::string, 2> ids = {
+        "342c00d5-f91a-4c3f-b668-c0ef5aaf94d0",
+        "339b31aa-3e4d-4cbd-af28-461263fee8d3"
+    };
+    steam.files["save_3.json"] = R"({"data":{"route":"unscoped"}})";
+    for (const auto& id : ids) {
+        std::ofstream(root / "caesura.game.json", std::ios::binary)
+            << R"({"schema":1,"gameId":")" << id << R"(","name":"Same","version":"1.0"})";
+        auto profile = PlayerProfile::open(root, root);
+        REQUIRE(profile != nullptr);
+        SaveManager manager;
+        manager.setSaveProvider(profile->createSaveProvider());
+        manager.init(profile->saveDirectory());
+        REQUIRE(manager.save(3, {{"route", id}}, "start.ks", 1));
+        // Configuring HTTP alone performs no transport operations.
+        REQUIRE(manager.configureCloudSync("https://mock.invalid"));
+        CHECK(manager.load(3)["route"] == id);
+        REQUIRE(manager.configureCloudSync("steam"));
+        CHECK_FALSE(manager.slotExists(3)); // no fallback to flat legacy or another game's data
+        REQUIRE(manager.pushSlotToCloud(3));
+        CHECK(manager.load(3)["route"] == id);
+        REQUIRE(manager.save(3, {{"route", id + "-remote"}}, "chapter2.ks", 2));
+        REQUIRE(manager.pullSlotFromCloud(3));
+        REQUIRE(manager.configureCloudSync(""));
+        CHECK(manager.load(3)["route"] == id + "-remote");
+    }
+    CHECK(steam.files.size() == 3);
+    CHECK(steam.files["save_3.json"] == R"({"data":{"route":"unscoped"}})");
+    for (const auto& id : ids) {
+        const auto key = "caesura.game." + id + ".save_3.json";
+        REQUIRE(steam.files.count(key) == 1);
+        CHECK(nlohmann::json::parse(steam.files.at(key))["data"]["route"] == id + "-remote");
+    }
 }
 
 // End-to-end save -> load round trip under the steam endpoint. This is the

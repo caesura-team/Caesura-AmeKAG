@@ -469,6 +469,10 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:CaesuraAmeKAG>
     )
     set_tests_properties(CaesuraStudioWorkspace PROPERTIES LABELS "entry;cli;rpc;studio" TIMEOUT 120)
+    add_test(NAME CaesuraPlayerProfile
+        COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_player_profile.py
+                --engine $<TARGET_FILE:CaesuraAmeKAG>)
+    set_tests_properties(CaesuraPlayerProfile PROPERTIES LABELS "entry;cli;storage;studio" TIMEOUT 240)
     add_test(
         NAME CaesuraHeadlessErrorSmoke
         COMMAND ${Python3_EXECUTABLE}

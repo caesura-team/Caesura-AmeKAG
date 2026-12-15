@@ -5,14 +5,16 @@
 #include "api/ICloudSaveTransport.h"
 #include "api/ICloudSaveSnapshotTransport.h"
 #include <cstdint>  // fixed-width types (GCC strict)
+#include <memory>
 
 namespace Caesura {
 class ISteamBackend;
+struct PlayerSaveLocation;
 
 class CloudSaveProvider : public ISaveProvider, public ICloudSaveTransport,
                           public ICloudSaveSnapshotTransport {
 public:
-    explicit CloudSaveProvider(ISteamBackend* steam);
+    explicit CloudSaveProvider(ISteamBackend* steam, std::shared_ptr<const PlayerSaveLocation> player = {});
     ~CloudSaveProvider() override = default;
 
     // Paths are normalized to a FLAT cloud key (directory component stripped),
@@ -40,9 +42,10 @@ public:
 
 private:
     // Flat cloud key for a slot path (directory component stripped).
-    static std::string cloudKey(const std::string& slotPath);
+    std::string cloudKey(const std::string& slotPath) const;
 
     ISteamBackend* m_steam;
+    std::shared_ptr<const PlayerSaveLocation> m_player;
 };
 
 } // namespace Caesura

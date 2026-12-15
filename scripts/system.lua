@@ -15,6 +15,8 @@ local serialize_table
 -- Cache sandbox-vulnerable globals before lockdown (C3 + W8)
 local _os_execute = os.execute
 local _io_open = io.open
+local load_player = _CAESURA_ENGINE and _CAESURA_ENGINE.loadPreference
+local save_player = _CAESURA_ENGINE and _CAESURA_ENGINE.savePreference
 
 local _IS_WINDOWS = package.config:sub(1,1) == "\""
 
@@ -482,6 +484,12 @@ end
 
 --- System.load_config(filepath) -> config table
 function System.load_config(filepath)
+    if load_player then
+        if filepath ~= "settings/config.lua" then return nil end
+        local data = load_player("system")
+        if data then System._config = data end
+        return data
+    end
     local f, err = io.open(filepath, "r")
     if not f then return nil end
     local code = f:read("*a")
@@ -498,6 +506,9 @@ end
 
 --- System.save_config(config, filepath) -> boolean
 function System.save_config(config, filepath)
+    if save_player then
+        return filepath == "settings/config.lua" and save_player("system", config)
+    end
     -- Ensure directory
     local dir = filepath:match("^(.-)[^/\\]+$") or ""
     if dir ~= "" and _IS_WINDOWS then

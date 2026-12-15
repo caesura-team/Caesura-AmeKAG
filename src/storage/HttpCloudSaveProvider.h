@@ -15,6 +15,7 @@
 #include <string>
 
 namespace Caesura {
+struct PlayerSaveLocation;
 
 class HttpCloudSaveProvider final : public ISaveProvider, public ICloudSaveTransport,
                                    public ICloudSaveSnapshotTransport {
@@ -22,7 +23,8 @@ public:
     // endpoint may be http:// or https://; bearerToken (optional) is sent as
     // an Authorization header on every cloud request (ST-2).
     HttpCloudSaveProvider(std::string endpoint, int timeoutMs = 8000,
-                          std::string bearerToken = std::string());
+                          std::string bearerToken = std::string(),
+                          std::shared_ptr<const PlayerSaveLocation> player = {});
     ~HttpCloudSaveProvider() override = default;
 
     std::string readFile(const std::string& path) override;
@@ -43,7 +45,7 @@ public:
 
 private:
     // Basename only: remote keys must never contain path separators.
-    static std::string safeName(const std::string& slotPath);
+    std::string safeName(const std::string& slotPath) const;
     // One-shot HTTP round trip; returns response body or empty on failure.
     bool httpPut(const std::string& name, const std::string& body);
     std::string httpGet(const std::string& name);
@@ -52,6 +54,7 @@ private:
     std::string m_endpoint;
     int         m_timeoutMs;
     std::string m_bearerToken;  // optional Authorization: Bearer <token>
+    std::shared_ptr<const PlayerSaveLocation> m_player;
     std::unique_ptr<ISaveProvider> m_local;  // LocalFileSaveProvider
 };
 

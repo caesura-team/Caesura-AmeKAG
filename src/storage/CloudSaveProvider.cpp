@@ -124,7 +124,8 @@ bool selectGeneration(ISteamBackend& steam, const std::string& path,
 }
 } // namespace
 
-CloudSaveProvider::CloudSaveProvider(ISteamBackend* steam) : m_steam(steam) {}
+CloudSaveProvider::CloudSaveProvider(ISteamBackend* steam, std::shared_ptr<const PlayerSaveLocation> player)
+    : m_steam(steam), m_player(std::move(player)) {}
 
 CloudSnapshot CloudSaveProvider::readSnapshot(CloudSide side, const std::string& slotPath) {
     if (side == CloudSide::Local) return detail::readLocalCloudSnapshot(slotPath);
@@ -204,7 +205,8 @@ CloudConditionalWriteSupport CloudSaveProvider::conditionalWriteSupport(CloudSid
 }
 
 // Steam Remote Storage is flat: caller directory prefixes never enter keys.
-std::string CloudSaveProvider::cloudKey(const std::string& slotPath) {
+std::string CloudSaveProvider::cloudKey(const std::string& slotPath) const {
+    if (m_player) return m_player->cloudKey(slotPath);
     const auto pos = slotPath.find_last_of("/\\");
     return pos == std::string::npos ? slotPath : slotPath.substr(pos + 1);
 }
@@ -341,6 +343,7 @@ bool CloudSaveProvider::pushToCloud(const std::string& slotPath) {
 }
 
 std::string CloudSaveProvider::readLocalFile(const std::string& slotPath) {
+    if (m_player) return LocalFileSaveProvider(m_player).readFile(slotPath);
     // Read the LOCAL file only. The previous revision fell back to reading the
     // CLOUD copy and writing it straight back, so a cloud->cloud no-op reported
     // success and "nothing local to push" was indistinguishable from a real
@@ -413,7 +416,7 @@ bool CloudSaveProvider::writeCloudFile(const std::string& slotPath, const std::s
 bool CloudSaveProvider::writeLocalFile(const std::string& slotPath, const std::string& content) {
     // Atomic + size-capped write (ST-3). A raw ofstream here would truncate the
     // player's local save the moment it opened the file.
-    LocalFileSaveProvider local;
+    LocalFileSaveProvider local(m_player);
     if (!local.writeFile(slotPath, content)) {
         DEBUG_ERR(SubSys::Storage, ErrCode::Storage_SaveWriteFailed,
                   "[CloudSaveProvider] pullFromCloud(%s): local write rejected "

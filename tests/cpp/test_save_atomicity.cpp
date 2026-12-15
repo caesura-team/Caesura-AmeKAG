@@ -3,6 +3,7 @@
 #include "TestPaths.h"
 #include "storage/AtomicSaveFile.h"
 #include "storage/SaveManager.h"
+#include "entry/PlayerProfile.h"
 #include "archive/CryptoEngine.h"
 #include "di/BackendRegistry.h"
 #include <array>
@@ -214,6 +215,97 @@ TEST_CASE("Storage atomic save: every precommit failure preserves previous bytes
         CHECK(std::distance(std::filesystem::directory_iterator(directory.path()),
                             std::filesystem::directory_iterator()) == 1);
     }
+}
+
+TEST_CASE("Storage player profile: cancelled or stale decisions never install a legacy slot") {
+    TestPaths::ScopedTempDir directory("player_review");
+    const auto root = std::filesystem::canonical(directory.path());
+    const auto profileRoot = root / "profiles";
+    const auto source = root / "save_4.json";
+    const std::string id = "523d9fc2-8c35-4bc2-9045-d4aadd76362b";
+    const auto game = profileRoot / id;
+    REQUIRE(std::filesystem::create_directory(profileRoot));
+    atomicSaveSeed(root / "caesura.game.json",
+                   "{\"schema\":1,\"name\":\"Game\",\"gameId\":\"" + id + "\",\"version\":\"1.1\"}");
+    const auto profile = PlayerProfile::open(root, profileRoot);
+    REQUIRE(profile != nullptr);
+    AtomicSaveCryptoRegistration guard;
+    auto* crypto = BackendRegistry::instance().getCryptoEngine();
+    REQUIRE(crypto != nullptr);
+    atomicSaveSeed(source, R"({"data":{"old":true}})");
+    using Result = PlayerProfile::Import;
+    unsigned reviews = 0;
+    const auto cancelled = profile->reviewLegacy(source, *crypto, [&](const std::string& leaf) {
+        CHECK(leaf == "save_4.json");
+        ++reviews;
+        return false;
+    });
+    CHECK(cancelled == Result::Cancelled);
+    CHECK(reviews == 1);
+    CHECK_FALSE(std::filesystem::exists(game / "legacy-backups"));
+    CHECK_FALSE(std::filesystem::exists(game / "saves/save_4.json"));
+    const auto stale = profile->reviewLegacy(source, *crypto, [&](const std::string&) {
+        atomicSaveSeed(source, R"({"data":{"new":true}})");
+        return true;
+    });
+    CHECK(stale == Result::Failed);
+    CHECK(atomicSaveRawBytes(source) == R"({"data":{"new":true}})");
+    CHECK_FALSE(std::filesystem::exists(game / "legacy-backups"));
+    CHECK_FALSE(std::filesystem::exists(game / "saves/save_4.json"));
+}
+
+TEST_CASE("Storage player profile: atomic backup precedes publication and all failure stages keep old bytes") {
+    TestPaths::ScopedTempDir directory("player_backup");
+    const auto root = std::filesystem::canonical(directory.path());
+    const auto source = root / "save_auto.json";
+    const std::string id = "523d9fc2-8c35-4bc2-9045-d4aadd76362b";
+    const auto game = root / id;
+    const auto target = game / "saves" / source.filename();
+    const std::string data = R"({"data":{"route":"old"}})";
+    atomicSaveSeed(root / "caesura.game.json",
+                   "{\"schema\":1,\"name\":\"Game\",\"gameId\":\"" + id + "\",\"version\":\"1.1\"}");
+    atomicSaveSeed(source, data);
+    const auto profile = PlayerProfile::open(root, root);
+    REQUIRE(profile != nullptr);
+    AtomicSaveCryptoRegistration guard;
+    auto* crypto = BackendRegistry::instance().getCryptoEngine();
+    REQUIRE(crypto != nullptr);
+    const auto approve = [](const std::string&) { return true; };
+    for (auto stage : atomicSaveStages) {
+        INFO("stage=", static_cast<int>(stage));
+        ScopedSaveWriteTestHook hook({rejectAtomicSaveStage, &stage});
+        CHECK(profile->reviewLegacy(source, *crypto, approve) == PlayerProfile::Import::Failed);
+        CHECK(atomicSaveRawBytes(source) == data);
+        CHECK_FALSE(std::filesystem::exists(target));
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(game)) {
+            CHECK(entry.is_directory());
+        }
+    }
+    bool blocked = false;
+    {
+        ScopedSaveWriteTestHook hook({
+            [](SaveWriteStage stage, const std::filesystem::path& file, void* context) {
+                if (stage == SaveWriteStage::Replace && file.parent_path().filename() == "saves") {
+                    *static_cast<bool*>(context) = true;
+                    return false;
+                }
+                return true;
+            }, &blocked});
+        CHECK(profile->reviewLegacy(source, *crypto, approve) == PlayerProfile::Import::Failed);
+    }
+    REQUIRE(blocked);
+    CHECK_FALSE(std::filesystem::exists(target));
+    unsigned backups = 0;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(game / "legacy-backups")) {
+        if (entry.is_regular_file()) {
+            ++backups;
+            CHECK(atomicSaveRawBytes(entry.path()) == data);
+        }
+    }
+    CHECK(backups == 1);
+    CHECK(profile->reviewLegacy(source, *crypto, approve) == PlayerProfile::Import::Imported);
+    CHECK(atomicSaveRawBytes(source) == data);
+    CHECK(atomicSaveRawBytes(target) == data);
 }
 
 TEST_CASE("Storage atomic save: exclusive creation retries preserve colliding files and directories") {

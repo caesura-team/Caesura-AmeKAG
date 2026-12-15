@@ -12,6 +12,7 @@ extern "C" {
 #include "resource/api/IAsyncLoader.h"
 #include "audio/api/IAudioBackend.h"
 #include "entry/api/IEngineHostSnapshot.h"
+#include "entry/PlayerProfile.h"
 #include "job/api/IJobSystem.h"
 #include "render/api/IMeshRenderer.h"
 #include "audio/SoLoudAudioEngine.h"
@@ -1308,6 +1309,7 @@ extern "C" int main(int argc, char* argv[]) {
     bool editorStdio = false;
     bool studioPreviewStdio = false;
     std::filesystem::path resourceRoot;
+    std::filesystem::path playerDataRoot, legacySlot;
     enum class ScriptRoot { Discover, Required, MinimalRpc };
     ScriptRoot scriptRoot = ScriptRoot::Discover;
     std::filesystem::path desktopContent;
@@ -1378,6 +1380,8 @@ extern "C" int main(int argc, char* argv[]) {
             printf("Options:\n");
             printf("  --capabilities-json   print effective build capability facts and exit\n");
             printf("  --resource-root <dir> resource directory containing assets/\n");
+            printf("  --player-data-root <dir> existing absolute data root for an identified game\n");
+            printf("  --import-legacy-save <file> back up and import one old slot into this game, then exit\n");
             printf("  --carc-trust <mode>   CARC policy: compatible (default) or pinned\n");
             printf("  --carc-public-key <f> 32 raw public-key bytes; requires --carc-trust pinned\n");
             printf("  --headless            run without a GPU window (headless/stdio mode)\n");
@@ -1405,7 +1409,8 @@ extern "C" int main(int argc, char* argv[]) {
         const bool takesValue = arg == "--resource-root" || arg == "--carc-trust" ||
             arg == "--carc-public-key" || arg == "--backend" || arg == "--frames" ||
             arg == "--export-replay" || arg == "--export-dir" || arg == "--resolution" ||
-            arg == "--audio-output" || arg == "--fixed-step-ms";
+            arg == "--audio-output" || arg == "--fixed-step-ms" ||
+            arg == "--player-data-root" || arg == "--import-legacy-save";
         if (takesValue && (i + 1 >= argc || argv[i + 1][0] == '\0' ||
                            std::string(argv[i + 1]).rfind("--", 0) == 0)) {
             fprintf(stderr, "[main] ERROR: %s requires a value.\n", arg.c_str());
@@ -1427,6 +1432,14 @@ extern "C" int main(int argc, char* argv[]) {
             if (!rootExplicit && !commandLinePath(argc, argv, i, "--resource-root", resourceRoot)) return 1;
             ++i;
             rootExplicit = true;
+        } else if (arg == "--player-data-root" || arg == "--import-legacy-save") {
+            auto& selected = arg == "--player-data-root" ? playerDataRoot : legacySlot;
+            if (!selected.empty() || !commandLinePath(argc, argv, i, arg.c_str(), selected) ||
+                !selected.is_absolute()) {
+                fprintf(stderr, "[main] ERROR: %s requires one absolute path.\n", arg.c_str());
+                return 1;
+            }
+            ++i;
         } else if (arg == "--carc-trust") {
             const std::string value = argv[++i];
             if (value != "compatible" && value != "pinned") {
@@ -1509,6 +1522,11 @@ extern "C" int main(int argc, char* argv[]) {
         }
     }
 
+    if ((!playerDataRoot.empty() || !legacySlot.empty()) &&
+        (editorMode || !exportReplayFile.empty())) {
+        fprintf(stderr, "[PlayerProfile] PLAYER_ONLY\n");
+        return 1;
+    }
     if (archiveTrustMode == Caesura::ArchiveTrustMode::PinnedPublisher &&
         publisherKeyPath.empty()) {
         fprintf(stderr, "[main] ERROR: --carc-public-key is required for --carc-trust pinned.\n");
@@ -1548,6 +1566,7 @@ extern "C" int main(int argc, char* argv[]) {
         const auto isDistribution = [](const fs::path& root) {
             std::error_code ec;
             return fs::exists(root / "BUILD-INFO.json", ec) ||
+                   fs::exists(root / "caesura.game.json", ec) ||
                    fs::exists(root / ".caesura-output.json", ec) ||
                    (fs::is_regular_file(root / "HOW-TO-PLAY.txt", ec) &&
                     fs::is_directory(root / "projects", ec)) ||
@@ -1569,7 +1588,7 @@ extern "C" int main(int argc, char* argv[]) {
         if (!resourceRoot.empty()) {
             target = resourceRoot;
             std::error_code ec;
-            if (!fs::is_directory(target / "assets", ec)) {
+            if (legacySlot.empty() && !fs::is_directory(target / "assets", ec)) {
                 fprintf(stderr, "[main] ERROR: --resource-root has no assets/ directory: %s\n",
                         nativePathLabel(target).c_str());
                 return 1;
@@ -1580,7 +1599,7 @@ extern "C" int main(int argc, char* argv[]) {
             const bool minimal = rootExplicit && (headless || editorMode) && !studioPreviewStdio &&
                                  !isDistribution(target) && !fs::exists(target / "scripts", ec) && !ec;
             scriptRoot = minimal ? ScriptRoot::MinimalRpc : ScriptRoot::Required;
-            if (!minimal) {
+            if (!minimal && legacySlot.empty()) {
                 for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua"}) {
                     if (!fs::is_regular_file(target / relative, ec)) {
                         fprintf(stderr, "[main] ERROR: Missing required startup script: %s\n",
@@ -1663,6 +1682,26 @@ extern "C" int main(int argc, char* argv[]) {
         }
     }
 
+    // No player storage is selected for an editor, preview or recording.
+    // An explicit import is data-only and exits before engine or Lua startup.
+    std::shared_ptr<const Caesura::PlayerProfile> playerProfile;
+    if (!editorMode && exportReplayFile.empty()) {
+        try {
+            playerProfile = Caesura::PlayerProfile::open(std::filesystem::current_path(), playerDataRoot);
+            if (!playerProfile && (!legacySlot.empty() || !playerDataRoot.empty())) {
+                fprintf(stderr, "[PlayerProfile] IDENTITY_REQUIRED\n");
+                return 1;
+            }
+            if (!legacySlot.empty()) {
+                auto crypto = Caesura::createCryptoEngine();
+                return crypto && playerProfile->importLegacy(legacySlot, *crypto) ? 0 : 1;
+            }
+        } catch (const std::exception& error) {
+            fprintf(stderr, "[PlayerProfile] %s\n", error.what());
+            return 1;
+        }
+    }
+
     // Demo/video export needs a real GPU window (bgfx readback): --headless
     // uses NullRenderDevice and cannot capture frames.
     if (!exportReplayFile.empty() && headless) {
@@ -1685,6 +1724,7 @@ extern "C" int main(int argc, char* argv[]) {
     }
 
     Caesura::EngineConfig config;
+    config.playerProfile = std::move(playerProfile);
     config.title      = "Caesura (AmeKAG)";
 #if defined(__APPLE__)
     config.assetRoot = std::move(bundledAssets);
