@@ -1635,7 +1635,7 @@ def cmd_package(args) -> int:
                 print("caesura package: %s" % error, file=sys.stderr)
                 return 1
             produced.append((zip_path, size))
-            print("[package] windows game-only ZIP: %s (%d bytes)" % (zip_path, size))
+            print("[package] %s game-only ZIP: %s (%d bytes)" % (tag, zip_path, size))
         elif target == "web":
             # Carry the same selected project inputs into the Web pipeline.
             web_out = out_dir / ("%s-web" % project.name)

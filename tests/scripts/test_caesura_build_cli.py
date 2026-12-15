@@ -827,6 +827,8 @@ class TestDesktopPackage(unittest.TestCase):
         self.assertEqual(self.rc, 0, self.log)
         zips = list(Path(self.tmp).glob("*.zip"))
         self.assertEqual(len(zips), 1, [p.name for p in Path(self.tmp).iterdir()])
+        tag = zips[0].stem.rsplit("-", 1)[-1]
+        self.assertIn(f"[package] {tag} game-only ZIP", self.log)
 
     def test_archive_has_single_top_level_dir_with_engine_and_game(self):
         zips = list(Path(self.tmp).glob("*.zip"))
