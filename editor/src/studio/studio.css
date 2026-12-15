@@ -167,11 +167,7 @@
   .studio-brand span { display: none; }
   .studio-launchers .studio-quick-launch { gap: 12px; }
 }
-.studio-welcome { margin: clamp(30px, 12vh, 120px) auto 0; width: min(650px, calc(100% - 48px)); }
-.studio-welcome h2, .studio-dialog h2 { margin-top: 0; }
-.studio-welcome ul { list-style: none; padding: 0; }
-.studio-welcome li + li { margin-top: 8px; }
-.studio-welcome button { display: grid; gap: 4px; width: 100%; text-align: left; overflow-wrap: anywhere; }
+.studio-dialog h2 { margin-top: 0; }
 .studio-message, .studio-review { padding: 8px 16px; border-bottom: 1px solid var(--border); }
 .studio-review p { margin: 0 0 8px; }
 .studio-message { display: flex; align-items: center; gap: 10px; }

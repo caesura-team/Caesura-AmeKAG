@@ -12,12 +12,28 @@ export interface StudioRecentProject {
   projectId: string
   name: string
   root: string
+  missing?: boolean
+}
+
+export type ToolGroup = 'workspace' | 'native' | 'web' | 'debug' | 'terminal' | 'git'
+export interface ToolIssue {
+  code: 'MISSING' | 'CHANGED' | 'INVALID' | 'ARCHITECTURE' | 'VERSION' | 'PROTOCOL' | 'PLATFORM'
+    | 'UNREADABLE' | 'NOT_BUNDLED'
+  component: 'manifest' | 'studio' | 'engine' | 'runtime' | 'lua' | 'python' | 'node' | 'scripts'
+    | 'templates' | 'web' | 'debug' | 'terminal' | 'git'
+}
+export interface ToolReport {
+  studioVersion: string
+  engineVersion: string | null
+  platform: 'windows-x64' | 'linux-x64' | 'macos-arm64' | 'unsupported'
+  checks: Record<ToolGroup, ToolIssue[]>
 }
 
 export interface StudioWorkspace extends StudioRecentProject {
   sessionId: string
   entry: string
   documents: string[]
+  draftRemainder?: boolean
 }
 
 export interface StudioDocument {
@@ -147,6 +163,11 @@ export interface StudioAssetReferenceReport {
 }
 
 export interface StudioBridge extends TerminalBridge {
+  toolReport?(refresh?: boolean): Promise<StudioResult<ToolReport>>
+  exportDiagnostics?(): Promise<StudioResult<boolean>>
+  revealRecent?(projectId: string): Promise<StudioResult<null>>
+  duplicateRecent?(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
+  relocateRecent?(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   sourceControl?(sessionId: string, input: ScmRequest): Promise<StudioResult<ScmReply>>
   languageQuery?(sessionId: string, input: LanguageInput): Promise<StudioResult<LanguageResult>>
   debugStart?(sessionId: string, runId: string, options: DebugOptions): Promise<StudioResult<{ runId: string }>>

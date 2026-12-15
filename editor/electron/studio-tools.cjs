@@ -50,11 +50,13 @@ function validateOptions(project, options) {
 }
 
 class StudioTools {
-  constructor({ professional, tasks, projects, publish }) {
+  constructor({ professional, tasks, projects, publish, checkDebug }) {
     this.professional = professional
     this.tasks = tasks
     this.projects = projects
     this.publish = publish
+    this.checkDebug = checkDebug
+    this.checking = null
     this.languages = new Map()
     this.run = undefined
   }
@@ -71,6 +73,7 @@ class StudioTools {
   }
 
   async retire(id) {
+    if (this.checking?.id === id) this.checking = null
     const language = this.languages.get(id)
     this.languages.delete(id)
     const run = this.run
@@ -81,9 +84,18 @@ class StudioTools {
 
   async start(id, runId, options) {
     const { workspace } = this.projects.require(id)
-    if (this.run) throw studioError('DEBUG_RUNNING', '请先结束当前调试。')
+    if (this.run || this.checking) throw studioError('DEBUG_RUNNING', '请先结束当前调试。')
     if (typeof runId !== 'string' || !/^[0-9a-f-]{36}$/i.test(runId)) throw invalid()
     const points = validateOptions(workspace, options)
+    if (this.checkDebug) {
+      const pending = this.checking = { id, runId }
+      try {
+        await this.checkDebug()
+        if (this.checking !== pending || this.projects.require(id).workspace.entry !== workspace.entry) throw expired()
+      } finally {
+        if (this.checking === pending) this.checking = null
+      }
+    }
     const { KagDebugSession } = require(path.join(this.professional, 'session.cjs'))
     const run = new DesktopDebugRun(this, workspace, runId, KagDebugSession)
     this.run = run
@@ -98,6 +110,10 @@ class StudioTools {
 
   async command(id, runId, input) {
     this.projects.require(id)
+    if (this.checking?.id === id && this.checking.runId === runId && input?.command === 'stop') {
+      this.checking = null
+      return null
+    }
     const run = this.run
     if (!run || run.sessionId !== id || run.id !== runId) throw expired()
     if (input?.command === 'stop') return run.stop()

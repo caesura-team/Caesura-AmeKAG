@@ -1,0 +1,171 @@
+/* Launcher uses the same mint as the editor, with a quieter background for the illustrated start page. */
+.studio-app:has(.start-header), .studio-check-dialog {
+  --start-bg: #10181d;
+  --start-ink: #f5f6f4;
+  --start-secondary: #bbc9d3;
+  --start-line: #53616b;
+  --start-mint: #9fe6d3;
+  --start-amber: #ffc069;
+  color: var(--start-ink);
+  background: var(--start-bg);
+}
+.start-header, .start-header > div, .start-header nav,
+.studio-app .start-header button, .studio-app .studio-welcome button,
+.studio-app .studio-check-dialog button { display: flex; align-items: center; }
+.studio-app .start-header button, .studio-app .studio-welcome button, .studio-app .studio-check-dialog button {
+  background: transparent; border: 1px solid transparent; color: inherit;
+  border-radius: 6px; gap: 10px; font-size: clamp(14px, 1.15vw, 18px); line-height: 1.4;
+  font-weight: 500; padding: 7px 10px;
+}
+.studio-app :is(.start-header, .studio-welcome, .studio-check-dialog) svg { flex: none; }
+.studio-app :is(.studio-welcome, .studio-check-dialog) button.studio-primary {
+  color: #0c1b1d; background: var(--start-mint); border-color: var(--start-mint);
+}
+.studio-app :is(.studio-welcome, .studio-check-dialog) button.studio-primary:enabled:hover { background: #b7f4e1; }
+.start-header {
+  min-height: clamp(54px, 4vw, 64px); justify-content: space-between; padding: 0 clamp(18px, 2.35vw, 48px);
+  gap: 12px; border-bottom: 1px solid #33414a; flex: none;
+}
+.start-header > div { color: var(--start-mint); gap: 14px; }
+.start-header h1 { color: var(--start-ink); font: 700 clamp(20px, 1.92vw, 32px)/1.2 'Segoe UI', system-ui, sans-serif; margin: 0; }
+.start-header nav { gap: clamp(15px, 1.5vw, 28px); }
+.start-header nav button + button { position: relative; }
+.start-header nav button + button::before {
+  content: ''; position: absolute; left: max(-14px, -.75vw); height: 75%; width: 1px; background: var(--start-line);
+}
+.start-header button > span { display: flex; gap: 2px; margin-left: 3px; }
+.start-header kbd { color: #dde6ea; border-color: #63717b; border-radius: 4px; font-size: .8em; line-height: 1.5; }
+.start-scroll { flex: 1; overflow: auto; scrollbar-color: var(--start-line) transparent; }
+.studio-welcome {
+  max-width: 1600px; margin: clamp(18px, 3.6vh, 40px) auto 0; padding: 0 clamp(14px, 1.1vw, 24px) 60px;
+}
+.start-scene {
+  container-type: inline-size; border-radius: clamp(10px, 1vw, 16px);
+  background: #0b141b url('./station.png') 50% 45% / cover no-repeat;
+  box-shadow: inset 0 0 0 1px #7489a33d; aspect-ratio: 4.18; min-height: 206px;
+  display: flex; flex-direction: column; justify-content: center;
+  align-items: flex-start; padding: 0 3.35%;
+}
+.start-scene h2 { margin: 0 0 2.45cqw; font-size: clamp(38px, 4.35cqw, 66px); font-weight: 700; line-height: 1.26; }
+/* The bundled CJK face is a single weight, even when used for a bold heading. */
+.start-scene h2, .start-head h2, .studio-check-head h2 { -webkit-text-stroke: .035em; }
+.start-scene button, .start-project strong, .studio-check-rows strong { -webkit-text-stroke: .012em; }
+.start-scene > div { display: flex; gap: clamp(12px, 1.2cqw, 18px); }
+.studio-app .start-scene button {
+  justify-content: center; background: #10191dea; border: 1.5px solid #f1f5f5; padding: 0 15px;
+  width: clamp(145px, 15cqw, 226px); height: clamp(46px, 4.24cqw, 64px);
+  font-size: clamp(16px, 1.65cqw, 25px); font-weight: 600; gap: clamp(9px, 1cqw, 15px);
+}
+.start-scene button svg { width: 1.32em; height: 1.32em; }
+.start-columns { display: grid; grid-template-columns: minmax(0, 69%) minmax(0, 31%); margin: clamp(24px, 2.5vw, 41px) 1.85% 0; }
+.start-recents { padding-right: 3.5%; }
+.start-system { padding: 0 0 4% 8%; border-left: 1px solid var(--start-line); }
+.start-head { min-height: clamp(46px, 4vw, 66px); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 0 0 14px; border-bottom: 1px solid var(--start-line); }
+.start-head h2 { margin: 0; font-weight: 700; font-size: clamp(23px, 2.35vw, 38px); line-height: 1.2; }
+.start-head label { display: flex; width: min(52%, 22vw); align-items: center; gap: 10px; padding: 0 12px; height: clamp(34px,2.85vw,46px); border: 1px solid #8c999f; border-radius: 6px; color: #adbbc5; }
+.start-head label:focus-within { outline: 1px solid var(--start-mint); border-color: var(--start-mint); }
+.start-head input { background: transparent; color: var(--start-ink); border: 0; min-width: 0; width: 100%; font-size: clamp(14px,1.25vw,20px); padding: 0; }
+.studio-app .start-head input:focus-visible { outline: none; }
+.start-head input::placeholder { color: #aab6c0; }
+.start-recents ul { margin: 0; padding: 0; list-style: none; }
+.start-row, .start-empty { display: flex; align-items: center; gap: 12px; position: relative; border-bottom: 1px solid var(--start-line); }
+.studio-app .start-row .start-project { min-width: 0; text-align: left; flex: 1; gap: clamp(16px,1.7vw,28px); padding: 10px; min-height: clamp(72px,5.85vw,95px); }
+.studio-app .start-project:disabled { opacity: .85; }
+.start-project svg, .start-system dt svg { color: var(--start-mint); }
+.start-project > span { display: grid; gap: 2px; min-width: 0; }
+.start-project strong, .start-empty strong { font-size: clamp(17px,1.55vw,25px); font-weight: 550; }
+.start-project > span > span { font-size: clamp(13px,1.17vw,19px); color: var(--start-secondary); overflow-wrap: anywhere; }
+.start-project strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio-app .start-row button.start-locate { color: var(--start-amber); font-size: clamp(14px,1.26vw,21px); text-decoration: underline; text-underline-offset: 4px; }
+.start-menu { position: absolute; right: 6px; top: calc(50% + 20px); z-index: 2; min-width: 176px; background: #1c292f; padding: 5px; border: 1px solid #42515b; border-radius: 8px; box-shadow: 0 8px 20px #0007; }
+.start-row:last-child .start-menu { top: auto; bottom: calc(50% + 20px); }
+.studio-app .start-menu button { width: 100%; font-size: 15px; }
+.start-empty { padding: 32px 12px; gap: 20px; }
+.start-empty p, .start-system > p { margin: 6px 0 0; color: var(--start-secondary); font-size: clamp(14px,1.12vw,18px); }
+.start-empty > svg { color: var(--start-mint); }
+.studio-app .start-empty button { margin-left: auto; color: var(--start-mint); }
+.start-system dl { display: grid; gap: clamp(14px,1.15vw,20px); margin: 0; padding: clamp(16px,1.35vw,22px) 4px; }
+.start-system dl > div, .start-system dt { display: flex; align-items: center; flex-wrap: wrap; font-size: clamp(15px,1.37vw,22px); }
+.start-system dt svg { width: 1.38em; height: 1.38em; margin-right: clamp(12px,1.4vw,23px); }
+.start-system dt svg.glyph-warning { color: var(--start-amber); }
+.start-system dt::after { content: '：'; }
+.start-system dd { margin: 0; }
+.studio-app .start-system .start-inspect {
+  border: solid var(--start-line); border-width: 1px 0; width: 100%; margin-top: 6px; border-radius: 0;
+  font-size: clamp(16px,1.43vw,23px); gap: clamp(10px,1.2vw,20px); color: var(--start-mint); padding: clamp(14px,1.3vw,21px) 6px;
+}
+.start-inspect span { font-size: .73em; color: var(--start-amber); }
+.start-inspect svg:last-child { margin-left: auto; color: var(--start-ink); }
+.studio-check-dialog {
+  width: min(clamp(780px,75vw,1120px), calc(100% - 40px)); padding: 0 clamp(20px, 2.7vw, 42px);
+  border: 1px solid #799995; border-radius: 14px;
+  color: var(--start-ink); max-height: 90vh; overflow: auto; font-size: clamp(15px,1.4vw,20px);
+}
+.studio-check-dialog[open] { display: flex; flex-direction: column; }
+.studio-check-dialog::backdrop { background: #060a0dd9; }
+.studio-check-head { display: flex; gap: 20px; align-items: flex-start; padding: 23px 0 18px; flex: none; }
+.studio-check-head > svg { color: var(--start-mint); }
+.studio-check-head h2 { font-size: 1.75em; font-weight: 650; margin: 0; line-height: 1.25; }
+.studio-check-head > svg { width: 2.3em; height: 2.3em; }
+.studio-check-head p { margin: 6px 0 0; color: var(--start-secondary); line-height: 1.5; }
+.studio-app .studio-check-head button { margin: -6px -6px 0 auto; padding: 8px; }
+.studio-check-rows { overflow: auto; border-top: 1px solid #75828c; flex: 1 1 auto; min-height: 72px; }
+.studio-check-rows section { --indicator: var(--start-mint); border-bottom: 1px solid var(--start-line); }
+.studio-check-rows section[data-level=error] { --indicator: var(--start-amber); }
+.studio-check-rows section[data-level=optional] { --indicator: #b4c1cb; }
+.studio-app .studio-check-rows button { width: 100%; padding: clamp(10px,1.64vh,17px) 17px; gap: 1.05em; font-size: 1.12em; text-align: left; }
+.studio-check-rows button svg:first-child { width: 1.3em; height: 1.3em; }
+.studio-check-rows button > strong { flex: 1; font-weight: 600; }
+.studio-check-rows button > span { min-width: 4em; text-align: center; }
+.studio-check-rows button > span, .studio-check-rows button svg:first-child { color: var(--indicator); }
+.studio-check-rows button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.studio-check-rows section > div { color: #d1dae0; padding: 0 18px 16px calc(18px + 2.63em); line-height: 1.55; }
+.studio-check-dialog footer {
+  margin-top: 28px; border-top: 1px solid var(--start-line); display: flex; gap: 14px; align-items: center;
+  flex-wrap: wrap; padding: 15px 0 21px; flex: none;
+}
+.studio-check-dialog footer span { margin-right: auto; color: var(--start-secondary); font-size: .92em; }
+.studio-app .studio-check-dialog footer button { font-size: 1em; border: 1px solid; padding: 9px 1.1em; }
+.studio-check-dialog footer button svg { width: 1.3em; height: 1.3em; }
+@media (max-width: 950px) {
+  .start-system { padding-left: 6%; }
+  .start-head label { width: 52%; }
+  .start-project > span > span { font-size: 13px; }
+  .start-system dl > div, .start-system dt { font-size: 14px; }
+  .start-header button > span { display: none; }
+}
+@media (max-width: 760px) {
+  .start-columns { grid-template-columns: 1fr; gap: 26px; }
+  .start-recents, .start-system { border: 0; padding: 0; }
+  .start-system dl { display: flex; flex-wrap: wrap; gap: 18px; }
+  .start-row { gap: 2px; }
+  .start-header > div { gap: 5px; }
+  .start-header nav { gap: 3px; }
+  .start-header nav button + button::before { display: none; }
+  .studio-app .start-header button { gap: 6px; padding-inline: 5px; }
+  .studio-check-dialog { padding-inline: 18px; }
+  .studio-app .studio-check-rows button { font-size: 15px; gap: 7px; padding-inline: 2px; }
+  .studio-check-rows section > div { padding-left: 34px; }
+  .studio-check-dialog footer { margin-top: 10px; gap: 10px; }
+  .studio-check-dialog footer span { width: 100%; }
+}
+@media (max-height: 590px) {
+  .studio-check-dialog { max-height: 96vh; font-size: 14px; }
+  .studio-check-head { padding-block: 12px; }
+  .studio-check-dialog footer { margin-top: 8px; padding-block: 8px; }
+  .studio-check-rows { flex-shrink: 0; }
+}
+@media (max-width: 520px) {
+  .start-header { flex-wrap: wrap; padding: 8px 12px; gap: 5px; }
+  .start-header nav { margin-left: auto; }
+  .start-header h1 { font-size: 17px; }
+  .start-header button svg { display: none; }
+  .start-scene { min-height: 210px; background-position: 65% center; padding-left: 14px; }
+  .start-scene h2 { font-size: 30px; margin-bottom: 16px; text-shadow: 0 1px 5px #06131f; }
+  .start-scene > div { flex-direction: column; gap: 9px; }
+  .studio-app .start-scene button { width: 125px; height: 40px; padding: 5px 9px; }
+  .studio-app .start-row .start-project { padding-left: 0; gap: 8px; }
+  .studio-app .start-project svg { width: 23px; }
+  .studio-app .start-row button.start-locate { gap: 5px; padding: 6px 2px; }
+  .studio-app .studio-check-dialog footer button { padding: 8px 9px; font-size: 14px; }
+}

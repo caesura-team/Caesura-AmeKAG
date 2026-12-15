@@ -26,6 +26,13 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
     openWorkbench: sessionId => ipcRenderer.invoke('studio:open-workbench', sessionId),
   }),
   initialProject: () => ipcRenderer.invoke('studio:initial-project'),
+  ...(process.argv.includes('--studio-packaged') && {
+    toolReport: refresh => ipcRenderer.invoke('studio:tool-report', refresh === true),
+    exportDiagnostics: () => ipcRenderer.invoke('studio:export-diagnostics'),
+  }),
+  revealRecent: projectId => ipcRenderer.invoke('studio:reveal-recent', projectId),
+  duplicateRecent: projectId => ipcRenderer.invoke('studio:duplicate-recent', projectId),
+  relocateRecent: projectId => ipcRenderer.invoke('studio:relocate-recent', projectId),
   openProject: () => ipcRenderer.invoke('studio:open-project'),
   refreshProject: sessionId => ipcRenderer.invoke('studio:refresh-project', sessionId),
   onCloseRequested: callback => {

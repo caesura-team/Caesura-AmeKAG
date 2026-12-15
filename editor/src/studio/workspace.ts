@@ -13,7 +13,8 @@ interface OpenDocument {
   checkingDisk?: boolean
 }
 
-type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate' | StudioRecentProject | { template: StudioTemplate }
+type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate' | { template: StudioTemplate }
+  | (StudioRecentProject & { recentAction?: 'duplicate' | 'relocate' })
 
 interface Workbench {
   project: StudioWorkspace | null
@@ -162,10 +163,21 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }))
   }
 
-  async function refreshRecent() {
+  const recentRequest = useRef(0)
+  const refreshRecent = useCallback(async () => {
+    const requestId = ++recentRequest.current
     const result = await request(() => bridge.recentProjects())
-    if (result.ok) update((current) => ({ ...current, recent: result.value }))
-  }
+    if (recentRequest.current !== requestId) return
+    if (result.ok) update(current => ({ ...current, recent: result.value }))
+    else update(current => ({ ...current, error: result.error.message }))
+  }, [bridge, update])
+
+  useEffect(() => {
+    if (state.project || !bridge.relocateRecent) return
+    const refresh = () => { if (!live.current.busy) void refreshRecent() }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [state.project, bridge, refreshRecent])
 
   async function openDocument(path: string) {
     const { project, files, reading } = live.current
@@ -300,7 +312,10 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
     draftsOnDisk.current.clear()
     pendingDrafts.current.clear()
-    update((current) => ({ ...empty, recent: current.recent, project, busy: current.busy }))
+    update((current) => ({ ...empty, recent: current.recent, project, busy: current.busy,
+      projectResult: project?.draftRemainder
+        ? { message: '已保留未完成的草稿文件。当前只读取完整草稿，请在搬移工程前备份并检查 Studio 用户目录中的 drafts。' }
+        : undefined }))
     if (project?.entry) await openDocument(project.entry)
   }
 
@@ -525,7 +540,11 @@ export function useStudioWorkspace(bridge: StudioBridge) {
         if (action === 'open') return bridge.openProject()
         if (action === 'duplicate' && project) return bridge.duplicateProject!(project.sessionId)
         if (action === 'duplicate') return Promise.resolve({ ok: true as const, value: null })
-        if ('projectId' in action) return bridge.reopenProject(action.projectId)
+        if ('projectId' in action) {
+          if (action.recentAction === 'duplicate') return bridge.duplicateRecent!(action.projectId)
+          if (action.recentAction === 'relocate') return bridge.relocateRecent!(action.projectId)
+          return bridge.reopenProject(action.projectId)
+        }
         return bridge.createProject!(action.template)
       })
       if (result.ok && result.value) await showProject(result.value)
@@ -535,7 +554,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
           ...result.error, location: recent?.root,
           action: action === 'duplicate' ? 'duplicate' : typeof action === 'object' && 'template' in action ? 'create' : 'open',
         }
-        update((current) => ({ ...current, error: issue }))
+        update((current) => ({ ...current, error: recent && 'recentAction' in recent ? result.error.message : issue }))
       }
       await refreshRecent()
     } finally {

@@ -238,7 +238,8 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     if (!supported || run.current) return
     const before = live.current
     const project = before.project
-    if (!project || before.reading || before.busy || before.switchRequest || before.files.some(f => f.saving)) return
+    if (!project || before.reading || before.busy || before.composing || before.projectError ||
+        before.switchRequest || before.files.some(f => f.saving || f.checkingDisk)) return
     if (before.files.some(f => f.draft || f.conflict)) return fail('请先处理草稿或磁盘冲突。')
     if (before.files.some(workspace.dirty)) {
       if (!confirmed) return setSavePrompt({ entry })

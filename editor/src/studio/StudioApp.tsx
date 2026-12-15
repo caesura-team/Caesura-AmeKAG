@@ -15,6 +15,8 @@ import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
 import { RecoveryNotice } from './RecoveryNotice'
 import { DocumentReview } from './DocumentReview'
+import { StartCenter, StartHeader } from './launcher/StartCenter'
+import { ToolDialog, useToolCheck } from './launcher/ToolCheck'
 import { bindEditorSession } from './editorSession'
 import { ProblemsView } from './ProblemsView'
 import { checkLabels, targets, useProjectChecks } from './projectChecks'
@@ -147,6 +149,8 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
 
 export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const workspace = useStudioWorkspace(bridge)
+  const tools = useToolCheck(bridge)
+  const [inspecting, setInspecting] = useState(false)
   const { state, active, dirty, save, saveAll } = workspace
   const documentPath = active?.saved.path
   const hasDirty = state.files.some(dirty)
@@ -220,19 +224,39 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const checks = useProjectChecks(bridge, workspace, debug.append)
   const issueCount = issues.length + checks.issues.length
   const canRun = !debug.started && !busy && !hasDirty && !state.files.some((file) => file.draft || file.conflict || file.checkingDisk)
-  const canPlay = canRun && !!project?.entry && !state.projectError
+  const canOpen = tools.available('workspace')
+  const canCreate = canOpen && tools.available('native')
+  const canPlay = canRun && canOpen && !!project?.entry && !state.projectError
+  const canPreview = canPlay && tools.available('native')
+  const canExportWeb = canPlay && tools.available('web')
+  const canDebug = canOpen && tools.available('debug') && !state.projectError
+  const checkTools = () => {
+    setInspecting(true)
+    void tools.inspect(true)
+  }
   const issue = typeof state.error === 'object' ? state.error : undefined
   const retry = issue?.action
+  const canRetry = !busy && !!retry && {
+    open: canOpen, create: canCreate, duplicate: canCreate, refresh: true,
+    preview: canPreview && !previewActive, 'export-web': canExportWeb, 'export-windows': canPreview,
+  }[retry]
+  const inspectTools = tools.inspect
+  useEffect(() => {
+    if (issue && ['TOOLS_NOT_FOUND', 'ENGINE_NOT_FOUND', 'INSPECTION_FAILED'].includes(issue.code)) {
+      void inspectTools(true)
+    }
+  }, [issue, inspectTools])
   function retryOperation() {
+    if (!canRetry) return
     if (retry === 'refresh') void workspace.refreshInventory()
     else if (retry === 'create') setCreating(true)
     else if (retry === 'open' || retry === 'duplicate') workspace.askProjectAction(retry)
-    else if (retry && canPlay && !(retry === 'preview' && previewActive)) void workspace.runProject(retry)
+    else if (retry) void workspace.runProject(retry)
   }
   const isKag = !!documentPath?.toLowerCase().endsWith('.ks')
   const hasSymbols = !!bridge.sceneBoundaries && isKag
   const hasComposer = hasSymbols && !debug.started
-  const modal = creating || newScript || showFrame || showGraph || showProblems || showTranslation || !!switchRequest ||
+  const modal = creating || inspecting || newScript || showFrame || showGraph || showProblems || showTranslation || !!switchRequest ||
     !!debug.savePrompt || !!debug.writeback || !!debug.editingPoint
   const canSave = !busy && !!active && dirty(active) && !active.draft && !active.conflict && !active.checkingDisk
   const fileBlocked = busy || !!state.reading
@@ -344,15 +368,16 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   }, [documentPath, navigatorWidth, composerWidth, layout.navigatorVisible, layout.composerVisible, hasComposer, project?.sessionId])
 
   const commands: StudioCommand[] = [
-    { id: 'open', label: '打开工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('open') },
+    { id: 'open', label: '打开工程', group: '工程', disabled: busy || !canOpen, run: () => workspace.askProjectAction('open') },
   ]
-  if (bridge.createProject) commands.push({ id: 'new', label: '新建工程', group: '工程', disabled: busy, run: () => setCreating(true) })
+  if (bridge.createProject) commands.push({ id: 'new', label: '新建工程', group: '工程', disabled: busy || !canCreate, run: () => setCreating(true) })
+  if (bridge.toolReport) commands.push({ id: 'inspect', label: '工具体检', group: 'Studio', run: checkTools })
   if (bridge.openGuide) commands.push({ id: 'help', label: '帮助', group: 'Studio', run: () => void workspace.openGuide() })
   if (project) {
     const point = (edit: boolean, inline = false) => {
       if (documentPath && isKag) debug.toggle(documentPath, position?.lineNumber ?? 1, edit, inline ? position?.column : 1)
     }
-    commands.push(...debugCommands(debug, fileBlocked || !project.entry || !!state.projectError, point, isKag))
+    commands.push(...debugCommands(debug, fileBlocked || !project.entry || !canDebug, point, isKag))
     if (bridge.createDocument) commands.push({ id: 'new-document', label: '新建剧本', group: '工程', shortcut: modifier + 'N',
       disabled: fileBlocked || debug.started, run: () => setNewScript(true) })
     if (bridge.sourceControl) commands.push({ id: 'scm', label: '源代码管理', group: 'Git',
@@ -406,19 +431,19 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       })
     }
     if (bridge.localizeLint) commands.push({ id: 'translation', label: '翻译', group: '剧情', disabled: !canRun, run: () => setShowTranslation(true) })
-    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canPlay || previewActive,
+    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canPreview || previewActive,
       shortcut: 'Ctrl+F5', run: () => void workspace.runProject('preview') })
     if (bridge.previewStop) commands.push({ id: 'stop-preview', label: previewStopping ? '正在停止预览…' : '停止预览',
       group: '运行', disabled: !previewActive || previewStopping, shortcut: debug.started ? undefined : 'Shift+F5',
       run: () => void stopPreview() })
     if (bridge.openWorkbench) commands.push({ id: 'workbench', label: debug.supported ? '外部编辑器' : '专业工作区', group: '工程',
       disabled: !canRun || fileBlocked, run: () => void workspace.openWorkbench() })
-    if (bridge.previewFrame) commands.push({ id: 'frame', label: '查看引擎画面', group: '运行', disabled: !canPlay, run: () => setShowFrame(true) })
-    if (bridge.duplicateProject) commands.push({ id: 'duplicate', label: '复制工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('duplicate') })
-    if (managedExport || bridge.exportWindows) commands.push({ id: 'export-native', group: '导出', disabled: !canPlay,
+    if (bridge.previewFrame) commands.push({ id: 'frame', label: '查看引擎画面', group: '运行', disabled: !canPreview, run: () => setShowFrame(true) })
+    if (bridge.duplicateProject) commands.push({ id: 'duplicate', label: '复制工程', group: '工程', disabled: busy || !canCreate, run: () => workspace.askProjectAction('duplicate') })
+    if (managedExport || bridge.exportWindows) commands.push({ id: 'export-native', group: '导出', disabled: !canPreview,
       label: `导出 ${bridge.authorPlatform === 'linux' ? 'Linux' : bridge.authorPlatform === 'darwin' ? 'macOS' : 'Windows'} 游戏`,
       run: () => void workspace.runProject('export-windows') })
-    if (managedExport || bridge.exportWeb) commands.push({ id: 'export-web', label: '导出 Web 游戏', group: '导出', disabled: !canPlay, run: () => void workspace.runProject('export-web') })
+    if (managedExport || bridge.exportWeb) commands.push({ id: 'export-web', label: '导出 Web 游戏', group: '导出', disabled: !canExportWeb, run: () => void workspace.runProject('export-web') })
   }
 
   useEffect(() => {
@@ -485,15 +510,21 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         <span>{command.label}</span>
       </button>
     }
+    const unavailable = (id === 'export-web' && !tools.available('web')) ||
+      (['preview', 'frame', 'export-native', 'new', 'duplicate'].includes(id) && !tools.available('native')) ||
+      (id === 'open' && !canOpen)
     return command && <button key={id} type="button" disabled={command.disabled} className={className}
-      title={!project?.entry && ['preview', 'frame', 'export-native', 'export-web'].includes(id)
+      title={unavailable ? '请打开工具体检，检查此功能所需的组件'
+        : state.projectError && ['preview', 'frame', 'export-native', 'export-web'].includes(id) ? '请重新检查工程'
+        : !project?.entry && ['preview', 'frame', 'export-native', 'export-web'].includes(id)
         ? '先打开或新建入口剧本'
         : command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
       onClick={command.run}>{command.label}</button>
   }
   return (
     <main className="studio-app" aria-label="Caesura Studio" data-debug={debug.view.phase}>
-      <header className="studio-top">
+      {!project ? <StartHeader bridge={bridge} commands={() => openQuick('commands')} help={() => void workspace.openGuide()} />
+        : <header className="studio-top">
         <div className="studio-titlebar">
           <div className="studio-brand">
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none">
@@ -509,7 +540,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             <button type="button" title={commandShortcut} onClick={() => openQuick('commands')}>命令面板</button>
           </div>
           <div className="studio-title-actions">
-            {action('open')}{action('new')}{action('workbench')}{action('help')}
+            {action('open')}{action('new')}{action('workbench')}{action('inspect')}{action('help')}
           </div>
         </div>
         {project && <nav className="studio-toolbar" aria-label="工程操作">
@@ -520,7 +551,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           <div className="studio-action-group">{action('export-native')}{action('export-web')}</div>
           <div className="studio-action-group studio-project-actions">{action('duplicate')}{action('close')}</div>
         </nav>}
-      </header>
+      </header>}
 
       {state.projectOperation && (!state.exportJob || state.projectOperation === 'preview' || state.projectOperation === 'workbench') && (
         <div className="studio-message" role="status">
@@ -530,7 +561,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       )}
       {state.exportJob && (
         <ExportProgress job={state.exportJob} statusError={state.exportStatusError} actionError={state.exportActionError}
-          canRetry={canPlay} onDismiss={workspace.dismissFailedExport}
+          canRetry={state.exportJob.target === 'web' ? canExportWeb : canPreview} onDismiss={workspace.dismissFailedExport}
           onRetry={() => void workspace.runProject(state.exportJob?.target === 'web' ? 'export-web' : 'export-windows')}
           cancelling={!!state.exportCancelPending} onCancel={bridge.cancelExport ? () => void workspace.cancelExport() : undefined}
           onShow={bridge.showExport ? () => void workspace.showExport() : undefined} />
@@ -548,7 +579,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       {state.projectError && <RecoveryNotice issue={state.projectError} disabled={busy}
         onRetry={() => void workspace.refreshInventory()} />}
       {issue && <RecoveryNotice issue={issue} onRetry={retryOperation} onDismiss={workspace.dismissError}
-        disabled={retry === 'open' || retry === 'create' || retry === 'duplicate' ? busy : !canPlay || (retry === 'preview' && previewActive)} />}
+        disabled={!canRetry} />}
       {project && !project.documents.length && !issue && <section className="studio-message studio-empty-project" role="status">
         <span>此文件夹中没有剧本。请选择包含 .ks 剧本的工程目录，或在当前目录新建剧本。</span>
         <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('open')}>重新选择工程</button>
@@ -576,7 +607,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               <Icon name="output" size={21} />输出</button>}
           </nav>
           <div className="studio-navigator" id="studio-navigator" hidden={!layout.navigatorVisible}>
-            {navigator === 'debug' && <DebugSidebar debug={debug} canStart={!fileBlocked && !!project.entry} />}
+            {navigator === 'debug' && <DebugSidebar debug={debug} canStart={!fileBlocked && !!project.entry && canDebug} />}
             {navigator === 'scm' && layout.navigatorVisible && <SourceControlView key={project.sessionId}
               project={project} bridge={bridge} busy={fileBlocked || debug.started}
               dirtyPaths={new Set(state.files.filter(file => dirty(file) || file.draft || file.conflict).map(file => file.saved.path))}
@@ -694,26 +725,12 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           )}
         </div>
       ) : (
-        <section className="studio-welcome">
-          <h2>最近工程</h2>
-          {state.recent.length ? (
-            <ul>
-              {state.recent.map((recent) => (
-                <li key={recent.projectId}>
-                  <button type="button" disabled={busy} onClick={() => workspace.askProjectAction(recent)}>
-                    <strong>{recent.name}</strong>
-                    <span>{recent.root}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>选择包含剧本的工程目录开始编辑。</p>
-          )}
-        </section>
+        <StartCenter workspace={workspace} bridge={bridge} tools={tools}
+          command={id => commands.find(item => item.id === id)} showChecks={checkTools} />
       )}
 
       <DebugDialogs debug={debug} />
+      {inspecting && <ToolDialog tools={tools} bridge={bridge} close={() => setInspecting(false)} />}
       {newScript && project && <NewDocument project={project} busy={busy} close={() => setNewScript(false)}
         create={async (name, text) => {
           await workspace.createDocument(name, text)

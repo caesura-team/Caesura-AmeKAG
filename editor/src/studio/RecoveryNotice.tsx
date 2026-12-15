@@ -19,7 +19,12 @@ function explanation({ code, message, action }: OperationIssue) {
   const exporting = action === 'export-web' || action === 'export-windows'
   switch (code) {
     case 'PROJECT_CHANGED':
+      if (action === 'open') return '工程位置或剧本内容与原记录不一致。请先核对目录和原稿。'
       return '磁盘上的工程入口已经改变。请重新读取工程清单并确认入口。'
+    case 'DRAFT_EXISTS':
+      return '这里已有其他工程或旧版本的草稿，已保留原件。请核对原工程位置，或给新工程选择其他目录。'
+    case 'PROFILE_READ_FAILED':
+      return '无法读取本机记录或草稿。请先备份 Studio 用户目录，核对 drafts 和 recent-projects.json。'
     case 'INVALID_MANIFEST':
       return '工程清单 caesura.project.json 格式有误。请修正为有效的 JSON 对象，或选择包含正确清单的工程文件夹。'
     case 'INVALID_ENTRY':

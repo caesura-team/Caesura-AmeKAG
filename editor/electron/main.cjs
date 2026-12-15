@@ -9,6 +9,8 @@ const { WorkspaceWorker, engineCandidates, studioError } = require('./workspace.
 const { StudioGameTasks } = require('./game-tasks.cjs')
 const { StudioTools } = require('./studio-tools.cjs')
 const { SourceControl } = require('./source-control.cjs')
+const { StudioDiagnostics } = require('./diagnostics.cjs')
+const { inspectToolchain } = require('./toolchain.cjs')
 const { StudioTerminal } = require('./terminal.cjs')
 const { launchWorkbench, workbenchExecutable } = require('./advanced-workbench.cjs')
 
@@ -23,6 +25,11 @@ let projects
 let gameTasks
 let studioTools
 const sourceControl = new SourceControl()
+const diagnostics = app.isPackaged ? new StudioDiagnostics(
+  () => inspectToolchain({ resources: process.resourcesPath, studioVersion: app.getVersion() }),
+  () => sourceControl.available(process.resourcesPath),
+  () => inspectToolchain({ resources: process.resourcesPath, studioVersion: app.getVersion(), scope: 'lua' }),
+) : null
 const terminalWorker = app.isPackaged ? path.join(process.resourcesPath, 'studio-pty', 'terminal-worker.cjs')
   : path.join(editorRoot, 'professional', 'terminal-worker.cjs')
 const terminal = new StudioTerminal({
@@ -34,7 +41,9 @@ const terminal = new StudioTerminal({
       detail: workspace.root + '\n\n命令将以你的系统账户运行，可以读取和修改工程外的文件。请仅在信任此工程时继续。',
       buttons: ['取消', '打开终端'], defaultId: 0, cancelId: 0, noLink: true,
     })
-    return reply.response === 1
+    if (reply.response !== 1) return false
+    await diagnostics?.require('terminal', true)
+    return true
   },
   publish: event => publishToStudio('studio:terminal-event', event),
 })
@@ -61,7 +70,8 @@ function engineExecutable() {
   return executable
 }
 
-function workspaceFor(root) {
+async function workspaceFor(root) {
+  await diagnostics?.require('workspace', true)
   const executable = engineExecutable()
   const child = spawn(executable, ['--studio-workspace', root], {
     cwd: path.dirname(executable),
@@ -87,7 +97,10 @@ function toolchainPaths() {
 function gameTaskService() {
   const { executable, engineRoot, python, node } = toolchainPaths()
   return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'),
-    node, executable, project => projects.verifyLaunch(project))
+    node, executable, async project => {
+      await diagnostics?.require('native', true)
+      await projects.verifyLaunch(project)
+    })
 }
 
 function publishToStudio(channel, event) {
@@ -143,6 +156,7 @@ async function selectProject() {
 }
 
 async function translationReport(sessionId, language, args = []) {
+  await diagnostics?.require('native', true)
   const { workspace } = projects.require(sessionId)
   const report = await gameTaskService().localize(workspace, language, args)
   projects.require(sessionId)
@@ -160,6 +174,7 @@ async function exportProject(sessionId, target, background = false) {
   })
   const output = selected.filePaths[0]
   if (selected.canceled || !output) return null
+  await diagnostics?.require(target === 'web' ? 'web' : 'native', true)
   const { workspace } = projects.require(sessionId)
   await projects.verifyLaunch(workspace)
   projects.require(sessionId)
@@ -179,13 +194,57 @@ function projectArgument() {
   return selected
 }
 
+async function relocateRecent(id) {
+  const selected = await dialog.showOpenDialog(mainWindow, {
+    title: '重新定位工程', properties: ['openDirectory'],
+  })
+  if (selected.canceled || !selected.filePaths[0]) return null
+  return projects.relocate(id, selected.filePaths[0], async ({ oldRoot, newRoot, verified, draftCount }) => {
+    const summary = verified ? '入口剧本与原记录一致。' : '旧记录缺少入口修订，请核对两个位置。'
+    const message = await dialog.showMessageBox(mainWindow, {
+      type: verified ? 'question' : 'warning', title: '重新定位工程', message: '将最近工程指向这个目录？',
+      detail: [summary, '', '原位置', oldRoot, '新位置', newRoot, '',
+        draftCount ? '将一并迁移 ' + draftCount + ' 份已核对的本机草稿。' : '没有需要迁移的草稿。'].join('\n'),
+      buttons: ['取消', '确认重新定位'], defaultId: 0, cancelId: 0, noLink: true,
+    })
+    return message.response === 1
+  })
+}
+
+async function confirmLegacyDrafts({ name, root, draftCount }) {
+  if (!mainWindow || mainWindow.webContents.getURL() !== studioURL) return false
+  const message = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', title: '核对旧版草稿', message: '这些旧版草稿属于当前工程吗？',
+    detail: [name, root, '', '此位置有 ' + draftCount + ' 份旧版草稿，缺少目录身份记录。',
+      '请核对工程名和位置。确认后打开对应的剧本可以逐份比较，原文件保持不变。'].join('\n'),
+    buttons: ['取消', '确认并打开'], defaultId: 0, cancelId: 0, noLink: true,
+  })
+  return message.response === 1
+}
+
+async function copyProject(root, checkSource) {
+  const target = await dialog.showSaveDialog(mainWindow, {
+    title: '复制已保存工程', defaultPath: path.join(path.dirname(root), path.basename(root) + ' 副本'),
+  })
+  if (target.canceled || !target.filePath) return null
+  await diagnostics?.require('native', true)
+  await projects.ensureFreshCopyDestination(target.filePath)
+  if (await checkSource() !== root) throw studioError('PROJECT_CHANGED', '原工程位置已变化，请重新选择。')
+  await gameTaskService().duplicateProject({ root }, target.filePath)
+  await checkSource()
+  return projects.open(target.filePath)
+}
+
 function registerProjectIpc() {
   const handlers = {
     'studio:terminal': (id, input) => terminal.request(projects.require(id).workspace, input,
       () => projects.require(id)),
     'studio:source-control': (id, input) => sourceControl.request(projects.require(id).workspace, input,
       () => projects.require(id)),
-    'studio:language-query': (id, input) => studioTools.language(id, input),
+    'studio:language-query': async (id, input) => {
+      await diagnostics?.requireLua()
+      return studioTools.language(id, input)
+    },
     'studio:debug-start': (id, runId, options) => studioTools.start(id, runId, options),
     'studio:debug-command': (id, runId, input) => studioTools.command(id, runId, input),
     'studio:preview-stop': async id => {
@@ -222,6 +281,27 @@ function registerProjectIpc() {
       return launchProject
     },
     'studio:open-project': selectProject,
+    'studio:tool-report': refresh => diagnostics?.report(refresh === true),
+    'studio:export-diagnostics': async () => {
+      if (!diagnostics) throw studioError('DIAGNOSTIC_UNAVAILABLE', '源码模式未提供安装诊断。')
+      const file = await dialog.showSaveDialog(mainWindow, {
+        title: '导出诊断', defaultPath: 'Caesura-Studio-diagnostics.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      })
+      if (file.canceled || !file.filePath) return false
+      await diagnostics.write(file.filePath)
+      return true
+    },
+    'studio:reveal-recent': async id => {
+      const root = await projects.recentDirectory(id)
+      if (await shell.openPath(root)) throw studioError('PROJECT_OPEN_FAILED', '无法打开所在目录。')
+      return null
+    },
+    'studio:duplicate-recent': async id => {
+      const { root, check } = await projects.recentSource(id)
+      return copyProject(root, check)
+    },
+    'studio:relocate-recent': relocateRecent,
     'studio:refresh-project': id => projects.refresh(id),
     'studio:confirm-window-close': () => {
       closeApproved = true
@@ -251,30 +331,22 @@ function registerProjectIpc() {
       const target = await dialog.showSaveDialog(mainWindow, {
         title: '新建工程', defaultPath: path.join(app.getPath('documents'), '我的作品'),
       })
-      if (target.canceled) return null
+      if (target.canceled || !target.filePath) return null
+      await diagnostics?.require('native', true)
+      await projects.ensureFreshCopyDestination(target.filePath)
       await gameTaskService().createProject(target.filePath, template)
       return projects.open(target.filePath)
     },
     'studio:preview-start': id => gameTaskService().startPreview(projects.require(id).workspace),
-    'studio:duplicate-project': async id => {
-      const { workspace } = projects.require(id)
-      const target = await dialog.showSaveDialog(mainWindow, {
-        title: '复制已保存工程',
-        defaultPath: path.join(path.dirname(workspace.root), path.basename(workspace.root) + ' 副本'),
-      })
-      if (target.canceled || !target.filePath) return null
-      projects.require(id)
-      await gameTaskService().duplicateProject(workspace, target.filePath)
-      projects.require(id)
-      return projects.open(target.filePath)
-    },
+    'studio:duplicate-project': async id => copyProject(await projects.activeDirectory(id), () => projects.activeDirectory(id)),
     'studio:preview-frame': async (id, input) => {
       const { workspace } = projects.require(id)
       const frame = await gameTaskService().capturePreview(workspace, input)
       projects.require(id)
       return frame
     },
-    'studio:scene-boundaries': (id, request) => {
+    'studio:scene-boundaries': async (id, request) => {
+      await diagnostics?.requireLua()
       const { workspace } = projects.require(id)
       if (!request || typeof request.path !== 'string' || !workspace.documents.includes(request.path) ||
           !request.path.toLowerCase().endsWith('.ks') || typeof request.text !== 'string' ||
@@ -284,6 +356,7 @@ function registerProjectIpc() {
       return gameTaskService().sceneBoundaries(request.text)
     },
     'studio:check-project': async (id, target) => {
+      await diagnostics?.require(target === 'web' ? 'web' : 'native', true)
       const { workspace } = projects.require(id)
       const report = await gameTaskService().checkProject(workspace, target)
       projects.require(id)
@@ -324,6 +397,7 @@ function registerProjectIpc() {
       return translationReport(id, language, ['--import-csv', filename, '--apply', '--expected-revision', revision])
     },
     'studio:asset-references': async (id, asset, newLeaf) => {
+      await diagnostics?.require('native', true)
       const { workspace } = projects.require(id)
       const report = await gameTaskService().assetReferences(workspace, asset, newLeaf)
       projects.require(id)
@@ -331,6 +405,7 @@ function registerProjectIpc() {
       return report
     },
     'studio:asset-rename': async (id, asset, newLeaf, revision) => {
+      await diagnostics?.require('native', true)
       const { workspace } = projects.require(id)
       if (!reviewedAsset || reviewedAsset.id !== id || reviewedAsset.asset !== asset ||
           reviewedAsset.newLeaf !== newLeaf || reviewedAsset.revision !== revision) {
@@ -376,6 +451,7 @@ function registerProjectIpc() {
 
 async function createWindow() {
   const additionalArguments = []
+  if (app.isPackaged) additionalArguments.push('--studio-packaged')
   if (fs.existsSync(workbenchExecutable(workbenchRoot))) additionalArguments.push('--studio-workbench')
   if (fs.existsSync(terminalWorker) && fs.existsSync(nodePath())) additionalArguments.push('--studio-terminal')
   mainWindow = new BrowserWindow({
@@ -425,9 +501,9 @@ if (!app.requestSingleInstanceLock()) {
     if (!fs.existsSync(path.join(rendererRoot, 'index.html'))) {
       throw new Error('Studio UI is missing. Run npm run build in the editor directory before local development.')
     }
-    projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools)
+    projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools, confirmLegacyDrafts)
     studioTools = new StudioTools({
-      projects, tasks: gameTaskService,
+      projects, tasks: gameTaskService, checkDebug: () => diagnostics?.require('debug', true),
       professional: path.join(app.isPackaged ? process.resourcesPath : editorRoot, 'professional'),
       publish: event => publishToStudio('studio:debug-event', event),
     })

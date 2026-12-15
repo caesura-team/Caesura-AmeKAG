@@ -394,6 +394,10 @@ class SourceControl {
     this.sessions = new Map()
   }
 
+  async available(root) {
+    return !!(await client(root, this.env))
+  }
+
   async retire(id) {
     const session = this.sessions.get(id)
     if (session) {
