@@ -3,6 +3,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { studioError } = require('./workspace.cjs')
+const { buildIdentity,verifySource,readRoute,minimalRoute } = require('./debug-route.cjs')
 
 const invalid = (message = '调试请求无效。') => studioError('INVALID_DEBUG_REQUEST', message)
 const expired = () => studioError('STALE_SESSION', '当前调试会话已结束。')
@@ -39,9 +40,13 @@ function pointsFor(project, points, file) {
 
 function validateOptions(project, options) {
   if (!options || Object.keys(options).some(key =>
-    !['stopOnEntry', 'breakOnError', 'breakpoints', 'revisions'].includes(key)) ||
+    !['stopOnEntry', 'breakOnError', 'breakpoints', 'revisions','trace'].includes(key)) ||
     typeof options.breakOnError !== 'boolean' || typeof options.stopOnEntry !== 'boolean' ||
     !Array.isArray(options.revisions) || options.revisions.length > project.documents.length) throw invalid()
+  if (options.trace !== undefined && (!positive(options.trace?.seed) || options.trace.seed >= 2147483647 ||
+      !positive(options.trace.maxBytes) || options.trace.maxBytes < 65536 || options.trace.maxBytes > 16777216 ||
+      (options.trace.profile !== undefined && typeof options.trace.profile !== 'boolean') ||
+      Object.keys(options.trace).some(key=>!['seed','maxBytes','profile'].includes(key)))) throw invalid()
   for (const doc of options.revisions) {
     validateFile(project, doc?.path, false)
     if (typeof doc.revision !== 'string' || !/^[a-f0-9]{64}$/.test(doc.revision)) throw invalid()
@@ -141,7 +146,7 @@ class DesktopDebugRun {
       launch: async signal => {
         this.ensure()
         const tasks = owner.tasks()
-        const runtime = await tasks.startDebugRuntime(project, signal)
+        const runtime = await tasks.startDebugRuntime(project, signal,this.profile)
         return { ...runtime, engine: tasks.engineRoot, root: project.root }
       },
       onEvent: (type, body) => this.onEvent(type, body),
@@ -196,12 +201,18 @@ class DesktopDebugRun {
   }
 
   async start(options, points) {
+    this.profile = options.trace?.profile === true
     await this.core.request('launch', { stopOnEntry: options.stopOnEntry })
     this.ensure()
     // Refuse to bind an editor's old line numbers to a newer disk copy.
     const { game, info } = this.core.session
     const ledger = JSON.parse(await fs.readFile(path.join(game, '.caesura-output.json'), 'utf8'))
     this.revisions = ledger.files
+    if (options.trace) {
+      this.recording = {seed:options.trace.seed,maxBytes:options.trace.maxBytes}
+      this.identity = buildIdentity(this)
+      await this.core.sendData('enableRoute',this.recording)
+    }
     for (const { path: name, revision } of options.revisions) {
       if (ledger.files['projects/' + info.game + '/' + name] !== revision) throw staleSource()
     }
@@ -293,6 +304,17 @@ class DesktopDebugRun {
     // variables or expression request is still crossing the IPC boundary.
     return this.core.serial(async () => {
       if (pauseId !== this.pauseId || !this.core.snapshot) throw expired()
+      if (command === 'route') return readRoute(this)
+      if (command === 'rewindChoice' || command === 'failureRoute' ||
+          (this.recording && (command === 'stepBack' || command === 'reverseContinue'))) {
+        if (!this.recording) throw invalid()
+        await verifySource(this)
+        if (command === 'failureRoute') return minimalRoute(await readRoute(this))
+        if (command === 'rewindChoice') {
+          if (!positive(input.choiceId) || (await readRoute(this)).choiceId !== input.choiceId) throw expired()
+          return this.core.execute('rewindChoice',{choiceId:input.choiceId})
+        }
+      }
       if (stopCommands.has(command)) return this.core.execute(command, {})
       switch (command) {
         case 'stack': {

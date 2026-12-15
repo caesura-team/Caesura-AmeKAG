@@ -801,6 +801,45 @@ TEST_CASE("Engine: default realtime owner loop retains host ticks and the 250 ms
     checkOwnerLoopClock(0, {0.0f, 0.007f, 0.250f, 0.016f});
 }
 
+TEST_CASE("Engine: opt-in Studio timings see a slow script and do not change the simulation clock") {
+    ScopedEditorEvents events;
+    OwnerLoopClockTrace trace;
+    auto config = ownerLoopClockConfig(trace);
+    bool enabled = true;
+    SUBCASE("sampling enabled") {}
+    SUBCASE("sampling disabled") { enabled = false; }
+    config.recordFrameTimings = enabled;
+    config.fixedStepMs = 16;
+    config.frameLimit = 4;
+    Engine engine(std::move(config));
+    REQUIRE(engine.init());
+    auto* L = engine.lua().state();
+    REQUIRE(L != nullptr);
+    lua_pushcfunction(L, [](lua_State*) -> int { SDL_Delay(4); return 0; });
+    lua_setglobal(L, "test_slow_step");
+    REQUIRE(luaL_dostring(L, "function engine_update(dt) test_slow_step() end") == LUA_OK);
+    const auto initial = engine.getHostSnapshot();
+    CHECK(initial.frameTimings.samples == 0);
+    engine.run();
+    const auto observed = engine.getHostSnapshot();
+    CHECK(observed.completedOwnerFrames == 4);
+    CHECK(observed.frameTimings.samples == (enabled ? 4 : 0));
+    CHECK(observed.frameTimings.frameMs >= observed.frameTimings.scriptMs);
+    if (enabled) {
+        CHECK(observed.frameTimings.scriptMs >= 8.0);
+        CHECK(observed.frameTimings.slowestScriptMs >= 2.0);
+        CHECK(observed.frameTimings.slowestFrameMs >= observed.frameTimings.slowestScriptMs);
+    } else {
+        CHECK(observed.frameTimings.frameMs == 0.0);
+        CHECK(observed.frameTimings.scriptMs == 0.0);
+        CHECK(observed.frameTimings.slowestFrameMs == 0.0);
+    }
+    REQUIRE(trace.audioDt.size() == 4);
+    for (const auto dt : trace.audioDt) CHECK(dt == doctest::Approx(0.016f));
+    engine.shutdown();
+    CHECK(engine.getHostSnapshot().frameTimings.samples == observed.frameTimings.samples);
+}
+
 TEST_CASE("Engine: invalid fixed simulation step rejects init and releases owned backends") {
     uint32_t stepMs = 251;
     SUBCASE("first invalid value") {}

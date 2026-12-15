@@ -34,12 +34,18 @@ end
 local control = {}
 kd.studio = control
 -- #include debug-stage
+-- #include studio_route_random
+-- #include debug-route
 -- #include debug-history
 -- #include debug-breakpoints
 control.bind, control.watch = rules.bind, rules.watch
 -- A single click or auto tick may reach a new wait inside the same batch.
 -- An instruction counter distinguishes even repeated visits to the same line.
 local epoch = 1
+control.enableRoute=route.enable
+function control.route()
+    return history.trace(runner.get_ctx())
+end
 function control.stage(expected)
     if expected and epoch ~= expected then return "stale" end
     if not runner.get_ctx() then return "stale" end
@@ -79,9 +85,9 @@ function control.begin(stop)
     return control.events()
 end
 
-function control.rewind(previous)
+function control.rewind(previous, choice_id)
     local ctx = assert(runner.get_ctx())
-    local counts, why = history.restore(ctx, previous, exception ~= nil or ctx.waiting_input)
+    local counts, why = history.restore(ctx, previous, exception ~= nil or ctx.waiting_input,choice_id)
     if not counts then return why end
     exception, limit, restoring = nil, nil, true
     rules.reset(ctx, counts)
@@ -92,7 +98,7 @@ function kd.check(ctx, command, index)
     epoch = epoch + 1
     arm_error(ctx)
     local position = origins[ctx.tokens[index]]
-    if not position then return end
+    if not position then history.invalidate(ctx,"generated-token") return end
     if restoring then
         restoring, hit, description, reason = nil, nil, nil, "step"
         return "pause"
@@ -153,6 +159,7 @@ end
 function control.input(x, y, expected)
     local ctx = runner.get_ctx()
     if expected ~= epoch or not ctx or ctx._kag_debug_paused or not ctx.waiting_input then return false end
+    route.input(x,y,epoch,ctx._choiceMode)
     _G._GAME_MOUSE_X, _G._GAME_MOUSE_Y = x, y
     if type(_G._KAG_onClick) == "function" then _G._KAG_onClick() else runner.on_click() end
     return true

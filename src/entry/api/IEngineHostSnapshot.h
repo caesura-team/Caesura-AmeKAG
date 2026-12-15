@@ -6,6 +6,14 @@ namespace Caesura {
 
 enum class AsyncHostDelivery { DirectDrain, SdlEvents };
 
+// Cumulative owner-thread wall times for completed frames. These are CPU
+// phase durations, not simulated time or measured GPU execution time.
+struct FrameTimingTotals {
+    uint64_t samples = 0;
+    double frameMs = 0, scriptMs = 0, gcMs = 0, resourcesMs = 0, audioMs = 0, renderMs = 0;
+    double slowestFrameMs = 0, slowestScriptMs = 0;
+};
+
 struct EngineHostSnapshot {
     bool supported = false;
     bool initialized = false;
@@ -27,6 +35,7 @@ struct EngineHostSnapshot {
     uint64_t audioCompletionsActive = 0;
     // Zero or one retained Lua registry owner pin, not a notification or ID.
     uint64_t audioCompletionOwnerRefs = 0;
+    FrameTimingTotals frameTimings;
 };
 
 class IEngineHostSnapshot {

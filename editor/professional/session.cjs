@@ -6,10 +6,12 @@ const { compileExpression, evaluateExpression } = require('./debug-expression.cj
 
 const control = "return require('kag_debug').studio."
 
-async function sessionCode() {
+async function sessionCode(engine) {
   const read = name => fs.readFile(path.join(__dirname, name + '.lua'), 'utf8')
   let code = await read('debug-session')
-  for (const [name, variable] of [['debug-stage', 'stage'], ['debug-history', 'history'], ['debug-breakpoints', 'rules']]) {
+  const random = await fs.readFile(path.join(engine,'scripts','studio_route_random.lua'),'utf8')
+  code = code.replace('-- #include studio_route_random', () => 'local route_random = (function()\n' + random + '\nend)()')
+  for (const [name, variable] of [['debug-stage', 'stage'], ['debug-route','route'], ['debug-history', 'history'], ['debug-breakpoints', 'rules']]) {
     const body = await read(name)
     code = code.replace('-- #include ' + name, () => 'local ' + variable + ' = (function()\n' + body + '\nend)()')
   }
@@ -81,7 +83,7 @@ class KagDebugSession {
         this.cancel.signal.throwIfAborted()
         this.host.ensure()
         this.files = sourceFiles(this.session.root, this.session.info)
-        if (await this.evaluateLua(await sessionCode()) !== 'ready') throw new Error('KAG debugger startup failed.')
+        if (await this.evaluateLua(await sessionCode(this.session.engine)) !== 'ready') throw new Error('KAG debugger startup failed.')
         this.stopOnEntry = args.stopOnEntry === true
         this.session.worker.closed.then(() => {
           if (!this.closing) void this.finish(new Error('KAG preview exited unexpectedly.'))
@@ -119,10 +121,13 @@ class KagDebugSession {
       case 'dataBreakpointInfo': return this.dataInfo(args)
       case 'setDataBreakpoints': return { breakpoints: await this.watch(args.breakpoints) }
       case 'stepBack':
+      case 'rewindChoice':
       case 'reverseContinue': {
         this.paused()
+        if (command === 'rewindChoice' && (!Number.isSafeInteger(args.choiceId) || args.choiceId < 1)) throw new Error('Invalid choice.')
         let status
-        try { status = await this.evaluateLua(control + 'rewind(' + (command === 'reverseContinue') + ')') }
+        try { status = await this.evaluateLua(control + 'rewind(' + (command === 'reverseContinue') +
+          (command === 'rewindChoice' ? ',' + args.choiceId : '') + ')') }
         catch (error) {
           await this.finish(error)
           throw error

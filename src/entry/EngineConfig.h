@@ -68,6 +68,7 @@ struct EngineConfig {
         , headless(other.headless)
         , editorMode(other.editorMode)
         , enableDebugger(other.enableDebugger)
+        , recordFrameTimings(other.recordFrameTimings)
         , renderBackend(other.renderBackend)
         , frameLimit(other.frameLimit)
         , fixedStepMs(other.fixedStepMs)
@@ -125,6 +126,7 @@ struct EngineConfig {
     bool              headless        = false;
     bool              editorMode      = false;
     bool              enableDebugger  = false;
+    bool              recordFrameTimings = false;
 
     // Optional GPU backend override for the render device, e.g. "opengl",
     // "vulkan", "dx11", "dx12", "metal", "webgpu". nullptr = driver default.

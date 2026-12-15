@@ -11,7 +11,8 @@ import type { DebugVisual, StageAction } from './stageTypes'
 type Workspace = ReturnType<typeof useStudioWorkspace>
 type Editor = ReturnType<typeof useSourceEditor>
 type Run = { sessionId: string; runId: string; seq: number; baseline: Map<string, string> }
-type Preferences = { points: SourcePoint[]; watches: string[]; breakOnError: boolean; stopOnEntry: boolean }
+type Preferences = { points: SourcePoint[]; watches: string[]; breakOnError: boolean; stopOnEntry: boolean
+  record:boolean; profile:boolean; seed:number }
 export type Panel = 'problems' | 'output' | 'console' | 'terminal'
 type View = {
   phase: Phase
@@ -27,7 +28,8 @@ type View = {
   pending: boolean
 }
 const idle: View = { phase: 'idle', frames: [], change: 0, data: [], pending: false }
-const defaults: Preferences = { points: [], watches: [], breakOnError: true, stopOnEntry: false }
+const defaults: Preferences = { points: [], watches: [], breakOnError: true, stopOnEntry: false,
+  record:false,profile:false,seed:1 }
 const storageKey = (project: string) => 'caesura.studio.debug.v1.' + project
 
 function load(project?: string): Preferences {
@@ -41,7 +43,9 @@ function load(project?: string): Preferences {
       [p.condition, p.hitCondition, p.logMessage].every(s => s === undefined || typeof s === 'string')).slice(0, 1024) : []
     const watches = Array.isArray(saved.watches)
       ? saved.watches.filter((w: string) => typeof w === 'string' && w.length <= 512).slice(0, 64) : []
-    return { points, watches, breakOnError: saved.breakOnError !== false, stopOnEntry: saved.stopOnEntry === true }
+    return { points, watches, breakOnError: saved.breakOnError !== false, stopOnEntry: saved.stopOnEntry === true,
+      record:saved.record===true,profile:saved.profile===true,
+      seed:Number.isSafeInteger(saved.seed) && saved.seed>0 && saved.seed<2147483647 ? saved.seed : 1 }
   } catch { return defaults }
 }
 
@@ -264,6 +268,7 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     update({ ...idle, phase: 'starting' })
     const response = await request(() => bridge.debugStart!(project.sessionId, owner.runId, {
       breakpoints: prefs.current.points.filter(item => project.documents.includes(item.path)),
+      ...(prefs.current.record && {trace:{seed:prefs.current.seed,maxBytes:8*1024*1024,profile:prefs.current.profile}}),
       revisions, stopOnEntry: entry, breakOnError: prefs.current.breakOnError,
     }))
     if (live.current.project?.sessionId !== project.sessionId || (run.current && run.current !== owner)) return
@@ -383,6 +388,10 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
   }
 
   return { supported, view, runId: run.current?.runId, started: view.phase !== 'idle', settings,
+    recording: view.phase!=='idle' && settings.record,
+    saveTrace:(pauseId:number) => perform(async () => {
+      if (await send<boolean>({command:'exportRoute',pauseId})) append({type:'task',text:'已导出路线记录，包括来源摘要和输入位置。'})
+    }),
     status: view.phase === 'paused' ? stopReasons.get(view.reason ?? '') ?? '暂停' :
       { idle: '就绪', running: '运行中', starting: '准备中', stopping: '停止中', waiting: '等待输入' }[view.phase],
     editingPoint, setEditingPoint, configure, setPoints, updatePoint, toggle, start, stop, move, chooseFrame,

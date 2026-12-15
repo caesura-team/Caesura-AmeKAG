@@ -260,6 +260,7 @@ EngineHostSnapshot Engine::getHostSnapshot() const {
     // SDL-published events and external consumers are outside these counters.
     snapshot.asyncOwnershipComplete = direct;
     snapshot.completedOwnerFrames = m_completedOwnerFrames;
+    snapshot.frameTimings = m_frameTimings;
     for (const auto& completed : m_deferredAsyncLoads)
         if (completed) ++snapshot.deferredAsyncPayloads;
     snapshot.drainingAsyncPayloads = m_drainingAsyncPayloads;
@@ -767,9 +768,16 @@ void Engine::run(const OwnerPump& ownerPump) {
         m_lastTick = m_platformBackend->getTicksMs();
     }
     DEBUG_INFO(SubSys::Engine, ErrCode::Ok, "Entering main loop.");
+    using Clock = std::chrono::steady_clock;
+    const bool measure = m_config.recordFrameTimings;
+    const auto mark = [measure] { return measure ? Clock::now() : Clock::time_point{}; };
+    const auto ms = [](Clock::duration elapsed) {
+        return std::chrono::duration<double, std::milli>(elapsed).count();
+    };
 
     while (m_running) {
         PROFILE_SCOPE("frame");
+        const auto frameStart = mark();
         m_skipLuaCallbacksThisFrame = false;
 #if defined(__ANDROID__)
         Caesura::mobileNativeDrainAudioFocus();
@@ -822,6 +830,7 @@ void Engine::run(const OwnerPump& ownerPump) {
         }
 
         // JobSystem main-thread callbacks + async load SDL events
+        const auto resourcesStart = mark();
         m_jobSystem->pollMainThreadJobs();
         if (m_shutdownComplete) break;
         if (!(m_config.headless || m_config.editorMode)) {
@@ -829,6 +838,7 @@ void Engine::run(const OwnerPump& ownerPump) {
         }
 
         // -- Phase G8-U1: Lua memory budget check \(every frame\) ---------------
+        const auto gcStart = mark();
         lua_State* Lgc = m_lua->state();
         if (Lgc && !isLuaExecutionPaused()) {
             int memKB = lua_gc(Lgc, LUA_GCCOUNT, 0);
@@ -863,6 +873,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             }
         }
 
+        const auto gcEnd = mark();
         GpuQuality gpuQ = m_gpuMonitor->update(static_cast<double>(dt));
 
         if (!isLuaExecutionPaused()) pumpGestures(static_cast<double>(SDL_GetTicks()));
@@ -878,6 +889,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             m_autoSaveAccum = 0.0;
         }
 
+        const auto scriptStart = mark();
         lua_State* L = m_lua->state();
         if (L) {
             // Dispatch at most one coalesced click per frame, before the
@@ -938,6 +950,7 @@ void Engine::run(const OwnerPump& ownerPump) {
 
         // D4.6: Consume backend-owned voice completion events. A counter keeps
         // multiple natural completions lossless while Lua is debugger-paused.
+        const auto audioStart = mark();
         if (m_audioBackend) {
             m_audioBackend->update(static_cast<float>(dt));
             if (m_audioVoiceCompletionsPending > 0 && !pendingVoiceOwnerMatches(L)) {
@@ -1003,6 +1016,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             }
         }
 
+        const auto renderStart = mark();
         render(static_cast<float>(dt));
 
         {
@@ -1043,6 +1057,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             }
         }
         if (m_renderFailed) break;
+        const auto renderEnd = mark();
 
         // -- Reserved: 3D mini-game update hook (CPU work, future JobSystem target) --
         if (m_miniGameBackend && m_miniGameBackend->isActive() &&
@@ -1066,8 +1081,22 @@ void Engine::run(const OwnerPump& ownerPump) {
         // Only completed owner-loop iterations count. Standalone captures and
         // shutdown renderer drains never reach this boundary; recovery and
         // failed iterations exit earlier. Keep --frames/export numbering intact.
-        if (!m_shutdownComplete && !m_renderFailed && !m_deviceRecoveryPaused)
+        if (!m_shutdownComplete && !m_renderFailed && !m_deviceRecoveryPaused) {
             ++m_completedOwnerFrames;
+            if (measure) {
+                const auto frame = ms(mark() - frameStart);
+                const auto script = ms(audioStart - scriptStart);
+                ++m_frameTimings.samples;
+                m_frameTimings.frameMs += frame;
+                m_frameTimings.scriptMs += script;
+                m_frameTimings.resourcesMs += ms(gcStart - resourcesStart);
+                m_frameTimings.gcMs += ms(gcEnd - gcStart);
+                m_frameTimings.audioMs += ms(renderStart - audioStart);
+                m_frameTimings.renderMs += ms(renderEnd - renderStart);
+                m_frameTimings.slowestFrameMs = (std::max)(m_frameTimings.slowestFrameMs, frame);
+                m_frameTimings.slowestScriptMs = (std::max)(m_frameTimings.slowestScriptMs, script);
+            }
+        }
 
         // -- Deterministic frame limit (--frames N): lets CI drive a real
         // GPU window for N frames, then exits cleanly with code 0. --

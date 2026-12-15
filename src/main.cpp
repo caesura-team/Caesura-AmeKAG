@@ -584,6 +584,9 @@ private:
                     && host.asyncOwnershipComplete
                     && stats.host.delivery == Caesura::RpcAsyncDelivery::DirectDrain;
                 stats.host.completedOwnerFrames = host.completedOwnerFrames;
+                const auto& timing = host.frameTimings;
+                stats.host.timings = { timing.samples, timing.frameMs, timing.scriptMs, timing.gcMs,
+                    timing.resourcesMs, timing.audioMs, timing.renderMs, timing.slowestFrameMs, timing.slowestScriptMs };
                 stats.host.deferredAsyncPayloads = host.deferredAsyncPayloads;
                 stats.host.drainingAsyncPayloads = host.drainingAsyncPayloads;
                 stats.host.dispatchingAsyncPayloads = host.dispatchingAsyncPayloads;
@@ -1769,6 +1772,8 @@ extern "C" int main(int argc, char* argv[]) {
     config.headless   = headless;
     config.editorMode = editorMode;
     config.enableDebugger = headless || editorMode;
+    const char* measure = std::getenv("CAESURA_STUDIO_PROFILE");
+    config.recordFrameTimings = studioPreviewStdio && measure && std::strcmp(measure, "1") == 0;
     config.renderBackend  = renderBackend.empty() ? nullptr : renderBackend.c_str();
     config.frameLimit     = frameLimit;
     config.fixedStepMs    = fixedStepMs;
