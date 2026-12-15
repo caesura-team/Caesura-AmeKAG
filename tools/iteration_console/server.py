@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from catalog import paths, read_plan, PlanError, fingerprint
 from tracker import Conflict, now
+from monitor import Monitor, empty, worktree_state
 
 
 def stamp(root):
@@ -33,8 +34,14 @@ class Board:
         self.key = secrets.token_urlsafe(32)
         self.condition = threading.Condition()
         self.closed = threading.Event()
-        self.plan = read_plan(root)
-        self.plan_error = ""
+        try:
+            self.plan = read_plan(root)
+            self.plan_error = ""
+        except PlanError as exc:
+            self.plan = {"hash": "", "order": (), "items": [], "groups": []}
+            self.plan_error = str(exc)
+        self.monitor = empty("正在连接本机 Codex…")
+        self.workspace = {"files": [], "limited": False, "error": ""}
         self.stamp = stamp(root)
         self.serial = 1
         self.clients = 0
@@ -98,9 +105,26 @@ class Board:
             self.refreshing = False
             self.changed()
 
+    def watch_agents(self):
+        observer = Monitor(self.root)
+        while not self.closed.is_set():
+            with self.condition:
+                active = self.clients > 0
+            if active:
+                try:
+                    snapshot = observer.scan()
+                except (OSError, ValueError, sqlite3.Error, TypeError):
+                    snapshot = empty("会话读取暂时中断，正在重试")
+                with self.condition:
+                    if self.monitor != snapshot:
+                        self.monitor = snapshot
+                        self.changed()
+            self.closed.wait(1)
+
     def watch(self):
         from feeds import git_snapshot
 
+        threading.Thread(target=self.watch_agents, daemon=True).start()
         active = False
         while not self.closed.is_set():
             with self.condition:
@@ -112,10 +136,12 @@ class Board:
                         self.refresh()
                     if not active or time.monotonic() - self.last_git > 5:
                         result = git_snapshot(self.root)
+                        workspace = worktree_state(self.root)
                         self.last_git = time.monotonic()
                         with self.condition:
-                            if result != self.git:
+                            if result != self.git or workspace != self.workspace:
                                 self.git = result
+                                self.workspace = workspace
                                 self.changed()
                 except (sqlite3.Error, OSError, ValueError):
                     # Keep the observer alive on transient local contention.
@@ -149,6 +175,8 @@ class Board:
                 "serial": self.serial,
                 "planError": self.plan_error,
                 "git": self.git,
+                "monitor": self.monitor,
+                "workspace": self.workspace,
                 "remote": self.remote,
                 "offline": self.offline,
                 "refreshing": self.refreshing,

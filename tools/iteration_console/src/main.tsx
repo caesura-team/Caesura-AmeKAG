@@ -4,16 +4,20 @@ import { RefreshCw, Moon, Sun, CircleCheck } from 'lucide-react'
 import { useBoard } from './useBoard'
 import { Overview, Tasks, Acceptance } from './Work'
 import { Drawer } from './Drawer'
+import { Monitor } from './Monitor'
 import { ActivityPage } from './Activity'
 import { type Scope, dateText } from './model'
 import './style.css'
+import './monitor.css'
 
 const pages = {
-  overview: '进度总览',
+  overview: '实时监控',
+  logs: '执行日志',
+  files: '文件变更',
+  activity: 'Git 与 CI',
+  roadmap: '迭代路线',
   tasks: '任务清单',
-  roadmap: '迭代排期',
   acceptance: '验收中心',
-  activity: '开发动态',
 }
 type Page = keyof typeof pages
 function App() {
@@ -23,7 +27,7 @@ function App() {
   const [selected, pick] = useState('')
   const [group, select] = useState('')
   const [scope, scopeTo] = useState<Scope>('S')
-  const [dark, theme] = useState(() => localStorage.getItem('caesura-theme') === 'dark')
+  const [dark, theme] = useState(() => localStorage.getItem('caesura-monitor-theme') !== 'light')
   const [toast, notify] = useState('')
   const [sync, showSync] = useState(false)
   const [auto, toggle] = useState(() => localStorage.getItem('caesura-auto') === 'yes')
@@ -53,7 +57,7 @@ function App() {
   }, [page, code])
   useEffect(() => {
     document.documentElement.dataset.mode = dark ? 'dark' : 'light'
-    localStorage.setItem('caesura-theme', dark ? 'dark' : 'light')
+    localStorage.setItem('caesura-monitor-theme', dark ? 'dark' : 'light')
   }, [dark])
   useEffect(() => {
     if (!toast) return
@@ -92,35 +96,36 @@ function App() {
   const item = all.find((t) => t.id === selected)
   const activeScope: Scope = initialScope === 'S' || initialScope === 'G' ? initialScope : 'all'
   const props = data && current ? { data, pick, g: current, select, scope, setScope } : null
-  const issue = error || data?.planError || data?.git.error
+  const monitoring = ['overview', 'logs', 'files'].includes(page)
+  const issue = error || (monitoring ? '' : data?.planError || data?.git.error)
   const remote = data?.remote
-  const syncLabel = issue
-    ? '读取异常'
-    : !online
-      ? '重新连接'
-      : data?.refreshing
-        ? '同步中'
-        : remote?.error || data?.offline
-          ? '本地同步'
-          : '实时同步'
+  const syncLabel = issue || data?.monitor.error ? '读取异常' : !online ? '重新连接' : '实时连接'
   return (
     <>
       <header>
         <div className="frame top">
           <a href="#overview" className="brand">
             <img width="32" height="32" alt="" src="/favicon.svg" />
-            Caesura Studio
+            Caesura
           </a>
           <nav>
-            {(Object.keys(pages) as Page[]).map((p) => (
-              <a key={p} aria-current={page === p ? 'page' : undefined} href={'#' + p}>
+            {(['overview', 'logs', 'files', 'activity', 'roadmap'] as Page[]).map((p) => (
+              <a
+                key={p}
+                aria-current={
+                  page === p || (p === 'roadmap' && ['tasks', 'acceptance'].includes(page))
+                    ? 'page'
+                    : undefined
+                }
+                href={'#' + p}
+              >
                 {pages[p]}
               </a>
             ))}
           </nav>
           <div className="utilities">
             <button
-              className={'sync ' + (issue || !online ? 'bad' : '')}
+              className={'sync ' + (issue || data?.monitor.error || !online ? 'bad' : '')}
               onClick={() => showSync(!sync)}
               aria-expanded={sync}
             >
@@ -154,8 +159,14 @@ function App() {
             <>
               <button className="mask" aria-label="关闭同步信息" onClick={() => showSync(false)} />
               <div className="popover">
-                <b>数据同步</b>
-                <p>进度来自本机记录。浏览器和命令行更新会同步到打开的页面。完成率只统计已确认完成的任务。</p>
+                <b>AI 监控数据源</b>
+                <p>
+                  本机 Codex · 已接入 {data?.monitor.agents.length ?? 0}{' '}
+                  条项目会话。按秒读取新增执行事件，约每三秒发现新 Agent。连接状态仅指本机监控服务。
+                </p>
+                <p>
+                  不显示对话、推理、原始命令和终端输出。时间线按事件时间标记，短事件放大显示，精确耗时可点开查看。
+                </p>
                 <p>
                   Git　{data?.git.branch} · {data?.git.head.slice(0, 8)}
                   <br />
@@ -185,19 +196,22 @@ function App() {
             </button>
           </div>
         )}
-        {remote?.error && (
+        {page === 'activity' && remote?.error && (
           <p className="warning">
             {remote.error}。
             {remote.checkedAt ? '上次完整同步 · ' + dateText(remote.checkedAt, true) : '可继续使用本地记录。'}
           </p>
         )}
-        {!data && <p className="empty">{error ? '等待本机服务恢复' : '正在载入迭代计划…'}</p>}
-        {props && data && (
+        {!data && <p className="empty">{error ? '等待本机服务恢复' : '正在连接 AI 开发监控…'}</p>}
+        {data && monitoring && (
+          <Monitor data={data} page={page} params={filtered} connected={online && !error} />
+        )}
+        {data && page === 'activity' && <ActivityPage data={data} pick={pick} refresh={state.refresh} />}
+        {props && data && !monitoring && (
           <>
-            {(page === 'overview' || page === 'roadmap') && (
+            {page === 'roadmap' && (
               <Overview
                 {...props}
-                full={page === 'roadmap'}
                 go={(v) => {
                   location.hash =
                     'tasks?' +
@@ -222,21 +236,7 @@ function App() {
               />
             )}
             {page === 'acceptance' && <Acceptance data={data} pick={pick} />}
-            {page === 'activity' && <ActivityPage data={data} pick={pick} refresh={state.refresh} />}
-            {item && (
-              <Drawer
-                key={item.id}
-                data={data}
-                item={item}
-                save={state.save}
-                pick={pick}
-                close={() => pick('')}
-                saved={() => {
-                  notify(item.id + ' 已保存')
-                  pick('')
-                }}
-              />
-            )}
+            {item && <Drawer key={item.id} data={data} item={item} pick={pick} close={() => pick('')} />}
           </>
         )}
         {toast && (

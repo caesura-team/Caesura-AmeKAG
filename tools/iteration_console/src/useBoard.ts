@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Data, Save } from './model'
+import type { Data } from './model'
 
 async function request(path: string, body?: unknown, key?: string) {
   const response = await fetch('/api/' + path, {
@@ -69,13 +69,5 @@ export function useBoard() {
       await read()
     }
   }
-  const save: Save = async (id, fields, version, planHash, basis) => {
-    try {
-      accept(await request('update', { id, fields, version, planHash, basis }, data?.key))
-    } catch (e) {
-      void read()
-      throw e
-    }
-  }
-  return { data, online, error, save, refresh, read }
+  return { data, online, error, refresh, read }
 }

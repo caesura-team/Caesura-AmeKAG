@@ -1,10 +1,8 @@
 import { useState } from 'react'
-import { ChevronRight, CircleCheck, CircleX, Download, Edit3, Play, Search, Timer, Clock } from 'lucide-react'
+import { ChevronRight, Download, Search } from 'lucide-react'
 import {
-  check,
   exportRows,
   names,
-  passed,
   roles,
   status,
   summary,
@@ -15,7 +13,6 @@ import {
   type PickItem,
   type Scope,
 } from './model'
-import { Stream } from './Activity'
 
 interface Props {
   data: Data
@@ -41,88 +38,6 @@ function Meter({ amount, kind = 'doing' }: { amount: number; kind?: string }) {
     <span className={'meter ' + kind}>
       <span style={{ width: amount + '%' }} />
     </span>
-  )
-}
-
-function Metrics({ data, rows, group, go }: { data: Data; rows: Item[]; group: Group; go: Filter }) {
-  const stats = summary(rows)
-  const run = data.remote.runs[0]
-  const ci = run?.status
-  const Icon = ci === 'success' ? CircleCheck : ['failure', 'timed_out'].includes(ci) ? CircleX : Clock
-  const cached = data.offline || data.remote.missing?.includes('runs')
-  const missingJobs = data.remote.missing?.includes('jobs')
-  return (
-    <div className="panel metrics">
-      <button onClick={() => go({ status: 'done' })} title="仅统计已完成且依赖有效的任务">
-        <span>
-          <small>任务完成率</small>
-          <b>{stats.rate}%</b>
-          <small>
-            已完成 {stats.done} / {stats.total}
-          </small>
-        </span>
-        <svg className="circle" viewBox="0 0 64 64" aria-hidden="true">
-          <circle cx="32" cy="32" r="28" fill="none" stroke="var(--track)" strokeWidth="6" />
-          <circle
-            cx="32"
-            cy="32"
-            r="28"
-            fill="none"
-            pathLength="100"
-            strokeDasharray={stats.rate + ' 100'}
-            stroke="currentColor"
-            strokeLinecap="round"
-            strokeWidth="6"
-            transform="rotate(-90 32 32)"
-          />
-        </svg>
-      </button>
-      <button onClick={() => go({ status: 'ready' })} title="前置已经满足且未开始的任务">
-        <span>
-          <small>可开工</small>
-          <b>{stats.ready}</b>
-          <small>当前轮次 {group.id}</small>
-        </span>
-        <span className="symbol blue">
-          <Play />
-        </span>
-      </button>
-      <button onClick={() => go({ status: 'doing' })}>
-        <span>
-          <small>进行中</small>
-          <b>{stats.doing}</b>
-          <small>
-            待复核 {stats.review}
-            {stats.blocked ? '  ·  受阻 ' + stats.blocked : ''}
-          </small>
-        </span>
-        <span className="symbol orange">
-          <Timer />
-        </span>
-      </button>
-      <a href="#activity" title="查看最近一次 GitHub 工作流，与任务完成率分别计算">
-        <span>
-          <small>最新 CI{cached && run ? ' · 缓存' : ''}</small>
-          <b>{run?.jobs.length ? passed(run) + ' / ' + run.jobs.length : '—'}</b>
-          <small>
-            {run
-              ? run.branch +
-                ' · ' +
-                (missingJobs
-                  ? '明细缺失'
-                  : ci === 'success' && run.jobs.length && passed(run) === run.jobs.length
-                    ? '全部通过'
-                    : check(ci))
-              : data.refreshing
-                ? '正在同步'
-                : '暂无数据'}
-          </small>
-        </span>
-        <span className={'symbol ' + (ci === 'success' ? 'green' : Icon === CircleX ? 'red' : 'orange')}>
-          <Icon />
-        </span>
-      </a>
-    </div>
   )
 }
 
@@ -204,26 +119,17 @@ function Road({
   active,
   onSelect,
   future = false,
-  full = false,
 }: {
   data: Data
   active: string
   onSelect: PickItem
   future?: boolean
-  full?: boolean
 }) {
   return (
     <section className="panel roadmap">
       <div className="caption">
         <h2>{future ? '后续里程碑' : '迭代路线'}</h2>
-        {full ? (
-          <small>深色填充表示任务平均进度</small>
-        ) : (
-          <a href={'#roadmap/' + active}>
-            查看排期
-            <ChevronRight />
-          </a>
-        )}
+        <small>计划周次与已核实的完成进度</small>
       </div>
       {!future ? (
         <Gantt data={data} active={active} onSelect={onSelect} />
@@ -253,8 +159,8 @@ function Road({
 
 function RoleSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <select value={value} aria-label="负责角色" onChange={(e) => onChange(e.target.value)}>
-      <option value="">负责角色　全部</option>
+    <select value={value} aria-label="功能范围" onChange={(e) => onChange(e.target.value)}>
+      <option value="">功能范围　全部</option>
       {Object.entries(roles).map(([k, n]) => (
         <option key={k} value={k}>
           {k}　{n}
@@ -269,7 +175,7 @@ function Table({ rows, pick, compact = false }: { rows: Item[]; pick: PickItem; 
       <div className="trow thead">
         <span>任务</span>
         <span>优先级</span>
-        <span>负责角色</span>
+        <span>功能范围</span>
         <span>状态</span>
         <span>进度</span>
         <i />
@@ -282,7 +188,7 @@ function Table({ rows, pick, compact = false }: { rows: Item[]; pick: PickItem; 
               {t.title}
               {(!compact || t.version > 0) && (
                 <small>
-                  {t.owner || '未指定负责人'} · {t.effort}
+                  {t.effort}
                   {t.unmet.length ? ' · 前置 ' + t.unmet.join('、') : ''}
                   {t.note ? ' · ' + t.note : t.next ? ' · 下一步 ' + t.next : ''}
                 </small>
@@ -342,24 +248,16 @@ export function Overview({
   g,
   select,
   go,
-  full,
 }: Props & {
   scope: Scope
   setScope: (s: Scope) => void
   g: Group
   select: PickItem
   go: Filter
-  full: boolean
 }) {
   const [since, setSince] = useState(() => localStorage.getItem('caesura-start') || '')
-  const rows = tasksOf(data, scope)
   const selected = data.items.filter((i) => i.group === g.id)
   const stats = summary(selected)
-  const anchor =
-    rows.find((i) => i.status === 'doing') ||
-    rows.find((i) => i.ready) ||
-    rows.find((i) => status(i) !== 'done')
-  const current = data.groups.find((x) => x.id === anchor?.group) || g
   const future = g.id.startsWith('G')
   function day(index: number) {
     const start = new Date(since + 'T00:00:00Z')
@@ -369,94 +267,69 @@ export function Overview({
   return (
     <>
       <div className="heading">
-        <h1>{full ? '迭代排期' : '迭代进度'}</h1>
+        <h1>迭代路线</h1>
         <select value={scope} onChange={(e) => setScope(e.target.value as Scope)} aria-label="统计范围">
           <option value="S">首阶段 · 20 周</option>
           <option value="G">后续 · 7 版</option>
           <option value="all">全部 · {tasksOf(data, 'all').length} 项</option>
         </select>
         <div className="tools">
-          <small>更新于 {dateTextShort(data.asOf)}</small>
-          <button
-            className="primary"
-            onClick={() =>
-              pick(
-                selected.find((t) => t.status === 'doing')?.id ||
-                  selected.find((t) => t.ready)?.id ||
-                  selected[0].id,
-              )
-            }
-          >
-            <Edit3 />
-            更新进度
-          </button>
+          <a className="link" href="#acceptance">
+            验收条件 <ChevronRight />
+          </a>
         </div>
       </div>
-      {!full && <Metrics data={data} rows={rows} group={current} go={go} />}
-      <div className={'columns ' + (full ? 'full' : '')}>
-        <Road data={data} active={g.id} onSelect={select} future={future} full={full} />
-        {full ? (
-          <section className="panel sprint">
-            <div className="caption">
-              <h2>
-                {g.id}　{g.title}
-              </h2>
-              <span className="tag">{g.milestone}</span>
-            </div>
-            <h3>
-              {g.period} · 已完成 {stats.done} / {stats.total} · 进度 {stats.progress}%
-            </h3>
-            <Meter amount={stats.progress} />
-            <p>{g.goal}</p>
-            <small>{g.gate}</small>
-            <details>
-              <summary>实施入口与约束</summary>
-              <p>{g.entry}</p>
-            </details>
-            {!future && (
-              <label>
-                计划起始日{' '}
-                <input
-                  type="date"
-                  value={since}
-                  onChange={(e) => {
-                    localStorage.setItem('caesura-start', e.target.value)
-                    setSince(e.target.value)
-                  }}
-                />
-                {since ? (
-                  <small>
-                    本轮 {day((+g.id.slice(1) - 1) * 14)} 至 {day(+g.id.slice(1) * 14 - 1)} · 本机推算
-                  </small>
-                ) : (
-                  <small>按两周一轮推算，日期仅保存在此浏览器。</small>
-                )}
-              </label>
-            )}
-            <button
-              className="link"
-              onClick={() =>
-                scope === 'all' ? select(future ? 'S01' : 'G14') : setScope(future ? 'S' : 'G')
-              }
-            >
-              {future ? '返回首阶段' : '查看后续里程碑'}
-              <ChevronRight />
-            </button>
-          </section>
-        ) : (
-          <Stream data={data} pick={pick} compact />
-        )}
-      </div>
-      {!full && scope === 'all' && (
-        <div className="scope-switch">
-          <button className="link" onClick={() => select(future ? 'S01' : 'G14')}>
-            {future ? '返回首阶段路线' : '查看后续七版路线'}
+      <p className="muted">计划用于核对交付和验收范围。工具调用与代码提交不会自动计为任务完成。</p>
+      <div className="columns full">
+        <Road data={data} active={g.id} onSelect={select} future={future} />
+        <section className="panel sprint">
+          <div className="caption">
+            <h2>
+              {g.id}　{g.title}
+            </h2>
+            <span className="tag">{g.milestone}</span>
+          </div>
+          <h3>
+            {g.period} · 已完成 {stats.done} / {stats.total} · 进度 {stats.progress}%
+          </h3>
+          <Meter amount={stats.progress} />
+          <p>{g.goal}</p>
+          <small>{g.gate}</small>
+          <details>
+            <summary>实施入口与约束</summary>
+            <p>{g.entry}</p>
+          </details>
+          {!future && (
+            <label>
+              计划起始日{' '}
+              <input
+                type="date"
+                value={since}
+                onChange={(e) => {
+                  localStorage.setItem('caesura-start', e.target.value)
+                  setSince(e.target.value)
+                }}
+              />
+              {since ? (
+                <small>
+                  本轮 {day((+g.id.slice(1) - 1) * 14)} 至 {day(+g.id.slice(1) * 14 - 1)} · 本机推算
+                </small>
+              ) : (
+                <small>按两周一轮推算，日期仅保存在此浏览器。</small>
+              )}
+            </label>
+          )}
+          <button
+            className="link"
+            onClick={() => (scope === 'all' ? select(future ? 'S01' : 'G14') : setScope(future ? 'S' : 'G'))}
+          >
+            {future ? '返回首阶段' : '查看后续里程碑'}
             <ChevronRight />
           </button>
-        </div>
-      )}
+        </section>
+      </div>
       <GroupTable data={data} g={g} key={g.id} pick={pick} go={go} />
-      {full && g.days?.length && (
+      {g.days?.length && (
         <section className="panel week">
           <div className="caption">
             <h2>首周逐日安排</h2>
@@ -487,10 +360,6 @@ export function Overview({
     </>
   )
 }
-function dateTextShort(iso: string) {
-  return new Date(iso).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Hong_Kong', hour12: false })
-}
-
 export function Tasks({ data, pick, initial }: Props & { initial: Filters }) {
   const [f, set] = useState({
     group: initial.group || '',
@@ -545,7 +414,7 @@ export function Tasks({ data, pick, initial }: Props & { initial: Filters }) {
             <input
               type="search"
               aria-label="搜索任务"
-              placeholder="搜索编号、任务、负责人或证据"
+              placeholder="搜索编号、任务、模块或证据"
               value={f.q}
               onChange={(e) => patch({ q: e.target.value })}
             />

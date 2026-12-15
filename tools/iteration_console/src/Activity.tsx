@@ -195,7 +195,7 @@ export function ActivityPage({ data, pick, refresh }: { data: Data; pick: PickIt
   return (
     <>
       <div className="heading">
-        <h1>开发动态</h1>
+        <h1>Git 与 CI</h1>
         <button className="primary" onClick={refresh} disabled={data.refreshing}>
           <RefreshCw size={16} className={data.refreshing ? 'spin' : ''} />
           {data.refreshing ? '刷新中' : '刷新数据'}
@@ -213,7 +213,7 @@ export function ActivityPage({ data, pick, refresh }: { data: Data; pick: PickIt
             <p>
               {git.branch || '未读取'}　<code>{git.head.slice(0, 8)}</code>
             </p>
-            <small>本地提交和任务记录独立统计。提交标题中写入任务编号，可在任务详情查看关联提交。</small>
+            <small>显示当前工作树的提交。在线检查按 GitHub 实际运行的分支与提交单独展示。</small>
             {git.error && <p className="red">{git.error}</p>}
           </section>
           <section className="panel source" id="checks">

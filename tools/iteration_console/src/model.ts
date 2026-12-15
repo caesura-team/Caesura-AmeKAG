@@ -71,6 +71,8 @@ export type Run = {
   jobs: { name: string; status: string; url: string }[]
 }
 export interface Data {
+  monitor: import('./telemetry').MonitorData
+  workspace: import('./telemetry').Workspace
   items: Item[]
   groups: Group[]
   git: { branch: string; head: string; error: string; commits: { sha: string; title: string; at: string }[] }
@@ -92,13 +94,6 @@ export interface Data {
   asOf: string
 }
 export type PickItem = (id: string) => void
-export type Save = (
-  id: string,
-  fields: Partial<Details>,
-  version: number,
-  planHash: string,
-  basis: number,
-) => Promise<void>
 export const roles = { A: '编辑器', B: '引擎与工具', Q: '测试与验收' }
 export const names: Record<Status | 'ready' | 'stale', string> = {
   ready: '可开工',

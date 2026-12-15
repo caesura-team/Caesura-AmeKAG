@@ -1,4 +1,4 @@
-"""Local Caesura Studio iteration dashboard and progress CLI."""
+"""Local Caesura AI development monitor and optional evidence CLI."""
 
 import argparse
 import errno
