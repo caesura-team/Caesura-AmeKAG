@@ -752,6 +752,23 @@ if(Python3_EXECUTABLE)
         TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    add_test(NAME CaesuraStudioStress
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_stress.py
+    )
+    set_tests_properties(CaesuraStudioStress PROPERTIES
+        LABELS "qa;cli;studio"
+        TIMEOUT 180
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(NAME CaesuraStudioProjectCreate
+        COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_project_create.py")
+    set_tests_properties(CaesuraStudioProjectCreate PROPERTIES
+        LABELS "qa;cli;studio;package"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
     add_test(NAME CaesuraStudioExportStage
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_export_stage.py")
     set_tests_properties(CaesuraStudioExportStage PROPERTIES
