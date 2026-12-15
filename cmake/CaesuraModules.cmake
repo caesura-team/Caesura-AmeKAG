@@ -352,6 +352,9 @@ caesura_add_module(Steam
 )
 
 caesura_add_module(Storage
+    # The standalone restart probes link Storage without the entire engine.
+    # Include its provider composition unit without a dependency on Entry.
+    src/entry/SaveProviders.cpp
     src/storage/SaveManager.cpp
     src/storage/CloudConflictStore.cpp
     src/storage/CloudCoordinatorState.cpp

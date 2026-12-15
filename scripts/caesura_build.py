@@ -1031,14 +1031,25 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
 # Developer-only files that live in scripts/ but are never loaded by the engine
 # runtime (build/CI helpers). A player package has no use for them.
 DEV_SCRIPT_SUFFIXES = {".py", ".sh", ".bat", ".mjs", ".vdf", ".bak", ".pyc", ".pyo"}
-# Match build-only inputs by engine-relative path. Other JSON and text
-# resources may be script data, including those shipped by a game.
-DEV_SCRIPT_PATHS = {
-    "studio_scene_outline.lua", "studio_asset_references.lua", "studio_localization.lua", "studio_semantics.lua",
-    "release_input_policy.json", "validation_profiles.json",
-    "schemas/validation-evidence.schema.json", "eas/simulator_cwd_probe.c",
-    "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt",
-}
+
+
+# This allowlist applies to the engine's scripts/, never user files in
+# projects/. The player also supports explicit preview-stdio playback.
+PLAYER_MODULES = frozenset("""
+audio backend backend_factory blend capability_backend capability_catalog capability_json
+capability_runtime chapter_select config fileutil flow gallery history_ui i18n kag kag_debug
+kag_runner layers lpeg mods music_room palette pool replay resource rtt sandbox saveload_menu
+scheduler settings studio_preview_layers system target_capabilities title_menu toast tokenizer
+transform transition vfx viewport
+""".split())
+
+
+def _player_module(path: Path) -> bool:
+    if path.suffix != ".lua":
+        return False
+    if path.parent == Path("kag") or path.parent == Path("kag/commands"):
+        return True
+    return len(path.parts) == 1 and path.stem in PLAYER_MODULES
 
 
 def prune_dev_scripts(scripts_dir: Path) -> int:
@@ -1046,7 +1057,7 @@ def prune_dev_scripts(scripts_dir: Path) -> int:
     for p in sorted(scripts_dir.rglob("*")):
         if p.is_dir():
             continue
-        if p.suffix.lower() in DEV_SCRIPT_SUFFIXES or p.relative_to(scripts_dir).as_posix() in DEV_SCRIPT_PATHS:
+        if not _player_module(p.relative_to(scripts_dir)):
             p.unlink()
             removed += 1
     for d in sorted(scripts_dir.rglob("*"), reverse=True):

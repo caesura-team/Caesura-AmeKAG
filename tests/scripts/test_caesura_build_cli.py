@@ -603,6 +603,11 @@ class TestGameOnlyBuild(unittest.TestCase):
         self.assertEqual(pc["scene_count"], len(info["precompiled_scenes"]), pc)
 
     def test_no_developer_tooling_shipped(self):
+        for tool in ("macos_launch_services.swift", "validation/inspect_web_bundle.lua", "test_demo/main.lua",
+                     "ks_bake.lua", "ks_check.lua", "studio_asset_references.lua", "studio_scene_outline.lua",
+                     "studio_semantics.lua", "schema_doc.lua", "dev/hotreload.lua", "demo_story.ks"):
+            self.assertFalse((self.out / "scripts" / tool).exists(), tool)
+        self.assertTrue((self.out / "scripts/studio_preview_layers.lua").is_file())
         stray = [p.name for p in (self.out / "scripts").rglob("*")
                  if p.is_file() and p.suffix.lower() in caesura_build.DEV_SCRIPT_SUFFIXES]
         self.assertEqual(stray, [], "dev-only files leaked into the player package")

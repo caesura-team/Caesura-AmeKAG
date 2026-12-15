@@ -20,6 +20,7 @@ struct lua_State;
 namespace Caesura {
 namespace detail { struct CloudCoordinatorState; }
 struct PlayerSaveLocation;
+class ISteamBackend;
 
 class SaveManager : public ISaveManager, public ICloudSaveCoordinator {
 public:
@@ -93,6 +94,7 @@ private:
     uint8_t m_encryptKey[32] = {0};
     std::unique_ptr<ISaveProvider> m_saveProvider;
     std::shared_ptr<const PlayerSaveLocation> m_player;
+    std::unique_ptr<ISaveProvider> composeProvider(const std::string& endpoint, ISteamBackend* steam = nullptr) const;
     std::unordered_map<int, std::pair<int, MigrationFn>> m_migrations;
 
     std::string slotPath(int slot) const;

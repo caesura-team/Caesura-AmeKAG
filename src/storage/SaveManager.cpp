@@ -12,8 +12,6 @@
 #include "CloudCoordinatorState.h"
 #include "api/ISaveProvider.h"
 #include "api/ICloudSaveTransport.h"
-#include "CloudSaveProvider.h"
-#include "HttpCloudSaveProvider.h"
 #include "LocalFileSaveProvider.h"
 #include "AtomicSaveFile.h"
 #include "../di/BackendRegistry.h"
@@ -124,7 +122,7 @@ void SaveManager::init(const std::string& saveDir) {
 bool SaveManager::configureCloudSync(const std::string& endpoint) {
     if (!m_coordinator->allowMutation()) return false;
     if (endpoint.empty()) {
-        auto replacement = std::make_unique<LocalFileSaveProvider>(m_player);
+        auto replacement = composeProvider(endpoint);
         m_coordinator->invalidate();
         m_saveProvider = std::move(replacement);
         return true;
@@ -146,14 +144,14 @@ bool SaveManager::configureCloudSync(const std::string& endpoint) {
             printf("[SaveManager] Cloud sync NOT configured: Steam backend unavailable\n");
             return false;
         }
-        auto replacement = std::make_unique<CloudSaveProvider>(steam, m_player);
+        auto replacement = composeProvider(endpoint, steam);
         m_coordinator->invalidate();
         m_saveProvider = std::move(replacement);
         printf("[SaveManager] Cloud sync configured: Steam Remote Storage "
                "(cloud is the save store; local files are not read)\n");
         return true;
     }
-    auto replacement = std::make_unique<HttpCloudSaveProvider>(endpoint, 8000, std::string{}, m_player);
+    auto replacement = composeProvider(endpoint);
     m_coordinator->invalidate();
     m_saveProvider = std::move(replacement);
     printf("[SaveManager] Cloud sync configured: %s (local disk stays the store; "
