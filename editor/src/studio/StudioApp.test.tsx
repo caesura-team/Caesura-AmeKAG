@@ -776,6 +776,47 @@ describe('桌面工程编辑', () => {
     expect(desktop.clearDraft).not.toHaveBeenCalled()
   })
 
+  it('ignores save-all failure after moving to another project with the same tab name', async () => {
+    let finish!: (reply: StudioResult<StudioDocument>) => void
+    const readDocument = vi.fn<StudioBridge['readDocument']>()
+      .mockResolvedValueOnce(ok({ path: 'story.ks', text: '原稿', revision: 'r1' }))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce(ok({ path: 'story.ks', text: '新工程的剧本', revision: 'r1' }))
+    const openProject = vi.fn<StudioBridge['openProject']>().mockResolvedValueOnce(ok(project))
+      .mockResolvedValueOnce(ok({ ...project, sessionId: 'session-2' }))
+    render(<StudioApp bridge={bridge({ openProject, readDocument, saveDocument: async () =>
+      ({ ok: false, error: { code: 'REVISION_CONFLICT', message: 'conflict' } }) })} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '原稿修改' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存全部' }))
+    await waitFor(() => expect(readDocument).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: '打开工程' }))
+    fireEvent.click(screen.getByRole('button', { name: '保留草稿' }))
+    await screen.findByDisplayValue('新工程的剧本')
+    await act(async () => finish(ok({ path: 'story.ks', text: '旧工程的冲突', revision: 'r3' })))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByDisplayValue('新工程的剧本')).toBeTruthy()
+  })
+
+  it('blocks playback on an externally broken manifest and refreshes in place after repair', async () => {
+    const refreshProject = vi.fn<NonNullable<StudioBridge['refreshProject']>>()
+      .mockResolvedValueOnce({ ok: false, error: { code: 'INVALID_ENTRY', message: 'invalid entry' } })
+      .mockResolvedValueOnce(ok({ ...project, entry: 'second.ks' }))
+    const desktop = bridge({ refreshProject, debugStart: vi.fn(), previewStart: vi.fn(), startExport: vi.fn(), exportStatus: vi.fn() })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    fireEvent(window, new Event('focus'))
+    await screen.findByRole('alert')
+    const preview = screen.getByRole('button', { name: '运行预览' }) as HTMLButtonElement
+    expect(preview.disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '导出 Web 游戏' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '重新检查工程' }))
+    await waitFor(() => expect(preview.disabled).toBe(false))
+    expect(refreshProject).toHaveBeenCalledTimes(2)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(desktop.openProject).toHaveBeenCalledOnce()
+  })
+
   it('leaves native close pending until the latest draft is persisted', async () => {
     let close!: () => void
     let releaseFirstWrite!: (result: StudioResult<unknown>) => void

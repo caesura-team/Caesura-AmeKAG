@@ -48,6 +48,7 @@ it.each([true, false])('binds the latest split target after a late Monaco mount 
     getModel: () => attached,
     setModel: (next: typeof target) => { attached = next },
     onDidChangeCursorPosition:vi.fn(), onDidChangeModel:vi.fn(), onDidDispose:vi.fn(),
+    onDidChangeCursorSelection:vi.fn(), onDidCompositionStart:vi.fn(), onDidCompositionEnd:vi.fn(),
     getPosition: () => null, focus:vi.fn(),
   }
   const createModel = vi.fn(() => target)

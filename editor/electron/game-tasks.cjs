@@ -117,12 +117,13 @@ async function stopGame(running) {
 }
 
 class StudioGameTasks {
-  constructor(engineRoot, python, cache, node, engineBinary) {
+  constructor(engineRoot, python, cache, node, engineBinary, verifyLaunch) {
     this.engineRoot = engineRoot
     this.python = python
     this.cache = cache
     this.node = node
     this.engineBinary = engineBinary
+    this.verifyLaunch = verifyLaunch
     this.exportJobs = new StudioExportJobs((project, target, output) => this.#launchExport(project, target, output))
     this.active = null
     this.commands = new Set()
@@ -322,6 +323,8 @@ class StudioGameTasks {
   }
 
   async #capturePreview(project, replay) {
+    if (this.verifyLaunch) await this.verifyLaunch(project)
+    if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     await fs.mkdir(this.cache, { recursive: true })
     const snapshot = replay ? null : await this.#staticPreview(project)
     const previous = this.warmCapture
@@ -509,6 +512,8 @@ class StudioGameTasks {
   // Each debugger owns an unpublished build. Never import saves from the
   // interactive preview or promote a debugging session to the next preview.
   async startDebugRuntime(project, signal) {
+    if (this.verifyLaunch) await this.verifyLaunch(project)
+    signal.throwIfAborted()
     await fs.mkdir(this.cache, { recursive: true })
     const directory = await fs.mkdtemp(path.join(this.cache, 'caesura-preview-'))
     const game = path.join(directory, 'game')
@@ -540,6 +545,8 @@ class StudioGameTasks {
 
   async #preparePreview(project, preview) {
     try {
+      if (this.verifyLaunch) await this.verifyLaunch(project)
+      if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
       await fs.mkdir(preview.cache, { recursive: true })
       const previous = await previousAttempt(preview.cache)
       preview.directory = await fs.mkdtemp(path.join(preview.cache, 'caesura-preview-'))

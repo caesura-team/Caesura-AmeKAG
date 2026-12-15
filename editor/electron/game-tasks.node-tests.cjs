@@ -108,6 +108,25 @@ test('export identifies an absent bundled tool before starting a job and does no
   missing('web', /studio_export\.py/)
 })
 
+test('an invalid refreshed entry blocks preview, debug and frame builds before staging', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-entry-'))
+  const cache = path.join(root, 'cache')
+  const project = { root, projectId: 'a'.repeat(64), sessionId: 'one', entry: 'old.ks' }
+  let verified = 0
+  const tasks = new StudioGameTasks(root, python, cache, null, null, async current => {
+    assert.equal(current, project)
+    ++verified
+    throw Object.assign(new Error('missing script'), { code: 'INVALID_ENTRY' })
+  })
+  t.after(async () => { await tasks.dispose(); await fs.rm(root, { recursive: true, force: true }) })
+  await assert.rejects(tasks.startPreview(project), { code: 'INVALID_ENTRY' })
+  await assert.rejects(tasks.capturePreview(project), { code: 'INVALID_ENTRY' })
+  await assert.rejects(tasks.startDebugRuntime(project, new AbortController().signal), { code: 'INVALID_ENTRY' })
+  assert.equal(verified, 3)
+  assert.equal(tasks.active, null)
+  assert.deepEqual(await fs.readdir(root), [])
+})
+
 test('stop during debugger launch reaps the blocked CLI and its child before retry', async t => {
   const { project, tasks, cache, scripts, ready, gone } = await fixture(t)
   const events = []

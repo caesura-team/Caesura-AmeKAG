@@ -21,10 +21,12 @@ interface Workbench {
   files: OpenDocument[]
   active: string | null
   reading?: string
+  composing?: { owner: symbol; path: string; done: Promise<void>; finish: () => void }
   readError?: { path: string; message: string }
   busy: boolean
   switchRequest?: ProjectAction | { documentPath: string }
   error?: string | OperationIssue
+  projectError?: OperationIssue
   draftError?: string
   projectOperation?: RunAction | 'workbench'
   workbenchOpened?: boolean
@@ -50,26 +52,32 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     setState(live.current)
   }, [])
 
+  const inventoryRequest = useRef(0)
+  const refreshInventory = useCallback(async () => {
+    const project = live.current.project
+    if (!project || !bridge.refreshProject) return true
+    const token = ++inventoryRequest.current
+    const result = await request(() => bridge.refreshProject!(project.sessionId))
+    if (token !== inventoryRequest.current || live.current.project !== project) return false
+    if (!result.ok) {
+      update(current => ({ ...current, projectError: { ...result.error, action: 'refresh', location: project.root } }))
+      return false
+    }
+    if (result.value.sessionId !== project.sessionId) return false
+    update(current => ({ ...current, project: result.value, projectError: undefined }))
+    return true
+  }, [bridge, update])
+
   useEffect(() => {
     if (!state.workbenchOpened && !bridge.debugStart) return
     let stopped = false
     let refreshing = false
     async function refreshSavedBuffers() {
       const { project, files, busy, switchRequest } = live.current
-      if (stopped || refreshing || !project || busy || switchRequest) return
+      if (stopped || refreshing || !project || busy || switchRequest || live.current.composing) return
       refreshing = true
       try {
-        const refresh = bridge.refreshProject
-        if (refresh) {
-          const result = await request(() => refresh(project.sessionId))
-          if (stopped || live.current.project?.sessionId !== project.sessionId) return
-          if (!result.ok) {
-            update((current) => ({ ...current, error: result.error.message }))
-            return
-          }
-          if (result.value.sessionId !== project.sessionId) return
-          update((current) => ({ ...current, project: result.value }))
-        }
+        if (!await refreshInventory() || stopped) return
         const clean = files.filter((file) => !dirty(file) && !file.saving && !file.draft && !file.conflict && !file.checkingDisk)
         for (const { saved } of clean) {
           if (stopped || live.current.project?.sessionId !== project.sessionId) break
@@ -82,7 +90,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
           }
           if (result.value.path !== saved.path) continue
           update((current) => {
-            if (current.project?.sessionId !== project.sessionId || current.busy || current.switchRequest) return current
+            if (current.project?.sessionId !== project.sessionId || current.busy || current.switchRequest || current.composing) return current
             const readError = current.readError?.path === saved.path ? undefined : current.readError
             if (result.value.revision === saved.revision) return { ...current, readError }
             return { ...current, readError, files: current.files.map((file) => file.saved === saved &&
@@ -94,7 +102,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }
     window.addEventListener('focus', refreshSavedBuffers)
     return () => { stopped = true; window.removeEventListener('focus', refreshSavedBuffers) }
-  }, [bridge, state.project?.sessionId, state.workbenchOpened, update])
+  }, [bridge, state.project?.sessionId, state.workbenchOpened, update, refreshInventory])
 
   const applyExportSnapshot = useCallback((job: StudioExportJob) => {
     const finished = exportFinished(job)
@@ -161,7 +169,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   async function openDocument(path: string) {
     const { project, files, reading } = live.current
-    if (!project || reading) return
+    if (!project || reading || live.current.composing) return
     if (files.some((file) => file.saved.path === path)) {
       update((current) => ({ ...current, active: path,
         readError: current.readError?.path === path ? current.readError : undefined }))
@@ -173,6 +181,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       request(() => bridge.readDocument(project.sessionId, path)),
       request(() => bridge.loadDraft(project.sessionId, path)),
     ])
+    await waitForComposition()
     if (live.current.project?.sessionId !== project.sessionId) return
 
     if (!document.ok) {
@@ -342,9 +351,35 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     return pending
   }
 
+  // Never replace or lock a model in the middle of an IME transaction.
+  // The owning editor releases the wait on commit, cancellation or disposal.
+  async function waitForComposition() {
+    while (live.current.composing) await live.current.composing.done
+  }
+
+  function startComposition(owner: symbol, sessionId: string, path: string) {
+    const current = live.current
+    if (current.project?.sessionId !== sessionId || current.active !== path || current.busy || current.switchRequest) return
+    current.composing?.finish()
+    let finish!: () => void
+    const done = new Promise<void>(resolve => { finish = resolve })
+    update(state => ({ ...state, composing: { owner, path, done, finish } }))
+  }
+
+  function endComposition(owner: symbol, next?: string) {
+    const { composing } = live.current
+    if (composing?.owner !== owner) return
+    update(state => ({ ...state, composing: undefined }))
+    try {
+      if (next !== undefined) edit(composing.path, next)
+    } finally { composing.finish() }
+  }
+
   function edit(path: string, next: string, changes?: readonly SourceChange[]) {
     const { project, busy } = live.current
-    if (!project || busy || live.current.switchRequest) return
+    // Monaco mutates the shared model for every preedit. Keep the last
+    // committed text (including any unsaved edits) until the IME settles.
+    if (!project || busy || live.current.switchRequest || live.current.composing?.path === path) return
     updateFile(path, (file) => {
       if (file.draft || file.conflict) return file
       const normalized = next.replace(/\r\n?/g, '\n')
@@ -359,7 +394,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   async function save(path: string) {
     const { project, files } = live.current
     const file = files.find((doc) => doc.saved.path === path)
-    if (!project || !file || file.saving || file.draft || file.conflict || file.checkingDisk) return false
+    if (!project || !file || live.current.composing || file.saving || file.draft || file.conflict || file.checkingDisk) return false
     if (!dirty(file)) return true
     const submitted = file.text
     update((current) => ({ ...current, error: undefined, projectResult: undefined }))
@@ -385,11 +420,17 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   }
 
   async function saveAll() {
-    const paths = live.current.files.filter(dirty).map((file) => file.saved.path)
-    for (const path of paths) {
+    if (live.current.composing) return false
+    const { project, files } = live.current
+    for (const { saved } of files.filter(dirty)) {
+      if (live.current.project?.sessionId !== project?.sessionId ||
+          !live.current.files.some(file => file.saved === saved)) return false
+      const { path } = saved
       if (!(await save(path))) {
+        await waitForComposition()
+        if (live.current.project?.sessionId !== project?.sessionId) return false
         update(current => {
-          const failed = current.files.find(file => file.saved.path === path)
+          const failed = current.files.find(file => file.saved === saved)
           if (!failed) return current
           return { ...current, active: path,
             error: current.error ?? `保存全部已在 ${path} 停止。请先处理这份文稿，再保存剩余修改。` }
@@ -406,6 +447,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     if (!project || !original || original.saving || original.checkingDisk) return
     updateFile(path, file => ({ ...file, checkingDisk: true }))
     const result = await request(() => bridge.readDocument(project.sessionId, path))
+    await waitForComposition()
     // A closed and reopened tab can have the same path and disk revision.
     // A retry belongs to the exact snapshot that requested it.
     if (live.current.project?.sessionId !== project.sessionId ||
@@ -459,7 +501,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   async function changeProject(action: ProjectAction, resolution?: 'save' | 'draft') {
     const { project, files, busy } = live.current
-    if (busy || files.some((file) => file.saving)) return
+    if (busy || live.current.composing || files.some((file) => file.saving)) return
     update((current) => ({ ...current, busy: true, error: undefined, switchRequest: undefined }))
     try {
       if (resolution === 'save' && !(await saveAll())) return
@@ -503,7 +545,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   function askProjectAction(action: ProjectAction) {
     const { files, busy } = live.current
-    if (busy || files.some((file) => file.saving)) return
+    if (busy || live.current.composing || files.some((file) => file.saving)) return
     if (files.some(dirty)) update((current) => ({ ...current, switchRequest: action }))
     else void changeProject(action)
   }
@@ -537,7 +579,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   function closeDocument(path: string) {
     const { files, busy, switchRequest } = live.current
     const file = files.find((doc) => doc.saved.path === path)
-    if (busy || switchRequest || !file) return
+    if (busy || live.current.composing || switchRequest || !file) return
     if (dirty(file) || file.saving || file.draft) {
       update((current) => ({ ...current, switchRequest: { documentPath: path } }))
     } else void finishDocumentClose(path)
@@ -545,9 +587,14 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   async function runProject(operation: RunAction) {
     const { project, busy, files } = live.current
-    if (!project?.entry || busy || live.current.switchRequest || files.some((file) => dirty(file) || file.saving || file.draft || file.conflict)) return
+    if (!project?.entry || busy || live.current.composing || live.current.projectError || live.current.switchRequest ||
+        files.some((file) => dirty(file) || file.saving || file.draft || file.conflict || file.checkingDisk)) return
     const failed = (error: Pick<OperationIssue, 'code' | 'message'>) => {
       if (error.code === 'CANCELLED' || live.current.project?.sessionId !== project.sessionId) return
+      if (bridge.refreshProject && ['INVALID_ENTRY', 'INVALID_MANIFEST', 'PROJECT_CHANGED'].includes(error.code)) {
+        update(current => ({ ...current, projectError: { ...error, action: 'refresh', location: project.root } }))
+        return
+      }
       update(current => ({ ...current, error: { ...error, action: operation, location: project.entry } }))
     }
     const target = operation === 'export-windows'
@@ -680,7 +727,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   return {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
     openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, retryRead, resolveConflict,
-    askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
+    startComposition, endComposition, refreshInventory, askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
     dismissError: () => update(current => ({ ...current, error: undefined })),
     dismissFailedExport: () => update(current => current.exportJob?.phase === 'failed'
       ? { ...current, exportJob: undefined, exportActionError: undefined } : current),
@@ -691,6 +738,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       if (!result.ok) update((current) => ({ ...current, error: result.error.message }))
     },
     requestWindowClose: () => {
+      if (live.current.composing) return
       const { busy, files } = live.current
       if (busy || files.some((file) => file.saving || dirty(file))) {
         update((current) => ({ ...current, switchRequest: 'window-close' }))

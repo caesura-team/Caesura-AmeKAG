@@ -203,6 +203,31 @@ test('refreshes the authorized document inventory without switching the project 
   await assert.rejects(projects.refresh(first.sessionId), { code: 'STALE_SESSION' })
 })
 
+test('starting a game rechecks the entry without authorizing an unseen or invalid manifest', async t => {
+  const { one, two, userData } = await fixture(t)
+  let entry = 'story.ks'
+  const projects = new StudioProjects(userData, root => ({
+    async request(method) {
+      assert.equal(method, 'workspace.info')
+      if (!entry) throw Object.assign(new Error('bad manifest'), { code: 'INVALID_ENTRY' })
+      return { root, entry, name: '故事', documents: ['story.ks', 'new.ks'] }
+    },
+    close() {},
+  }))
+  t.after(() => projects.dispose())
+  const first = await projects.open(one)
+  entry = ''
+  await assert.rejects(projects.verifyLaunch(first), { code: 'INVALID_ENTRY' })
+  entry = 'new.ks'
+  await assert.rejects(projects.verifyLaunch(first), { code: 'PROJECT_CHANGED' })
+  assert.equal(projects.require(first.sessionId).workspace.entry, 'story.ks')
+  const approved = await projects.refresh(first.sessionId)
+  await projects.verifyLaunch(approved)
+  await assert.rejects(projects.verifyLaunch(first), { code: 'PROJECT_CHANGED' })
+  await projects.open(two)
+  await assert.rejects(projects.verifyLaunch(approved), { code: 'STALE_SESSION' })
+})
+
 test('asset import uses the current session and returns only scoped paths', async (t) => {
   const { one, two, userData } = await fixture(t)
   const calls = []

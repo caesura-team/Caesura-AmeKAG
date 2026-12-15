@@ -14,7 +14,7 @@ export function useEditorGroups(workspace: Workspace) {
   const { state, active, openDocument } = workspace
   const [split, setSplit] = useState<Split>()
   const session = state.project?.sessionId
-  const blocked = !!(state.switchRequest || state.reading || (state.busy && state.projectOperation !== 'preview'))
+  const blocked = !!(state.composing || state.switchRequest || state.reading || (state.busy && state.projectOperation !== 'preview'))
   const peer = split && session === split.session && active
     ? state.files.find(item => item.saved.path === split.peer) : undefined
   const selected = peer && split ? split.selected : 1

@@ -86,7 +86,8 @@ function toolchainPaths() {
 
 function gameTaskService() {
   const { executable, engineRoot, python, node } = toolchainPaths()
-  return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'), node, executable)
+  return gameTasks ??= new StudioGameTasks(engineRoot, python, path.join(app.getPath('userData'), 'previews'),
+    node, executable, project => projects.verifyLaunch(project))
 }
 
 function publishToStudio(channel, event) {
@@ -160,6 +161,8 @@ async function exportProject(sessionId, target, background = false) {
   const output = selected.filePaths[0]
   if (selected.canceled || !output) return null
   const { workspace } = projects.require(sessionId)
+  await projects.verifyLaunch(workspace)
+  projects.require(sessionId)
   if (background) return gameTaskService().startExport(sessionId, workspace, target, output)
   if (target === 'web') return gameTaskService().exportWeb(workspace, output)
   if (target === 'native') return gameTaskService().exportNative(workspace, output)
@@ -444,6 +447,7 @@ if (!app.requestSingleInstanceLock()) {
     event.preventDefault()
     projects.dispose().finally(() => gameTasks?.dispose()).finally(() => {
       quitting = true
+      session.defaultSession.flushStorageData()
       app.quit()
     })
   })

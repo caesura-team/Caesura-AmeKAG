@@ -15,6 +15,7 @@ import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
 import { RecoveryNotice } from './RecoveryNotice'
 import { DocumentReview } from './DocumentReview'
+import { bindEditorSession } from './editorSession'
 import { ProblemsView } from './ProblemsView'
 import { checkLabels, targets, useProjectChecks } from './projectChecks'
 import { QuickAccess, type QuickMode, type StudioCommand } from './QuickAccess'
@@ -94,6 +95,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           editor.setModel(pending)
         }
         editorRef.current = editor
+        const disposeSession = bindEditorSession(editor, workspace, sessionId, () => selected.current, group === 1)
         const cursor = editor.onDidChangeCursorPosition((event) => { if (selected.current) onPosition(event.position) })
         const model = editor.onDidChangeModel(() => { if (selected.current) onPosition(editor.getPosition()) })
         // Providers are registered once for all of this session's models.
@@ -104,6 +106,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           ? bindDebugEditor(editor, monacoInstance, sessionId, () => current.current, group === 1) : undefined
         bindings.current = debuggerBindings
         editor.onDidDispose(() => {
+          disposeSession()
           cursor.dispose()
           model.dispose()
           language?.dispose()
@@ -178,7 +181,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   useEffect(() => bridge.onCloseRequested?.(requestWindowClose), [bridge, requestWindowClose])
   useEffect(() => {
     const confirmClose = (event: BeforeUnloadEvent) => {
-      if (!live.current.files.some((file) => file.saving || dirty(file))) return
+      if (!live.current.composing && !live.current.files.some((file) => file.saving || dirty(file))) return
       event.preventDefault()
       event.returnValue = ''
     }
@@ -191,7 +194,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     const script = active ? (dirty(active) ? '● ' : '') + active.saved.path : undefined
     document.title = [script, project?.name, 'Caesura Studio'].filter(Boolean).join(' — ')
   }, [active, dirty, project?.name])
-  const busy = state.busy || saving || !!state.switchRequest
+  const busy = state.busy || saving || !!state.switchRequest || !!state.composing
   const buffers = useMemo(() => new Map(state.files.map((file) => [
     file.saved.path, displaySource(file.text),
   ])), [state.files])
@@ -217,11 +220,12 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const checks = useProjectChecks(bridge, workspace, debug.append)
   const issueCount = issues.length + checks.issues.length
   const canRun = !debug.started && !busy && !hasDirty && !state.files.some((file) => file.draft || file.conflict || file.checkingDisk)
-  const canPlay = canRun && !!project?.entry
+  const canPlay = canRun && !!project?.entry && !state.projectError
   const issue = typeof state.error === 'object' ? state.error : undefined
   const retry = issue?.action
   function retryOperation() {
-    if (retry === 'create') setCreating(true)
+    if (retry === 'refresh') void workspace.refreshInventory()
+    else if (retry === 'create') setCreating(true)
     else if (retry === 'open' || retry === 'duplicate') workspace.askProjectAction(retry)
     else if (retry && canPlay && !(retry === 'preview' && previewActive)) void workspace.runProject(retry)
   }
@@ -348,7 +352,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     const point = (edit: boolean, inline = false) => {
       if (documentPath && isKag) debug.toggle(documentPath, position?.lineNumber ?? 1, edit, inline ? position?.column : 1)
     }
-    commands.push(...debugCommands(debug, fileBlocked || !project.entry, point, isKag))
+    commands.push(...debugCommands(debug, fileBlocked || !project.entry || !!state.projectError, point, isKag))
     if (bridge.createDocument) commands.push({ id: 'new-document', label: '新建剧本', group: '工程', shortcut: modifier + 'N',
       disabled: fileBlocked || debug.started, run: () => setNewScript(true) })
     if (bridge.sourceControl) commands.push({ id: 'scm', label: '源代码管理', group: 'Git',
@@ -419,7 +423,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
 
   useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
-      if (event.isComposing || modal ||
+      if (event.isComposing || live.current.composing || modal ||
           document.querySelector('.studio-app [role="dialog"][aria-modal="true"]:not(.studio-quick)')) return
       const key = event.key.toLowerCase()
       if (event.target instanceof Element && event.target.closest('.studio-terminal') &&
@@ -541,6 +545,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
       )}
       {typeof state.error === 'string' && <div className="studio-message studio-error" role="alert">{state.error}</div>}
+      {state.projectError && <RecoveryNotice issue={state.projectError} disabled={busy}
+        onRetry={() => void workspace.refreshInventory()} />}
       {issue && <RecoveryNotice issue={issue} onRetry={retryOperation} onDismiss={workspace.dismissError}
         disabled={retry === 'open' || retry === 'create' || retry === 'duplicate' ? busy : !canPlay || (retry === 'preview' && previewActive)} />}
       {project && !project.documents.length && !issue && <section className="studio-message studio-empty-project" role="status">
@@ -662,7 +668,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
                   {position && <button type="button" onClick={() => openQuick('line')} disabled={fileBlocked}
                     title={`${modifier}G`}>行 {position.lineNumber}，列 {position.column}</button>}
                   <span>{documentPath?.toLowerCase().endsWith('.ks') ? 'KAG' : 'Lua'}</span>
-                  <span role="status">{active.saving ? '正在保存' : dirty(active) ? '尚未保存' : '已保存'}</span>
+                  <span role="status">{state.composing ? '输入法选词中' : active.saving ? '正在保存' : dirty(active) ? '尚未保存' : '已保存'}</span>
                 </div>
               )}
             </footer>

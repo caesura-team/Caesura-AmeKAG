@@ -16,7 +16,7 @@ if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an 
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
   '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch', '--integrated',
-  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks',
+  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks', '--composition',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -415,6 +415,11 @@ if (modes.includes('--workbench-launch')) {
         line => line.textContent.includes('从专业工作区保存'))`), 'external chapter and saved dialogue refresh')
     console.log('Studio launched Code-OSS for the selected project using the packaged entry point.')
   })
+}
+
+if (modes.includes('--composition')) {
+  const { verifyComposition } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyComposition({ filename, evidenceDirectory, withStudio, until })
 }
 
 if (modes.includes('--tasks')) {

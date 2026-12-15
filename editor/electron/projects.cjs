@@ -176,6 +176,16 @@ class StudioProjects {
     return this.active
   }
 
+  async verifyLaunch({ sessionId, entry }) {
+    const session = this.require(sessionId)
+    const info = await session.worker.request('workspace.info')
+    const current = this.require(sessionId).workspace
+    verifyWorkspace(info)
+    if (info.entry !== entry || current.entry !== entry) {
+      throw studioError('PROJECT_CHANGED', '工程入口已变化，请重新检查工程后再运行。')
+    }
+  }
+
   async refresh(sessionId) {
     const session = this.require(sessionId)
     const info = await session.worker.request('workspace.info')

@@ -86,13 +86,14 @@ node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/inline" --inline
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/debug-ui" --language --integrated
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/visual" --visual --canvas --assets --timeline --graph
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/recovery" --recovery
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/composition" --composition
 node scripts/studio_debug_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/debug-service" "$R/professional"
 node scripts/studio_terminal_smoke.mjs "$R" "$QA/terminal"
 node scripts/studio_game_tasks_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$QA/preview" --frame
 node scripts/studio_translation_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/translation"
 ```
 
-The desktop tests drive the actual Electron window. `--workbench` checks navigation and layout. `--tasks` checks native and Web diagnostics and the preview controls. `--split` verifies that two editor groups share undo for a single file and keep different files independent. `--authoring` creates a chapter, reviews replacements and makes a local commit in a temporary Git repository. `--inline` binds two breakpoints on a single line. `--language` exercises Monaco providers. `--integrated` exercises native stops, nested calls, watches, the stage and reviewed source edits.
+The desktop tests drive the actual Electron window. `--workbench` checks navigation and layout. `--tasks` checks native and Web diagnostics and the preview controls. `--split` verifies that two editor groups share undo for a single file and keep different files independent. `--composition` sends Chromium IME composition events into a split editor, checks the saved bytes and replaces the restored selection after restarting Studio. `--authoring` creates a chapter, reviews replacements and makes a local commit in a temporary Git repository. `--inline` binds two breakpoints on a single line. `--language` exercises Monaco providers. `--integrated` exercises native stops, nested calls, watches, the stage and reviewed source edits.
 
 The separate service tests load the JavaScript drivers from the checkout and use the supplied package resources. The terminal service test supplies a fixture-only authorization callback and launches the real packaged worker and system shell. On Windows, run the desktop test with `--win-terminal` to exercise both choices of the native permission dialog for the newly created fixture. None of these commands runs the application's installer.
 

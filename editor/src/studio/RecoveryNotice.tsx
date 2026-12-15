@@ -1,12 +1,13 @@
 import type { StudioResult } from './bridge'
 
 export type RunAction = 'preview' | 'export-windows' | 'export-web'
-export type RecoveryAction = 'open' | 'create' | 'duplicate' | RunAction
+export type RecoveryAction = 'open' | 'create' | 'duplicate' | 'refresh' | RunAction
 type Failure = Extract<StudioResult<never>, { ok: false }>['error']
 export type OperationIssue = Failure & { action: RecoveryAction; location?: string }
 
 const labels: Record<RecoveryAction, [string, string]> = {
   open: ['无法打开工程', '重新选择工程'],
+  refresh: ['工程暂时无法运行', '重新检查工程'],
   create: ['未能新建工程', '重新选择模板'],
   duplicate: ['未能复制工程', '重试复制'],
   preview: ['预览未能启动', '重试预览'],
@@ -17,6 +18,8 @@ const labels: Record<RecoveryAction, [string, string]> = {
 function explanation({ code, message, action }: OperationIssue) {
   const exporting = action === 'export-web' || action === 'export-windows'
   switch (code) {
+    case 'PROJECT_CHANGED':
+      return '磁盘上的工程入口已经改变。请重新读取工程清单并确认入口。'
     case 'INVALID_MANIFEST':
       return '工程清单 caesura.project.json 格式有误。请修正为有效的 JSON 对象，或选择包含正确清单的工程文件夹。'
     case 'INVALID_ENTRY':
@@ -54,7 +57,7 @@ export function RecoveryNotice({ issue, disabled, onRetry, onDismiss }: {
   issue: OperationIssue
   disabled: boolean
   onRetry: () => void
-  onDismiss: () => void
+  onDismiss?: () => void
 }) {
   const [title, retry] = labels[issue.action]
   return <section className="studio-recovery" role="alert">
@@ -66,7 +69,7 @@ export function RecoveryNotice({ issue, disabled, onRetry, onDismiss }: {
     </div>
     <div className="studio-recovery-actions">
       <button type="button" disabled={disabled} onClick={onRetry}>{retry}</button>
-      <button type="button" onClick={onDismiss}>关闭提示</button>
+      {onDismiss && <button type="button" onClick={onDismiss}>关闭提示</button>}
     </div>
   </section>
 }
