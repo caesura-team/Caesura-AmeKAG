@@ -52,6 +52,18 @@ interface Workbench {
 const empty: Workbench = { project: null, recent: [], files: [], active: null, busy: false }
 const dirty = (file: OpenDocument) => file.text !== file.saved.text
 
+function relatedTo(groups:Workbench['pendingGroups'],paths:string[]) {
+  const names=new Set(paths)
+  let count
+  do {
+    count=names.size
+    for (const group of groups ?? []) {
+      if (group.paths.some(path=>names.has(path))) for (const path of group.paths) names.add(path)
+    }
+  } while (names.size>count)
+  return [...names].sort()
+}
+
 // A focus event may finish refreshing the desktop inventory during disk
 // preflight. Only a changed identity, inventory or recovery state invalidates
 // this operation. Buffer revisions are checked separately, by exact snapshot.
@@ -231,9 +243,13 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     const saved = document.value
     if (backup) draftsOnDisk.current.set(path, backup)
     const recovery = backup && backup.text !== saved.text ? backup : undefined
+    const linked = recovery?.related
     update((current) => ({
       ...current,
       active: path,
+      pendingGroups:linked && !current.pendingGroups?.some(group=>group.paths.length===linked.length &&
+        group.paths.every(member=>linked.includes(member))) ?
+        [...(current.pendingGroups??[]),{id:Symbol(),paths:linked,undo:false}] : current.pendingGroups,
       reading: undefined,
       draftError: draft.ok ? current.draftError : draft.error.message,
       files: [...current.files, { saved, text: saved.text, saving: false, draft: recovery }],
@@ -279,6 +295,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       throw new Error('请先结束当前操作或处理工程恢复。')
     }
     const next = advanceHistory(history,group,direction)
+    const related = relatedTo(live.current.pendingGroups,group.files.map(f=>f.path))
+    if (related.length > 50) throw new Error('合并后的未保存组会超过 50 份文稿，请先核对并保存上一组。')
     update(current => ({...current,busy:true,error:undefined,projectResult:undefined}))
     try {
       const {models,updated} = await prepareGroup(bridge,project,files,group,direction)
@@ -298,7 +316,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
         files:[...files.map(file => updated.get(file.saved.path) ?? file),...added],
         projectResult:{message:({apply:'已应用',undo:'已撤销',redo:'已重做'})[direction] + ' · ' + group.title +
           ' · ' + models.length + ' 份文稿。磁盘文件未更改。'}}))
-      await Promise.all([...updated.keys()].map(path => queueDraft(project,path)))
+      await Promise.all(related.map(path => queueDraft(project,path)))
     } catch (error) {
       update(current => ({...current,error:(error as Error).message}))
       throw error
@@ -409,8 +427,11 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       const file = live.current.files.find((doc) => doc.saved.path === path)
       if (!file || file.draft) return true
       const stored = draftsOnDisk.current.get(path)
-      const desired = dirty(file) ? { path, text: file.text, baseRevision: file.saved.revision } : null
-      if (stored?.text === desired?.text && stored?.baseRevision === desired?.baseRevision) return true
+      const related = relatedTo(live.current.pendingGroups,[path])
+      const desired = dirty(file) ? { path, text: file.text, baseRevision: file.saved.revision,
+        ...(related.length>1 && {related}) } : null
+      if (stored?.text === desired?.text && stored?.baseRevision === desired?.baseRevision &&
+          JSON.stringify(stored?.related)===JSON.stringify(desired?.related)) return true
       const result = desired
         ? await request(() => bridge.storeDraft(project.sessionId, desired))
         : await request(() => bridge.clearDraft(project.sessionId, path, stored!.text))
@@ -468,12 +489,30 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     void queueDraft(project, path)
   }
 
+  function groupReady(paths:ReadonlySet<string>) {
+    const {pendingGroups=[],files} = live.current
+    const pending = new Set<string>()
+    for (const group of pendingGroups) {
+      if (!group.paths.some(path=>paths.has(path))) continue
+      for (const path of group.paths) {
+        const member=files.find(f=>f.saved.path===path)
+        if (!member || member.draft || member.conflict || member.checkingDisk || member.saving) pending.add(path)
+      }
+    }
+    if (!pending.size) return true
+    const first = files.find(f=>pending.has(f.saved.path))
+    update(current=>({...current,active:first?.saved.path ?? current.active,
+      error:'未写入任何文稿。请打开并核对同组的草稿、冲突和磁盘状态 · '+[...pending].join('、')}))
+    return false
+  }
+
   async function saveSet(selected:readonly OpenDocument[]) {
     const submit = bridge.saveBatch
     const { project,files,composing } = live.current
     if (!submit || !project || project.recovery?.blocked || composing || files.some(f => f.saving)) return false
     const pending = selected.filter(dirty)
     if (!pending.length) return true
+    if (!groupReady(new Set(pending.map(file=>file.saved.path)))) return false
     if (pending.length > 50 || pending.some(f => !files.includes(f) || f.draft || f.conflict || f.checkingDisk)) {
       update(current => ({...current,error:'每次最多保存 50 份文稿，请先核对草稿及冲突。'}))
       return false
@@ -529,6 +568,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     if (project?.sessionId !== group.sessionId) return false
     const pending=pendingGroups?.find(row=>row.id===group.id)
     if (!pending) return false
+    if (!groupReady(new Set(pending.paths))) return false
     const members = files.filter(file => group.files.some(plan => plan.path === file.saved.path))
     if (members.length !== group.files.length) {
       update(current => ({...current,error:'请先重新打开操作组中已关闭的文稿，核对后再保存。'}))
@@ -547,6 +587,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   async function save(path: string) {
     const { project, files } = live.current
     const file = files.find((doc) => doc.saved.path === path)
+    if (!groupReady(new Set([path]))) return false
     if (!project || project.recovery?.blocked || !file || live.current.composing || file.saving || file.draft || file.conflict || file.checkingDisk) return false
     if (!dirty(file)) return true
     const groups=live.current.pendingGroups
@@ -583,6 +624,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   async function saveAll() {
     if (live.current.composing) return false
     const { project, files } = live.current
+    if (!groupReady(new Set(files.filter(dirty).map(f=>f.saved.path)))) return false
     if (bridge.saveBatch && files.filter(dirty).length > 1) return saveSet(files)
     for (const { saved } of files.filter(dirty)) {
       if (live.current.project?.sessionId !== project?.sessionId ||
@@ -894,8 +936,10 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }
   }
 
+  const relatedDrafts = [...new Set((state.pendingGroups??[]).flatMap(row=>row.paths))]
+    .filter(path=>!state.files.some(file=>file.saved.path===path))
   return {
-    state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
+    state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,relatedDrafts,
     takeInitialLine(sessionId: string, path: string, text: string) {
       const requested = initialLine.current
       if (!requested || requested.sessionId !== sessionId || requested.entry !== path) return

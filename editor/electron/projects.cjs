@@ -104,6 +104,21 @@ function foreignDraft() {
   return studioError('DRAFT_EXISTS', '这个位置保留了另一份工程的草稿。请把新工程放到其他目录，旧草稿会继续保留。')
 }
 
+function relatedDrafts(related,owner,documents) {
+  if (related===undefined) return undefined
+  if (!Array.isArray(related) || related.length<2 || related.length>50 ||
+      new Set(related).size!==related.length || !related.includes(owner)) {
+    throw studioError('INVALID_PATH','关联草稿列表无效。')
+  }
+  for (const name of related) {
+    verifyPath(name)
+    if (!/\.(ks|lua)$/i.test(name) || (documents && !documents.includes(name))) {
+      throw studioError('INVALID_PATH','关联草稿包含未登记的工程文稿。')
+    }
+  }
+  return [...related]
+}
+
 async function readDraft(file) {
   try {
     await verifyDraftDirectory(path.dirname(file))
@@ -113,6 +128,7 @@ async function readDraft(file) {
     verifyPath(draft.path)
     verifyText(draft.text)
     verifyRevision(draft.baseRevision)
+    relatedDrafts(draft.related,draft.path)
     if (draft.folderId !== undefined) verifyRevision(draft.folderId)
     if (path.basename(file) !== digest(draft.path) + '.json') throw new Error('Unexpected draft identity')
     return draft
@@ -627,7 +643,8 @@ class StudioProjects {
     const { folder } = this.require(sessionId)
     if (!draft) return null
     if (!draft.folderId || draft.folderId !== folder.folderId) throw foreignDraft()
-    return { path: draft.path, text: draft.text, baseRevision: draft.baseRevision }
+    return { path: draft.path, text: draft.text, baseRevision: draft.baseRevision,
+      ...(draft.related && {related:draft.related}) }
   }
 
   async storeDraft(sessionId, draft) {
@@ -635,11 +652,12 @@ class StudioProjects {
     verifyText(text)
     verifyRevision(baseRevision)
     const target = this.draftFile(sessionId, relative)
+    const related = relatedDrafts(draft.related,relative,this.require(sessionId).workspace.documents)
     return this.updateProfile(async () => {
       const { folderId } = this.require(sessionId).folder
       const current = await readDraft(target)
       if (!folderId || (current && current.folderId !== folderId)) throw foreignDraft()
-      return writeJson(target, { path: relative, text, baseRevision, folderId })
+      return writeJson(target, { path: relative, text, baseRevision, folderId, ...(related && {related}) })
     })
   }
 

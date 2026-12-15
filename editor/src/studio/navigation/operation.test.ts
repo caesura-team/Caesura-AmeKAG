@@ -132,3 +132,56 @@ it('releases single-file saves after a completed group and does not silently inc
   await act(async () => {expect(await result.current.saveGroup(group)).toBe(false)})
   expect(bridge.saveBatch).toHaveBeenCalledTimes(1)
 })
+
+it.each([false,true])('an undecided reopened sibling prevents partial publication (other dirty %s)',async other => {
+  const {result,group,commit,bridge,disk}=await setup(3)
+  const original=new Map(disk)
+  bridge.saveDocument=vi.fn(async (_id:string,path:string,text:string) => {
+    disk.set(path,text)
+    return ok({path,text,revision:hash(text)})
+  })
+  const pair={...group,files:group.files.slice(0,2)}
+  await act(async () => result.current.runGroup(pair,'apply',commit))
+  act(()=>result.current.closeDocument('1.ks'))
+  act(()=>result.current.finishSwitch('draft'))
+  await waitFor(()=>expect(result.current.state.files).toHaveLength(1))
+  bridge.loadDraft=async (_id,path)=>ok(path==='1.ks'?{path,text:pair.files[1].after,baseRevision:pair.files[1].revision!}:null)
+  await act(async ()=>result.current.openDocument('1.ks'))
+  expect(result.current.active?.draft?.text).toBe(pair.files[1].after)
+  if (other) {
+    await act(async ()=>result.current.openDocument('2.ks'))
+    act(()=>result.current.edit('2.ks','另一章'))
+  }
+  await act(async ()=>{expect(await result.current.saveAll()).toBe(false)})
+  expect(result.current.state.error).toContain('1.ks')
+  expect(disk).toEqual(original)
+  expect(bridge.saveDocument).not.toHaveBeenCalled()
+  expect(bridge.saveBatch).not.toHaveBeenCalled()
+  expect(result.current.state.pendingGroups).toHaveLength(1)
+  act(()=>result.current.resolveDraft('1.ks',true))
+  await act(async ()=>{expect(await result.current.saveAll()).toBe(true)})
+  expect(disk.get('0.ks')).toBe(pair.files[0].after)
+  expect(disk.get('1.ks')).toBe(pair.files[1].after)
+})
+
+it('retains group membership across a complete renderer restart until each related draft is reviewed',async () => {
+  const {result,group,commit,bridge,disk}=await setup()
+  const drafts = new Map<string,Parameters<StudioBridge['storeDraft']>[1]>()
+  bridge.storeDraft=async (_id,draft)=>{drafts.set(draft.path,draft);return ok(null)}
+  bridge.loadDraft=async (_id,path)=>ok(drafts.get(path)??null)
+  await act(async () => result.current.runGroup(group,'apply',commit))
+  expect(drafts.get('0.ks')).toMatchObject({related:['0.ks','1.ks']})
+  cleanup()
+  const reopened=renderHook(()=>useStudioWorkspace(bridge)).result
+  await waitFor(()=>expect(reopened.current.active?.draft).toBeDefined())
+  act(()=>reopened.current.resolveDraft('0.ks',true))
+  await act(async ()=>{expect(await reopened.current.save('0.ks')).toBe(false)})
+  expect(reopened.current.state.error).toContain('1.ks')
+  expect(bridge.saveDocument).not.toHaveBeenCalled()
+  expect(reopened.current.relatedDrafts).toEqual(['1.ks'])
+  await act(async ()=>reopened.current.openDocument('1.ks'))
+  await act(async ()=>{expect(await reopened.current.saveAll()).toBe(false)})
+  act(()=>reopened.current.resolveDraft('1.ks',true))
+  await act(async ()=>{expect(await reopened.current.saveAll()).toBe(true)})
+  for (const file of group.files) expect(disk.get(file.path)).toBe(file.after)
+})

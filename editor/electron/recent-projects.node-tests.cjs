@@ -12,6 +12,17 @@ const hash = text => createHash('sha256').update(text).digest('hex')
 const source = '\uFEFF*start\r\n[ch text="暴雨 🌧"]\r\n[end]\r\n'
 const chapter = '第二章.ks'
 
+test('draft membership is private to this project, bounded and cannot direct a read outside it',async t=>{
+  const {projects,prior,original}=await fixture(t)
+  const related=['story.ks',chapter]
+  await projects.storeDraft(prior.sessionId,{...original,related})
+  assert.deepEqual((await projects.loadDraft(prior.sessionId,original.path)).related,related)
+  for (const invalid of [['story.ks','../foreign.ks'],['story.ks','new.ks'],[chapter],['story.ks','story.ks']]) {
+    await assert.rejects(projects.storeDraft(prior.sessionId,{...original,related:invalid}),{code:'INVALID_PATH'})
+  }
+  assert.deepEqual((await projects.loadDraft(prior.sessionId,original.path)).related,related)
+})
+
 test('opens unresolved transactions for reading only and checks for new journals on old sessions', async t => {
   const { old, profile } = await fixture(t)
   let checked = 0

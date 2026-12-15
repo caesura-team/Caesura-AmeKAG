@@ -40,7 +40,7 @@ try {
   const {sessionId:id} = await projects.open(root)
   const run = randomUUID(),entry = await projects.read(id,'story.ks')
   const config = {stopOnEntry:false,breakOnError:true,revisions:[{path:entry.path,revision:entry.revision}],
-    breakpoints:[11,13,18].map(line => ({path:entry.path,line})),trace:{seed:733,maxBytes:1048576,profile:true}}
+    breakpoints:[5,6,11,13,18].map(line => ({path:entry.path,line})),trace:{seed:733,maxBytes:1048576,profile:true}}
   await tools.start(id,run,config)
   let pauseId
   const ask = (command,props={}) => tools.command(id,run,{command,pauseId,...props})
@@ -65,6 +65,21 @@ try {
     const frame=await take('frame',e=>e.visual.waiting && e.png)
     await ask('stage',{action:{action:'input',revision:frame.visual.revision,x:75,y}})
   }
+  const buttons=async () => tools.run.core.evaluateLua(
+    "local ctx=require('kag_runner').get_ctx();local t={};for i,v in ipairs(ctx._choiceButtons or {}) do t[i]=v.target end;return table.concat(t,',')")
+  await stop(5)
+  assert.equal(await buttons(),'*left')
+  await ask('stepBack')
+  await stop(4)
+  assert.equal(await buttons(),'','the rewound menu must not retain its future rows')
+  await ask('continue')
+  await stop(5)
+  assert.equal(await buttons(),'*left')
+  await ask('continue')
+  await stop(6)
+  assert.equal(await buttons(),'*left,*right')
+  await ask('points',{path:entry.path,points:config.breakpoints.slice(2)})
+  await ask('continue')
   await choose(455)
   const left = audit.left = await stop(11)
   assert.equal(left.current.state['f.branch'],'1')

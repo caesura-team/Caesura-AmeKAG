@@ -6,6 +6,7 @@ local history, records = {}, {}
 local owner, thread, undo
 local max_records = 64
 local audio = require("kag.audio_state")
+local copy = require("kag.save_state").copy
 local choice, retained = nil, 0
 
 local function discard(record)
@@ -63,6 +64,9 @@ local function capture(ctx, stopped, counters)
         snap=snap, streams=streams, stopped=stopped, hits=hits, actors=stage.capture(ctx),
         clicks={table.unpack(ctx._undoStack)}, switches=ctx._sceneSwitches,
         audio=route.enabled and audio.capture() or nil,
+        -- [sel] appends to this array before [endselect] owns any input.
+        -- It is not part of ordinary player click snapshots.
+        menu=copy(ctx._choiceButtons), focus=ctx._choiceFocus,
     }
 end
 
@@ -149,9 +153,10 @@ function history.restore(ctx, reverse_continue, include_current, choice_id)
         return nil, tostring(called and reason or ok)
     end
     if prepared then audio.apply(prepared) end
+    ctx._choiceButtons,ctx._choiceFocus=copy(record.menu),record.focus
+    ctx._choiceButtonsActive,ctx._selectedChoice,ctx._themeChoiceInput=nil,nil,nil
+    ctx._choiceMode,ctx._pendingJump=false,nil
     if choice_id then
-        ctx._choiceButtons,ctx._choiceButtonsActive,ctx._selectedChoice=nil,nil,nil
-        ctx._choiceMode,ctx._pendingJump=false,nil
         records,retained,target={record},record.cost,1
     end
     route.restored(record)
