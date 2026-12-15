@@ -1298,6 +1298,10 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
 #define CAESURA_LOGE(...) ((void)0)
 #endif
 extern "C" int main(int argc, char* argv[]) {
+    if (argc == 2 && argv[1] && std::strcmp(argv[1], "--version") == 0) {
+        std::printf("Caesura (AmeKAG) v%s\n", CAESURA_VERSION);
+        return 0;
+    }
     setbuf(stdout, NULL);
     setbuf(stderr, NULL);
     CAESURA_LOGI("[main] Starting Caesura (AmeKAG)...");
@@ -1382,6 +1386,7 @@ extern "C" int main(int argc, char* argv[]) {
             puts("  Studio workspace protocol: Caesura.Studio.Workspace/1");
             printf("\n");
             printf("Options:\n");
+            printf("  --version             print the compiled engine version and exit\n");
             printf("  --capabilities-json   print effective build capability facts and exit\n");
             printf("  --resource-root <dir> resource directory containing assets/\n");
             printf("  --player-data-root <dir> existing absolute data root for an identified game\n");

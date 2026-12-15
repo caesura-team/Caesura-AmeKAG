@@ -35,6 +35,13 @@ def redirect(source, link):
 
 
 class PlayerProfileTests(unittest.TestCase):
+    def test_version_query_does_not_start_a_game_or_touch_player_data(self):
+        before = snapshot(self.base)
+        version = subprocess.run([EXE, "--version"], cwd=self.base, env=self.env, capture_output=True, timeout=15)
+        self.assertEqual(version.returncode, 0, version.stderr)
+        self.assertRegex(version.stdout.strip(), rb"^Caesura \(AmeKAG\) v\d+\.\d+\.\d+$")
+        self.assertEqual(snapshot(self.base), before)
+
     def setUp(self):
         fixture = tempfile.TemporaryDirectory(prefix="caesura-player-")
         self.addCleanup(fixture.cleanup)

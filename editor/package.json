@@ -1,7 +1,7 @@
 {
   "name": "caesura-editor",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Caesura Studio, a desktop authoring environment for KAG visual novels",
   "author": "ailias",
   "desktopName": "dev.caesura.studio.desktop",

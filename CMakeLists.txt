@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(CaesuraAmeKAG VERSION 1.2.1 LANGUAGES C CXX)
+project(CaesuraAmeKAG VERSION 1.3.0 LANGUAGES C CXX)
 include(cmake/CaesuraMsvcDependencies.cmake)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -617,6 +617,8 @@ endif()
 # (docs/guides/release-process.md §5). Ship ONLY project_templates/ here --
 # the tools/ directory also contains carc_pack sources/build junk.
 install(DIRECTORY tools/project_templates/ DESTINATION tools/project_templates)
+install(DIRECTORY android/app/src/main/java/org/libsdl/app/
+    DESTINATION android/app/src/main/java/org/libsdl/app FILES_MATCHING PATTERN "*.java")
 # "Unzip -> caesura.py build" must not require a system Lua: caesura_build.py's
 # find_lua() probes <package>/external/lua/lua.exe then .../lua before falling
 # back to PATH. Install the lua_cli TARGET (built at build/lua/<cfg>/lua[.exe])
