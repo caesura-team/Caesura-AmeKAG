@@ -8,8 +8,10 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   distributionOptions: id => ipcRenderer.invoke('studio:distribution-options',id),
   chooseInstallerTools: id => ipcRenderer.invoke('studio:choose-installer-tools',id),
   chooseInstallerIcon: (id,reset) => ipcRenderer.invoke('studio:choose-installer-icon',id,reset),
+  chooseAndroidRuntime: (id,reset) => ipcRenderer.invoke('studio:choose-android-runtime',id,reset),
   buildInstaller: (id,jobId) => ipcRenderer.invoke('studio:build-installer',id,jobId),
-  buildMobileProject: (id,jobId,platform,number) => ipcRenderer.invoke('studio:build-mobile-project',id,jobId,platform,number),
+  buildMobileProject: (id,jobId,platform,number,reviewedSha256) =>
+    ipcRenderer.invoke('studio:build-mobile-project',id,jobId,platform,number,reviewedSha256),
   showInstaller: (id,jobId,platform) => ipcRenderer.invoke('studio:show-installer',id,jobId,platform),
   ...(process.argv.includes('--studio-terminal') && {
     terminal: (id, input) => ipcRenderer.invoke('studio:terminal', id, input),

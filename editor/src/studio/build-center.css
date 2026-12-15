@@ -26,7 +26,12 @@
 .studio-build-center .build-installer h3 { margin: 0; }
 .studio-build-center .build-mobile { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
 .studio-build-center .build-installer summary { font-size: 13px; cursor: pointer; margin-block: 5px; }
-.studio-build-center .build-mobile input { width: 110px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; color: inherit; padding: 5px; }
+.studio-build-center .build-mobile input[type="number"] { width: 110px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; color: inherit; padding: 5px; }
+.studio-build-center .android-runtime dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 10px 0; }
+.studio-build-center .android-runtime dl > div { min-width: 0; }
+.studio-build-center .android-runtime code { user-select: all; }
+.studio-build-center .android-runtime label { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; font-size: 12px; line-height: 1.5; }
+.studio-build-center .android-runtime input[type="checkbox"] { flex: none; margin: 2px 0 0; }
 @media (max-width: 730px) {
   .studio-build-center .build-columns { grid-template-columns: minmax(0, 1fr); }
   .build-columns > section, .build-columns > section + section { padding: 15px 0; border-left: 0; }

@@ -140,9 +140,11 @@ export interface StudioCheckReport {
 export type StudioExportTarget = 'native' | 'windows' | 'web'
 
 export type GameIdentity = {gameId:string;name:string;version:string}
-export type InstallerOptions = {format:'windows-installer'|'linux-appimage'|'macos-dmg';suffix:string;available:boolean;icon?:string}
+export type AndroidRuntime = {name:string;sha256:string;files:Record<'libCaesuraAmeKAG.so'|'libSDL3.so',string>}
+export type InstallerOptions = {format:'windows-installer'|'linux-appimage'|'macos-dmg';suffix:string;available:boolean;icon?:string
+  androidRuntime?:AndroidRuntime}
 export type MobileReceipt = GameIdentity & {platform:'android'|'ios';buildNumber:number;applicationId:string
-  sourceSha256:string;projectSha256:string;runtimeReady:boolean;resourceCount:number
+  sourceSha256:string;projectSha256:string;runtimeReady:boolean;runtimeSha256?:string;resourceCount:number
   artifacts:{name:string;size:number;sha256:string}[]}
 export type InstallerReceipt = GameIdentity & {format:InstallerOptions['format'];sourceSha256:string;inventorySha256:string
   sizeGroups?:Record<string,number>
@@ -225,8 +227,9 @@ export interface StudioBridge extends TerminalBridge {
   distributionOptions?(id:string):Promise<StudioResult<InstallerOptions|null>>
   chooseInstallerTools?(id:string):Promise<StudioResult<InstallerOptions|null>>
   chooseInstallerIcon?(id:string,reset:boolean):Promise<StudioResult<InstallerOptions|null>>
+  chooseAndroidRuntime?(id:string,reset:boolean):Promise<StudioResult<InstallerOptions|null>>
   buildInstaller?(id:string,jobId:string):Promise<StudioResult<InstallerReceipt>>
-  buildMobileProject?(id:string,jobId:string,platform:'android'|'ios',buildNumber:number):Promise<StudioResult<MobileReceipt>>
+  buildMobileProject?(id:string,jobId:string,platform:'android'|'ios',buildNumber:number,reviewedSha256?:string):Promise<StudioResult<MobileReceipt>>
   showInstaller?(id:string,jobId:string,platform?:'android'|'ios'):Promise<StudioResult<unknown>>
   planIdentity?(id:string,input:{name:string;version:string;independent:boolean}):Promise<StudioResult<IdentityPlan>>
   applyIdentity?(id:string,token:string):Promise<StudioResult<{identity:GameIdentity;backup:string|null;changed:boolean}>>

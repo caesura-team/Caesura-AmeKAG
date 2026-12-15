@@ -85,3 +85,99 @@ test('mobile projects preserve source identity without representing unsigned exp
     await assert.rejects(host.buildMobile('s','one',target,number),{code:'INVALID_TARGET'})
   }
 })
+
+async function androidFixture(t) {
+  const ctx = await setup(t)
+  const folder = path.join(ctx.root,'arm64-v8a')
+  await fs.mkdir(folder)
+  const files = {}
+  for (const name of ['libCaesuraAmeKAG.so','libSDL3.so']) {
+    const header = Buffer.alloc(64)
+    header.set([0x7f,69,76,70,2,1,1])
+    header.writeUInt16LE(3,16)
+    header.writeUInt16LE(183,18)
+    const bytes = Buffer.concat([header,Buffer.from(name)])
+    await fs.writeFile(path.join(folder,name),bytes)
+    files[name] = hash(bytes)
+  }
+  await fs.writeFile(path.join(folder,'release.keystore'),'never copy this')
+  const sha256 = hash(JSON.stringify(files))
+  const execute = ctx.host.execute
+  let snapshot
+  ctx.host.execute = async (tool,args,module) => {
+    const result = await execute(tool,args,module)
+    if (!args.includes('--android-runtime')) return result
+    snapshot = args[args.indexOf('--android-runtime')+1]
+    assert.notEqual(snapshot,folder)
+    assert.equal(args[args.indexOf('--runtime-sha256')+1],sha256)
+    assert.deepEqual((await fs.readdir(snapshot)).sort(),Object.keys(files))
+    for (const [name,digest] of Object.entries(files)) {
+      assert.equal(hash(await fs.readFile(path.join(snapshot,name))),digest)
+    }
+    return {...result,runtimeReady:true,runtimeSha256:sha256}
+  }
+  return {...ctx,folder,files,sha256,snapshot:()=>snapshot}
+}
+
+test('only a reviewed Android pair reaches an isolated build and iOS never receives it',async t => {
+  const {host,folder,files,sha256,snapshot,writes} = await androidFixture(t)
+  const first = await host.buildMobile('s','one','android',7)
+  const selected = await host.selectAndroidRuntime('s',folder)
+  assert.equal(selected.androidRuntime.sha256,sha256)
+  assert.deepEqual(selected.androidRuntime.files,files)
+  assert.ok(!JSON.stringify(selected).includes(path.dirname(folder)))
+  assert.equal((await host.options('other')).androidRuntime,undefined)
+  await assert.rejects(host.buildMobile('s','one','android',7),{code:'RUNTIME_NOT_REVIEWED'})
+  await assert.rejects(host.buildMobile('s','one','android',7,'0'.repeat(64)),{code:'RUNTIME_NOT_REVIEWED'})
+  await assert.rejects(host.buildMobile('s','one','ios',7,sha256),{code:'RUNTIME_NOT_REVIEWED'})
+  assert.equal(writes(),1)
+  const ios = await host.buildMobile('s','one','ios',7)
+  assert.equal(ios.runtimeReady,false)
+  const second = await host.buildMobile('s','one','android',7,sha256)
+  assert.notEqual(second.artifacts[0].name,first.artifacts[0].name)
+  assert.equal(second.runtimeSha256,sha256)
+  await assert.rejects(fs.stat(snapshot()),{code:'ENOENT'})
+  assert.equal((await host.selectAndroidRuntime('s',null)).androidRuntime,undefined)
+  await assert.rejects(host.buildMobile('s','one','android',7,sha256),{code:'RUNTIME_NOT_REVIEWED'})
+})
+
+test('rejects invalid architecture, aliases, hard links, and changed or replaced Android inputs',async t => {
+  const {host,root,folder,sha256,writes} = await androidFixture(t)
+  const file = path.join(folder,'libSDL3.so')
+  const original = await fs.readFile(file)
+  const link = path.join(root,'alias')
+  await fs.symlink(folder,link,process.platform==='win32'?'junction':'dir')
+  await assert.rejects(host.selectAndroidRuntime('s',link),{code:'INVALID_RUNTIME'})
+  await fs.link(file,path.join(root,'shared.so'))
+  await assert.rejects(host.selectAndroidRuntime('s',folder),{code:'INVALID_RUNTIME'})
+  await fs.unlink(path.join(root,'shared.so'))
+  const other = Buffer.from(original)
+  other.writeUInt16LE(62,18)
+  await fs.writeFile(file,other)
+  await assert.rejects(host.selectAndroidRuntime('s',folder),{code:'INVALID_RUNTIME'})
+  await fs.writeFile(file,original)
+  await host.selectAndroidRuntime('s',folder)
+  await fs.appendFile(file,'changed')
+  await assert.rejects(host.buildMobile('s','one','android',7,sha256),{code:'RUNTIME_CHANGED'})
+  await fs.writeFile(file,original)
+  await host.selectAndroidRuntime('s',folder)
+  await fs.rename(file,path.join(folder,'prior.so'))
+  await fs.writeFile(file,original)
+  await assert.rejects(host.buildMobile('s','one','android',7,sha256),{code:'RUNTIME_CHANGED'})
+  assert.equal(writes(),0)
+})
+
+test('retiring a project discards pending runtime choices and mismatched build receipts',async t => {
+  const {host,folder,sha256} = await androidFixture(t)
+  const pending = host.selectAndroidRuntime('s',folder)
+  host.retire('s')
+  await assert.rejects(pending,{code:'STALE_SESSION'})
+  assert.equal((await host.options('s')).androidRuntime,undefined)
+  await host.selectAndroidRuntime('s',folder)
+  const execute = host.execute
+  host.execute = async (...args) => ({...await execute(...args),runtimeSha256:'c'.repeat(64)})
+  await assert.rejects(host.buildMobile('s','one','android',7,sha256),{code:'VERIFY_FAILED'})
+  await assert.rejects(host.resolve('s','one','android'),{code:'EXPORT_PENDING'})
+  host.retire('s')
+  assert.equal((await host.options('s')).androidRuntime,undefined)
+})

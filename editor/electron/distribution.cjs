@@ -1,4 +1,5 @@
 const fs = require('node:fs/promises')
+const {constants} = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const {execFile} = require('node:child_process')
@@ -36,6 +37,64 @@ async function regular(file) {
   return fs.lstat(file).then(value => value.isFile() && value.nlink === 1,() => false)
 }
 
+const androidLibraries = ['libCaesuraAmeKAG.so','libSDL3.so']
+const runtimeError = () => studioError('INVALID_RUNTIME',
+  '请选择本机 arm64-v8a 目录，内含独立的 libCaesuraAmeKAG.so 和 libSDL3.so。请移除链接并检查架构与权限。')
+const runtimeChanged = () => studioError('RUNTIME_CHANGED','运行库或所在文件夹已变化。请重新选择并核对 SHA-256。')
+
+async function androidFolder(root) {
+  if (typeof root !== 'string' || !path.isAbsolute(root) || /^[/\\]{2}/.test(root) ||
+    root.split(/[/\\]/).includes('..') || path.relative(root,await fs.realpath(root))) throw runtimeError()
+  for (let dir=path.resolve(root);;dir=path.dirname(dir)) {
+    if (!(await fs.lstat(dir)).isDirectory()) throw runtimeError()
+    if (path.dirname(dir)===dir) break
+  }
+  const stat = await fs.lstat(root,{bigint:true})
+  if (!stat.isDirectory()) throw runtimeError()
+  return stat.dev+'-'+stat.ino
+}
+
+// Never load a selected library. Re-read the two handles at build time into an
+// exclusive private snapshot. The Python exporter hashes the snapshot again.
+async function inspectAndroidRuntime(root,destination) {
+  const folder = await androidFolder(root)
+  const files = {}, identities = []
+  const block = Buffer.alloc(128*1024)
+  for (const name of androidLibraries) {
+    const filename = path.join(root,name)
+    const info = await fs.lstat(filename,{bigint:true})
+    if (!info.isFile() || info.nlink!==1n || info.size<64n || info.size>512n*1024n*1024n) throw runtimeError()
+    const same = other => other.isFile() && other.nlink===1n && other.dev===info.dev && other.ino===info.ino &&
+      other.size===info.size && other.mtimeNs===info.mtimeNs && other.ctimeNs===info.ctimeNs
+    const file = await fs.open(filename,constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    let copy
+    try {
+      if (!same(await file.stat({bigint:true}))) throw runtimeChanged()
+      if (destination) copy=await fs.open(path.join(destination,name),'wx',0o600)
+      const hash = createHash('sha256')
+      const size = Number(info.size)
+      for (let offset=0;offset<size;) {
+        const {bytesRead} = await file.read(block,0,Math.min(size-offset,block.length),offset)
+        if (!bytesRead) throw runtimeChanged()
+        if (!offset && (bytesRead<64 || block.subarray(0,6).toString('hex')!=='7f454c460201' ||
+          block.readUInt16LE(16)!==3 || block.readUInt16LE(18)!==183)) throw runtimeError()
+        hash.update(block.subarray(0,bytesRead))
+        if (copy && (await copy.write(block,0,bytesRead,offset)).bytesWritten!==bytesRead) throw runtimeChanged()
+        offset += bytesRead
+      }
+      if (!same(await file.stat({bigint:true})) || !same(await fs.lstat(filename,{bigint:true}))) throw runtimeChanged()
+      files[name] = hash.digest('hex')
+      identities.push([info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs].join('-'))
+    } finally {
+      try {await file.close()} finally {await copy?.close()}
+    }
+  }
+  if (folder!==await androidFolder(root)) throw runtimeChanged()
+  // Sorted keys and compact UTF-8 JSON match studio_mobile_project.runtime_digest.
+  const sha256 = createHash('sha256').update(JSON.stringify(files)).digest('hex')
+  return {root,identity:[folder,...identities].join('/'),review:{name:path.basename(root),sha256,files}}
+}
+
 class Distribution {
   constructor({platform=process.platform,arch=process.arch,verify,job,toolsRoot,plugin,run:execute=run}) {
     this.target = formatFor(platform,arch)
@@ -46,6 +105,8 @@ class Distribution {
     this.tools = {root:toolsRoot,plugin}
     this.receipts = new Map()
     this.icons = new Map()
+    this.android = new Map()
+    this.pendingRuntime = null
     this.active = null
   }
 
@@ -60,7 +121,7 @@ class Distribution {
       available = await regular(path.join(root,'runtime-'+this.arch)) &&
         await regular(path.join(root,'linux-'+this.arch,'mksquashfs'))
     }
-    return {...tool,available,icon:this.icons.get(session)?.name}
+    return {...tool,available,icon:this.icons.get(session)?.name,androidRuntime:this.android.get(session)?.review}
   }
 
   async selectTools(session,root,plugin) {
@@ -88,13 +149,41 @@ class Distribution {
 
   retire(session) {
     this.icons.delete(session)
+    this.android.delete(session)
+    if (this.pendingRuntime?.session===session) this.pendingRuntime.cancelled=true
     for (const [id,row] of this.receipts) if (row.session === session) this.receipts.delete(id)
   }
 
-  async buildMobile(session,id,platform,buildNumber) {
+  async selectAndroidRuntime(session,root) {
+    if (this.active) throw studioError('EXPORT_BUSY','请等待当前构建结束。')
+    if (root===null) {
+      this.android.delete(session)
+      return this.options(session)
+    }
+    const owner = this.pendingRuntime = {session,cancelled:false}
+    const task = this.active = inspectAndroidRuntime(root)
+    try {
+      const selection = await task
+      if (owner.cancelled) throw studioError('STALE_SESSION','当前工程已切换，请重新选择运行库。')
+      this.android.set(session,selection)
+      return this.options(session)
+    } catch (error) {
+      if (error.code==='STALE_SESSION') throw error
+      throw runtimeError()
+    } finally {
+      this.pendingRuntime=null
+      this.active=null
+    }
+  }
+
+  async buildMobile(session,id,platform,buildNumber,reviewedSha256) {
     if (!['ios','android'].includes(platform) || !Number.isSafeInteger(buildNumber) ||
         buildNumber<1 || buildNumber>2100000000) throw studioError('INVALID_TARGET','请选择移动目标和有效的整数构建号。')
-    return this.build(session,id,{platform,buildNumber})
+    const runtime = platform==='android' ? this.android.get(session) : undefined
+    if (reviewedSha256!==runtime?.review.sha256) {
+      throw studioError('RUNTIME_NOT_REVIEWED','请核对本次选择的 Android 运行库摘要，再生成工程。')
+    }
+    return this.build(session,id,{platform,buildNumber,runtime})
   }
 
   async build(session,id,mobile) {
@@ -116,7 +205,9 @@ class Distribution {
     const hash = job.artifacts[0].sha256
     const stem = path.basename(archive).slice(0,-4)
     const suffix = mobile ? '-' + mobile.platform + '-' + mobile.buildNumber + '.zip' : target.suffix
-    const filename = stem + '-' + hash.slice(0,10) + (icon ? '-' + icon.sha256.slice(0,8) : '') + suffix
+    const runtime = mobile?.runtime
+    const filename = stem + '-' + hash.slice(0,10) + (icon ? '-' + icon.sha256.slice(0,8) : '') +
+      (runtime ? '-arm64-' + runtime.review.sha256.slice(0,12) : '') + suffix
     const output = path.join(job.output,filename)
     const temp = await fs.realpath(os.tmpdir())
     const work = await fs.mkdtemp(path.join(temp,'caesura-delivery-'))
@@ -137,12 +228,24 @@ class Distribution {
         await fs.writeFile(snapshot,bytes,{flag:'wx'})
         args.push('--icon',snapshot)
       }
+      if (runtime) {
+        const snapshot = path.join(work,'arm64-v8a')
+        await fs.mkdir(snapshot,{mode:0o700})
+        const current = await inspectAndroidRuntime(runtime.root,snapshot).catch(error => {
+          if (error.code==='ENOSPC') throw studioError('NO_SPACE','磁盘空间不足，请释放空间后再生成运行库副本。')
+          throw runtimeChanged()
+        })
+        if (runtime!==this.android.get(session) || current.identity!==runtime.identity ||
+            current.review.sha256!==runtime.review.sha256) throw runtimeChanged()
+        args.push('--android-runtime',snapshot,'--runtime-sha256',runtime.review.sha256)
+      }
       this.job(session,id)
       const result = await this.execute(tool,args,mobile ? 'studio_mobile_project.py' : 'studio_player_distribution.py')
       this.job(session,id)
       if (result?.ok !== true || result.schema !== 1 || result.sourceSha256 !== hash ||
           (mobile ? result.platform !== mobile.platform || !hex(result.projectSha256) ||
-            result.buildNumber !== mobile.buildNumber || result.checks?.project !== 'verified'
+            result.buildNumber !== mobile.buildNumber || result.checks?.project !== 'verified' ||
+            result.runtimeReady !== !!runtime || result.runtimeSha256 !== runtime?.review.sha256
             : result.format !== target.format || !hex(result.inventorySha256)) ||
           result.checks?.source !== 'verified' ||
           result.artifacts?.length !== 1 || result.artifacts[0]?.name !== filename ||

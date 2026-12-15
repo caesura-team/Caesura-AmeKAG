@@ -436,13 +436,25 @@ function registerProjectIpc() {
       projects.require(id)
       return selected.canceled || !selected.filePaths[0] ? null : distribution.selectIcon(id,selected.filePaths[0])
     },
+    'studio:choose-android-runtime': async (id,reset) => {
+      projects.require(id)
+      if (reset === true) return distribution.selectAndroidRuntime(id,null)
+      const selected = await dialog.showOpenDialog(mainWindow,{
+        title:'选择含引擎与 SDL3 的 arm64-v8a 目录',properties:['openDirectory'],
+      })
+      if (selected.canceled || !selected.filePaths[0]) return null
+      projects.require(id)
+      const result = await distribution.selectAndroidRuntime(id,selected.filePaths[0])
+      projects.require(id)
+      return result
+    },
     'studio:build-installer': (id,jobId) => projects.runTransition(async () => {
       await projects.writable(id)
       return distribution.build(id,jobId)
     }),
-    'studio:build-mobile-project': (id,jobId,platform,number) => projects.runTransition(async () => {
+    'studio:build-mobile-project': (id,jobId,platform,number,reviewedSha256) => projects.runTransition(async () => {
       await projects.writable(id)
-      return distribution.buildMobile(id,jobId,platform,number)
+      return distribution.buildMobile(id,jobId,platform,number,reviewedSha256)
     }),
     'studio:show-installer': async (id,jobId,platform) => {
       const filename = await distribution.resolve(id,jobId,platform)

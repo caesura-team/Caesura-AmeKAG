@@ -255,17 +255,30 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
             distribution._copy(Path(runtime) / name, main / "jniLibs/arm64-v8a" / name, digest)
         metadata["runtimeReady"] = True
         metadata["runtimeSha256"] = runtime_sha256
-    note = "" if runtime else "\n目前只有工程源码。请在 Studio 中选择可信的 arm64-v8a 运行时并重新导出，才能构建应用。\n"
+    if runtime:
+        note = ("\n工程已包含 arm64-v8a 的 libCaesuraAmeKAG.so 与 libSDL3.so。\n"
+                "请对照可信来源核对两份运行库的组合 SHA-256。\n\n    " + runtime_sha256 + "\n")
+    else:
+        note = """
+此包只含工程源码和资源。请在 Studio 的移动工程区点击“选择 Android 运行库”，
+选择含 libCaesuraAmeKAG.so 和 libSDL3.so 的 arm64-v8a 目录。
+按可信来源核对 SHA-256，确认后重新生成工程。直接向 jniLibs 添加文件会导致工程清单校验失败。
+
+使用命令行时，在原来的 studio_mobile_project.py 导出命令中同时提供
+--android-runtime 和 --runtime-sha256。前者指向上述目录，后者是可信发行方提供的两库组合摘要。
+请指定新的工作目录与输出文件，保留之前的工程。
+"""
     _write(project / "README.md", """# Android 玩家工程
 
 使用 JDK 17、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。
-工程只面向 arm64-v8a，最低 API 24。依赖已备好时，可在此目录执行以下离线构建。
+工程只面向 arm64-v8a，最低 API 24。""" + note + """
+工程含运行库且依赖已备好时，可在此目录执行以下离线构建。
 
     gradle --offline --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
 
 产物位于 app/build/outputs。此工程没有加载签名配置。请在自己的发布环境完成正式签名，
 再在目标设备上验证安装、横屏、声音、触控、恢复以及存档升级。新建独立作品需要新的作品 ID。
-""" + note)
+""")
 
 
 def _ios(project, package, metadata, files, icon):
