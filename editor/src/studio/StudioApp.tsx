@@ -15,7 +15,8 @@ import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
 import { RecoveryNotice } from './RecoveryNotice'
 import { DocumentReview } from './DocumentReview'
-import { StartCenter, StartHeader } from './launcher/StartCenter'
+import { StartCenter } from './launcher/StartCenter'
+import { useSystemAppearance } from './appearance'
 import { NewProject } from './launcher/NewProject'
 import { ToolDialog, useToolCheck } from './launcher/ToolCheck'
 import { bindEditorSession } from './editorSession'
@@ -54,6 +55,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
   minimap: boolean
 }) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
+  const appearance = useSystemAppearance()
   const requested = useRef(active)
   requested.current = active
   const selected = useRef(focused)
@@ -66,7 +68,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
   const bindings = useRef<ReturnType<typeof bindDebugEditor>>()
   useEffect(() => {
     bindings.current?.render()
-  }, [debug.settings.points, debug.view.frames, debug.view.frameId, debug.view.reason, workspace.state.active])
+  }, [debug.settings.points, debug.view.frames, debug.view.frameId, debug.view.reason, workspace.state.active, appearance])
   const { state } = workspace
 
   if (!active) return <div className="studio-empty">使用快速打开，或从左侧选择剧本。</div>
@@ -84,7 +86,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
       language={path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua'}
       keepCurrentModel
       value={synced ? undefined : text}
-      theme="vs-dark"
+      theme={appearance === 'dark' ? 'vs-dark' : 'vs'}
       beforeMount={registerKagLanguage}
       onMount={(editor, monacoInstance) => {
         // Monaco can finish creating a split after quick-open has switched
@@ -149,6 +151,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
 }
 
 export function StudioApp({ bridge }: { bridge: StudioBridge }) {
+  const appearance = useSystemAppearance()
   const workspace = useStudioWorkspace(bridge)
   const tools = useToolCheck(bridge)
   const [inspecting, setInspecting] = useState(false)
@@ -499,6 +502,12 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         return
       }
       if (!(event.ctrlKey || event.metaKey)) return
+      if (!project && !quick && !event.shiftKey && (key === 'n' || key === 'o')) {
+        const item = commands.find(command => command.id === (key === 'n' ? 'new' : 'open'))
+        event.preventDefault()
+        if (item && !item.disabled && !event.repeat) item.run()
+        return
+      }
       if (key === 'p' && (event.shiftKey || (project && !fileBlocked))) {
         event.preventDefault()
         event.stopPropagation()
@@ -549,15 +558,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       onClick={command.run}>{command.label}</button>
   }
   return (
-    <main className="studio-app" aria-label="Caesura Studio" data-debug={debug.view.phase}>
-      {!project ? <StartHeader bridge={bridge} commands={() => openQuick('commands')} help={() => void workspace.openGuide()} />
-        : <header className="studio-top">
+    <main className="studio-app" aria-label="Caesura Studio" data-appearance={appearance} data-debug={debug.view.phase}>
+      {project && <header className="studio-top">
         <div className="studio-titlebar">
           <div className="studio-brand">
-            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none">
-              <path d="M11 2H5a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-6" stroke="currentColor" strokeWidth="1.7"/>
-              <path d="m7 14 6-10m0 10 6-10" stroke="currentColor" strokeWidth="2.8"/>
-            </svg>
+            <img src="./studio-icon.png" width="22" height="22" alt="" />
             <h1>Caesura Studio</h1>
             {project && <span title={project.root}>{project.name}</span>}
           </div>
@@ -765,7 +770,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
       ) : (
         <StartCenter workspace={workspace} bridge={bridge} tools={tools}
-          command={id => commands.find(item => item.id === id)} showChecks={checkTools} />
+          commands={() => openQuick('commands')} command={id => commands.find(item => item.id === id)} showChecks={checkTools} />
       )}
 
       <DebugDialogs debug={debug} />

@@ -24,7 +24,7 @@ if (process.env.CAESURA_STUDIO_WORKBENCH_ROOT) {
 module.exports = {
   appId: 'dev.caesura.studio',
   productName: 'Caesura Studio',
-  icon: '../assets/icon-512.png',
+  icon: 'public/studio-icon.png',
   asar: true,
   npmRebuild: false,
   directories: { output: 'release' },

@@ -5,7 +5,8 @@ import { StudioApp } from '../StudioApp'
 import type { StudioBridge, StudioResult, StudioWorkspace, ToolReport } from '../bridge'
 
 vi.mock('@monaco-editor/react', () => ({
-  default: ({ value }: { value: string }) => <textarea aria-label="剧本文本" value={value} readOnly />,
+  default: ({ value, theme }: { value: string; theme: string }) =>
+    <textarea aria-label="剧本文本" data-theme={theme} value={value} readOnly />,
 }))
 vi.mock('../../ide/kagLanguage', () => ({ registerKagLanguage: vi.fn() }))
 const ok = <T,>(value: T): StudioResult<T> => ({ ok: true, value })
@@ -36,7 +37,56 @@ function start(overrides: Partial<StudioBridge> = {}) {
   render(<StudioApp bridge={api} />)
   return api
 }
-afterEach(() => { cleanup(); localStorage.clear() })
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals() })
+
+it('keeps the first launch quiet and gives equal keyboard access to the two main actions', async () => {
+  start({ recentProjects: async () => ok([]), openGuide: vi.fn() })
+  await screen.findByText('尚未打开过工程')
+  expect(screen.queryByText('开始创作')).toBeNull()
+  expect(screen.queryByText('本机环境')).toBeNull()
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Caesura Studio' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: '最近工程' })).toBeTruthy()
+  expect(document.querySelector('.studio-welcome img')?.getAttribute('src')).toContain('studio-icon.png')
+  for (const name of ['打开工程', '新建工程', '工具体检', '命令面板', '帮助']) expect(button(name)).toBeTruthy()
+})
+
+it('makes Ctrl+N and Ctrl+O available on the start page without triggering repeated requests', async () => {
+  const api = start()
+  await screen.findByText('1.2.1')
+  fireEvent.keyDown(window, { key: 'n', ctrlKey: true })
+  const dialog = screen.getByRole('dialog', { name: '新建工程' })
+  fireEvent.keyDown(window, { key: 'o', ctrlKey: true })
+  expect(api.openProject).not.toHaveBeenCalled()
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  fireEvent.keyDown(window, { key: 'o', ctrlKey: true, repeat: true })
+  expect(api.openProject).not.toHaveBeenCalled()
+  fireEvent.keyDown(window, { key: 'o', ctrlKey: true })
+  await screen.findByDisplayValue('欢迎上车')
+  expect(api.openProject).toHaveBeenCalledTimes(1)
+})
+
+it('tracks system changes in place while retaining the search and the open editor model', async () => {
+  const media = Object.assign(new EventTarget(), { matches: false })
+  vi.stubGlobal('matchMedia', vi.fn(() => media))
+  const api = start()
+  await screen.findByText('1.2.1')
+  const app = screen.getByRole('main')
+  expect(app.dataset.appearance).toBe('light')
+  const filter = screen.getByRole('searchbox')
+  fireEvent.change(filter, { target: { value: '冬夜' } })
+  act(() => { media.matches = true; media.dispatchEvent(new Event('change')) })
+  expect(app.dataset.appearance).toBe('dark')
+  expect(screen.getByDisplayValue('冬夜')).toBe(filter)
+  fireEvent.keyDown(filter, { key: 'Enter' })
+  const editor = await screen.findByDisplayValue('欢迎上车')
+  expect(editor.getAttribute('data-theme')).toBe('vs-dark')
+  act(() => { media.matches = false; media.dispatchEvent(new Event('change')) })
+  expect(app.dataset.appearance).toBe('light')
+  expect(screen.getByDisplayValue('欢迎上车')).toBe(editor)
+  expect(editor.getAttribute('data-theme')).toBe('vs')
+  expect(api.reopenProject).toHaveBeenCalledTimes(1)
+})
 
 it('searches recent names and paths and opens the right original without an implicit copy', async () => {
   const api = start()
@@ -75,6 +125,17 @@ it('retains a missing record on cancelled relocation, never opening or creating 
   expect(api.createProject).not.toHaveBeenCalled()
   expect(screen.getByText('E:/旧的地址')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('associates each relocation button with the right project path even for identical names', async () => {
+  start({ recentProjects: async () => ok(recent.slice(0, 2).map(row => ({ ...row, missing: true }))) })
+  const buttons = await screen.findAllByRole('button', { name: '重新定位' })
+  expect(buttons).toHaveLength(2)
+  buttons.forEach((button, index) => {
+    const description = document.getElementById(button.getAttribute('aria-describedby') ?? '')
+    expect(description?.textContent).toContain(recent[index].name)
+    expect(description?.textContent).toContain(recent[index].root)
+  })
 })
 
 it('explains a degraded capability, rechecks in place and exports only through a host dialog', async () => {

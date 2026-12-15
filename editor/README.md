@@ -40,7 +40,9 @@ The [author guide](../docs/guides/studio-getting-started.md) includes two runnab
 
 | Action | Desktop behavior |
 |---|---|
+| **新建工程 / 打开工程** | The compact launcher accepts Control+N and Control+O. It remembers window bounds separately from the editing workspace for the current session. The desktop interface follows the OS appearance, including Monaco and active terminals. |
 | **最近工程** | Search by folder or name. Reopen uses the original root. Duplicate uses saved files. Relocate checks the entry, directory identity and draft base revisions before changing the recent record. |
+| **工作区布局** | Writing, staging and debugging presets leave documents and breakpoints intact. Reset returns to a single editor group. Narrow screens switch between panels without losing an unfinished form. |
 | **工具体检** | In packaged Studio, inspect writing, native preview and export, Web export, debugging, terminal and optional host Git. Export a new JSON file containing only platform, versions and enumerated issues. |
 | **剧本** | `Ctrl+N` creates a chapter, blank script or Lua module. `Ctrl+P` opens files, `Ctrl+G` goes to a line and column, and `Ctrl+Shift+P` opens commands. |
 | Editor groups | Use `Ctrl+\` to split or merge the view and `Ctrl+1` or `Ctrl+2` to focus a group. Open another file from the second group to compare two chapters. Views of the same file share undo and drafts. The command palette accepts built-in editor actions by their English label or command ID. |

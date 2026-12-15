@@ -7,6 +7,7 @@ import type { StudioResult } from '../bridge'
 // The renderer owns the complete terminal lifecycle. Only the browser's
 // external xterm surface and the Electron bridge are replaced in jsdom.
 const x = vi.hoisted(() => ({
+  options: {} as { theme?: { background: string; foreground: string } },
   dispose: vi.fn(), focus: vi.fn(), write: vi.fn(), paste: vi.fn(), clear: vi.fn(),
   input: (_text: string) => {}, key: (_event: KeyboardEvent) => true,
   osc: new Map<number, () => boolean>(), dcs: vi.fn(), resize: () => {},
@@ -16,7 +17,8 @@ vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80
     rows = 24
-    options = {}
+    options: typeof x.options
+    constructor(options: typeof x.options) { this.options = x.options = options }
     parser = { registerOscHandler: (id: number, cb: () => boolean) => x.osc.set(id, cb), registerDcsHandler: x.dcs }
     dispose = x.dispose
     focus = x.focus
@@ -70,6 +72,24 @@ beforeEach(() => {
   })
 })
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals() })
+
+it('updates a running terminal for the system appearance without starting another shell', async () => {
+  const media = Object.assign(new EventTarget(), { matches: false })
+  vi.stubGlobal('matchMedia', vi.fn(() => media))
+  const ui = fixture()
+  await ui.start()
+  await ui.reply()
+  const initial = x.options
+  expect(initial.theme?.background).toBe('#ffffff')
+  ui.display(false)
+  act(() => { media.matches = true; media.dispatchEvent(new Event('change')) })
+  ui.display(true)
+  expect(x.options).toBe(initial)
+  expect(x.options.theme?.foreground).toBe('#f5f5f7')
+  expect(x.options.theme?.background).toBe('#19191b')
+  expect(ui.terminal.mock.calls.filter(([, event]) => event.action === 'open')).toHaveLength(1)
+  expect(x.dispose).not.toHaveBeenCalled()
+})
 
 it('distinguishes an explicit stop from a command that returned an exit code', async () => {
   const ui = fixture()

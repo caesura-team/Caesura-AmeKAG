@@ -1,10 +1,11 @@
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, screen, session, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, screen, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { StudioProjects } = require('./projects.cjs')
 const { CreationTarget } = require('./creation-target.cjs')
+const { windowSize, rememberWorkspaces } = require('./appearance.cjs')
 const { AssetImports } = require('./asset-import.cjs')
 const { directory } = require('./recent-projects.cjs')
 const { assetDialogFilters, mintAssetPreview, serveAssetPreview } = require('./asset-preview.cjs')
@@ -24,6 +25,7 @@ const rendererRoot = path.join(editorRoot, 'dist')
 const workbenchRoot = (!app.isPackaged && process.env.CAESURA_STUDIO_WORKBENCH_ROOT) ||
   path.join(process.resourcesPath, 'workbench')
 let mainWindow = null
+let reflectWorkspace
 let projects
 let creationTarget
 let imports
@@ -249,6 +251,9 @@ async function copyProject(root, checkSource) {
 }
 
 function registerProjectIpc() {
+  const switches = new Set(['studio:initial-project', 'studio:open-project', 'studio:reopen-project',
+    'studio:duplicate-recent', 'studio:relocate-recent', 'studio:duplicate-project',
+    'studio:create-project', 'studio:close-project'])
   const handlers = {
     'studio:terminal': (id, input) => terminal.request(projects.require(id).workspace, input,
       () => projects.require(id)),
@@ -471,7 +476,13 @@ function registerProjectIpc() {
         return { ok: false, error: { code: 'UNTRUSTED_FRAME', message: 'This request is outside Studio.' } }
       }
       try {
-        return { ok: true, value: await handler(...args) }
+        const value = await handler(...args)
+        // A resize is cosmetic. An OS refusal must never turn a successful
+        // save, import or project switch into a failed operation.
+        if (switches.has(channel)) {
+          try { reflectWorkspace?.(!!projects.active) } catch { /* retain current bounds */ }
+        }
+        return { ok: true, value }
       } catch (error) {
         return { ok: false, error: { code: error.code || 'STUDIO_ERROR', message: error.message } }
       }
@@ -485,13 +496,16 @@ async function createWindow() {
   if (fs.existsSync(workbenchExecutable(workbenchRoot))) additionalArguments.push('--studio-workbench')
   if (fs.existsSync(terminalWorker) && fs.existsSync(nodePath())) additionalArguments.push('--studio-terminal')
   const { width, height } = screen.getPrimaryDisplay().workAreaSize
+  const initialWorkspace = process.argv.includes('--project')
+  const windowColor = () => nativeTheme.shouldUseDarkColors ? '#252527' : '#f5f5f7'
   mainWindow = new BrowserWindow({
-    width: Math.min(1440, width),
-    height: Math.min(900, height),
+    ...windowSize(initialWorkspace, { width, height }),
     minWidth: Math.min(640, width),
     minHeight: Math.min(400, height),
     title: 'Caesura Studio',
-    backgroundColor: '#1e1e2e',
+    backgroundColor: windowColor(),
+    icon: path.join(rendererRoot, 'studio-icon.png'),
+    autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       additionalArguments,
@@ -500,6 +514,9 @@ async function createWindow() {
       sandbox: true,
     },
   })
+  reflectWorkspace = rememberWorkspaces(mainWindow, bounds => screen.getDisplayMatching(bounds).workArea, initialWorkspace)
+  const syncColor = () => mainWindow?.setBackgroundColor(windowColor())
+  nativeTheme.on('updated', syncColor)
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   function detachRenderer() {
     launchProject = Promise.resolve(null)
@@ -517,7 +534,11 @@ async function createWindow() {
     if (closeApproved) event.preventDefault()
     else mainWindow?.webContents.send('studio:close-requested')
   })
-  mainWindow.on('closed', () => { mainWindow = null })
+  mainWindow.on('closed', () => {
+    nativeTheme.off('updated', syncColor)
+    reflectWorkspace = undefined
+    mainWindow = null
+  })
   await mainWindow.loadURL(studioURL)
 }
 

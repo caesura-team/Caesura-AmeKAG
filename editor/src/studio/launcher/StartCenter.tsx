@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { request, type StudioBridge, type StudioRecentProject } from '../bridge'
 import type { useStudioWorkspace } from '../workspace'
 import type { StudioCommand } from '../QuickAccess'
 import { Glyph } from './Symbol'
-import { hostLabel, type ToolState } from './ToolCheck'
+import type { ToolState } from './ToolCheck'
 import './launcher.css'
 
 interface Props {
@@ -12,26 +12,14 @@ interface Props {
   tools: ToolState
   command: (id: string) => StudioCommand | undefined
   showChecks: () => void
+  commands: () => void
 }
 
-export function StartHeader({ bridge, commands, help }: {
-  bridge: StudioBridge; commands: () => void; help: () => void
-}) {
-  return <header className="start-header">
-    <div><Glyph name="brand" size={29} /><h1>Caesura Studio</h1></div>
-    <nav aria-label="启动中心">
-      <button type="button" aria-label="命令面板" onClick={commands}><Glyph name="command" />命令面板
-        <span aria-hidden="true"><kbd>{bridge.authorPlatform === 'darwin' ? '⌘' : 'Ctrl'}</kbd><kbd>Shift</kbd><kbd>P</kbd></span>
-      </button>
-      {bridge.openGuide && <button type="button" onClick={help}><Glyph name="book" />帮助</button>}
-    </nav>
-  </header>
-}
-
-function ProjectRow({ item, workspace, bridge, tools, setError }: Omit<Props, 'command' | 'showChecks'> & {
+function ProjectRow({ item, workspace, bridge, tools, setError }: Omit<Props, 'command' | 'showChecks' | 'commands'> & {
   item: StudioRecentProject; setError: (text: string) => void
 }) {
   const [menu, setMenu] = useState(false)
+  const description = useId()
   const row = useRef<HTMLLIElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const busy = workspace.state.busy
@@ -72,15 +60,16 @@ function ProjectRow({ item, workspace, bridge, tools, setError }: Omit<Props, 'c
     }
   }}>
     <button type="button" className="start-project" title={root} disabled={blocked || !!missing} onClick={() => invoke('open')}>
-      <Glyph name="folder" size={34} />
-      <span><strong>{name}</strong><span dir="auto">{root}</span></span>
+      <Glyph name="folder" size={26} />
+      <span id={description}><strong>{name}</strong><span dir="auto">{root}</span></span>
     </button>
-    {canLocate && <button type="button" className="start-locate" disabled={blocked} onClick={() => invoke('relocate')}>
+    {canLocate && <button type="button" className="start-locate" aria-describedby={description} title={root}
+      disabled={blocked} onClick={() => invoke('relocate')}>
       <Glyph name="warning" />重新定位</button>}
     {!missing && (bridge.revealRecent || bridge.duplicateRecent) && <>
       <button type="button" ref={toggle} disabled={busy} className="start-more" aria-haspopup="menu" aria-expanded={menu}
         aria-label={'更多操作 · ' + root} onClick={() => setMenu(value => !value)}>
-        <Glyph name="more" size={23} />
+        <Glyph name="more" size={19} />
       </button>
       {menu && <div role="menu" aria-label={name + ' 的工程操作'} className="start-menu">
         {bridge.revealRecent && <button role="menuitem" type="button" onClick={() => invoke('reveal')}>
@@ -92,7 +81,7 @@ function ProjectRow({ item, workspace, bridge, tools, setError }: Omit<Props, 'c
   </li>
 }
 
-export function StartCenter({ workspace, bridge, tools, command, showChecks }: Props) {
+export function StartCenter({ workspace, bridge, tools, command, showChecks, commands }: Props) {
   const [filter, setFilter] = useState('')
   const [error, setError] = useState('')
   const normalize = (text: string) => text.normalize('NFKC').toLowerCase()
@@ -102,57 +91,64 @@ export function StartCenter({ workspace, bridge, tools, command, showChecks }: P
   const create = command('new')
   const open = command('open')!
   const { report, failed, checking } = tools
-  const issue = report?.checks.workspace[0]
   const attention = report && (['workspace', 'native', 'web', 'debug', 'terminal'] as const).some(key =>
     report.checks[key].some(item => item.code !== 'NOT_BUNDLED'))
+  const modifier = bridge.authorPlatform === 'darwin' ? '⌘' : 'Ctrl+'
   return <div className="start-scroll">
     <section className="studio-welcome" aria-labelledby="start-title">
-      <section className="start-scene">
-        <h2 id="start-title">开始创作</h2>
-        <div>
-          {create && <button type="button" className="studio-primary" disabled={create.disabled} onClick={create.run}>
-            <Glyph name="create" />新建工程</button>}
-          <button type="button" disabled={open.disabled} onClick={open.run}><Glyph name="folder" />打开工程</button>
-        </div>
-      </section>
-      <div className="start-columns">
-        <section className="start-recents">
-          <div className="start-head">
-            <h2>最近工程</h2>
-            <label><Glyph name="search" size={20} />
-              <input type="search" aria-label="搜索工程" placeholder="搜索工程" value={filter}
-                onChange={event => setFilter(event.target.value)} onKeyDown={event => {
-                  if (event.nativeEvent.isComposing) return
-                  if (event.key === 'Escape') setFilter('')
-                  if (event.key === 'Enter' && filtered.length === 1 && !filtered[0].missing && !open.disabled) {
-                    workspace.askProjectAction(filtered[0])
-                  }
-                }} />
-            </label>
+      <div className="start-home">
+        <div className="start-identity">
+          <img className="start-mark" src="./studio-icon.png" alt="" width={94} height={94} />
+          <h1 id="start-title">Caesura Studio</h1>
+          <div className="start-system" role="status">
+            {report ? <dl>
+              <div><dt>版本</dt><dd>{report.studioVersion}</dd></div>
+              <div><dt>引擎</dt><dd>{report.engineVersion ?? '未知'}</dd></div>
+            </dl> : <span>{checking ? '正在检查本机工具…' : failed ? '无法完成体检' : '开发模式'}</span>}
           </div>
-          {error && <p role="alert" className="studio-error">{error}</p>}
-          {filtered.length > 0 ? <ul>{filtered.map(item => <ProjectRow key={item.projectId} item={item}
-            workspace={workspace} bridge={bridge} tools={tools} setError={setError} />)}</ul>
-            : <div className="start-empty">
-              <Glyph name={query ? 'search' : 'folder'} size={34} />
-              <div><strong>{query ? '未找到匹配的工程' : '尚未打开过工程'}</strong>
-                <p>{query ? '试试工程名或所在文件夹。' : '新建短篇，或打开已有工程的根目录。'}</p></div>
-              {query && <button type="button" onClick={() => setFilter('')}>清除搜索</button>}
-            </div>}
-        </section>
-        <section className="start-system" aria-labelledby="system-title">
-          <div className="start-head"><h2 id="system-title">本机环境</h2></div>
-          {report ? <dl>
-            <div><dt><Glyph name={issue?.component === 'studio' ? 'warning' : 'check'} />Studio</dt><dd>{report.studioVersion}</dd></div>
-            <div><dt><Glyph name={issue || !report.engineVersion ? 'warning' : 'check'} />引擎</dt><dd>{report.engineVersion ?? '未知'}</dd></div>
-            <div><dt><Glyph name={report.platform === 'unsupported' ? 'warning' : 'check'} />平台</dt><dd>{hostLabel(report)}</dd></div>
-          </dl> : <p role="status">{checking ? '正在检查本机工具…' : failed ? '无法完成体检' : '开发模式'}</p>}
-          {bridge.toolReport && <button type="button" className="start-inspect" onClick={showChecks} aria-label="工具体检">
-            <Glyph name="tool" size={24} />工具体检
-            {attention && <span>需修复</span>}<Glyph name="right" size={18} />
+          <div className="start-actions">
+            {create && <button type="button" className="studio-primary" disabled={create.disabled}
+              title={modifier + 'N'} onClick={create.run}><Glyph name="plus" size={19} />新建工程</button>}
+            <button type="button" disabled={open.disabled} title={modifier + 'O'} onClick={open.run}>
+              <Glyph name="folder" size={20} />打开工程</button>
+          </div>
+        </div>
+        <nav className="start-utilities" aria-label="启动中心">
+          {bridge.toolReport && <button type="button" className="start-inspect" onClick={showChecks} aria-label="工具体检"
+            title={attention || failed ? '工具体检 · 需要处理' : '工具体检'}>
+            <Glyph name={attention || failed ? 'warning' : 'health'} size={17} />工具体检
           </button>}
-        </section>
+          <button type="button" title={modifier + 'Shift+P'} onClick={commands}>
+            <Glyph name="shortcut" size={17} />命令面板
+          </button>
+          {bridge.openGuide && <button type="button" onClick={() => void workspace.openGuide()}>
+            <Glyph name="help" size={17} />帮助
+          </button>}
+        </nav>
       </div>
+      <section className="start-recents" aria-labelledby="recent-title">
+        <div className="start-head">
+          <h2 id="recent-title">最近工程</h2>
+          {(recent.length > 0 || filter) && <label><Glyph name="search" size={16} />
+            <input type="search" aria-label="搜索工程" placeholder="搜索工程" value={filter}
+              onChange={event => setFilter(event.target.value)} onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Escape') setFilter('')
+                if (event.key === 'Enter' && filtered.length === 1 && !filtered[0].missing && !open.disabled) {
+                  workspace.askProjectAction(filtered[0])
+                }
+              }} />
+          </label>}
+        </div>
+        {error && <p role="alert" className="studio-error">{error}</p>}
+        {filtered.length > 0 ? <ul>{filtered.map(item => <ProjectRow key={item.projectId} item={item}
+          workspace={workspace} bridge={bridge} tools={tools} setError={setError} />)}</ul>
+          : <div className="start-empty">
+            <Glyph name={query ? 'search' : 'folder'} size={37} />
+            <span>{query ? '未找到匹配的工程' : '尚未打开过工程'}</span>
+            {query && <button type="button" onClick={() => setFilter('')}>清除搜索</button>}
+          </div>}
+      </section>
     </section>
   </div>
 }

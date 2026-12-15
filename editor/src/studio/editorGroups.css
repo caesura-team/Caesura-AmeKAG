@@ -10,10 +10,13 @@
 .studio-group-title code { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 11px }
 .studio-group-title i { margin-left: auto; font-size: 10px; color: var(--accent); font-style: normal }
 .studio-editor-group[data-current="true"] .studio-group-title {
-  color: var(--accent); background: var(--bg-hover); box-shadow: inset 0 2px var(--accent);
+  color: var(--accent-strong); background: var(--bg-hover); box-shadow: inset 0 2px var(--action);
 }
-.studio-group-divider { flex: none; width: 5px; cursor: col-resize; background: var(--border); touch-action: none }
-.studio-group-divider[aria-orientation="horizontal"] { height: 5px; width: auto; cursor: row-resize }
-.studio-group-divider:is(:focus-visible, :hover, :active) { background: var(--accent) }
+.studio-group-divider {
+  flex: none; width: 5px; cursor: col-resize; touch-action: none;
+  background: linear-gradient(var(--split-axis, to right), var(--bg) 2px, var(--border) 2px 3px, var(--bg) 3px);
+}
+.studio-group-divider[aria-orientation="horizontal"] { height: 5px; width: auto; cursor: row-resize; --split-axis: to bottom }
+.studio-group-divider:is(:focus-visible, :hover, :active) { background: var(--action) }
 .studio-layout-actions .studio-split { display: inline-flex; align-items: center; justify-content: center; padding-inline: 5px }
-.studio-layout-actions .studio-split[aria-pressed="true"] { color: var(--accent) }
+.studio-layout-actions .studio-split[aria-pressed="true"] { color: var(--accent-strong); background: var(--bg-hover) }

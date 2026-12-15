@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSystemAppearance } from './appearance'
 import { request, type StudioBridge, type StudioWorkspace } from './bridge'
 import type { PositionedEdit } from './positionedEdits'
 import { displaySource } from './sourceText'
@@ -69,6 +70,7 @@ export function StoryGraphView({
   const chosen = graph.nodes.find((node) => node.id === selected) ?? graph.nodes.find((node) => node.path === project.entry)
   const links = graph.edges.filter((edge) => edge.from === chosen?.id)
   const board = useRef<HTMLDivElement>(null)
+  const appearance = useSystemAppearance()
   const canvas = useRef<HTMLCanvasElement>(null)
   const cards = useRef(new Map<string, HTMLButtonElement>())
 
@@ -91,7 +93,8 @@ export function StoryGraphView({
       if (!context) return
       context.scale(factor, factor)
       context.lineWidth = 1.5
-      context.strokeStyle = '#6c7086'
+      context.strokeStyle = getComputedStyle(surface).getPropertyValue('--fg-dim').trim() ||
+        (appearance === 'light' ? '#616169' : '#b5b5bc')
       for (const edge of graph.edges) {
         if (!edge.to) continue
         const a = cards.current.get(edge.from)?.getBoundingClientRect()
@@ -117,7 +120,7 @@ export function StoryGraphView({
     const observer = new ResizeObserver(redraw)
     observer.observe(layout)
     return () => observer.disconnect()
-  }, [graph])
+  }, [graph, appearance])
 
   function locate(path: string, offset: number) {
     const source = index?.sources.get(path)
