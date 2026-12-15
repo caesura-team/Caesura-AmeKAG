@@ -142,7 +142,10 @@ class ValidationRunnerTests(unittest.TestCase):
         pollution["CAESURA_VALIDATION_SANITIZER_CAPTURE"] = "invalid outer scope must be replaced"
         code = ("import json,os; print(json.dumps({key:os.environ.get(key) for key in "
                 + repr((*names, "CAESURA_VALIDATION_SANITIZER_CAPTURE")) + "}))")
-        with patch.dict(os.environ, pollution):
+        # Exercise the runner's explicit child environment without clearing
+        # the real process environment on teardown. On Windows, reassigning
+        # inherited empty values drops them (including Git config entries).
+        with patch.object(os, "environ", {**os.environ, **pollution}):
             before = dict(os.environ)
             result = self.execute([self.check(code=code)])
             self.assertEqual(os.environ, before)
