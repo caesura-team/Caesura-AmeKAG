@@ -16,7 +16,7 @@ if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an 
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
   '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch', '--integrated',
-  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks', '--composition',
+  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks', '--composition', '--launcher',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -341,6 +341,11 @@ if (!checkRecovery || upgradeFrom) {
     console.log('The prior and new installed payloads both reopened the same unchanged project and profile.')
   }
   console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
+}
+
+if (modes.includes('--launcher')) {
+  const { verifyLauncher } = await import('../editor/electron/launcher.smoke.mjs')
+  await withStudio('launch-center', context => verifyLauncher(context, evidenceDirectory, until))
 }
 
 if (checkRecovery) {

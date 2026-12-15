@@ -40,7 +40,7 @@
   max-width: 1600px; margin: clamp(18px, 3.6vh, 40px) auto 0; padding: 0 clamp(14px, 1.1vw, 24px) 60px;
 }
 .start-scene {
-  container-type: inline-size; border-radius: clamp(10px, 1vw, 16px);
+  container-type: inline-size; width: 100%; border-radius: clamp(10px, 1vw, 16px);
   background: #0b141b url('./station.png') 50% 45% / cover no-repeat;
   box-shadow: inset 0 0 0 1px #7489a33d; aspect-ratio: 4.18; min-height: 206px;
   display: flex; flex-direction: column; justify-content: center;

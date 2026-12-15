@@ -91,6 +91,7 @@ node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/debug-ui" --language --
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/visual" --visual --canvas --assets --timeline --graph
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/recovery" --recovery
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/composition" --composition
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/launch-center" --launcher
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/upgrade" --upgrade-from "$OLDER_STUDIO_EXE" --recovery
 node scripts/studio_debug_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/debug-service" "$R/professional"
 node scripts/studio_terminal_smoke.mjs "$R" "$QA/terminal"
