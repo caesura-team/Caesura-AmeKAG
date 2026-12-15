@@ -692,6 +692,13 @@ if(Python3_EXECUTABLE)
             RESOURCE_LOCK "global-singletons"
             WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         )
+        add_test(NAME CaesuraStudioFocusedCheck
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_check.py")
+        set_tests_properties(CaesuraStudioFocusedCheck PROPERTIES
+            LABELS "qa;cli;studio;package"
+            TIMEOUT 120
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        )
     endif()
     add_test(
         NAME CaesuraTargetCapabilities
