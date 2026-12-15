@@ -1,8 +1,12 @@
-const { createHash, randomUUID } = require('node:crypto')
+const { randomUUID } = require('node:crypto')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { isDeepStrictEqual } = require('node:util')
 const { studioError } = require('./workspace.cjs')
 const { assetDialogFilters, assetInfo } = require('./asset-preview.cjs')
+const {
+  changed, digest, directory, draftNames, moveDrafts, requireFresh, requireMissing, verifyDraftDirectory,
+} = require('./recent-projects.cjs')
 
 const maxText = 2 * 1024 * 1024
 const maxJson = 16 * 1024 * 1024
@@ -14,10 +18,6 @@ function verifyAsset(asset, kind = asset?.kind) {
     throw studioError('WORKER_PROTOCOL', 'The project service returned an invalid asset.')
   }
   return asset
-}
-
-function digest(text) {
-  return createHash('sha256').update(text).digest('hex')
 }
 
 function verifyPath(relative) {
@@ -52,12 +52,21 @@ function verifyRevision(revision) {
   }
 }
 
+function verifyDocument(result, relative) {
+  if (result?.path !== relative) {
+    throw studioError('WORKER_PROTOCOL', 'The project service returned the wrong document.')
+  }
+  verifyText(result.text)
+  verifyRevision(result.revision)
+  return result
+}
+
 async function readJson(filename, fallback) {
   let file
   try {
     file = await fs.open(filename, 'r')
     if ((await file.stat()).size > maxJson) throw new Error('Studio data exceeds the read limit.')
-    return JSON.parse(await file.readFile('utf8'))
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await file.readFile()))
   } catch (error) {
     if (error.code === 'ENOENT') return fallback
     throw studioError('PROFILE_READ_FAILED', error.message)
@@ -85,11 +94,72 @@ async function writeJson(filename, value) {
   }
 }
 
+function foreignDraft() {
+  return studioError('DRAFT_EXISTS', '这个位置保留了另一份工程的草稿。请把新工程放到其他目录，旧草稿会继续保留。')
+}
+
+async function readDraft(file) {
+  try {
+    await verifyDraftDirectory(path.dirname(file))
+    const stat = await fs.lstat(file)
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid draft file')
+    const draft = await readJson(file, null)
+    verifyPath(draft.path)
+    verifyText(draft.text)
+    verifyRevision(draft.baseRevision)
+    if (draft.folderId !== undefined) verifyRevision(draft.folderId)
+    if (path.basename(file) !== digest(draft.path) + '.json') throw new Error('Unexpected draft identity')
+    return draft
+  } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw studioError('PROFILE_READ_FAILED', '原草稿不完整，已保留原件。请核对 Studio 用户目录中的草稿。')
+  }
+}
+
+async function inspectDrafts(folder, expectedOwner) {
+  const records = []
+  for (const file of await draftNames(folder)) {
+    const draft = await readDraft(path.join(folder, file))
+    if (!draft) throw changed('草稿已被移走。')
+    if (draft.folderId !== undefined && draft.folderId !== expectedOwner) throw foreignDraft()
+    records.push({ file, path: draft.path, baseRevision: draft.baseRevision,
+      folderId: draft.folderId, snapshot: digest(JSON.stringify(draft)) })
+  }
+  return records
+}
+
+// Legacy claims and cross-volume relocations change the draft's owner.
+// Keep the original files intact until publishing the recent record succeeds.
+async function bindDrafts(folder, drafts, folderId, publish) {
+  const backups = []
+  try {
+    for (const record of drafts) {
+      if (record.folderId === folderId) continue
+      const target = path.join(folder, record.file)
+      const draft = await readDraft(target)
+      if (!draft || digest(JSON.stringify(draft)) !== record.snapshot) throw changed('草稿在确认后发生变化。')
+      const backup = path.join(path.dirname(folder), '.draft-' + randomUUID() + '.bak')
+      await fs.rename(target, backup)
+      backups.push({ target, backup })
+      await writeJson(target, { ...draft, folderId })
+    }
+    await publish()
+  } catch (error) {
+    const restored = await Promise.allSettled(backups.map(({ target, backup }) => fs.rename(backup, target)))
+    if (restored.some(result => result.status === 'rejected')) {
+      throw studioError('PROFILE_WRITE_FAILED', '草稿恢复未完成，请保留 Studio 用户目录 drafts 中的 .bak 原件。')
+    }
+    throw error
+  }
+  await Promise.allSettled(backups.map(({ backup }) => fs.unlink(backup)))
+}
+
 class StudioProjects {
-  constructor(userData, createWorker, retire = async () => {}) {
+  constructor(userData, createWorker, retire = async () => {}, confirmLegacyDrafts) {
     this.userData = userData
     this.createWorker = createWorker
     this.retire = retire
+    this.confirmLegacyDrafts = confirmLegacyDrafts
     this.active = null
     this.disposed = false
     this.transitions = Promise.resolve()
@@ -114,7 +184,11 @@ class StudioProjects {
 
   async recentProjects() {
     await this.profileWrites
-    return this.readRecents()
+    return Promise.all((await this.readRecents()).map(async item => {
+      const { projectId, root, name } = item
+      const missing = await directory(root, item).then(() => false, () => true)
+      return { projectId, root, name, missing }
+    }))
   }
 
   async readRecents() {
@@ -122,49 +196,175 @@ class StudioProjects {
     if (!Array.isArray(items)) throw studioError('PROFILE_READ_FAILED', 'Invalid recent project data.')
     return items.filter(item =>
       item && typeof item.name === 'string' && typeof item.root === 'string' &&
-      path.isAbsolute(item.root) && item.projectId === digest(item.root))
+      path.isAbsolute(item.root) && item.projectId === digest(item.root)).slice(0, maxRecent)
+  }
+
+  async recentRecord(projectId) {
+    await this.profileWrites
+    const item = (await this.readRecents()).find(record => record.projectId === projectId)
+    if (!item) throw studioError('NOT_FOUND', '找不到这条最近工程记录，请使用“打开工程”。')
+    return item
+  }
+
+  async recentDirectory(projectId) {
+    const item = await this.recentRecord(projectId)
+    return (await directory(item.root, item)).root
+  }
+
+  async recentSource(projectId) {
+    const item = await this.recentRecord(projectId)
+    const folder = await directory(item.root, item)
+    const check = async () => {
+      const record = await this.recentRecord(projectId)
+      return (await directory(record.root, folder)).root
+    }
+    return { root: folder.root, check }
+  }
+
+  draftDirectory(projectId) {
+    return path.join(this.userData, 'drafts', projectId)
+  }
+
+  async ensureFreshCopyDestination(destination) {
+    if (typeof destination !== 'string' || !path.isAbsolute(destination)) {
+      throw studioError('INVALID_PATH', '请选择新工程的保存位置。')
+    }
+    const parent = await fs.realpath(path.dirname(destination))
+    await this.profileWrites
+    await requireFresh(this.draftDirectory(digest(path.join(parent, path.basename(destination)))))
   }
 
   async reopen(projectId) {
     return this.runTransition(async () => {
-      const previous = (await this.recentProjects()).find(item => item.projectId === projectId)
-      if (!previous) throw studioError('NOT_FOUND', 'That recent project was not found.')
-      return this.openDirectory(previous.root, previous.projectId)
+      const previous = await this.recentRecord(projectId)
+      return this.openDirectory(previous.root, previous)
     })
   }
 
-  async openDirectory(selectedRoot, expectedProjectId) {
-    let canonical
-    try {
-      canonical = await fs.realpath(selectedRoot)
-      if (!(await fs.stat(canonical)).isDirectory()) throw new Error('The selected path is not a folder.')
-    } catch (error) {
-      throw studioError('PROJECT_OPEN_FAILED', error.message)
+  async relocate(projectId, selectedRoot, confirm) {
+    if (selectedRoot === null) return null
+    if (typeof selectedRoot !== 'string' || !path.isAbsolute(selectedRoot) || typeof confirm !== 'function') {
+      throw studioError('INVALID_REQUEST', '请先选择新位置并确认重新定位。')
     }
+    return this.runTransition(async () => {
+      const previous = await this.recentRecord(projectId)
+      await requireMissing(previous.root)
+      return this.openDirectory(selectedRoot, undefined, { previous, confirm })
+    })
+  }
 
-    const projectId = digest(canonical)
-    if (expectedProjectId && expectedProjectId !== projectId) {
-      throw studioError('PROJECT_OPEN_FAILED', 'The project folder moved. Select its new location to open it.')
+  async reviewMove(previous, folder, worker, info) {
+    const { entry, documents, name } = info
+    const folderName = previous.name === path.basename(previous.root) && name === path.basename(folder.root)
+    if ((!folderName && name !== previous.name) || !entry || !documents.includes(entry) ||
+        (previous.entry !== undefined && previous.entry !== entry)) {
+      throw changed('目标工程名称或入口与原记录不一致。')
     }
-    const worker = this.createWorker(canonical)
-    let workspace
+    const revision = async relative => {
+      if (!documents.includes(relative)) throw changed('目标工程缺少剧本 ' + relative + '。')
+      try {
+        const document = await worker.request('document.read', { path: relative })
+        return verifyDocument(document, relative).revision
+      } catch (error) {
+        throw changed('无法核对剧本 ' + relative + '。' + error.message)
+      }
+    }
+    const entryRevision = await revision(entry)
+    if (previous.entryRevision !== undefined && previous.entryRevision !== entryRevision) {
+      throw changed('入口剧本 ' + entry + ' 与上次读取的内容不一致。')
+    }
+    const drafts = await inspectDrafts(this.draftDirectory(previous.projectId), previous.folderId)
+    for (const draft of drafts) {
+      const actual = draft.path === entry ? entryRevision : await revision(draft.path)
+      if (actual !== draft.baseRevision) throw changed(draft.path + ' 与原草稿的基础版本不同。')
+    }
+    await requireMissing(previous.root)
+    await directory(folder.root, folder)
+    await requireFresh(this.draftDirectory(folder.projectId))
+    return { name, entry, entryRevision, drafts }
+  }
+
+  async openDirectory(selectedRoot, expected, relocation) {
+    const folder = await directory(selectedRoot, expected)
+    const { root, projectId } = folder
+    const worker = await this.createWorker(root)
+    let workspace, old
     try {
-      const info = await worker.request('workspace.info')
+      let info = await worker.request('workspace.info')
       verifyWorkspace(info)
-      const project = { projectId, root: canonical, name: info.name }
-      workspace = { ...project, sessionId: randomUUID(), entry: info.entry, documents: info.documents }
+      let approved
+      const previous = relocation?.previous
+      const destination = this.draftDirectory(projectId)
+      if (previous) {
+        approved = await this.reviewMove(previous, folder, worker, info)
+        const confirmed = await relocation.confirm({
+          name: previous.name, oldRoot: previous.root, newRoot: root,
+          draftCount: approved.drafts.length,
+          verified: Boolean(previous.entryRevision && previous.folderId && approved.drafts.every(row => row.folderId)),
+        })
+        if (confirmed !== true || this.disposed) return null
+      } else {
+        await this.profileWrites
+        const drafts = await inspectDrafts(destination, folder.folderId)
+        const legacy = drafts.filter(row => !row.folderId)
+        if (legacy.length) {
+          const prior = (await this.readRecents()).find(item => item.projectId === projectId)
+          if (prior?.folderId && prior.folderId !== folder.folderId) throw foreignDraft()
+          if (!this.confirmLegacyDrafts) {
+            throw studioError('DRAFT_EXISTS', '旧版草稿缺少目录身份，请在启动中心核对工程后再打开。')
+          }
+          const confirmed = await this.confirmLegacyDrafts({ name: info.name, root, draftCount: legacy.length })
+          if (confirmed !== true || this.disposed) return null
+          approved = { drafts, name: info.name, entry: info.entry }
+        }
+      }
       await this.updateProfile(async () => {
-        const previous = await this.readRecents()
-        const remaining = previous.filter(item => item.projectId !== project.projectId)
-        await writeJson(this.recentFile, [project, ...remaining].slice(0, maxRecent))
+        const records = await this.readRecents()
+        const existing = records.find(item => item.projectId === projectId)
+        let entryRevision
+        if (previous) {
+          const original = records.find(item => item.projectId === previous.projectId)
+          if (!isDeepStrictEqual(original, previous)) throw changed('原记录在确认期间发生变化。')
+          info = await worker.request('workspace.info')
+          verifyWorkspace(info)
+          const latest = await this.reviewMove(previous, folder, worker, info)
+          if (!isDeepStrictEqual(latest, approved)) throw changed('工程或草稿在确认期间发生变化。')
+          if (this.disposed) throw studioError('STALE_SESSION', 'Studio 正在关闭，已取消重新定位。')
+          entryRevision = latest.entryRevision
+        } else {
+          const drafts = await inspectDrafts(destination, folder.folderId)
+          if (approved) {
+            info = await worker.request('workspace.info')
+            verifyWorkspace(info)
+            if (!isDeepStrictEqual(approved, { drafts, name: info.name, entry: info.entry })) {
+              throw changed('工程或旧草稿在确认期间发生变化。')
+            }
+          } else if (drafts.some(row => !row.folderId)) throw changed('出现了未经核对的旧草稿。')
+          if (existing?.folderId && folder.folderId !== existing.folderId) {
+            if (drafts.length) throw foreignDraft()
+          } else if (existing?.entry === info.entry) {
+            entryRevision = existing.entryRevision
+          }
+        }
+        await directory(root, folder)
+        if (this.disposed) throw studioError('STALE_SESSION', 'Studio 正在关闭。')
+        const project = { ...folder, name: info.name, entry: info.entry, entryRevision }
+        const remaining = records.filter(item =>
+          item.projectId !== projectId && item.projectId !== previous?.projectId)
+        const publish = () => bindDrafts(destination, approved?.drafts ?? [], folder.folderId,
+          () => writeJson(this.recentFile, [project, ...remaining].slice(0, maxRecent)))
+        workspace = {
+          root, projectId, name: info.name, sessionId: randomUUID(), entry: info.entry, documents: info.documents,
+        }
+        if (previous && approved.drafts.length) {
+          await moveDrafts(this.draftDirectory(previous.projectId), destination, publish)
+        } else await publish()
+        old = this.active
+        this.active = { workspace, worker, entryRevision, folder }
       })
-    } catch (error) {
-      await worker.close()
-      throw error
+    } finally {
+      if (this.active?.worker !== worker) await worker.close()
     }
-
-    const old = this.active
-    this.active = { workspace, worker }
     if (old) await Promise.all([old.worker.close(), this.retire(old.workspace.sessionId)])
     return workspace
   }
@@ -176,9 +376,18 @@ class StudioProjects {
     return this.active
   }
 
+  async activeDirectory(sessionId) {
+    const { folder } = this.require(sessionId)
+    const { root } = await directory(folder.root, folder)
+    this.require(sessionId)
+    return root
+  }
+
   async verifyLaunch({ sessionId, entry }) {
+    await this.activeDirectory(sessionId)
     const session = this.require(sessionId)
     const info = await session.worker.request('workspace.info')
+    await this.activeDirectory(sessionId)
     const current = this.require(sessionId).workspace
     verifyWorkspace(info)
     if (info.entry !== entry || current.entry !== entry) {
@@ -191,8 +400,32 @@ class StudioProjects {
     const info = await session.worker.request('workspace.info')
     this.require(sessionId)
     verifyWorkspace(info)
+    const prior = session.workspace
     session.workspace = { ...session.workspace, name: info.name, entry: info.entry, documents: info.documents }
+    if (prior.name !== info.name || prior.entry !== info.entry) {
+      await this.rememberEntry(session, prior.entry === info.entry ? session.entryRevision : undefined)
+      this.require(sessionId)
+    }
     return session.workspace
+  }
+
+  // Reuse the renderer's normal entry read or acknowledged save. An extra
+  // read at open time could block a workspace with a damaged first document.
+  async rememberEntry(session, revision) {
+    const { projectId, name, entry } = session.workspace
+    await this.updateProfile(async () => {
+      if (this.active !== session || session.workspace.entry !== entry) return
+      const records = await this.readRecents()
+      const current = records.find(item => item.projectId === projectId)
+      if (!current) return
+      Object.assign(current, { entry, name, entryRevision: revision })
+      await writeJson(this.recentFile, records)
+      session.entryRevision = revision
+    }).catch(() => {
+      // A failed cache update cannot turn an acknowledged save into a retry.
+      // Relocation must still match the older revision, if any.
+      session.entryRevision = undefined
+    })
   }
 
   async close(sessionId) {
@@ -207,11 +440,11 @@ class StudioProjects {
     const session = this.require(sessionId)
     const result = await session.worker.request(method, params)
     this.require(sessionId)
-    if (result?.path !== params.path) {
-      throw studioError('WORKER_PROTOCOL', 'The project service returned the wrong document.')
+    verifyDocument(result, params.path)
+    if (params.path === session.workspace.entry && session.entryRevision !== result.revision) {
+      await this.rememberEntry(session, result.revision)
+      this.require(sessionId)
     }
-    verifyText(result.text)
-    verifyRevision(result.revision)
     return result
   }
 
@@ -236,6 +469,7 @@ class StudioProjects {
       try {
         const workspace = await this.refresh(sessionId)
         if (!workspace.documents.includes(relative)) throw studioError('PROJECT_CHANGED', '工程目录已更改。')
+        if (workspace.entry === relative) await this.rememberEntry(active, result.revision)
         return { ...result, entry: workspace.entry, documents: workspace.documents }
       } catch {
         // Publication has already succeeded. Never ask the author to retry
@@ -287,23 +521,17 @@ class StudioProjects {
   draftFile(sessionId, relative) {
     verifyPath(relative)
     const { workspace } = this.require(sessionId)
-    return path.join(this.userData, 'drafts', workspace.projectId, digest(relative) + '.json')
+    return path.join(this.draftDirectory(workspace.projectId), digest(relative) + '.json')
   }
 
   async loadDraft(sessionId, relative) {
     const target = this.draftFile(sessionId, relative)
     await this.profileWrites
-    const draft = await readJson(target, null)
-    this.require(sessionId)
-    if (draft === null) return draft
-    try {
-      if (draft?.path !== relative) throw new Error('The draft does not match this document.')
-      verifyText(draft.text)
-      verifyRevision(draft.baseRevision)
-    } catch (error) {
-      throw studioError('PROFILE_READ_FAILED', error.message)
-    }
-    return draft
+    const draft = await readDraft(target)
+    const { folder } = this.require(sessionId)
+    if (!draft) return null
+    if (!draft.folderId || draft.folderId !== folder.folderId) throw foreignDraft()
+    return { path: draft.path, text: draft.text, baseRevision: draft.baseRevision }
   }
 
   async storeDraft(sessionId, draft) {
@@ -311,14 +539,21 @@ class StudioProjects {
     verifyText(text)
     verifyRevision(baseRevision)
     const target = this.draftFile(sessionId, relative)
-    return this.updateProfile(() => writeJson(target, { path: relative, text, baseRevision }))
+    return this.updateProfile(async () => {
+      const { folderId } = this.require(sessionId).folder
+      const current = await readDraft(target)
+      if (!folderId || (current && current.folderId !== folderId)) throw foreignDraft()
+      return writeJson(target, { path: relative, text, baseRevision, folderId })
+    })
   }
 
   async clearDraft(sessionId, relative, text) {
     verifyText(text)
     const target = this.draftFile(sessionId, relative)
     return this.updateProfile(async () => {
-      const current = await readJson(target, null)
+      const { folderId } = this.require(sessionId).folder
+      const current = await readDraft(target)
+      if (current && (!folderId || current.folderId !== folderId)) throw foreignDraft()
       if (current?.text === text) {
         await fs.unlink(target).catch(error => {
           if (error.code !== 'ENOENT') throw studioError('PROFILE_WRITE_FAILED', error.message)
