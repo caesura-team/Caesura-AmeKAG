@@ -181,7 +181,9 @@ class PackageLaneTests(unittest.TestCase):
                   'GITHUB_RUN_ID': '456', 'GITHUB_RUN_ATTEMPT': '2', 'GITHUB_JOB': 'release',
                   'GITHUB_WORKFLOW_REF': 'owner/repo/.github/workflows/ci.yml@refs/heads/master',
                   'GITHUB_WORKFLOW_SHA': SHA}
-        with mock.patch.dict(os.environ, values):
+        # Clearing and rewriting the process environment on Windows drops
+        # inherited empty Git config values needed by the next fixture.
+        with mock.patch.object(os, 'environ', {**os.environ, **values}):
             report = self.native()
         self.assertEqual(report['status'], 'PASS', report['errors'])
         context = json.loads((self.work / 'outputs/upload-manifest.json').read_text())['provenance']
@@ -191,7 +193,7 @@ class PackageLaneTests(unittest.TestCase):
 
     def test_incomplete_hosted_producer_context_cannot_be_labeled_as_local(self):
         self.metadata()
-        with mock.patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}, clear=True):
+        with mock.patch.object(os, 'environ', {'GITHUB_ACTIONS': 'true'}):
             report = self.native()
         self.assertEqual(report['status'], 'FAIL')
         self.assertFalse(self.commands)
@@ -896,7 +898,7 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
             return PackageLaneTests.command(self, report, name, argv, cwd, **kwargs)
         work = base / 'outside-lane'
         with mock.patch.object(lane, 'ROOT', repo), mock.patch.object(lane, '_source_identity', return_value=SOURCE), \
-             mock.patch.object(lane, '_execute', side_effect=boundary), mock.patch.dict(os.environ, {'NODE_OPTIONS':''}):
+             mock.patch.object(lane, '_execute', side_effect=boundary), mock.patch.object(os, 'environ', {**os.environ, 'NODE_OPTIONS': ''}):
             report = lane.run_web_lane(game=game, source_sha=SHA, work_dir=work,
                 node_executable=node, lua_executable=lua, browser_executable=Path(sys.executable).resolve())
         error_path = work / 'commands/web-package.stderr.log'

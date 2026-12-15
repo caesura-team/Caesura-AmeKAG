@@ -299,7 +299,7 @@ class ExecutionLaneTests(unittest.TestCase):
             "CALLED_WORKFLOW_PATH":".github/workflows/validate-engine.yml", "POLICY_SHA256":"c"*64,
             "PROFILE_SHA256":sha(self.profile)}
         env.update({key:lane.os.environ[key] for key in ("PATH", "SystemRoot") if key in lane.os.environ})
-        with patch.dict(lane.os.environ, env, clear=True):
+        with patch.object(lane.os, "environ", dict(env)):
             lane.guard_context(self.repo, self.profile)
             for key, wrong in (("SOURCE_SHA", "c"*40), ("CALLER_WORKFLOW_SHA", "d"*40),
                                ("CALLED_WORKFLOW_SHA", "d"*40), ("PROFILE_SHA256", "e"*64),

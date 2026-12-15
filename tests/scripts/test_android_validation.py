@@ -331,7 +331,7 @@ class AndroidDriverTests(unittest.TestCase):
     def test_complete_real_files_zips_owned_process_fixture_never_claims_build(self):
         poison = 'secret-do-not-inherit-android'
         password = 'FIXTURE-ONLY-private-password-do-not-record-987654321'
-        with patch.dict(os.environ, {'CAESURA_ANDROID_KEYSTORE_PASS': poison, 'JAVA_TOOL_OPTIONS': poison, 'ORG_GRADLE_PROJECT_evil': poison}), patch.object(driver.secrets, 'token_urlsafe', return_value=password):
+        with patch.object(os, 'environ', {**os.environ, 'CAESURA_ANDROID_KEYSTORE_PASS': poison, 'JAVA_TOOL_OPTIONS': poison, 'ORG_GRADLE_PROJECT_evil': poison}), patch.object(driver.secrets, 'token_urlsafe', return_value=password):
             result = self.call()
         self.assertEqual(result['status'], 'FIXTURE_ONLY')
         self.assertEqual(result['local_provenance'], 'FIXTURE_ONLY')
@@ -1048,7 +1048,7 @@ class AndroidCIJobTests(unittest.TestCase):
                     bundletool_jar=self.fixture.root/'tools/bundletool/bundletool_jar',
                     work_dir=self.fixture.work, runner=self.fixture.runner)
         # Use the same already-checked ordinary Git launcher as the driver fixture.
-        with patch.dict(os.environ, {'PATH':str(Path(self.fixture.git).parent)+os.pathsep+os.environ.get('PATH','')}):
+        with patch.object(os, 'environ', {**os.environ, 'PATH':str(Path(self.fixture.git).parent)+os.pathsep+os.environ.get('PATH','')}):
             return self.adapter.run_ci_android_package(**args)
 
     def prepared_jdk(self):
@@ -1087,7 +1087,7 @@ class AndroidCIJobTests(unittest.TestCase):
     def test_preflight_reuses_tools_and_never_waives_postbuild_sdl(self):
         self.assertTrue(hasattr(self.adapter,'preflight_toolchain'))
         args=self.tool_arguments()
-        with patch.dict(os.environ,{'PATH':str(Path(self.fixture.git).parent)+os.pathsep+os.environ.get('PATH','')}):
+        with patch.object(os, 'environ', {**os.environ, 'PATH':str(Path(self.fixture.git).parent)+os.pathsep+os.environ.get('PATH','')}):
             result=self.adapter.preflight_toolchain(**args,fixture=True)
         self.assertEqual(result['status'],'FIXTURE_TOOLCHAIN_PREFLIGHT')
         self.assertEqual(set(result['components']),{'jdk','sdk','ndk','gradle'})
@@ -1135,7 +1135,7 @@ class AndroidCIJobTests(unittest.TestCase):
 
 
     def test_existing_jni_unsigned_sign_verify_without_native_rebuild(self):
-        with patch.dict(os.environ, {'CAESURA_ANDROID_KEYSTORE':'must-not-pass',
+        with patch.object(os, 'environ', {**os.environ, 'CAESURA_ANDROID_KEYSTORE':'must-not-pass',
                 'CAESURA_KEYSTORE_PATH':'must-not-pass','JAVA_TOOL_OPTIONS':'must-not-pass'}):
             report = self.call()
         self.assertEqual(report['status'], 'FIXTURE_ONLY')
