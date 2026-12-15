@@ -281,10 +281,16 @@ def check_windows_crt(executable, target):
 
 
 def check_inputs(engine, python, node, target):
-    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "scripts/studio_preview_build.py",
+    for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                    "scripts/studio_preview_build.py", "scripts/config.lua", "scripts/kag/init.lua",
+                    "scripts/kag_runner.lua", "scripts/studio_preview_layers.lua",
                     "scripts/validation_process.py", "tools/project_templates/manifest.json",
                     "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt"):
         require_file(engine / reading)
+    # Match the three templates offered by GameTasks.createProject, even in native-only packages.
+    for template in ("blank", "basic", "showcase"):
+        for name in ("caesura.project.json", "entry.lua", "story.ks"):
+            require_file(engine / "tools/project_templates" / template / name)
     license_file(engine, "LICENSE", "LICENSE.txt")
     if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):
         raise ValueError(f"Missing native runtime library {target.sdl_pattern}.")
@@ -425,28 +431,29 @@ def verify_payload(output, target, expected, unsigned):
     if embedded != expected:
         raise ValueError("Packaged Studio toolchain manifest changed.")
     verify_professional(resources / "professional", expected["professional"])
-    measured = {
-        "engineSha256": sha256(engine / target.engine),
-        "pythonSha256": sha256(python / target.python),
+    tools = {
+        engine / target.engine: expected["engineSha256"],
+        engine / target.lua: expected.get("luaSha256"),
+        python / target.python: expected["python"]["sha256"],
     }
-    pinned = {"engineSha256": expected["engineSha256"], "pythonSha256": expected["python"]["sha256"]}
     if node:
         verify_terminal(resources / "studio-pty", expected["terminal"], target, unsigned)
-        measured["nodeSha256"] = sha256(node / target.node)
-        pinned["nodeSha256"] = expected["node"]["sha256"]
+        tools[node / target.node] = expected["node"]["sha256"]
         if sha256(engine / "web/dist/capabilities-build.json") != expected["webProfileSha256"]:
             raise ValueError("Packaged Studio Web capability profile changed.")
-        verify_web_player(engine, node / target.node)
     if "workbench" in expected:
         from stage_studio_workbench import verify_workbench
         verify_workbench(resources / "workbench", target.name, expected=expected["workbench"])
     # macOS signing can rewrite nested Mach-O executables. Accept changed
     # bytes only after verifying the enclosing bundle and its nested code.
-    if measured != pinned:
-        if target.name != "macos-arm64" or unsigned:
-            raise ValueError("A packaged Studio tool differs from its verified input.")
-    if target.name == "macos-arm64" and not unsigned:
+    signed_mac = target.name == "macos-arm64" and not unsigned
+    for binary, digest in tools.items():
+        if not digest or (sha256(binary) != digest and not signed_mac):
+            raise ValueError(f"Packaged Studio tool differs from its verified input: {binary.relative_to(resources)}")
+    if signed_mac:
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(resources.parent.parent)], check=True)
+    if node:
+        verify_web_player(engine, node / target.node)
 
 
 def verify_archive(output, target, editor):
@@ -481,6 +488,7 @@ def package(args, target):
             "professional": stage_professional(editor, payload / "professional"),
             "python": tool_info(python_stage / target.python),
             "engineSha256": sha256(staged / target.engine),
+            "luaSha256": sha256(staged / target.lua),
             "platform": target.name,
         }
         env = os.environ.copy()
