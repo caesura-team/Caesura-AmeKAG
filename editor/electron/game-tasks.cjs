@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process')
 const { createHash, randomUUID } = require('node:crypto')
 const fs = require('node:fs/promises')
+const { statSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
@@ -185,6 +186,15 @@ class StudioGameTasks {
 
   #launchExport(project, target, output) {
     const script = path.join(this.engineRoot, 'scripts', 'studio_export.py')
+    // startExport reserves a job synchronously. Check the specific local
+    // tools for this target before reserving it or spawning the CLI.
+    const tools = [['Python', this.python], ['Lua', this.#lua()], ['studio_export.py', script]]
+    if (target === 'web') tools.push(['Node.js', this.node])
+    for (const [name, file] of tools) {
+      if (!file || !path.isAbsolute(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        throw studioError('TOOLS_NOT_FOUND', '缺少导出工具 ' + name)
+      }
+    }
     const env = { ...process.env, CAESURA_LUA: this.#lua(), CAESURA_NODE: this.node || '' }
     for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'LUA_INIT', 'LUA_INIT_5_4', 'LUA_PATH', 'LUA_PATH_5_4',
       'LUA_CPATH', 'LUA_CPATH_5_4', 'CAESURA_RESOURCE_ROOT']) {

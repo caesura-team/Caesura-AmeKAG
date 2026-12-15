@@ -75,6 +75,39 @@ async function fixture(t) {
   return { project, cache, scripts, tasks, ready, gone, sockets }
 }
 
+test('export identifies an absent bundled tool before starting a job and does not require Node for native export', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'Studio 缺工具-'))
+  const project = { root: path.join(root, 'story'), sessionId: 'session', entry: 'story.ks' }
+  const tasks = new StudioGameTasks(root, path.join(root, 'missing-python'), path.join(root, 'cache'))
+  t.after(async () => {
+    await tasks.dispose()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+  const start = target => tasks.startExport('session', project, target, path.join(root, 'exports'))
+  const missing = (target, name) => {
+    assert.throws(() => start(target), { code: 'TOOLS_NOT_FOUND', message: name })
+    assert.equal(tasks.exportJobs.active, null)
+  }
+  const lua = path.join(root, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
+  await fs.mkdir(path.dirname(lua), { recursive: true })
+  await fs.mkdir(path.join(root, 'scripts'))
+  const cli = path.join(root, 'scripts/studio_export.py')
+  await fs.writeFile(cli, "print('{\"event\":\"error\",\"code\":\"TEST_TOOL_RUNNING\",\"message\":\"started\"}')")
+  await fs.writeFile(lua, 'fixture')
+  missing('web', /Python/)
+  tasks.python = python
+  missing('web', /Node/)
+  const job = start('native')
+  assert.equal((await tasks.exportJobs.wait('session', job.jobId)).error.code, 'TEST_TOOL_RUNNING')
+  await fs.unlink(lua)
+  missing('native', /Lua/)
+  tasks.node = process.execPath
+  missing('web', /Lua/)
+  await fs.writeFile(lua, 'fixture')
+  await fs.unlink(cli)
+  missing('web', /studio_export\.py/)
+})
+
 test('stop during debugger launch reaps the blocked CLI and its child before retry', async t => {
   const { project, tasks, cache, scripts, ready, gone } = await fixture(t)
   const events = []

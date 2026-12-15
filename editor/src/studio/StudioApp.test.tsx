@@ -49,6 +49,118 @@ afterEach(cleanup)
 describe('Studio workbench', () => {
   afterEach(() => window.localStorage.clear())
 
+  it('explains a broken manifest, keeps the old draft and reopens through the normal switch guard', async () => {
+    const openProject = vi.fn<StudioBridge['openProject']>().mockResolvedValueOnce(ok(project))
+      .mockResolvedValueOnce({ ok: false, error: { code: 'INVALID_MANIFEST', message: 'Expected JSON object.' } })
+      .mockResolvedValueOnce(ok(null))
+    const desktop = bridge({ openProject })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open() as HTMLTextAreaElement
+    fireEvent.change(editor, { target: { value: '这份稿子不能消失' } })
+    fireEvent.click(screen.getByRole('button', { name: '打开工程' }))
+    fireEvent.click(screen.getByRole('button', { name: '保留草稿' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('caesura.project.json')
+    expect(alert.textContent).toContain('工程清单')
+    expect(alert.textContent).toContain('Expected JSON object.')
+    expect(alert.textContent).not.toContain(project.root)
+    fireEvent.click(screen.getByRole('button', { name: '重新选择工程' }))
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(openProject).toHaveBeenCalledTimes(2)
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+    expect(editor.value).toBe('这份稿子不能消失')
+  })
+
+  it('offers another folder for an empty workspace and does not launch an empty preview', async () => {
+    const openProject = vi.fn<StudioBridge['openProject']>()
+      .mockResolvedValueOnce(ok({ ...project, entry: '', documents: [] }))
+      .mockResolvedValueOnce(ok({ ...project, sessionId: 'valid' }))
+    const previewStart = vi.fn()
+    render(<StudioApp bridge={bridge({ openProject, previewStart, createDocument: vi.fn() })} />)
+    fireEvent.click(screen.getByRole('button', { name: '打开工程' }))
+    await screen.findByText('此工程内没有找到剧本。')
+    expect((screen.getByRole('button', { name: '运行预览' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '新建剧本' }) as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '重新选择工程' }))
+    await screen.findByRole('textbox', { name: '剧本文本' })
+    expect(previewStart).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: '运行预览' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('retries a missing runtime once, keeping the script and blocking a dirty retry', async () => {
+    let finish!: (result: StudioResult<{ running: boolean }>) => void
+    const previewStart = vi.fn<NonNullable<StudioBridge['previewStart']>>()
+      .mockResolvedValueOnce({ ok: false, error: { code: 'ENGINE_NOT_FOUND', message: 'Missing runtime' } })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const desktop = bridge({ previewStart })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open() as HTMLTextAreaElement
+    const before = editor.value
+    fireEvent.click(screen.getByRole('button', { name: '运行预览' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('引擎')
+    expect(alert.textContent).toContain('安装')
+    const retry = screen.getByRole('button', { name: '重试预览' }) as HTMLButtonElement
+    fireEvent.change(editor, { target: { value: '正在调整' } })
+    expect(retry.disabled).toBe(true)
+    fireEvent.change(editor, { target: { value: before } })
+    act(() => { fireEvent.click(retry); fireEvent.click(retry) })
+    expect(previewStart).toHaveBeenCalledTimes(2)
+    await act(async () => finish(ok({ running: true })))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(editor.value).toBe(before)
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+  })
+
+  it.each(['web', 'windows', 'native'] as const)('keeps the %s export target and asks for a writable location', async target => {
+    const failed = { jobId: 'broken', phase: 'failed', target, output: 'E:/只读目录', log: '诊断记录', cancellable: false,
+      error: { code: 'EXPORT_FAILED', message: '[WinError 5] Access is denied' } } satisfies StudioExportJob
+    const startExport = vi.fn<NonNullable<StudioBridge['startExport']>>()
+      .mockResolvedValueOnce(ok(failed)).mockResolvedValueOnce(ok(null))
+    const host = target === 'native' ? 'darwin' : 'win32'
+    const desktop = bridge({ authorPlatform: host, startExport, exportStatus: vi.fn() })
+    render(<StudioApp bridge={desktop} />)
+    await open()
+    const name = target === 'native' ? 'macOS' : target === 'windows' ? 'Windows' : 'Web'
+    fireEvent.click(screen.getByRole('button', { name: '导出 ' + name + ' 游戏' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('E:/只读目录')
+    expect(alert.textContent).toContain('写入')
+    const retry = screen.getByRole('button', { name: '重新选择导出目录' })
+    act(() => { fireEvent.click(retry); fireEvent.click(retry) })
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(startExport.mock.calls).toEqual([[project.sessionId, target], [project.sessionId, target]])
+    expect(desktop.exportStatus).not.toHaveBeenCalled()
+    expect(screen.queryByText('导出完成')).toBeNull()
+  })
+
+  it('can recover a rejected output folder before a job is created', async () => {
+    const startExport = vi.fn<NonNullable<StudioBridge['startExport']>>()
+      .mockResolvedValueOnce({ ok: false, error: { code: 'INVALID_OUTPUT', message: 'Invalid output' } })
+      .mockResolvedValueOnce(ok(null))
+    render(<StudioApp bridge={bridge({ startExport, exportStatus: vi.fn() })} />)
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: '导出 Web 游戏' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('工程和 Studio 安装目录之外')
+    fireEvent.click(screen.getByRole('button', { name: '重新选择导出目录' }))
+    await waitFor(() => expect(startExport).toHaveBeenCalledTimes(2))
+    expect(startExport).toHaveBeenLastCalledWith(project.sessionId, 'web')
+  })
+
+  it('does not refer to an absent log when export returns no diagnostics', async () => {
+    const job = { jobId: 'empty', phase: 'failed', target: 'web', output: 'E:/output', log: '', cancellable: false,
+      error: { code: 'EXPORT_FAILED', message: 'Process closed' } } satisfies StudioExportJob
+    render(<StudioApp bridge={bridge({ startExport: async () => ok(job), exportStatus: vi.fn() })} />)
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: '导出 Web 游戏' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).not.toContain('导出日志')
+    expect(alert.textContent).toContain('错误详情')
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('accepts F11 while a read-only stage reveal is awaiting its reply and ignores late errors after a step', async () => {
     let notify!: Parameters<NonNullable<StudioBridge['onDebugEvent']>>[0]
     let complete!: (reply: StudioResult<unknown>) => void

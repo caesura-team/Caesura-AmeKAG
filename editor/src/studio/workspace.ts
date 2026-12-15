@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { exportFinished, request, type StudioAssetReferenceReport, type StudioBridge, type StudioDocument, type StudioDraft, type StudioExportJob, type StudioRecentProject, type StudioResult, type StudioTemplate, type StudioWorkspace } from './bridge'
 import { applySourceChanges, displaySource, type SourceChange } from './sourceText'
 import type { ReplacementFile } from './searchReplace'
+import type { OperationIssue, RunAction } from './RecoveryNotice'
 
 interface OpenDocument {
   saved: StudioDocument
@@ -22,9 +23,9 @@ interface Workbench {
   readError?: { path: string; message: string }
   busy: boolean
   switchRequest?: ProjectAction | { documentPath: string }
-  error?: string
+  error?: string | OperationIssue
   draftError?: string
-  projectOperation?: 'preview' | 'export-windows' | 'export-web' | 'workbench'
+  projectOperation?: RunAction | 'workbench'
   workbenchOpened?: boolean
   projectResult?: { message: string; log?: string }
   exportJob?: StudioExportJob
@@ -292,7 +293,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       void request(() => bridge.initialProject!()).then(async (result) => {
         if (cancelled) return
         if (result.ok) await showProject(result.value)
-        else update((current) => ({ ...current, error: result.error.message }))
+        else update((current) => ({ ...current, error: { ...result.error, action: 'open' } }))
         if (!cancelled) {
           update((current) => ({ ...current, busy: false }))
           void refreshRecent()
@@ -446,7 +447,14 @@ export function useStudioWorkspace(bridge: StudioBridge) {
         return bridge.createProject!(action.template)
       })
       if (result.ok && result.value) await showProject(result.value)
-      if (!result.ok) update((current) => ({ ...current, error: result.error.message }))
+      if (!result.ok && result.error.code !== 'CANCELLED') {
+        const recent = typeof action === 'object' && 'projectId' in action ? action : undefined
+        const issue: OperationIssue = {
+          ...result.error, location: recent?.root,
+          action: action === 'duplicate' ? 'duplicate' : typeof action === 'object' && 'template' in action ? 'create' : 'open',
+        }
+        update((current) => ({ ...current, error: issue }))
+      }
       await refreshRecent()
     } finally {
       update((current) => ({ ...current, busy: false }))
@@ -495,9 +503,13 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     } else void finishDocumentClose(path)
   }
 
-  async function runProject(operation: 'preview' | 'export-windows' | 'export-web') {
+  async function runProject(operation: RunAction) {
     const { project, busy, files } = live.current
-    if (!project || busy || live.current.switchRequest || files.some((file) => dirty(file) || file.saving || file.draft || file.conflict)) return
+    if (!project?.entry || busy || live.current.switchRequest || files.some((file) => dirty(file) || file.saving || file.draft || file.conflict)) return
+    const failed = (error: Pick<OperationIssue, 'code' | 'message'>) => {
+      if (error.code === 'CANCELLED' || live.current.project?.sessionId !== project.sessionId) return
+      update(current => ({ ...current, error: { ...error, action: operation, location: project.entry } }))
+    }
     const target = operation === 'export-windows'
       ? bridge.authorPlatform && bridge.authorPlatform !== 'win32' ? 'native' : 'windows'
       : operation === 'export-web' ? 'web' : null
@@ -509,28 +521,27 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       if (operation === 'preview' && bridge.previewStart) {
         const result = await request(() => bridge.previewStart!(project.sessionId))
         if (live.current.project?.sessionId !== project.sessionId) return
-        if (!result.ok && result.error.code === 'CANCELLED') return
-        update((current) => result.ok
-          ? { ...current, projectResult: { message: result.value.running ? '预览已启动' : '预览未启动' } }
-          : { ...current, error: result.error.message })
+        if (!result.ok) return failed(result.error)
+        update(current => ({ ...current, projectResult: { message: result.value.running ? '预览已启动' : '预览未启动' } }))
       }
       if (target && bridge.startExport && bridge.exportStatus) {
         const result = await request(() => bridge.startExport!(project.sessionId, target))
         if (live.current.project?.sessionId !== project.sessionId) return
         if (result.ok && result.value) applyExportSnapshot(result.value)
-        if (!result.ok) update((current) => ({ ...current, error: result.error.message }))
+        if (!result.ok) failed(result.error)
         return
       }
       const exporter = target === 'windows' ? bridge.exportWindows : target === 'web' ? bridge.exportWeb : undefined
       if (exporter) {
         const result = await request(() => exporter(project.sessionId))
-        if (result.ok && result.value === null) return
-        update((current) => result.ok
-          ? { ...current, projectResult: { message: `游戏包已导出到 ${result.value!.output}`, log: result.value!.log } }
-          : { ...current, error: result.error.message })
+        if (!result.ok) return failed(result.error)
+        const output = result.value
+        if (!output || live.current.project?.sessionId !== project.sessionId) return
+        update(current => ({ ...current, projectResult: { message: `游戏包已导出到 ${output.output}`, log: output.log } }))
       }
     } finally {
       update((current) => {
+        if (current.project?.sessionId !== project.sessionId) return current
         if (target && current.exportJob && !exportFinished(current.exportJob)) return current
         return { ...current, busy: false, projectOperation: undefined }
       })
@@ -630,6 +641,9 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
     openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, resolveConflict,
     askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
+    dismissError: () => update(current => ({ ...current, error: undefined })),
+    dismissFailedExport: () => update(current => current.exportJob?.phase === 'failed'
+      ? { ...current, exportJob: undefined, exportActionError: undefined } : current),
     previewStopped: () => update(current => ({ ...current, projectResult: { message: '预览已停止' } })),
     openGuide: async () => {
       if (!bridge.openGuide) return

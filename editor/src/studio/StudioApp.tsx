@@ -13,6 +13,7 @@ import { useKagDebugger, type Debugger, type Panel } from './debug/useKagDebugge
 import { displaySource } from './sourceText'
 import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
+import { RecoveryNotice } from './RecoveryNotice'
 import { ProblemsView } from './ProblemsView'
 import { checkLabels, targets, useProjectChecks } from './projectChecks'
 import { QuickAccess, type QuickMode, type StudioCommand } from './QuickAccess'
@@ -215,6 +216,14 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const checks = useProjectChecks(bridge, workspace, debug.append)
   const issueCount = issues.length + checks.issues.length
   const canRun = !debug.started && !busy && !hasDirty && !state.files.some((file) => file.draft || file.conflict)
+  const canPlay = canRun && !!project?.entry
+  const issue = typeof state.error === 'object' ? state.error : undefined
+  const retry = issue?.action
+  function retryOperation() {
+    if (retry === 'create') setCreating(true)
+    else if (retry === 'open' || retry === 'duplicate') workspace.askProjectAction(retry)
+    else if (retry && canPlay && !(retry === 'preview' && previewActive)) void workspace.runProject(retry)
+  }
   const isKag = !!documentPath?.toLowerCase().endsWith('.ks')
   const hasSymbols = !!bridge.sceneBoundaries && isKag
   const hasComposer = hasSymbols && !debug.started
@@ -279,7 +288,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
 
   useEffect(() => {
     if (state.projectResult) debug.append({ type: 'task', text: [state.projectResult.message, state.projectResult.log].filter(Boolean).join('\n') })
-    if (state.error) debug.append({ type: 'error', text: state.error })
+    if (state.error) debug.append({ type: 'error', text: typeof state.error === 'string' ? state.error : state.error.message })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.projectResult, state.error])
 
@@ -392,19 +401,19 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       })
     }
     if (bridge.localizeLint) commands.push({ id: 'translation', label: '翻译', group: '剧情', disabled: !canRun, run: () => setShowTranslation(true) })
-    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canRun || previewActive,
+    if (bridge.previewStart) commands.push({ id: 'preview', label: '运行预览', group: '运行', disabled: !canPlay || previewActive,
       shortcut: 'Ctrl+F5', run: () => void workspace.runProject('preview') })
     if (bridge.previewStop) commands.push({ id: 'stop-preview', label: previewStopping ? '正在停止预览…' : '停止预览',
       group: '运行', disabled: !previewActive || previewStopping, shortcut: debug.started ? undefined : 'Shift+F5',
       run: () => void stopPreview() })
     if (bridge.openWorkbench) commands.push({ id: 'workbench', label: debug.supported ? '外部编辑器' : '专业工作区', group: '工程',
       disabled: !canRun || fileBlocked, run: () => void workspace.openWorkbench() })
-    if (bridge.previewFrame) commands.push({ id: 'frame', label: '查看引擎画面', group: '运行', disabled: !canRun, run: () => setShowFrame(true) })
+    if (bridge.previewFrame) commands.push({ id: 'frame', label: '查看引擎画面', group: '运行', disabled: !canPlay, run: () => setShowFrame(true) })
     if (bridge.duplicateProject) commands.push({ id: 'duplicate', label: '复制工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('duplicate') })
-    if (managedExport || bridge.exportWindows) commands.push({ id: 'export-native', group: '导出', disabled: !canRun,
+    if (managedExport || bridge.exportWindows) commands.push({ id: 'export-native', group: '导出', disabled: !canPlay,
       label: `导出 ${bridge.authorPlatform === 'linux' ? 'Linux' : bridge.authorPlatform === 'darwin' ? 'macOS' : 'Windows'} 游戏`,
       run: () => void workspace.runProject('export-windows') })
-    if (managedExport || bridge.exportWeb) commands.push({ id: 'export-web', label: '导出 Web 游戏', group: '导出', disabled: !canRun, run: () => void workspace.runProject('export-web') })
+    if (managedExport || bridge.exportWeb) commands.push({ id: 'export-web', label: '导出 Web 游戏', group: '导出', disabled: !canPlay, run: () => void workspace.runProject('export-web') })
   }
 
   useEffect(() => {
@@ -472,7 +481,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       </button>
     }
     return command && <button key={id} type="button" disabled={command.disabled} className={className}
-      title={command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
+      title={!project?.entry && ['preview', 'frame', 'export-native', 'export-web'].includes(id)
+        ? '先打开或新建入口剧本'
+        : command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
       onClick={command.run}>{command.label}</button>
   }
   return (
@@ -514,6 +525,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       )}
       {state.exportJob && (
         <ExportProgress job={state.exportJob} statusError={state.exportStatusError} actionError={state.exportActionError}
+          canRetry={canPlay} onDismiss={workspace.dismissFailedExport}
+          onRetry={() => void workspace.runProject(state.exportJob?.target === 'web' ? 'export-web' : 'export-windows')}
           cancelling={!!state.exportCancelPending} onCancel={bridge.cancelExport ? () => void workspace.cancelExport() : undefined}
           onShow={bridge.showExport ? () => void workspace.showExport() : undefined} />
       )}
@@ -526,7 +539,13 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           {state.projectResult.log && <details><summary>导出日志</summary><pre>{state.projectResult.log}</pre></details>}
         </div>
       )}
-      {state.error && <div className="studio-message studio-error" role="alert">{state.error}</div>}
+      {typeof state.error === 'string' && <div className="studio-message studio-error" role="alert">{state.error}</div>}
+      {issue && <RecoveryNotice issue={issue} onRetry={retryOperation} onDismiss={workspace.dismissError}
+        disabled={retry === 'open' || retry === 'create' || retry === 'duplicate' ? busy : !canPlay || (retry === 'preview' && previewActive)} />}
+      {project && !project.documents.length && !issue && <section className="studio-message studio-empty-project" role="status">
+        <span>此文件夹中没有剧本。请选择包含 .ks 剧本的工程目录，或在当前目录新建剧本。</span>
+        <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('open')}>重新选择工程</button>
+      </section>}
       {state.draftError && (
         <div className="studio-message studio-warning" role="alert">
           草稿同步失败。{state.draftError}
