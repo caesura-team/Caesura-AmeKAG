@@ -77,9 +77,10 @@ class StudioPackagingDriverTests(unittest.TestCase):
         engine = resources / "engine"
         python = resources / "toolchain/python"
         for name in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                     "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py",
                      "scripts/studio_preview_build.py", "scripts/studio_preview_layers.lua", "scripts/validation_process.py",
                      "scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua", "scripts/kag.lua",
-                     "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_diagnostics.py",
+                     "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua", "scripts/studio_diagnostics.py",
                      "scripts/studio_asset_references.py", "scripts/studio_asset_references.lua",
                      "scripts/studio_localization.py", "scripts/studio_localization.lua",
                      "scripts/package_game.mjs", "scripts/web_capability_profile.mjs",
@@ -106,7 +107,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 check_inputs(engine, python, None, target)
                 paths = ["scripts/caesura_build.py", "scripts/studio_preview_build.py", "scripts/studio_preview_layers.lua",
                          "scripts/validation_process.py", "scripts/config.lua", "scripts/kag/init.lua",
-                         "scripts/kag_runner.lua", "scripts/studio_scene_outline.lua", "scripts/sandbox.lua"]
+                         "scripts/kag_runner.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua", "scripts/sandbox.lua"]
                 paths.extend(f"tools/project_templates/{template}/{name}"
                              for template in ("blank", "basic", "showcase")
                              for name in ("caesura.project.json", "entry.lua", "story.ks"))

@@ -752,6 +752,17 @@ if(Python3_EXECUTABLE)
         TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    foreach(studio_script IN ITEMS text_transaction game_identity)
+        add_test(NAME CaesuraStudio_${studio_script}
+            COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_${studio_script}.py)
+        set_tests_properties(CaesuraStudio_${studio_script} PROPERTIES
+            LABELS "qa;cli;studio" TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endforeach()
+    add_test(NAME CaesuraStudioSemantics
+        COMMAND ${CMAKE_COMMAND} -E env "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_semantics.py)
+    set_tests_properties(CaesuraStudioSemantics PROPERTIES
+        LABELS "qa;cli;studio" TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME CaesuraStudioStress
         COMMAND ${CMAKE_COMMAND} -E env
                 "CAESURA_LUA=$<TARGET_FILE:lua_cli>"

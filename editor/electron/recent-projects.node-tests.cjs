@@ -12,6 +12,46 @@ const hash = text => createHash('sha256').update(text).digest('hex')
 const source = '\uFEFF*start\r\n[ch text="暴雨 🌧"]\r\n[end]\r\n'
 const chapter = '第二章.ks'
 
+test('opens unresolved transactions for reading only and checks for new journals on old sessions', async t => {
+  const { old, profile } = await fixture(t)
+  let checked = 0
+  const tx = { recover: async () => { checked++; throw Object.assign(Error('保留原件'),{code:'TEXT_RECOVERY_REQUIRED'}) } }
+  const projects = new StudioProjects(profile,worker,undefined,undefined,tx)
+  t.after(() => projects.dispose())
+  const opened = await projects.open(old)
+  assert.equal(checked,0)
+  const dir = path.join(old,'.caesura-studio-transaction')
+  await fs.mkdir(dir)
+  await assert.rejects(projects.save(opened.sessionId,'story.ks','oops',hash(source)),{code:'TEXT_RECOVERY_REQUIRED'})
+  const next = await projects.open(old)
+  assert.equal(checked,1)
+  assert.equal(next.recovery?.blocked,true)
+  assert.equal((await projects.read(next.sessionId,'story.ks')).text,source)
+  await assert.rejects(projects.verifyLaunch(next),{code:'TEXT_RECOVERY_REQUIRED'})
+  await fs.rmdir(dir)
+  await assert.rejects(projects.save(next.sessionId,'story.ks','oops',hash(source)),{code:'TEXT_RECOVERY_REQUIRED'})
+  assert.equal((await projects.open(old)).recovery,undefined)
+})
+
+test('saves a whole set against the pinned folder and refreshes the entry revision', async t => {
+  const { old, profile } = await fixture(t)
+  const tx = { commit: async (folder, changes) => {
+    assert.equal(folder.root, old)
+    assert.ok(folder.folderId)
+    for (const row of changes) await fs.writeFile(path.join(folder.root,row.path),row.text)
+    return {status:'committed',files:changes.map(row => ({path:row.path,revision:hash(row.text)}))}
+  } }
+  const projects = new StudioProjects(profile,worker,undefined,undefined,tx)
+  t.after(() => projects.dispose())
+  const {sessionId} = await projects.open(old)
+  const edits = [{path:'story.ks',text:'one',expectedRevision:hash(source)},
+    {path:chapter,text:'two',expectedRevision:hash('[end]\n')}]
+  await assert.rejects(projects.saveBatch(sessionId,[{...edits[0],path:'other.ks'}]),{code:'INVALID_PATH'})
+  await assert.rejects(projects.saveBatch('expired',edits),{code:'STALE_SESSION'})
+  assert.equal((await projects.saveBatch(sessionId,edits)).files.length,2)
+  assert.equal(projects.require(sessionId).entryRevision,hash('one'))
+})
+
 async function writeProject(root) {
   await fs.mkdir(root)
   await fs.writeFile(path.join(root, 'caesura.project.json'), JSON.stringify({ name: '同名短篇', entry: 'story.ks' }))

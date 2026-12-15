@@ -5,8 +5,10 @@ import type { ReplacementFile } from './searchReplace'
 import type { OperationIssue, RunAction } from './RecoveryNotice'
 import type { StudioCreation } from './bridge'
 import type { Opening } from './launcher/intro'
+import { revise } from './navigation/snapshot'
 
-interface OpenDocument {
+export interface OpenDocument {
+  version?: number
   saved: StudioDocument
   text: string
   saving: boolean
@@ -47,15 +49,19 @@ const dirty = (file: OpenDocument) => file.text !== file.saved.text
 export function useStudioWorkspace(bridge: StudioBridge) {
   const [state, setState] = useState(empty)
   const live = useRef(state)
+  const [observe] = useState(revise)
   const initialLine = useRef<(Opening & { sessionId: string; entry: string })>()
   const draftsOnDisk = useRef(new Map<string, StudioDraft>())
   const pendingDrafts = useRef(new Map<string, Promise<boolean>>())
   const exportObservation = useRef(0)
 
   const update = useCallback((transform: (previous: Workbench) => Workbench) => {
-    live.current = transform(live.current)
+    const prior = live.current
+    const next = transform(prior)
+    live.current = next.files === prior.files && prior.project?.sessionId === next.project?.sessionId ? next
+      : { ...next, files: observe(next.project?.sessionId, next.files) }
     setState(live.current)
-  }, [])
+  }, [observe])
 
   const inventoryRequest = useRef(0)
   const refreshInventory = useCallback(async () => {

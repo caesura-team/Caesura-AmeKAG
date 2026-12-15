@@ -1,12 +1,16 @@
 import type { PositionedEdit } from './positionedEdits'
+import type { ResolutionState, Target } from '../../professional/semantic-index.mjs'
 
 export interface StoryFragment {
   path: string
   scenes: { label: string | null; offset: number }[]
+  exits?: (string | null)[]
+  unknown?: (string | null)[]
   links: {
     from: string | null
     target: string
-    kind: 'next' | 'jump' | 'choice' | 'call'
+    kind: 'next' | 'jump' | 'choice' | 'call' | 'link'
+    resolution?: Target
     offset: number
     dynamic?: boolean
     edit?: Omit<PositionedEdit, 'text'>
@@ -21,24 +25,26 @@ export interface StoryNode {
   offset: number
   reachable: boolean
   cycle: boolean
+  exit: 'exit' | 'unknown' | 'closed'
+  component: number
 }
 export interface StoryEdge extends Omit<Link, 'from'> {
   from: string
   to?: string
   path: string
-  state: 'resolved' | 'missing' | 'dynamic'
+  state: ResolutionState
 }
 
 const nodeId = (path: string, label: string | null) => JSON.stringify([path, label])
 
-function reachableFrom(entry: string, outgoing: Map<string, string[]>): Set<string> {
+function reachableFrom(entries: string[], outgoing: Map<string, string[]>): Set<string> {
   const seen = new Set<string>()
-  const queue = [entry]
+  const queue = [...entries]
   for (let i = 0; i < queue.length; i++) {
     const source = queue[i]
     if (seen.has(source)) continue
     seen.add(source)
-    queue.push(...(outgoing.get(source) ?? []))
+    for (const next of outgoing.get(source) ?? []) if (!seen.has(next)) queue.push(next)
   }
   return seen
 }
@@ -90,13 +96,18 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
   const outgoing = new Map<string, string[]>()
   const incoming = new Map<string, string[]>()
   const edges: StoryEdge[] = []
-  for (const { path, scenes } of fragments) {
+  const exits: string[] = []
+  const unknown: string[] = []
+  for (const { path, scenes, exits: ends = [], unknown: uncertain = [] } of fragments) {
+    for (const name of ends) exits.push(nodeId(path, name))
+    for (const name of uncertain) unknown.push(nodeId(path, name))
     const runtimePath = path.replace(/^assets\/script\//, '')
     // A duplicated packaged path is ambiguous. Don't fabricate a target.
     byRuntimePath.set(runtimePath, byRuntimePath.has(runtimePath) ? null : path)
     for (const { label, offset } of scenes) {
       const id = nodeId(path, label)
-      nodes.set(id, { id, path, label, offset, reachable: false, cycle: false })
+      if (nodes.has(id)) { unknown.push(id); continue }
+      nodes.set(id, { id, path, label, offset, reachable: false, cycle: false, exit: 'unknown', component: -1 })
       outgoing.set(id, [])
       incoming.set(id, [])
     }
@@ -106,10 +117,16 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
       const from = nodeId(path, link.from)
       if (!nodes.has(from)) continue
       const { target, kind, offset, dynamic, edit } = link
-      const destination = target.startsWith('*') ? nodeId(path, target)
+      const resolved = link.resolution
+      const destination = resolved ? nodeId(resolved.file ?? '', resolved.name ? '*' + resolved.name : null)
+        : target.startsWith('*') ? nodeId(path, target)
         : nodeId(byRuntimePath.get(target) ?? '', null)
-      const to = !dynamic && target.length > 0 && nodes.has(destination) ? destination : undefined
-      edges.push({ from, to, path, target, offset, kind, edit, state: dynamic ? 'dynamic' : to ? 'resolved' : 'missing' })
+      const to = (!resolved || resolved.state === 'resolved') && !dynamic && target.length > 0 && nodes.has(destination)
+        ? destination : undefined
+      const state = dynamic ? 'dynamic' : to ? 'resolved'
+        : resolved && resolved.state !== 'resolved' ? resolved.state : 'missing'
+      edges.push({ from, to, path, target, offset, kind, edit, state, resolution:resolved })
+      if (!to) unknown.push(from)
       if (to) {
         outgoing.get(from)!.push(to)
         incoming.get(to)!.push(from)
@@ -118,7 +135,9 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
   }
 
   const entryId = nodeId(entry, null)
-  const reachable = reachableFrom(entryId, outgoing)
+  const reachable = reachableFrom([entryId], outgoing)
+  const reachesExit = reachableFrom(exits, incoming)
+  const reachesUnknown = reachableFrom(unknown, incoming)
   const { components, owners } = connectedComponents(nodes.keys(), outgoing, incoming)
   const program = components.map(() => ({ outgoing: new Set<number>(), predecessors: 0, depth: 0 }))
   for (const { from, to } of edges) {
@@ -147,6 +166,8 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
       const node = nodes.get(id)!
       node.reachable = reachable.has(id)
       node.cycle = cycle
+      node.component = index
+      node.exit = reachesExit.has(id) ? 'exit' : reachesUnknown.has(id) ? 'unknown' : 'closed'
       column.push(node)
     }
   })

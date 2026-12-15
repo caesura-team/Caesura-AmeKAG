@@ -3,6 +3,7 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const { isDeepStrictEqual } = require('node:util')
 const { studioError } = require('./workspace.cjs')
+const { hasPendingTransaction } = require('./text-transactions.cjs')
 const { assetDialogFilters, assetInfo } = require('./asset-preview.cjs')
 const {
   changed, digest, directory, draftNames, moveDrafts, requireFresh, requireMissing, verifyDraftDirectory,
@@ -171,11 +172,12 @@ async function bindDrafts(folder, drafts, folderId, publish) {
 }
 
 class StudioProjects {
-  constructor(userData, createWorker, retire = async () => {}, confirmLegacyDrafts) {
+  constructor(userData, createWorker, retire = async () => {}, confirmLegacyDrafts, transactions) {
     this.userData = userData
     this.createWorker = createWorker
     this.retire = retire
     this.confirmLegacyDrafts = confirmLegacyDrafts
+    this.transactions = transactions
     this.active = null
     this.disposed = false
     this.transitions = Promise.resolve()
@@ -313,13 +315,24 @@ class StudioProjects {
   async openDirectory(selectedRoot, expected, relocation) {
     const folder = await directory(selectedRoot, expected)
     const { root, projectId } = folder
+    const notices = {}
+    if (await hasPendingTransaction(root)) {
+      try {
+        if (!this.transactions) throw studioError('TEXT_RECOVERY_REQUIRED', '请使用原来的 Studio 安装和用户配置重新打开。')
+        const receipt = await this.transactions.recover(folder)
+        notices.recovery = { blocked:false,message:receipt.status === 'rolled_back'
+          ? '已恢复中断保存前的文稿。请核对草稿后重新保存。' : '已核对上次保存的全部文稿。' }
+      } catch (error) {
+        notices.recovery = {blocked:true,message:error.message + ' 工程已只读打开，请保留原稿和恢复目录。'}
+      }
+      await directory(root,folder)
+    }
     const worker = await this.createWorker(root)
     let workspace, old
     try {
       let info = await worker.request('workspace.info')
       verifyWorkspace(info)
       let approved
-      const notices = {}
       const previous = relocation?.previous
       const destination = this.draftDirectory(projectId)
       if (previous) {
@@ -412,6 +425,7 @@ class StudioProjects {
   }
 
   async verifyLaunch({ sessionId, entry }) {
+    await this.writable(sessionId)
     await this.activeDirectory(sessionId)
     const session = this.require(sessionId)
     const info = await session.worker.request('workspace.info')
@@ -466,6 +480,7 @@ class StudioProjects {
   }
 
   async requestDocument(sessionId, method, params) {
+    if (method !== 'document.read') await this.writable(sessionId)
     const session = this.require(sessionId)
     const result = await session.worker.request(method, params)
     this.require(sessionId)
@@ -512,6 +527,40 @@ class StudioProjects {
     })
   }
 
+  async writable(sessionId) {
+    const session = this.require(sessionId)
+    if (session.committing) throw studioError('TEXT_TRANSACTION_BUSY', '正在保存整组文稿，请稍候。')
+    const root = await this.activeDirectory(sessionId)
+    if (session.workspace.recovery?.blocked || await hasPendingTransaction(root)) {
+      throw studioError('TEXT_RECOVERY_REQUIRED', session.workspace.recovery?.message ??
+        '多文件保存尚未完成，请先保留工程及日志，等待保存结束后重新打开。')
+    }
+    this.require(sessionId)
+    return session
+  }
+
+  async saveBatch(sessionId,changes) {
+    return this.runTransition(async () => {
+      const session = await this.writable(sessionId)
+      if (!this.transactions) throw studioError('TOOLS_NOT_FOUND','多文件保存工具不可用。')
+      if (!Array.isArray(changes) || changes.some(change => !session.workspace.documents.includes(change?.path))) {
+        throw studioError('INVALID_PATH','批量保存只能修改当前工程已登记的文稿。')
+      }
+      session.committing = true
+      try {
+        const receipt = await this.transactions.commit(session.folder,changes)
+        const entry = receipt.files.find(row => row.path === session.workspace.entry)
+        if (entry) await this.rememberEntry(session,entry.revision)
+        return receipt
+      } catch (error) {
+        if (error.code === 'TEXT_RECOVERY_REQUIRED' || error.code === 'TEXT_TRANSACTION_BUSY') {
+          session.workspace = { ...session.workspace,recovery:{blocked:true,message:error.message} }
+        }
+        throw error
+      } finally { session.committing = false }
+    })
+  }
+
   async save(sessionId, relative, text, expectedRevision) {
     verifyPath(relative)
     verifyText(text)
@@ -546,6 +595,7 @@ class StudioProjects {
   }
 
   async importAsset(sessionId, source, kind, reviewed) {
+    await this.writable(sessionId)
     assetDialogFilters(kind)
     if (typeof source !== 'string' || !path.isAbsolute(source)) {
       throw studioError('INVALID_ASSET', 'Select a local asset file.')

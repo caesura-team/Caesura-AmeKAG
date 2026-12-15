@@ -45,8 +45,9 @@ async function fixture(t, edit = () => {}) {
     node: { version: 'v22.23.2', sha256: await write(at('toolchain/node/bin/node'), binary) },
     runtime: await files('engine', ['libSDL3.so.0', 'external/lua/libhost.so.0', 'assets/fonts/NotoSansCJKsc-Regular.otf']),
     scripts: await files('engine/scripts', ['caesura.py', 'caesura_build.py', 'studio_export.py',
+      'studio_text_transaction.py','studio_game_identity.py',
       'studio_preview_build.py', 'studio_preview_layers.lua', 'config.lua', 'kag/init.lua',
-      'kag_runner.lua', 'validation_process.py', 'package_game.mjs', 'studio_scene_outline.lua',
+      'kag_runner.lua', 'validation_process.py', 'package_game.mjs', 'studio_scene_outline.lua', 'studio_semantics.lua',
       'studio_localization.lua', 'studio_localization.py', 'studio_diagnostics.py', 'sandbox.lua', 'kag.lua',
       'studio_asset_references.py', 'studio_asset_references.lua', 'web_capability_profile.mjs']),
     templates: await files('engine/tools/project_templates', ['manifest.json', 'basic/assets/bg/station.png',
@@ -55,7 +56,7 @@ async function fixture(t, edit = () => {}) {
     web, webProfileSha256: web['web/dist/capabilities-build.json'],
     professional: await files('professional', ['language.cjs', 'session.cjs', 'debug-expression.cjs',
       'debug-model.cjs', 'debug-visual.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
-      'debug-breakpoints.lua', 'placement.cjs', 'placement.lua', 'kag-service.lua']),
+      'debug-breakpoints.lua', 'placement.cjs', 'placement.lua', 'kag-service.lua', 'semantic-index.mjs']),
     terminal: await files('studio-pty', ['terminal-worker.cjs', 'build/Release/pty.node', 'lib/index.js']),
   }
   await edit(manifest, { at, write })

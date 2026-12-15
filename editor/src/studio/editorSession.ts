@@ -4,6 +4,24 @@ import type { useStudioWorkspace } from './workspace'
 type Workspace = ReturnType<typeof useStudioWorkspace>
 type Editor = monaco.editor.IStandaloneCodeEditor
 
+// Monaco React's default view cache is keyed only by URI. Split panes share
+// a model (including undo) but must not steal each other's caret or viewport.
+export function bindPaneViews(editor: Editor) {
+  const views = new WeakMap<monaco.editor.ITextModel, monaco.editor.ICodeEditorViewState>()
+  const before = editor.onWillChangeModel(() => {
+    const outgoing = editor.getModel()
+    if (!outgoing || outgoing.isDisposed()) return
+    const state = editor.saveViewState()
+    if (state) views.set(outgoing,state)
+  })
+  const after = editor.onDidChangeModel(() => {
+    const model = editor.getModel()
+    const state = model && !model.isDisposed() && views.get(model)
+    if (state) editor.restoreViewState(state)
+  })
+  return () => { before.dispose(); after.dispose() }
+}
+
 // Only positions and local document identity are stored, never document text.
 const storageKey = 'caesura.studio.selections.v1'
 const fields = ['selectionStartLineNumber', 'selectionStartColumn', 'positionLineNumber', 'positionColumn'] as const

@@ -514,9 +514,10 @@ def check_windows_crt(executable, target):
 
 def check_inputs(engine, python, node, target):
     for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                    "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py",
                     "scripts/studio_preview_build.py", "scripts/config.lua", "scripts/kag/init.lua",
                     "scripts/kag_runner.lua", "scripts/studio_preview_layers.lua",
-                    "scripts/kag.lua", "scripts/sandbox.lua", "scripts/studio_scene_outline.lua",
+                    "scripts/kag.lua", "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua",
                     "scripts/studio_asset_references.py", "scripts/studio_asset_references.lua",
                     "scripts/studio_localization.py", "scripts/studio_localization.lua", "scripts/studio_diagnostics.py",
                     "scripts/validation_process.py", "tools/project_templates/manifest.json",
@@ -557,7 +558,7 @@ def builder_command(args, target, editor):
 STUDIO_SERVICES = (
     "language.cjs", "kag-service.lua", "session.cjs", "debug-expression.cjs",
     "debug-model.cjs", "debug-visual.cjs", "debug-session.lua", "debug-stage.lua",
-    "debug-history.lua", "debug-breakpoints.lua", "placement.cjs", "placement.lua",
+    "debug-history.lua", "debug-breakpoints.lua", "placement.cjs", "placement.lua", "semantic-index.mjs",
 )
 
 

@@ -19,13 +19,16 @@ import { StartCenter } from './launcher/StartCenter'
 import { useSystemAppearance } from './appearance'
 import { NewProject } from './launcher/NewProject'
 import { ToolDialog, useToolCheck } from './launcher/ToolCheck'
-import { bindEditorSession } from './editorSession'
+import { bindEditorSession, bindPaneViews } from './editorSession'
 import { ProblemsView } from './ProblemsView'
 import { checkLabels, targets, useProjectChecks } from './projectChecks'
 import { QuickAccess, type QuickMode, type StudioCommand } from './QuickAccess'
 import { TranslationView } from './TranslationView'
 import { SceneComposer } from './SceneComposer'
 import { StoryGraphView } from './StoryGraphView'
+import { ProjectSymbols } from './navigation/ProjectSymbols'
+import { useStoryIndex } from './navigation/useStoryIndex'
+import type { Target } from '../../professional/semantic-index.mjs'
 import { useSourceEditor } from './sourceEditor'
 import { EditorGroups, useEditorGroups, type EditorGroup } from './EditorGroups'
 import { useStudioWorkspace } from './workspace'
@@ -85,6 +88,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
       path={modelUri(sessionId, path)}
       language={path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua'}
       keepCurrentModel
+      saveViewState={false}
       value={synced ? undefined : text}
       theme={appearance === 'dark' ? 'vs-dark' : 'vs'}
       beforeMount={registerKagLanguage}
@@ -100,6 +104,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           editor.setModel(pending)
         }
         editorRef.current = editor
+        const releaseViews = bindPaneViews(editor)
         const disposeSession = bindEditorSession(editor, workspace, sessionId, () => selected.current, group === 1)
         const cursor = editor.onDidChangeCursorPosition((event) => { if (selected.current) onPosition(event.position) })
         const model = editor.onDidChangeModel(() => { if (selected.current) onPosition(editor.getPosition()) })
@@ -111,6 +116,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           ? bindDebugEditor(editor, monacoInstance, sessionId, () => current.current, group === 1) : undefined
         bindings.current = debuggerBindings
         editor.onDidDispose(() => {
+          releaseViews()
           disposeSession()
           cursor.dispose()
           model.dispose()
@@ -162,6 +168,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const [newScript, setNewScript] = useState(false)
   const [replaceFocus, setReplaceFocus] = useState(0)
   const [showGraph, setShowGraph] = useState(false)
+  const [symbolsOpen,setSymbolsOpen] = useState(false)
+  const [symbol,setSymbol] = useState<Target>()
   const [showFrame, setShowFrame] = useState(false)
   const [showProblems, setShowProblems] = useState(false)
   const [showTranslation, setShowTranslation] = useState(false)
@@ -198,6 +206,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   }, [live, dirty])
 
   const { project } = state
+  const storyIndex = useStoryIndex(bridge, project, state.files, documentPath)
   useEffect(() => {
     const script = active ? (dirty(active) ? '● ' : '') + active.saved.path : undefined
     document.title = [script, project?.name, 'Caesura Studio'].filter(Boolean).join(' — ')
@@ -269,7 +278,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     composerVisible: preferred.composerVisible && (!oneSide || side === 'right'),
   }
   const stageVisible = !oneSide || side === 'right'
-  const modal = creating || inspecting || newScript || showFrame || showGraph || showProblems || showTranslation || !!switchRequest ||
+  const modal = creating || inspecting || newScript || showFrame || showGraph || symbolsOpen || showProblems || showTranslation || !!switchRequest ||
     !!debug.savePrompt || !!debug.writeback || !!debug.editingPoint
   const canSave = !busy && !!active && dirty(active) && !active.draft && !active.conflict && !active.checkingDisk
   const fileBlocked = busy || !!state.reading
@@ -449,7 +458,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       })),
       { id: 'reset-layout', label: '还原工作台布局', group: '布局', disabled: fileBlocked, run: () => changeLayout() },
     )
-    if (bridge.sceneBoundaries) commands.push({ id: 'graph', label: '剧情图', group: '剧情', disabled: busy, run: () => setShowGraph(true) })
+    if (storyIndex.supported) commands.push({ id:'project-symbols',label:'工程导航',group:'剧情',shortcut:modifier + 'T',
+      disabled:fileBlocked,run:() => {setSymbol(undefined);setSymbolsOpen(true)} })
+    if (bridge.sceneBoundaries) commands.push({ id: 'graph', label: '剧情图', group: '剧情', disabled: busy, run: () => {
+      setSymbol(undefined);setShowGraph(true)
+    } })
     if (bridge.checkProject) {
       commands.push({ id: 'problems', label: '问题检查', group: '核验', disabled: !canRun,
         run: () => { setShowProblems(true); void checks.run('native') } })
@@ -523,7 +536,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         return
       }
       const names: Record<string, string> = { '`': 'terminal', s: 'save', 'shift+s': 'save-all', 'shift+f': 'search',
-        'shift+o': 'symbols', b: 'navigator', g: 'line', j: 'bottom', 'shift+m': 'issues', 'shift+d': 'debug-view',
+        'shift+o': 'symbols', t:'project-symbols', b: 'navigator', g: 'line', j: 'bottom', 'shift+m': 'issues', 'shift+d': 'debug-view',
         n: 'new-document', 'shift+h': 'replace', 'shift+g': 'scm', 'shift+b': 'check-native',
         '\\': 'split', '1': 'group-1', '2': 'group-2' }
       const command = commands.find((item) => item.id === names[(event.shiftKey ? 'shift+' : '') +
@@ -579,7 +592,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
         {project && <nav className="studio-toolbar" aria-label="工程操作">
           <div className="studio-action-group">{action('save', 'studio-primary')}{action('save-all')}</div>
-          <div className="studio-action-group">{action('graph')}{action('problems')}{action('translation')}</div>
+          <div className="studio-action-group">{action('project-symbols')}{action('graph')}{action('problems')}{action('translation')}</div>
           {debug.supported && <DebugControls debug={debug} commands={commands} />}
           <div className="studio-action-group">{action(previewActive && bridge.previewStop ? 'stop-preview' : 'preview')}{action('frame')}</div>
           <div className="studio-action-group">{action('export-native')}{action('export-web')}</div>
@@ -815,8 +828,13 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           }}
           onClose={() => setShowFrame(false)} />
       )}
+      {symbolsOpen && project && <ProjectSymbols index={storyIndex} initial={symbol}
+        onClose={() => { setSymbolsOpen(false);sourceEditor.focusGroup(groups.selected) }}
+        onGraph={bridge.sceneBoundaries ? target => { setSymbol(target);setSymbolsOpen(false);setShowGraph(true) } : undefined}
+        onNavigate={(path,source,start) => { setSymbolsOpen(false);void sourceEditor.navigate(path,source,start) }} />}
       {showGraph && project && bridge.sceneBoundaries && (
         <StoryGraphView bridge={bridge} project={project} buffers={buffers} activePath={documentPath}
+          semantic={storyIndex} initial={symbol} onSymbols={target => { setSymbol(target);setShowGraph(false);setSymbolsOpen(true) }}
           onClose={() => setShowGraph(false)} onNavigate={(path, source, offset) => {
             setShowGraph(false)
             void sourceEditor.navigate(path, source, offset)

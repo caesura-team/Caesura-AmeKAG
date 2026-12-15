@@ -34,6 +34,7 @@ export interface StudioWorkspace extends StudioRecentProject {
   entry: string
   documents: string[]
   draftRemainder?: boolean
+  recovery?: { blocked:boolean; message:string }
   compatibility?: { entryMode: 'explicit' | 'inferred' | 'unmanaged'; version: string }
 }
 
@@ -103,7 +104,9 @@ export interface StudioFrame {
   revision?: string
   logicalWidth?: number
   logicalHeight?: number
-  anchors?: { tokenIndex: number; x: number; y: number; z: number }[]
+  anchors?: { tokenIndex: number; x: number; y: number; z: number
+    layer?: string; name?: string; w?: number; h?: number; visible?: boolean; opacity?: number
+    blocked?: string; mirrored?: boolean }[]
   pausedAt?: number
   requestedStop?: number
 }
@@ -187,6 +190,7 @@ export interface StudioBridge extends TerminalBridge {
   relocateRecent?(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   sourceControl?(sessionId: string, input: ScmRequest): Promise<StudioResult<ScmReply>>
   languageQuery?(sessionId: string, input: LanguageInput): Promise<StudioResult<LanguageResult>>
+  cancelIndex?(sessionId: string): Promise<StudioResult<boolean>>
   debugStart?(sessionId: string, runId: string, options: DebugOptions): Promise<StudioResult<{ runId: string }>>
   debugCommand?(sessionId: string, runId: string, input: DebugCommand): Promise<StudioResult<unknown>>
   onDebugEvent?(callback: (event: DebugEvent) => void): () => void
@@ -234,6 +238,8 @@ export interface StudioBridge extends TerminalBridge {
     entry?: string; documents?: string[]; refreshFailed?: boolean
   }>>
   saveDocument(sessionId: string, path: string, text: string, expectedRevision: string): Promise<StudioResult<StudioDocument>>
+  saveBatch?(sessionId:string, changes:{path:string;text:string;expectedRevision:string}[]):
+    Promise<StudioResult<{status:'committed';files:{path:string;revision:string}[]}>>
   loadDraft(sessionId: string, path: string): Promise<StudioResult<StudioDraft | null>>
   storeDraft(sessionId: string, draft: StudioDraft): Promise<StudioResult<unknown>>
   clearDraft(sessionId: string, path: string, text: string): Promise<StudioResult<unknown>>

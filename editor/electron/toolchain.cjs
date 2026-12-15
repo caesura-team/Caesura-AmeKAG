@@ -12,14 +12,15 @@ const authoring = ['native', 'web', 'debug']
 const desktop = ['workspace', 'native', 'debug']
 const nodeFeatures = ['web', 'terminal']
 const requiredScripts = ['caesura.py', 'caesura_build.py', 'studio_export.py', 'studio_preview_build.py',
+  'studio_text_transaction.py','studio_game_identity.py',
   'config.lua', 'kag/init.lua', 'kag_runner.lua', 'studio_preview_layers.lua', 'validation_process.py',
-  'studio_scene_outline.lua', 'kag.lua', 'sandbox.lua', 'studio_diagnostics.py', 'studio_localization.lua',
+  'studio_scene_outline.lua', 'studio_semantics.lua', 'kag.lua', 'sandbox.lua', 'studio_diagnostics.py', 'studio_localization.lua',
   'studio_localization.py', 'studio_asset_references.lua', 'studio_asset_references.py']
 const requiredTemplates = ['manifest.json', 'basic/assets/bg/station.png', ...['basic', 'blank', 'showcase'].flatMap(name =>
   ['caesura.project.json', 'entry.lua', 'story.ks'].map(file => name + '/' + file))]
 const requiredServices = ['language.cjs', 'kag-service.lua', 'session.cjs', 'debug-model.cjs',
   'debug-expression.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
-  'debug-breakpoints.lua', 'debug-visual.cjs', 'placement.cjs', 'placement.lua']
+  'debug-breakpoints.lua', 'debug-visual.cjs', 'placement.cjs', 'placement.lua', 'semantic-index.mjs']
 const hex = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 const version = value => typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value)
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)

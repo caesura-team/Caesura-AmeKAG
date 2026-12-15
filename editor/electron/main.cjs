@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { StudioProjects } = require('./projects.cjs')
+const { TextTransactions } = require('./text-transactions.cjs')
 const { CreationTarget } = require('./creation-target.cjs')
 const { windowSize, rememberWorkspaces } = require('./appearance.cjs')
 const { AssetImports } = require('./asset-import.cjs')
@@ -251,6 +252,9 @@ async function copyProject(root, checkSource) {
 }
 
 function registerProjectIpc() {
+  const guarded = new Set(['studio:source-control','studio:terminal','studio:open-workbench','studio:duplicate-project',
+    'studio:localize-apply','studio:asset-rename','studio:import-asset','studio:debug-start','studio:preview-start',
+    'studio:preview-frame','studio:start-export','studio:export-windows','studio:export-web'])
   const switches = new Set(['studio:initial-project', 'studio:open-project', 'studio:reopen-project',
     'studio:duplicate-recent', 'studio:relocate-recent', 'studio:duplicate-project',
     'studio:create-project', 'studio:close-project'])
@@ -259,6 +263,7 @@ function registerProjectIpc() {
       () => projects.require(id)),
     'studio:source-control': (id, input) => sourceControl.request(projects.require(id).workspace, input,
       () => projects.require(id)),
+    'studio:cancel-index': id => studioTools.cancelIndex(id),
     'studio:language-query': async (id, input) => {
       await diagnostics?.requireLua()
       return studioTools.language(id, input)
@@ -349,6 +354,7 @@ function registerProjectIpc() {
     'studio:read-document': (id, relative) => projects.read(id, relative),
     'studio:create-document': (id, relative, text, preserveEntry) => projects.createDocument(id, relative, text, preserveEntry),
     'studio:save-document': (id, relative, text, revision) => projects.save(id, relative, text, revision),
+    'studio:save-batch': (id,changes) => projects.saveBatch(id,changes),
     'studio:load-draft': (id, relative) => projects.loadDraft(id, relative),
     'studio:store-draft': (id, draft) => projects.storeDraft(id, draft),
     'studio:clear-draft': (id, relative, text) => projects.clearDraft(id, relative, text),
@@ -476,6 +482,7 @@ function registerProjectIpc() {
         return { ok: false, error: { code: 'UNTRUSTED_FRAME', message: 'This request is outside Studio.' } }
       }
       try {
+        if (guarded.has(channel)) await projects.writable(args[0])
         const value = await handler(...args)
         // A resize is cosmetic. An OS refusal must never turn a successful
         // save, import or project switch into a failed operation.
@@ -554,7 +561,15 @@ if (!app.requestSingleInstanceLock()) {
     if (!fs.existsSync(path.join(rendererRoot, 'index.html'))) {
       throw new Error('Studio UI is missing. Run npm run build in the editor directory before local development.')
     }
-    projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools, confirmLegacyDrafts)
+    const textWriter = async () => {
+      await diagnostics?.require('native',true)
+      const { engineRoot,python } = toolchainPaths()
+      return new TextTransactions(engineRoot,python,app.getPath('userData'))
+    }
+    projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools, confirmLegacyDrafts, {
+      commit: async (folder,changes) => (await textWriter()).commit(folder,changes),
+      recover: async folder => (await textWriter()).recover(folder),
+    })
     creationTarget = new CreationTarget([process.resourcesPath, app.getPath('userData')])
     imports = new AssetImports(projects, async (workspace, asset) => {
       await diagnostics?.require('native', true)

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   }),
   sourceControl: (id, input) => ipcRenderer.invoke('studio:source-control', id, input),
   languageQuery: (id, input) => ipcRenderer.invoke('studio:language-query', id, input),
+  cancelIndex: id => ipcRenderer.invoke('studio:cancel-index', id),
   debugStart: (id, runId, options) => ipcRenderer.invoke('studio:debug-start', id, runId, options),
   debugCommand: (id, runId, input) => ipcRenderer.invoke('studio:debug-command', id, runId, input),
   onDebugEvent: callback => {
@@ -52,6 +53,7 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   readDocument: (sessionId, path) => ipcRenderer.invoke('studio:read-document', sessionId, path),
   createDocument: (sessionId, path, text, preserveEntry) =>
     ipcRenderer.invoke('studio:create-document', sessionId, path, text, preserveEntry),
+  saveBatch: (id,changes) => ipcRenderer.invoke('studio:save-batch',id,changes),
   saveDocument: (sessionId, path, text, revision) =>
     ipcRenderer.invoke('studio:save-document', sessionId, path, text, revision),
   loadDraft: (sessionId, path) => ipcRenderer.invoke('studio:load-draft', sessionId, path),

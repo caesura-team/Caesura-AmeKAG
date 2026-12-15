@@ -158,3 +158,37 @@ it('ignores damaged or out-of-bounds positional data and keeps the editor usable
     opened.dispose()
   }
 })
+
+it('keeps independent selections and scroll positions when both panes switch the same models', async () => {
+  const { bindPaneViews } = await import('./editorSession')
+  const first = { isDisposed: () => false }, other = { isDisposed: () => false }
+  function pane(scroll: number) {
+    let model = first
+    let saved = { scroll, selection:scroll + 5 }
+    let leaving!: () => void
+    let entered!: () => void
+    const editor = {
+      getModel: () => model,
+      onWillChangeModel(handler: () => void) { leaving = handler; return { dispose: vi.fn() } },
+      onDidChangeModel(handler: () => void) { entered = handler; return { dispose: vi.fn() } },
+      saveViewState: () => saved, restoreViewState: (state: typeof saved) => { saved = state },
+    }
+    const dispose = bindPaneViews(editor as unknown as monaco.editor.IStandaloneCodeEditor)
+    return { dispose, read:() => saved, swap() {
+      leaving()
+      model = model === first ? other : first
+      saved = {scroll: 0,selection: 0}
+      entered()
+    } }
+  }
+  const left = pane(120)
+  const right = pane(390)
+  left.swap()
+  right.swap()
+  left.swap()
+  right.swap()
+  expect(left.read()).toEqual({scroll:120,selection:125})
+  expect(right.read()).toEqual({scroll:390,selection:395})
+  left.dispose()
+  right.dispose()
+})
