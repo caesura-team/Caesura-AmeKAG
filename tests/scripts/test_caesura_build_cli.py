@@ -33,6 +33,7 @@ called directly, so a broken argparse wiring or a broken import cannot pass.
 """
 
 import filecmp
+import hashlib
 import json
 import os
 import shutil
@@ -717,6 +718,62 @@ class TestGameOnlyBuild(unittest.TestCase):
             self.assertNotIn("FAILED before BUILD-INFO.json", out)
             self.assertEqual(
                 (unrelated / "notes.txt").read_text(encoding="utf-8"), "hello, world", out)
+
+
+@unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
+class TestStudioMediaTransaction(unittest.TestCase):
+    def test_held_media_never_replaces_an_existing_native_delivery(self):
+        def snapshot(directory):
+            return {file.relative_to(directory): hashlib.sha256(file.read_bytes()).digest()
+                    for file in directory.rglob("*") if file.is_file()}
+
+        with tempfile.TemporaryDirectory(prefix="studio-held-") as temp:
+            project = Path(temp) / "月台"
+            media = project / "assets/bg/雨"
+            media.mkdir(parents=True)
+            (project / "story.ks").write_text("[end]\n", encoding="utf-8")
+            (project / "caesura.project.json").write_text("{}", encoding="utf-8")
+            ordinary = ".caesura-studio-" + "1" * 31 + ".tmp"
+            (media / ordinary).write_bytes(b"author content")
+            output = Path(temp) / "published"
+            package = ("package", project, "--target", "native", "--out", output)
+            rc, log = run_cli(*package)
+            self.assertEqual(rc, 0, log)
+            archive, = output.glob("*.zip")
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read(f"{archive.stem}/assets/bg/雨/{ordinary}"), b"author content")
+            previous = snapshot(output)
+            for suffix in ("tmp", "bak"):
+                item = media / (".caesura-studio-" + "0123456789abcdef" * 2 + "." + suffix)
+                if suffix == "bak":
+                    item.mkdir()
+                original = item / "original" if suffix == "bak" else item
+                original.write_bytes(b"pending media must not be published")
+                source = snapshot(project)
+                try:
+                    for command in (package, ("build", project, "--out", output / "月台-game")):
+                        with self.subTest(kind=suffix, command=command[0]):
+                            rc, log = run_cli(*command)
+                            self.assertNotEqual(rc, 0, log)
+                            self.assertIn("Unfinished Studio asset transaction", log)
+                            self.assertEqual(snapshot(project), source)
+                            self.assertEqual(snapshot(output), previous)
+                    with self.subTest(kind=suffix, command="studio"):
+                        result = subprocess.run(
+                            [sys.executable, "-I", "-B", str(ROOT / "scripts/studio_export.py"),
+                             "--project", str(project), "--target", "native", "--engine", str(ENGINE),
+                             "--entry", "story.ks", "--output", str(output)],
+                            env=dict(os.environ, CAESURA_LUA=str(caesura_build.find_lua())), cwd=temp,
+                            input=b"continue\n" * 3, capture_output=True, timeout=120)
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertEqual(json.loads(result.stdout.splitlines()[-1])["event"], "error")
+                        self.assertIn(b"Unfinished Studio asset transaction", result.stdout + result.stderr)
+                        self.assertEqual(snapshot(project), source)
+                        self.assertEqual(snapshot(output), previous)
+                finally:
+                    original.unlink()
+                    if suffix == "bak":
+                        item.rmdir()
 
 
 @unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")

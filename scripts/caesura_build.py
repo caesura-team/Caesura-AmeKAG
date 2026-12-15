@@ -82,6 +82,7 @@ ENGINE_REQUIRED_ASSETS = ("fonts", "lang")
 
 PRUNE_DIR_NAMES = {"__pycache__", ".git", ".svn", "node_modules"}
 PRUNE_SUFFIXES = {".pyc", ".pyo", ".bak"}
+STUDIO_MEDIA = re.compile(r"\.caesura-studio-[0-9a-f]{32}\.(tmp|bak)")
 
 # Where a bare project NAME is looked up (in order).
 PROJECT_SEARCH_DIRS = ("projects", "tools/project_templates", "tests/projects", "demo")
@@ -109,6 +110,23 @@ def _ignore_junk(_dir, names):
             if n in PRUNE_DIR_NAMES or os.path.splitext(n)[1] in PRUNE_SUFFIXES]
 
 
+def _check_media_transactions(root, directory, names):
+    """Inspect input names before the generic .bak filter can hide a recovery directory."""
+    for name in names:
+        if not name.startswith(".caesura-studio-"):
+            continue
+        match = STUDIO_MEDIA.fullmatch(name)
+        if not match:
+            continue
+        parts = (root.name, *Path(directory).relative_to(root).parts)
+        if not any(os.path.normcase(part) == "assets" for part in parts):
+            continue
+        mode = (Path(directory) / name).lstat().st_mode
+        if (match[1] == "tmp" and stat.S_ISREG(mode)) or (match[1] == "bak" and stat.S_ISDIR(mode)):
+            raise BuildError(f"Unfinished Studio asset transaction: {name}. "
+                             "Keep the recovery files and restore the asset before exporting.")
+
+
 def _set_staged_owner_access(path: Path, access: int) -> None:
     observed = path.stat(follow_symlinks=False).st_mode
     mode = stat.S_IMODE(observed)
@@ -123,8 +141,12 @@ def _copy_staged_file(src, dst):
 
 
 def _copy_tree(src: Path, dst: Path) -> None:
+    def exclude(directory, names):
+        _check_media_transactions(src, directory, names)
+        return _ignore_junk(directory, names)
+
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_junk,
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=exclude,
                     copy_function=_copy_staged_file)
     # copytree applies the source directory modes after visiting the children.
     # The owned copy still needs pruning, boot generation, and asset overlays.
@@ -137,6 +159,7 @@ def _copy_tree(src: Path, dst: Path) -> None:
 def _copied_files(directory):
     """Mirror copytree's existing development-file filter for input manifests."""
     for current, directories, files in os.walk(directory):
+        _check_media_transactions(directory, current, directories + files)
         ignored = set(_ignore_junk(current, directories + files))
         directories[:] = [name for name in directories if name not in ignored]
         for name in files:
@@ -194,6 +217,8 @@ def _no_output_links(path: Path) -> None:
 def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False) -> dict:
     files, directories = {}, []
     for current, dirs, names in os.walk(out, followlinks=False):
+        # Studio snapshots and final delivery inventories share this path.
+        _check_media_transactions(out, current, dirs + names)
         if ignore_junk:
             ignored = set(_ignore_junk(current, dirs + names))
             dirs[:] = [name for name in dirs if name not in ignored]

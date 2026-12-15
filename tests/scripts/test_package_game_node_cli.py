@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -692,6 +693,62 @@ class PackageEntryAssetsCliTest(unittest.TestCase):
 
     cli = PackageWebCapabilitiesCliTest.cli
     declare = PackageWebCapabilitiesCliTest.declare
+
+    def test_incomplete_asset_replacement_preserves_the_previous_web_package(self):
+        def snapshot(root):
+            return {file.relative_to(root): hashlib.sha256(file.read_bytes()).digest()
+                    for file in root.rglob("*") if file.is_file()}
+
+        own = self.project / "assets/bg/雨"
+        own.mkdir(parents=True)
+        (own / "author.tmp").write_bytes(b"ordinary file")
+        (own / "notes.bak").write_bytes(b"ordinary backup file")
+        with tempfile.TemporaryDirectory(prefix="studio-held-web-") as temp:
+            output = Path(temp).resolve()
+            self.out = output / (self.project.name + "-web")
+            archive = output / (self.out.name + ".zip")
+            flags = ("--offline", "--output-root", output, "--zip", archive, "--python", sys.executable)
+            valid = self.cli(*flags, self.project)
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            with zipfile.ZipFile(archive) as package:
+                self.assertEqual(package.read("assets/bg/雨/author.tmp"), b"ordinary file")
+                self.assertEqual(package.read("assets/bg/雨/notes.bak"), b"ordinary backup file")
+            previous = snapshot(output)
+            explicit = self.fixture / "素材"
+            explicit.mkdir()
+            for base in (own, self.fixture / "assets", explicit):
+                for suffix in ("tmp", "bak"):
+                    item = base / (".caesura-studio-" + "0123456789abcdef" * 2 + "." + suffix)
+                    if suffix == "bak":
+                        item.mkdir()
+                    original = item / "original" if suffix == "bak" else item
+                    original.write_bytes(b"unpublished")
+                    try:
+                        with self.subTest(base=base.name, marker=suffix):
+                            source = snapshot(base)
+                            options = ("--assets", explicit) if base == explicit else ()
+                            result = self.cli(*flags, *options, self.project)
+                            self.assertNotEqual(result.returncode, 0, result.stdout)
+                            self.assertIn("Unfinished Studio asset transaction", result.stderr)
+                            self.assertEqual(snapshot(base), source)
+                            self.assertEqual(snapshot(output), previous)
+                        if base == own:
+                            with self.subTest(studio=suffix):
+                                result = subprocess.run(
+                                    [sys.executable, "-I", "-B", str(self.fixture / "scripts/studio_export.py"),
+                                     "--project", str(self.project), "--target", "web", "--entry", "story.ks",
+                                     "--output", str(output)], cwd=self.fixture,
+                                    input=b"continue\n" * 3, capture_output=True, timeout=120,
+                                    env=dict(os.environ, CAESURA_LUA=str(self.lua), CAESURA_NODE=str(NODE)))
+                                self.assertNotEqual(result.returncode, 0, result.stdout)
+                                self.assertEqual(json.loads(result.stdout.splitlines()[-1])["event"], "error")
+                                self.assertIn(b"Unfinished Studio asset transaction", result.stdout + result.stderr)
+                                self.assertEqual(snapshot(base), source)
+                                self.assertEqual(snapshot(output), previous)
+                    finally:
+                        original.unlink()
+                        if suffix == "bak":
+                            item.rmdir()
 
     def packaged_entry(self):
         code = """package.path='scripts/?.lua;scripts/?/init.lua;'..package.path

@@ -319,6 +319,22 @@ function noOutputLinks(path) {
     if (dirname(current) === current) break
   }
 }
+function checkMediaEntry(name, info) {
+  const marker = /^\.caesura-studio-[0-9a-f]{32}\.(tmp|bak)$/.exec(name)
+  if (marker && (marker[1] === 'tmp' ? info.isFile() : info.isDirectory())) {
+    // outputTree also runs inside publishOutputs, which must unwind on failure.
+    throw new Error('Unfinished Studio asset transaction: ' + name + '. Keep the recovery files and restore the asset before exporting.')
+  }
+}
+function checkMediaSource(directory) {
+  const source = lstatSync(directory)
+  if (!source.isDirectory()) throw new Error('Copy source is not a directory: ' + directory)
+  checkMediaEntry(basename(directory), source)
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) checkMediaSource(join(directory, entry.name))
+    else checkMediaEntry(entry.name, entry)
+  }
+}
 function outputTree(directory, omitLedger = false) {
   // Every filesystem name is data, including Object.prototype property names.
   const files = Object.create(null), directories = []
@@ -326,6 +342,7 @@ function outputTree(directory, omitLedger = false) {
     for (const name of readdirSync(current).sort()) {
       const path = join(current, name), value = lstatSync(path), key = toPosix(relative(directory, path))
       if (value.isSymbolicLink()) throw new Error('refusing linked output entry: ' + path)
+      if (key.startsWith('assets/')) checkMediaEntry(name, value)
       if (value.isDirectory()) { directories.push(key); walk(path) }
       else if (value.isFile()) { if (!(omitLedger && key === OUTPUT_LEDGER)) files[key] = sha256(path) }
       else throw new Error('refusing non-regular output entry: ' + path)
@@ -447,6 +464,11 @@ for (const source of [join(ROOT, 'assets'), authorAssets]) {
   if (!statSync(source).isDirectory()) fail('asset source is not a directory: ' + source)
   if (!ASSET_ROOTS.some(previous => pathIdentity(previous) === pathIdentity(source))) ASSET_ROOTS.push(source)
 }
+// The shared and project trees are overlaid. Check both before an overlay
+// can hide a transaction, and check the staged inventory again before ZIP.
+try {
+  for (const source of ASSET_ROOTS) checkMediaSource(source)
+} catch (error) { fail(error.message) }
 if (!PROJECT_METADATA) {
   PROJECT_METADATA = join(STAGE, 'legacy-project.json')
   writeFileSync(PROJECT_METADATA, '{}\n')
@@ -781,10 +803,12 @@ for (const f of allFiles) {
 manifestLines.push('---')
 manifestLines.push('total KB: ' + Math.floor(totalBytes / 1024))
 writeFileSync(join(OUT_PATH, 'MANIFEST.txt'), manifestLines.join('\n') + '\n', 'utf8')
-writeFileSync(join(OUT_PATH, OUTPUT_LEDGER), JSON.stringify({
-  kind: 'caesura-web-output', schema: 1, ...outputTree(OUT_PATH, true),
-}, null, 2) + '\n')
-prepareOutput(OUT_PATH)
+try {
+  writeFileSync(join(OUT_PATH, OUTPUT_LEDGER), JSON.stringify({
+    kind: 'caesura-web-output', schema: 1, ...outputTree(OUT_PATH, true),
+  }, null, 2) + '\n')
+  prepareOutput(OUT_PATH)
+} catch (error) { fail(error.message) }
 
 // ---------------------------------------------------- 6. zip archive ---------
 const ZIP_CODE = [
