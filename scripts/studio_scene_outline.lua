@@ -162,11 +162,19 @@ local function outline(source)
                 if #stack == 0 and cmd == "csp" then
                     local x, y, z = numeric(token, "x"), numeric(token, "y"), numeric(token, "z")
                     local name = parameter_index(token, { "name", "1" })
+                    -- Runtime parameter normalization keeps only the final value.
+                    -- The stage must not guess which duplicated source to rewrite.
+                    local fields, blocked = {}, nil
+                    for _, pair in ipairs(token.params) do
+                        local key = pair[1] == "1" and "name" or pair[1]
+                        if fields[key] or pair[2]:find("[$%%&{}]") then blocked = true end
+                        fields[key] = pair[2]
+                    end
                     if x or y or z then
                         properties[#properties + 1] = {
                             label = label or json.null, offset = token.offset - 1,
                             name = name and token.params[name][2] or "csp", x = x, y = y,
-                            tokenIndex = token_index, z = z,
+                            tokenIndex = token_index, z = z, layer = fields.layer or "0", placementBlocked = blocked,
                         }
                     end
                 end

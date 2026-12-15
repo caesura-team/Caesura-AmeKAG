@@ -95,7 +95,8 @@ try {
     assert.equal(frame.revision, createHash('sha256').update(await readFile(path.join(root, 'story.ks'))).digest('hex'))
     assert.ok(Number.isInteger(frame.logicalWidth) && frame.logicalWidth > 0)
     assert.ok(Number.isInteger(frame.logicalHeight) && frame.logicalHeight > 0)
-    assert.deepEqual(frame.anchors, [{ tokenIndex: 2, x: 210, y: 170, z: 7 }])
+    assert.deepEqual(frame.anchors, [{ tokenIndex: 2, x: 210, y: 170, z: 7,
+      name: 'Aina', layer: '0', w: 840, h: 980, opacity: 255, visible: true }])
     await writeFile(path.join(evidence, 'native-preview.png'), Buffer.from(frame.png, 'base64'))
     assert.deepEqual(await waitForSave(), initialSave, 'The canvas snapshot preserves the visible preview save')
 

@@ -4,23 +4,8 @@ local tokenizer = require("tokenizer")
 local json = require("capability_json")
 local text = io.read(2097153) or ""
 assert(#text <= 2097152)
-local target = assert(tonumber(arg[1]))
-
-local function locate()
-    local tokens = tokenizer.parse(text)
-    local index, selected = 0, nil
-    for _, token in ipairs(tokenizer.parse_with_offsets(text, true)) do
-        -- Inlining can change every later token index, so don't guess
-        -- whether this source maps directly onto the running instruction.
-        if token.cmd == "macro" or token.cmd == "endmacro" then
-            return {error="含宏定义的剧本需要手动修改立绘坐标。"}
-        end
-        if token.type or not text:sub(token.offset, token.end_offset):match('^"""%s*"""$') then
-            index = index + 1
-            if index == target then selected = token end
-        end
-    end
-    if #tokens ~= index or not selected or (selected.cmd ~= "csp" and selected.cmd ~= "csl")
+local function describe(selected)
+    if not selected or (selected.cmd ~= "csp" and selected.cmd ~= "csl")
         or text:sub(selected.end_offset, selected.end_offset) ~= "]" then
         return {error="无法准确定位立绘指令，请检查剧本。"}
     end
@@ -51,6 +36,32 @@ local function locate()
     local _, lines = text:sub(1, selected.offset - 1):gsub("\n", "")
     return {cmd=selected.cmd, layer=values.layer or "0", name=values.name,
         line=lines+1, insert=selected.end_offset-1, fields=fields}
+end
+
+local function locate()
+    local tokens = tokenizer.parse(text)
+    local index, by_index = 0, {}
+    for _, token in ipairs(tokenizer.parse_with_offsets(text, true)) do
+        -- Inlining can change every later token index, so don't guess
+        -- whether this source maps directly onto the running instruction.
+        if token.cmd == "macro" or token.cmd == "endmacro" then
+            return {error="含宏定义的剧本需要手动修改立绘坐标。"}
+        end
+        if token.type or not text:sub(token.offset, token.end_offset):match('^"""%s*"""$') then
+            index = index + 1
+            by_index[index] = token
+        end
+    end
+    if #tokens ~= index then return {error="无法准确定位立绘指令，请检查剧本。"} end
+    if arg[1] ~= "--group" then return describe(by_index[assert(tonumber(arg[1]))]) end
+    -- Parse once, including every alignment endpoint, and preserve caller order.
+    local result = json.array()
+    for i = 2, #arg do
+        local tag = describe(by_index[assert(tonumber(arg[i]))])
+        if tag.error then return tag end
+        result[#result + 1] = tag
+    end
+    return result
 end
 
 local ok, result = pcall(locate)

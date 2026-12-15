@@ -1,5 +1,7 @@
 // Keys and revisions belong to one live native preview. Source positions are
 // one-based, in the same UTF-16 coordinates as the script editor.
+import type { Target } from '../stage/geometry'
+
 interface StageLocation {
   key: string
   index?: number
@@ -38,6 +40,7 @@ export interface StageActor extends StageLocation {
   changed?: Array<'x' | 'y' | 'z'>
   placementCommand?: string
   placementBlocked?: boolean
+  mirrored?: boolean
   x: number
   y: number
   z: number
@@ -71,7 +74,7 @@ export type StageAction =
   | { action: 'reveal' | 'breakpoint'; key: string; revision: number }
   | { action: 'adjust'; key: string; revision: number; changes: StageChanges }
   | { action: 'input'; x: number; y: number; revision: number }
-  | { action: 'apply'; key: string; revision: number }
+  | { action: 'apply'; key: string; revision: number; targets?: Target[] }
 
 export interface StageProps {
   visual: DebugVisual | undefined

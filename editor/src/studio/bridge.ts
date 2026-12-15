@@ -83,6 +83,8 @@ export interface StudioSceneOutline {
   graph?: Omit<StoryFragment, 'path'>
   timeline?: TimelineCue[]
   properties?: {
+    placementBlocked?: boolean
+    layer?: string
     label: string | null
     offset: number
     name: string

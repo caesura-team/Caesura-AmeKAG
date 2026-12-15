@@ -266,6 +266,13 @@ class KagDebugSession {
     const state = await this.visual.capture(waiting, focusLayer, running)
     if (!state) return false
     const { frame } = await this.session.worker.request('getFrame', { w: 1280, h: 720 })
+    if (this.visual.state !== state) return false
+    if (!running && !waiting && !await this.visual.matches(state)) {
+      // An effect or another instruction advanced during capture. The
+      // image is still useful for inspection, never for a position edit.
+      if (this.visual.state !== state) return false
+      for (const actor of state.actors) actor.editable = false
+    }
     this.preview.show(frame, state.waiting, state)
     return true
   }

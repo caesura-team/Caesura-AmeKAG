@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { DebugVisual, StageAction, StageActor, StageChanges, StageProps } from './stageTypes'
 import { StageGraph, StageTimeline } from './stageTracks'
+import { stagePoint } from '../stage/geometry'
+import { PlacementOverlay, PlacementTools, usePlacement } from '../stage/Placement'
 import './stage.css'
 
 const reasons = new Map([
@@ -14,100 +16,9 @@ interface PanelProps {
   send: StageProps['onAction']
 }
 
-type Location = Pick<StageActor, 'x' | 'y'>
-type Gesture = Location & { pointerId: number; moved: boolean }
-const clamped = (n: number, size: number) => Math.min(size - 1, Math.max(0, Math.round(n)))
-
-function ActorPin({ actor, chosen, focus, image, visual, send, locked }: PanelProps & {
-  actor: StageActor
-  chosen: boolean
-  focus: () => void
-  image: RefObject<HTMLImageElement>
-}) {
-  const editable = actor.editable && !locked && visual.reason !== 'exception'
-  const start = useRef<Gesture>()
-  const suppress = useRef(false)
-  const [offset, setOffset] = useState<Location>()
-  const { x, y } = offset ?? actor
-
-  function destination(event: PointerEvent) {
-    const drag = start.current
-    if (!drag || drag.pointerId !== event.pointerId || !editable || !image.current) return
-    const rect = image.current.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
-    const dx = event.clientX - drag.x
-    const dy = event.clientY - drag.y
-    if (!drag.moved && Math.hypot(dx, dy) < 3) return
-    drag.moved = true
-    return {
-      x: clamped(actor.x + dx * visual.width / rect.width, visual.width),
-      y: clamped(actor.y + dy * visual.height / rect.height, visual.height),
-    }
-  }
-
-  function cancel(event: PointerEvent) {
-    if (start.current?.pointerId !== event.pointerId) return
-    start.current = undefined
-    setOffset(undefined)
-  }
-  const description = actor.name + ' · 图层 ' + actor.layer
-  return (
-    <button type="button" className="stage-pin" data-actor={actor.key}
-      aria-label={(editable ? '移动 ' : '定位 ') + description}
-      title={description + (editable ? ' · 拖动调整位置，方向键微调，按住 Shift 移动 10 像素' : '')}
-      aria-pressed={chosen} data-dragging={!!offset}
-      data-right={x / visual.width > 0.72} data-bottom={y / visual.height > 0.8}
-      data-editable={editable}
-      style={{ left: (x / visual.width * 100) + '%', top: (y / visual.height * 100) + '%' }}
-      onPointerDown={event => {
-        if (event.button !== 0 || start.current) return
-        suppress.current = false
-        if (!editable) return
-        event.currentTarget.setPointerCapture(event.pointerId)
-        start.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false }
-      }}
-      onPointerMove={event => {
-        const next = destination(event)
-        if (next) setOffset(next)
-      }}
-      onPointerUp={event => {
-        const next = destination(event)
-        cancel(event)
-        if (next) {
-          suppress.current = true
-          send({ action: 'adjust', revision: visual.revision, key: actor.key, changes: next })
-        }
-      }}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
-      onClick={() => {
-        if (!suppress.current) focus()
-        suppress.current = false
-      }}
-      onKeyDown={event => {
-        suppress.current = false
-        if (!editable || event.altKey || event.metaKey || event.ctrlKey || event.repeat) return
-        const dx = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft')
-        const dy = Number(event.key === 'ArrowDown') - Number(event.key === 'ArrowUp')
-        if (!dx && !dy) return
-        event.preventDefault()
-        const step = event.shiftKey ? 10 : 1
-        send({ action: 'adjust', revision: visual.revision, key: actor.key, changes: {
-          x: clamped(x + dx * step, visual.width), y: clamped(y + dy * step, visual.height),
-        } })
-      }}>
-      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor">
-        <path d="M6 0v12M0 6h12M4 2l2-2 2 2M4 10l2 2 2-2M2 4L0 6l2 2M10 4l2 2-2 2" />
-      </svg>
-      <span>{offset ? x + ' , ' + y : actor.name}</span>
-    </button>
-  )
-}
-
-function Picture({ visual, send, locked, png, chosen, select, ready, onLoad, failed }: PanelProps & {
+function Picture({ visual, send, locked, png, tools, ready, onLoad, failed }: PanelProps & {
   png?: string
-  chosen?: StageActor
-  select: (actor: StageActor) => void
+  tools: ReturnType<typeof usePlacement>
   ready: boolean
   failed: boolean
   onLoad: (ok: boolean) => void
@@ -129,9 +40,8 @@ function Picture({ visual, send, locked, png, chosen, select, ready, onLoad, fai
           tabIndex={visual.waiting ? 0 : -1}
           onClick={event => {
             const rect = image.current?.getBoundingClientRect()
-            if (!rect?.width || !rect.height) return
-            input(Math.floor((event.clientX - rect.left) * visual.width / rect.width),
-              Math.floor((event.clientY - rect.top) * visual.height / rect.height))
+            const point = rect && stagePoint(visual, rect, event.clientX, event.clientY)
+            if (point) input(point.x, point.y)
           }}
           onKeyDown={event => {
             if (![' ', 'Enter'].includes(event.key)) return
@@ -144,10 +54,7 @@ function Picture({ visual, send, locked, png, chosen, select, ready, onLoad, fai
             src={'data:image/png;base64,' + png} onLoad={() => onLoad(true)} onError={() => onLoad(false)} />}
           {(!png || failed) && <span>{failed ? '无法显示引擎画面' : '正在获取画面…'}</span>}
         </button>
-        {showPins && visual.actors.map(actor =>
-          actor.visible && actor.x >= 0 && actor.x < visual.width && actor.y >= 0 && actor.y < visual.height &&
-          <ActorPin key={actor.key + ':' + visual.revision} actor={actor} image={image}
-            visual={visual} chosen={chosen === actor} focus={() => select(actor)} locked={locked} send={send} />)}
+        {showPins && <PlacementOverlay key={tools.sample} tools={tools} image={image} />}
       </div>
     </div>
   )
@@ -228,7 +135,12 @@ function StageSection({ name, detail, children }: { name: string; detail?: strin
   )
 }
 
-export function Stage({ visual, png, busy, onAction }: StageProps) {
+export function Stage(props: StageProps) {
+  if (!props.visual) return <div className="studio-stage stage-placeholder" role="status">正在同步调试画面…</div>
+  return <LiveStage {...props} visual={props.visual} />
+}
+
+function LiveStage({ visual, png, busy, onAction }: StageProps & { visual: DebugVisual }) {
   const [layer, setLayer] = useState<string>()
   const [frame, setFrame] = useState<{ revision: number; png?: string; ready: boolean }>()
   const selected = visual?.actors.find(a => a.key === visual.selected)
@@ -237,14 +149,28 @@ export function Stage({ visual, png, busy, onAction }: StageProps) {
   useLayoutEffect(() => {
     if (requestedLayer !== undefined) setLayer(requestedLayer)
   }, [requestedLayer, visual?.revision])
-  if (!visual) {
-    return <div className="studio-stage stage-placeholder" role="status">正在同步调试画面…</div>
-  }
   const shown = frame?.revision === visual.revision && frame.png === png
   const ready = shown && frame.ready
   const chosen = visual.actors.find(a => a.layer === layer) ?? visual.actors.at(-1)
   const paused = !visual.running && !visual.waiting && visual.reason !== 'exception'
-  const editable = !!chosen?.editable && paused && ready && !busy
+  const tools = usePlacement({
+    sample:String(visual.revision), size:visual, primary:chosen?.key, disabled:busy, readOnly:!paused || !ready,
+    items:visual.actors.map(item => ({ ...item,
+      blocked:!item.editable ? '图层已锁定' : item.placementBlocked || !item.source || !item.line
+        ? '来源指令不明确，请手动编辑' : undefined,
+    })),
+    focus:key => {
+      const actor = visual.actors.find(item => item.key === key)
+      if (actor) select(actor)
+    },
+    move:targets => {
+      if (!ready || !paused || busy) return
+      const {key, x, y} = targets[0]
+      if (targets.length > 1) send({ action:'apply', key, targets, revision:visual.revision })
+      else send({ action:'adjust', key, revision:visual.revision, changes:{x, y} })
+    },
+  })
+  const editable = !!chosen?.editable && paused && ready && !busy && tools.keys.length <= 1
   const stateLabel = visual.running ? '运行中' : visual.waiting ? '等待输入' : reasons.get(visual.reason ?? '') ?? '暂停'
   const source = visual.file ? visual.file + (visual.current.line ? ' · L' + visual.current.line +
     (visual.current.column && visual.current.column > 1 ? ':' + visual.current.column : '') : '') : '未映射剧本'
@@ -256,13 +182,14 @@ export function Stage({ visual, png, busy, onAction }: StageProps) {
   const canApply = editable && !blocked && (!changed || changed.length !== 0)
   const hint = blocked ? '没有可安全写入的来源指令' :
     changed?.length === 0 ? '尚无可写入的位置调整' : '预览并写入 ' + origin
-  const mode = !editable ? '只读' : move ? 'Z 仅预览' : blocked ? '仅预览' : '可调整'
+  const mode = tools.keys.length > 1 && paused && ready && !busy && !tools.issue ? '整组调整' :
+    !editable ? '只读' : move ? 'Z 仅预览' : blocked ? '仅预览' : '可调整'
   function send(action: StageAction) {
     if (!busy) onAction(action)
   }
   function select(actor: StageActor) {
     setLayer(actor.layer)
-    if (actor.line) send({ action: 'reveal', key: actor.key, revision: visual!.revision })
+    if (actor.line) send({ action: 'reveal', key: actor.key, revision: visual.revision })
   }
   return (
     <section className="studio-stage" data-revision={visual.revision} data-line={visual.current.line}
@@ -275,10 +202,11 @@ export function Stage({ visual, png, busy, onAction }: StageProps) {
         </button>
         <code title={visual.current.cmd}>[{visual.current.cmd}]</code>
       </header>
-      <Picture chosen={chosen} visual={visual} png={png} select={select} locked={busy} send={send}
+      <Picture visual={visual} png={png} tools={tools} locked={busy} send={send}
         ready={ready} failed={shown && !frame.ready} onLoad={ok => setFrame({ revision: visual.revision, png, ready: ok })} />
       <div className="stage-caption">
         <span>{visual.waiting ? '点击画面选择 · 空格或回车继续' :
+          tools.keys.length > 1 && paused ? '整组调整，松开后预览差异' :
           editable ? '拖动定位点或输入数值调整立绘' : visual.running ? '运行时采样' : '使用调试工具栏继续执行'}</span>
         <span>{visual.width} × {visual.height}</span>
       </div>
@@ -291,15 +219,7 @@ export function Stage({ visual, png, busy, onAction }: StageProps) {
       <StageSection name="立绘属性" detail={[size, mode].filter(Boolean).join(' · ')}>
         {chosen ? (
           <div className="stage-inspector">
-            <div className="stage-actors">
-              {visual.actors.map(actor => (
-                <button type="button" data-layer={actor.layer} key={actor.key} aria-pressed={actor === chosen}
-                  aria-label={'检查 ' + actor.name + ' · 图层 ' + actor.layer} disabled={busy}
-                  onClick={() => select(actor)} title={actor.file}>
-                  <span>{actor.name}</span><code>{actor.layer}</code>
-                </button>
-              ))}
-            </div>
+            <PlacementTools tools={tools} />
             <Properties key={visual.revision + ':' + chosen.key} actor={chosen} editable={editable}
               changes={changes => send({ action: 'adjust', key: chosen.key, revision: visual.revision, changes })} />
             <div className="stage-origin">

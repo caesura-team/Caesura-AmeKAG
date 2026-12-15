@@ -163,18 +163,23 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
         if (event.error) setError(event.text.trimEnd())
         break
       case 'running':
-        update({ phase: 'running', visual: undefined, pauseId: undefined, frames: [], frameId: undefined,
+        review(undefined)
+        update({ phase: 'running', visual: undefined, png: undefined, pauseId: undefined, frames: [], frameId: undefined,
           reason: undefined, description: undefined })
         setError('')
         break
       case 'frame':
-        update({ visual: event.visual, png: event.png ?? state.current.png,
+        // Metadata-only updates may reuse the image of this revision only.
+        if (state.current.visual?.revision !== event.visual.revision) review(undefined)
+        update({ visual: event.visual, png: event.png ??
+          (state.current.visual?.revision === event.visual.revision ? state.current.png : undefined),
           ...(event.visual.waiting ? { phase: 'waiting' as const } : {}) })
         break
       case 'stopped':
+        review(undefined)
         setError('')
         update({ phase: 'paused', reason: event.reason, pauseId: event.pauseId, frames: [], frameId: undefined,
-          visual: undefined, description: event.description })
+          visual: undefined, png: undefined, description: event.description })
         if (event.reason === 'exception') tools.current.openPanel('console')
         void stopped(owner, event.pauseId)
         break
@@ -361,7 +366,8 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     review(undefined)
     const read = await request(() => bridge.readDocument(owner.sessionId, plan.path))
     if (owner !== run.current) return
-    if (!read.ok || read.value.revision !== plan.revision || state.current.visual?.revision !== plan.revisionId) {
+    if (!read.ok || read.value.revision !== plan.revision || displaySource(read.value.text) !== plan.source ||
+        state.current.phase !== 'paused' || state.current.visual?.revision !== plan.revisionId) {
       return fail('剧本或画面已变化，未应用调整。')
     }
     if (!await stop() || live.current.project?.sessionId !== owner.sessionId) return

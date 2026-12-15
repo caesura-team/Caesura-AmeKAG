@@ -5,7 +5,8 @@ const { createHash } = require('node:crypto')
 const path = require('node:path')
 const os = require('node:os')
 const { sourceFiles } = require('./debug-model.cjs')
-const { planPlacement, placementEdits } = require('./placement.cjs')
+const { execFileSync } = require('node:child_process')
+const { planPlacement, placementEdits, planPlacements } = require('./placement.cjs')
 
 const scene = 'projects/game/章节.ks'
 const actor = {
@@ -13,6 +14,17 @@ const actor = {
   placementScene: scene, placementIndex: 2, placementCommand: 'csp',
   x: -40, y: 230, z: 8, changed: ['x', 'y'],
 }
+
+if (process.env.CAESURA_TEST_ENGINE) test('matching preview and parser provenance handles same-line commands and blocks duplicated or dynamic keys', () => {
+  const binary = path.join(process.env.CAESURA_TEST_ENGINE, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
+  const report = JSON.parse(execFileSync(binary, ['-E', 'scripts/studio_scene_outline.lua'], {
+    cwd:path.resolve(__dirname, '../..'), encoding:'utf8', windowsHide:true,
+    input:'[csp name=甲 layer=1 x="25" y=30][csp name=乙 layer=2 x=25 x=40 y=20][csp name=丙 layer=3 x=$f.x y=10]\n',
+  }))
+  assert.deepEqual(report.properties.map(p => [p.tokenIndex,p.layer,!!p.placementBlocked]), [
+    [1,'1',false], [2,'2',true], [3,'3',true],
+  ])
+})
 
 test('only hand-edited coordinates change, missing fields share an insertion', () => {
   const tag = { cmd: 'csp', name: '夏音', layer: '3', insert: 48, fields: {
@@ -41,6 +53,43 @@ test('refuse non-position changes, stale sources, csl depth and invalid values b
   const controller = new AbortController()
   controller.abort()
   await assert.rejects(planPlacement({}, new Map(), actor, controller.signal), {name:'AbortError'})
+})
+
+if (process.env.CAESURA_TEST_ENGINE) test('group writeback uses one source revision, validates all actors and preserves quoted same-line values', async t => {
+  const game = await fs.mkdtemp(path.join(os.tmpdir(), 'caesura-group-'))
+  t.after(() => fs.rm(game, {recursive:true, force:true}))
+  const session = {game, root:path.join(game, 'source'), engine:path.resolve(process.env.CAESURA_TEST_ENGINE)}
+  const files = sourceFiles(session.root,{game:'game',scenes:['章节.ks']})
+  const original = '\ufeff; 🎬\r\n*start\n[csp name=夏音 layer=3 x="220" y=200][csp name=雾 layer=4 x=740 y=490]\r\n[end]\n'
+  const pathName = path.join(game, scene)
+  await fs.mkdir(path.dirname(pathName), {recursive:true})
+  await fs.writeFile(pathName, original)
+  const common = {...actor, changed:[], visible:true, opacity:255, source:'章节.ks'}
+  const first = {...common,key:'a1', x:220,y:200,placementX:220,placementY:200}
+  const second = {...common,key:'a2', name:'雾',layer:'4',x:740,y:490,placementX:740,placementY:490,index:3,placementIndex:3}
+  const view = {width:1920,height:1080,actors:[first,second]}
+  const targets = [{key:'a1',x:230,y:220},{key:'a2',x:750,y:510}]
+  const group = (input = targets, frame = view) => planPlacements(session, files, frame, input)
+  const plan = await group()
+  assert.equal(plan.path,'章节.ks')
+  assert.equal(plan.line,3)
+  assert.equal(plan.revision,createHash('sha256').update(original).digest('hex'))
+  assert.deepEqual(plan.edits.map(e => [e.expected,e.text]), [['220','230'],['200','220'],['740','750'],['490','510']])
+  const align = await group([{key:'a1',x:220,y:200},{key:'a2',x:740,y:200}])
+  assert.deepEqual(align.edits.map(e => [e.expected,e.text]), [['490','200']])
+  for (const change of [{editable:false},{placementBlocked:true},{visible:false},{opacity:0},{x:-40},
+    {placementY:999},{source:'other.ks'},{mirrored:true},{key:'a1'},{placementIndex:2},{placementScene:'another.ks'}]) {
+    await assert.rejects(group(targets, {...view,actors:[first,{...second,...change}]}))
+  }
+  for (const change of [{key:'missing'},{key:'a1'},{x:1920},{x:1.5},{y:NaN},{z:1},{path:'evil.ks'}]) {
+    await assert.rejects(group([targets[0], {...targets[1],...change}]))
+  }
+  for (const state of [{running:true},{waiting:true},{reason:'exception'}]) {
+    await assert.rejects(group(targets,{...view,...state}))
+  }
+  assert.equal(await fs.readFile(pathName,'utf8'),original)
+  await fs.writeFile(pathName, original.replace('x=740','x=$f.dynamic'))
+  await assert.rejects(group(), /动态/)
 })
 
 // Run the parser integration against the same engine distribution as Studio.

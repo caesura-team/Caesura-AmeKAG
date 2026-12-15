@@ -242,14 +242,22 @@ class DesktopDebugRun {
 
   async plan(input) {
     const view = this.core.visual.state
+    const pause = this.core.snapshot
     const actor = view?.actors.find(item => item.key === input.key)
-    if (!actor?.editable || view.revision !== input.revision || !this.core.snapshot) throw expired()
-    const { planPlacement } = require(path.join(this.owner.professional, 'placement.cjs'))
-    const plan = await planPlacement(this.core.session, this.core.files, actor, this.core.cancel.signal)
+    if (!actor?.editable || view.revision !== input.revision || !pause || view.waiting || view.running ||
+        view.reason === 'exception') throw expired()
+    const { planPlacement, planPlacements } = require(path.join(this.owner.professional, 'placement.cjs'))
+    if (input.targets !== undefined && input.targets?.[0]?.key !== input.key) throw invalid()
+    const plan = input.targets === undefined
+      ? await planPlacement(this.core.session, this.core.files, actor, this.core.cancel.signal)
+      : await planPlacements(this.core.session, this.core.files, view, input.targets, this.core.cancel.signal)
     validateFile(this.project, plan.path)
     const disk = await this.owner.projects.read(this.sessionId, plan.path)
     this.ensure()
-    if (this.core.visual.state !== view || plan.revision !== disk.revision) throw staleSource()
+    if (this.core.visual.state !== view || this.core.snapshot !== pause || plan.revision !== disk.revision ||
+        this.revisions['projects/' + this.core.session.info.game + '/' + plan.path] !== plan.revision ||
+        !await this.core.visual.matches(view)) throw staleSource()
+    this.ensure()
     return plan
   }
 

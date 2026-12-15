@@ -236,3 +236,94 @@ it('keeps waiting inputs separate from inspector buttons and never sends movemen
   fireEvent.keyDown(find('.stage-screen'), { key: ' ' })
   expect(onAction).toHaveBeenCalledWith({ action: 'input', revision: 21, x: 960, y: 540 })
 })
+
+it('maps a letterboxed frame once in CSS pixels and rejects the black bar before consuming a wait', () => {
+  const { imageLoaded, onAction } = fixture({ ...paused, waiting: true })
+  const image = imageLoaded()
+  vi.mocked(image.getBoundingClientRect).mockReturnValue(new DOMRect(40, 80, 1000, 1000))
+  fireEvent.click(image, { clientX: 540, clientY: 180 })
+  expect(onAction).not.toHaveBeenCalled()
+  fireEvent.click(image, { clientX: 540, clientY: 580 })
+  expect(onAction).toHaveBeenCalledWith({ action: 'input', revision: 12, x: 960, y: 540 })
+})
+
+it('Escape cancels an in-flight drag and a different pointer cannot release it', () => {
+  const { find, imageLoaded, onAction } = fixture()
+  imageLoaded()
+  const pin = find('[data-actor="a0"]')
+  pin.setPointerCapture = vi.fn()
+  const start = { button: 0, pointerId: 7, clientX: 216, clientY: 120 }
+  fireEvent.pointerDown(pin, start)
+  fireEvent.pointerMove(pin, { ...start, clientX: 250 })
+  fireEvent.pointerUp(pin, { ...start, pointerId: 8, clientX: 260 })
+  expect(onAction).not.toHaveBeenCalled()
+  fireEvent.keyDown(pin, { key: 'Escape' })
+  fireEvent.pointerUp(pin, { ...start, clientX: 260 })
+  expect(onAction).not.toHaveBeenCalled()
+})
+
+it('proposes one whole selection on release instead of adjusting one live layer at a time', () => {
+  const second = { ...actor, name: '晓', layer: '4', key: 'a1', x: 900, y: 330 }
+  const { find, imageLoaded, onAction } = fixture({ ...paused, actors: [actor, second], selected: actor.key })
+  imageLoaded()
+  fireEvent.click(find('[data-layer="4"]'), { shiftKey: true })
+  const pin = find('[data-actor="a0"]')
+  pin.setPointerCapture = vi.fn()
+  const start = { button: 0, pointerId: 1, clientX: 216, clientY: 120 }
+  const end = { ...start, clientX: 226, clientY: 140 }
+  fireEvent.pointerDown(pin, start)
+  fireEvent.pointerMove(pin, end)
+  expect(document.querySelector('[data-stage-guide]')).not.toBeNull()
+  expect(onAction).not.toHaveBeenCalled()
+  fireEvent.pointerUp(pin, end)
+  expect(onAction).toHaveBeenCalledTimes(1)
+  expect(onAction).toHaveBeenCalledWith({ action:'apply', revision:12, key:'a0',
+    targets:[{key:'a0', x:510, y:330}, {key:'a1', x:930, y:390}] })
+  expect(document.querySelector('[data-stage-guide]')).toBeNull()
+})
+
+it('refuses the entire group when one selected actor has a dynamic or locked source', () => {
+  const second = { ...actor, name:'晓', layer:'4', key:'a1', x:900, y:340, placementBlocked:true }
+  const { find, imageLoaded, onAction } = fixture({ ...paused, actors: [actor, second], selected: actor.key })
+  imageLoaded()
+  fireEvent.click(find('[data-layer="4"]'), { shiftKey: true })
+  fireEvent.click(screen.getByRole('button', {name:'水平对齐'}))
+  fireEvent.keyDown(find('[data-actor="a0"]'), {key:'ArrowRight'})
+  expect(onAction).not.toHaveBeenCalled()
+  expect(screen.getByRole('alert').textContent).toMatch(/晓.*来源/)
+})
+
+it('keeps properties and keyboard movement on the remaining selection after deselecting the first actor', () => {
+  const second = { ...actor, name:'晓', layer:'4', key:'a1', x:900, y:340 }
+  const { find, imageLoaded, onAction } = fixture({ ...paused, actors: [actor, second], selected: actor.key })
+  imageLoaded()
+  fireEvent.click(find('[data-layer="4"]'), {shiftKey:true})
+  fireEvent.click(find('[data-layer="3"]'), {shiftKey:true})
+  expect((find('.stage-fields input[name="x"]') as HTMLInputElement).value).toBe('900')
+  expect(find('[data-layer="4"]').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.keyDown(find('[data-actor="a1"]'), {key:'ArrowUp'})
+  expect(onAction).toHaveBeenLastCalledWith({action:'adjust', revision:12, key:'a1', changes:{x:900,y:339}})
+})
+
+it('aligns anchors and spaces the middle one while retaining both endpoints in the reviewed selection', () => {
+  const actors = [actor, { ...actor, name:'晓', layer:'4', key:'a1', x:700, y:300 },
+    { ...actor, name:'凛', layer:'5', key:'a2', x:1200, y:510 }]
+  const { find, imageLoaded, onAction } = fixture({ ...paused, actors, selected: actor.key })
+  imageLoaded()
+  fireEvent.click(screen.getByRole('button', {name:'网格'}))
+  expect(find('[data-grid]').getAttribute('data-grid')).toBe('true')
+  fireEvent.click(screen.getByRole('button', {name:'多选'}))
+  fireEvent.click(find('[data-layer="4"]'))
+  expect((screen.getByRole('button', {name:'横向等距'}) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(find('[data-layer="5"]'))
+  for (const [name, values] of [
+    ['水平对齐', [[480,270],[700,270],[1200,270]]],
+    ['垂直对齐', [[480,270],[480,300],[480,510]]],
+    ['横向等距', [[480,270],[840,300],[1200,510]]],
+    ['纵向等距', [[480,270],[700,390],[1200,510]]],
+  ] as const) {
+    fireEvent.click(screen.getByRole('button', {name}))
+    expect(onAction).toHaveBeenLastCalledWith({action:'apply',revision:12,key:actor.key,
+      targets:values.map(([x,y],i) => ({key:actors[i].key,x,y}))})
+  }
+})
