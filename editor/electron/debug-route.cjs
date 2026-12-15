@@ -85,6 +85,11 @@ async function readRoute(run) {
   }
   const steps = []
   for (const row of data.steps) steps.push(await where(row))
+  // Irreversible commands intentionally have no checkpoint. The active
+  // stack, never the last retained step, identifies the actual failure.
+  const frames = run.core.paused().frames
+  const top = frames[0]
+  const stop = top && await where({ ...top,id:data.current.id,depth:frames.length-1,stopped:true })
   const writes = Object.create(null)
   for (const [key,row] of Object.entries(data.writes || {})) {
     if (key.length>256) throw invalid()
@@ -116,7 +121,7 @@ async function readRoute(run) {
         cacheBytes:stats.async_loader?.supported ? sample(stats.async_loader.cache_bytes) : null}
     }
   }
-  return {schema:1,engineSha256,scriptSha256,resourceSha256,seed:data.seed,steps,writes,inputs,
+  return {schema:1,engineSha256,scriptSha256,resourceSha256,seed:data.seed,steps,stop,writes,inputs,
     performance,
     inputCut:data.inputCut===true,dropped:data.dropped,bytes:data.bytes,maxBytes:data.maxBytes,earliest:data.earliest,
     barrier:readable(data.barrier) ? data.barrier.slice(0,96) : undefined,
@@ -124,8 +129,8 @@ async function readRoute(run) {
 }
 
 function minimalRoute(report) {
-  const {engineSha256,scriptSha256,resourceSha256,seed,inputs,inputCut,dropped,steps,barrier} = report
+  const {engineSha256,scriptSha256,resourceSha256,seed,inputs,inputCut,dropped,stop,barrier} = report
   return {schema:1,kind:'caesura-failure-route',engineSha256,scriptSha256,resourceSha256,
-    seed,inputs,inputCut,dropped,barrier,stop:steps.at(-1),replayable:!inputCut && !barrier}
+    seed,inputs,inputCut,dropped,barrier,stop,replayable:!!stop?.path && stop.id>0 && !inputCut && !barrier}
 }
 module.exports={buildIdentity,verifySource,readRoute,minimalRoute}

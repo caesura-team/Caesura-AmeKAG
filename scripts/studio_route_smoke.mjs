@@ -40,7 +40,7 @@ try {
   const {sessionId:id} = await projects.open(root)
   const run = randomUUID(),entry = await projects.read(id,'story.ks')
   const config = {stopOnEntry:false,breakOnError:true,revisions:[{path:entry.path,revision:entry.revision}],
-    breakpoints:[5,6,11,13,18].map(line => ({path:entry.path,line})),trace:{seed:733,maxBytes:1048576,profile:true}}
+    breakpoints:[5,6,11,12,13,18].map(line => ({path:entry.path,line})),trace:{seed:733,maxBytes:1048576,profile:true}}
   await tools.start(id,run,config)
   let pauseId
   const ask = (command,props={}) => tools.command(id,run,{command,pauseId,...props})
@@ -133,6 +133,12 @@ try {
   // Finish the line before [save] is reached. The player is still waiting
   // for its ordinary click even though the debugger resumed.
   await choose(200)
+  await stop(12)
+  const blocked = audit.blocked = await ask('failureRoute')
+  assert.equal(blocked.stop.line,12,'the previous reversible token is not the paused save instruction')
+  assert.equal(blocked.stop.command,'save')
+  assert.equal(blocked.replayable,false)
+  await ask('continue')
   const after = audit.afterSave = await stop(13)
   assert.ok(!after.choiceId)
   assert.match(after.barrier,/save/)
