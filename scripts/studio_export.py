@@ -2,7 +2,9 @@
 """Cooperate with Studio across safe gates, then promote verified game outputs."""
 
 import argparse
+from datetime import datetime, timezone
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +24,8 @@ from caesura_build import (  # noqa: E402
 
 
 STAGE_PREFIX = ".caesura-studio-export-"
+CREATE_PREFIX = ".caesura-studio-create-"
+MAX_STORY = 2 * 1024 * 1024  # StudioWorkspace's document limit in UTF-8 bytes.
 
 
 class ExportError(Exception):
@@ -46,7 +50,7 @@ def checkpoint(phase):
         raise ExportError("CANCELLED", "Export cancelled.")
 
 
-def prepare_output(selected, project):
+def _output_directory(selected):
     selected = Path(os.path.abspath(selected))
     # These stock Darwin spellings are system aliases. Resolve only that
     # first component before checking the author-selected directory chain.
@@ -57,7 +61,11 @@ def prepare_output(selected, project):
                 selected = private / selected.relative_to(prefix)
                 break
     _no_output_links(selected)
-    output = selected.resolve()
+    return selected.resolve()
+
+
+def prepare_output(selected, project):
+    output = _output_directory(selected)
     if output.is_relative_to(project) or output.is_relative_to(ROOT):
         raise ExportError("INVALID_OUTPUT", "Choose an export folder outside the project and Studio installation.")
     output.mkdir(parents=True, exist_ok=True)
@@ -87,6 +95,10 @@ def freeze_project(project, stage, inputs):
     # writable scratch permissions even if the user's input is read-only.
     frozen = stage / "source" / project.name
     frozen.mkdir(parents=True)
+    return _copy_project(project, frozen, inputs)
+
+
+def _copy_project(project, frozen, inputs):
     tree = inputs["project"]
     directories, files = set(tree["directories"]), set(tree["files"])
     assets = inputs["project_assets"]
@@ -96,12 +108,22 @@ def freeze_project(project, stage, inputs):
         directories.update("assets/" + name for name in assets["directories"])
         files.update("assets/" + name for name in assets["files"])
 
+    # Parents are already inventoried and sorted before their children.
+    # Never merge an unexpected directory or truncate an existing hard link.
     for name in sorted(directories):
-        (frozen / name).mkdir(parents=True, exist_ok=True)
+        directory = frozen / name
+        _no_output_links(directory.parent)
+        directory.mkdir()
     for name in sorted(files):
         source = project / name
+        destination = frozen / name
         _no_output_links(source)
-        shutil.copyfile(source, frozen / name, follow_symlinks=False)
+        _no_output_links(destination.parent)
+        with source.open("rb") as reader:
+            if not os.path.samestat(source.lstat(), os.fstat(reader.fileno())):
+                raise ExportError("INPUT_CHANGED", "The source changed while copying the project.")
+            with destination.open("xb") as writer:
+                shutil.copyfileobj(reader, writer)
 
     if (_output_tree(frozen, ignore_junk=True) != tree or
             _output_state(frozen / "assets") != assets):
@@ -129,49 +151,240 @@ def validate_candidate(directory, archive, kind):
     return candidate, digest, receipt
 
 
-def remove_stage(stage, output, identity):
+def remove_stage(stage, output, identity, prefix=STAGE_PREFIX):
     try:
         _no_output_links(stage)
         observed = stage.stat()
-        if not stage.name.startswith(STAGE_PREFIX) or stage.resolve().parent != output or (
+        if not stage.name.startswith(prefix) or stage.resolve().parent != output or (
             observed.st_dev, observed.st_ino
         ) != identity:
             raise OSError("The temporary export location changed.")
         shutil.rmtree(stage)
     except (OSError, BuildError) as error:
-        print("[studio] Export scratch retained at %s: %s" % (stage, error), file=sys.stderr)
+        if prefix == STAGE_PREFIX:
+            print("[studio] Export scratch retained at %s: %s" % (stage, error), file=sys.stderr)
 
 
-def duplicate_project(source, requested):
+class ProjectError(Exception):
+    messages = {
+        "PROJECT_EXISTS": "该位置已有同名文件或文件夹，请更换工程名称。",
+        "LOCATION_CHANGED": "文件夹已发生变化，请重新选择工程位置。",
+        "INVALID_PROJECT_NAME": "请使用有效的工程名称和与之同名的绝对目标路径。",
+        "INVALID_TEMPLATE": "工程模板不完整或不可用，请检查 Studio 安装。",
+        "INVALID_STORY": "请检查首幕剧本。只有基础模板支持自定义非空剧本，大小不能超过 2 MiB。",
+        "CREATE_FAILED": "无法安全创建工程，请选择可写且支持无覆盖发布的本地目录。",
+    }
+
+    def __init__(self, code):
+        super().__init__(self.messages[code])
+        self.code = code
+
+
+def _project_name(name, requested):
+    try:
+        size = len(name.encode("utf-8"))
+    except UnicodeError as error:
+        raise ProjectError("INVALID_PROJECT_NAME") from error
+    stem = name.split(".", 1)[0].rstrip(" ").upper()
+    reserved = stem in ("CON", "NUL", "AUX", "PRN", "CLOCK$", "CONIN$", "CONOUT$") or (
+        len(stem) == 4 and stem[:3] in ("COM", "LPT") and stem[3] in "0123456789¹²³")
+    if (not name or name != name.strip() or name.strip("\ufeff") != name or name.endswith(".") or reserved
+            or any(ch in '<>:"/\\|?*' or ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in name)
+            or size > 120 or requested.name != name
+            or not requested.is_absolute() or ".." in requested.parts):
+        raise ProjectError("INVALID_PROJECT_NAME")
+
+
+def _studio_story(stream, template):
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError
+        return result
+
+    try:
+        # A single ASCII character may be represented by a six-byte JSON escape.
+        limit = MAX_STORY * 6 + 4096
+        wire = stream.read(limit + 1)
+        if len(wire) > limit:
+            raise ValueError
+        data = json.loads(wire.decode("utf-8"), object_pairs_hook=unique)
+        if (not isinstance(data, dict) or set(data) - {"schema", "story"}
+                or type(data.get("schema")) is not int or data["schema"] != 1):
+            raise ValueError
+        if "story" not in data:
+            return None
+        story = data["story"]
+        if (template != "basic" or not isinstance(story, str) or "\0" in story
+                or not story.strip().lstrip("\ufeff").strip()):
+            raise ValueError
+        encoded = story.encode("utf-8")
+        if len(encoded) > MAX_STORY:
+            raise ValueError
+        return encoded
+    except (ValueError, RecursionError) as error:
+        raise ProjectError("INVALID_STORY") from error
+
+
+def _template_inputs(template):
+    catalog = ROOT / "tools/project_templates"
+    source = catalog / template
+    try:
+        _no_output_links(catalog / "manifest.json")
+        _no_output_links(source)
+        registry = json.loads((catalog / "manifest.json").read_text(encoding="utf-8-sig"))
+        if not isinstance(registry, dict) or not isinstance(registry.get("templates"), list):
+            raise ValueError
+        choices = [item.get("dir") for item in registry["templates"]
+                   if isinstance(item, dict) and item.get("id") == template]
+        if choices != [template]:
+            raise ValueError
+        inputs = {"project": _output_tree(source, ignore_junk=True), "project_assets": _output_state(source / "assets")}
+        def text_file(name):
+            if name not in inputs["project"]["files"] or (source / name).stat().st_size > MAX_STORY:
+                raise ValueError
+            text = (source / name).read_text(encoding="utf-8-sig")
+            if not text.strip() or "\0" in text:
+                raise ValueError
+            return text
+
+        text_file("entry.lua")
+        text_file("story.ks")
+        manifest = json.loads(text_file("caesura.project.json"))
+        if (not isinstance(manifest, dict) or manifest.get("template") != template
+                or not isinstance(manifest.get("name"), str) or not manifest["name"].strip()
+                or manifest.get("entry", "story.ks") != "story.ks"):
+            raise ValueError
+        return source, inputs, manifest
+    except (OSError, ValueError, RecursionError, BuildError) as error:
+        raise ProjectError("INVALID_TEMPLATE") from error
+
+
+def _publish_project(stage, destination):
+    """Publish siblings in one no-replace rename. POSIX rename can replace empty directories."""
+    _no_output_links(stage)
+    if stage.parent != destination.parent:
+        raise ProjectError("CREATE_FAILED")
+    if os.name == "nt":
+        stage.rename(destination)  # On Windows os.rename refuses existing names.
+        return
+    import ctypes
+    primitives = {"linux": ("renameat2", 1), "darwin": ("renameatx_np", 4)}  # NOREPLACE / EXCL
+    if sys.platform not in primitives:
+        raise ProjectError("CREATE_FAILED")
+    name, flags = primitives[sys.platform]
+    rename = getattr(ctypes.CDLL(None, use_errno=True), name, None)
+    if rename is None:
+        raise ProjectError("CREATE_FAILED")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    parent = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if rename(parent, os.fsencode(stage.name), parent, os.fsencode(destination.name), flags):
+            number = ctypes.get_errno()
+            raise OSError(number, os.strerror(number))
+    finally:
+        os.close(parent)
+
+
+def _studio_folder_id(info):
+    # On Windows Python exposes the long volume ID and file ID. The Node
+    # desktop host uses the 32-bit volume serial and 64-bit file index.
+    dev, ino = info.st_dev, info.st_ino
+    if os.name == "nt":
+        dev &= 0xffffffff
+        ino &= 0xffffffffffffffff
+    return hashlib.sha256(f"{dev}:{ino}".encode("ascii")).hexdigest()
+
+
+def _expect_folder(info, expected):
+    if expected is not None and (not info.st_ino or _studio_folder_id(info) != expected):
+        raise ProjectError("LOCATION_CHANGED")
+
+
+def create_project(name, template, requested, stream, expected_parent=None):
+    _project_name(name, requested)
+    if template not in ("basic", "blank", "showcase"):
+        raise ProjectError("INVALID_TEMPLATE")
+    story = _studio_story(stream, template)
+    parent = _output_directory(requested.parent)
+    destination = parent / name
+    if os.path.lexists(destination):
+        raise ProjectError("PROJECT_EXISTS")
+    original_parent = parent.stat()
+    _expect_folder(original_parent, expected_parent)
+    source, inputs, manifest = _template_inputs(template)
+    if parent.is_relative_to(ROOT / "tools/project_templates"):
+        raise ProjectError("CREATE_FAILED")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    manifest.update(name=name, entry="story.ks", created=now, modified=now)
+    edits = {"caesura.project.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")}
+    if story is not None:
+        edits["story.ks"] = story
+
+    _expect_folder(parent.stat(), expected_parent)
+    stage = _reserve_output_directory(parent, CREATE_PREFIX)
+    identity = stage.stat()
+    try:
+        try:
+            _copy_project(source, stage, inputs)
+        except ExportError as error:
+            raise ProjectError("CREATE_FAILED") from error
+        expected = inputs["project"]
+        for relative, content in edits.items():
+            _no_output_links(stage)
+            replacement = stage / (".new-" + relative)
+            with replacement.open("xb") as file:
+                file.write(content)
+            replacement.replace(stage / relative)
+            expected["files"][relative] = hashlib.sha256(content).hexdigest()
+        _no_output_links(stage)
+        if (not os.path.samestat(parent.stat(), original_parent) or not os.path.samestat(stage.stat(), identity)
+                or _output_tree(stage) != expected):
+            raise ProjectError("CREATE_FAILED")
+        try:
+            _publish_project(stage, destination)
+        except OSError as error:
+            if error.errno in (errno.EEXIST, errno.ENOTEMPTY) or os.path.lexists(destination):
+                raise ProjectError("PROJECT_EXISTS") from error
+            raise
+        return _studio_folder_id(identity)
+    except BaseException:
+        remove_stage(stage, parent, (identity.st_dev, identity.st_ino), CREATE_PREFIX)
+        raise
+
+
+def duplicate_project(source, requested, *, expected_parent=None, expected_source=None):
     project = resolve_project(str(source))
     requested = Path(os.path.abspath(requested))
+    _expect_folder(project.stat(), expected_source)
+    if expected_parent is not None:
+        _expect_folder(_output_directory(requested.parent).stat(), expected_parent)
+        _project_name(requested.name, requested)
     destination = prepare_output(requested.parent, project) / requested.name
     _no_output_links(destination)
-    destination.mkdir()  # Claim a new directory. Existing files and folders are protected.
-    reservation = destination.stat()
+    if os.path.lexists(destination):
+        raise FileExistsError(errno.EEXIST, "The destination already exists.", str(destination))
+    _expect_folder(destination.parent.stat(), expected_parent)
+    stage = _reserve_output_directory(destination.parent, CREATE_PREFIX)
+    reservation = stage.stat()
     try:
-        with tempfile.TemporaryDirectory(prefix=".caesura-studio-copy-", dir=destination.parent) as scratch:
-            inputs = {"project": _output_tree(project, ignore_junk=True),
-                      "project_assets": _output_state(project / "assets")}
-            candidate = freeze_project(project, Path(scratch), inputs)
-            if (_output_tree(project, ignore_junk=True) != inputs["project"]
-                    or _output_state(project / "assets") != inputs["project_assets"]):
-                raise BuildError("The source project changed while making its copy.")
-            _no_output_links(destination)
-            observed = destination.stat()
-            if (observed.st_dev, observed.st_ino) != (reservation.st_dev, reservation.st_ino):
-                raise BuildError("The new project folder changed while preparing the copy.")
-            _publish_outputs([(candidate, destination, {"files": {}, "directories": []})])
+        inputs = {"project": _output_tree(project, ignore_junk=True),
+                  "project_assets": _output_state(project / "assets")}
+        _copy_project(project, stage, inputs)
+        if (_output_tree(project, ignore_junk=True) != inputs["project"]
+                or _output_state(project / "assets") != inputs["project_assets"]):
+            raise BuildError("The source project changed while making its copy.")
+        _expect_folder(project.stat(), expected_source)
+        _expect_folder(destination.parent.stat(), expected_parent)
+        _no_output_links(destination)
+        if not os.path.samestat(stage.stat(), reservation):
+            raise BuildError("The new project folder changed while preparing the copy.")
+        _publish_project(stage, destination)
     except BaseException:
-        try:
-            _no_output_links(destination)
-            observed = destination.stat()
-            if (observed.st_dev, observed.st_ino) == (reservation.st_dev, reservation.st_ino):
-                destination.rmdir()
-        except (OSError, BuildError):
-            pass
+        remove_stage(stage, destination.parent, (reservation.st_dev, reservation.st_ino), CREATE_PREFIX)
         raise
-    return destination
+    return destination if expected_parent is None else _studio_folder_id(reservation)
 
 
 def destination_state(directory, archive, kind):

@@ -49,7 +49,7 @@ async function fixture(t, edit = () => {}) {
       'kag_runner.lua', 'validation_process.py', 'package_game.mjs', 'studio_scene_outline.lua',
       'studio_localization.lua', 'studio_localization.py', 'studio_diagnostics.py', 'sandbox.lua', 'kag.lua',
       'studio_asset_references.py', 'studio_asset_references.lua', 'web_capability_profile.mjs']),
-    templates: await files('engine/tools/project_templates', ['manifest.json',
+    templates: await files('engine/tools/project_templates', ['manifest.json', 'basic/assets/bg/station.png',
       ...['basic', 'blank', 'showcase'].flatMap(name =>
         ['entry.lua', 'story.ks', 'caesura.project.json'].map(file => name + '/' + file))]),
     web, webProfileSha256: web['web/dist/capabilities-build.json'],
@@ -137,6 +137,7 @@ test('component failures keep unrelated tools available and never include filena
   for (const [file, component, impacted] of [
     ['engine/scripts/kag/init.lua', 'scripts', ['native', 'web', 'debug']],
     ['engine/tools/project_templates/basic/story.ks', 'templates', ['native', 'debug']],
+    ['engine/tools/project_templates/basic/assets/bg/station.png', 'templates', ['native', 'debug']],
     ['engine/web/dist/web-assets/app.js', 'web', ['web']],
     ['toolchain/python/lib/python3.12/os.py', 'python', ['native', 'web', 'debug']],
     ['professional/session.cjs', 'debug', ['debug']],

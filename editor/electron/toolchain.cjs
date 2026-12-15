@@ -15,7 +15,7 @@ const requiredScripts = ['caesura.py', 'caesura_build.py', 'studio_export.py', '
   'config.lua', 'kag/init.lua', 'kag_runner.lua', 'studio_preview_layers.lua', 'validation_process.py',
   'studio_scene_outline.lua', 'kag.lua', 'sandbox.lua', 'studio_diagnostics.py', 'studio_localization.lua',
   'studio_localization.py', 'studio_asset_references.lua', 'studio_asset_references.py']
-const requiredTemplates = ['manifest.json', ...['basic', 'blank', 'showcase'].flatMap(name =>
+const requiredTemplates = ['manifest.json', 'basic/assets/bg/station.png', ...['basic', 'blank', 'showcase'].flatMap(name =>
   ['caesura.project.json', 'entry.lua', 'story.ks'].map(file => name + '/' + file))]
 const requiredServices = ['language.cjs', 'kag-service.lua', 'session.cjs', 'debug-model.cjs',
   'debug-expression.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
@@ -229,7 +229,7 @@ async function inspectToolchain({ resources, studioVersion, platform = process.p
     const patterns = {
       scripts: luaOnly ? /\.(lua|dll|so|dylib)$/i : /\.(py[co]?|mjs|js|cjs|lua|ks|pyd|dll|so|dylib)$/i,
       python: /\.(py[co]?|pth|pyd|dll|dylib|so(\.\d+)*|zip)$/i,
-      runtime: /\.(dll|dylib|so(\.\d+)*)$/i, lua: /\.(dll|dylib|so(\.\d+)*)$/i, templates: /\.(json|lua|ks)$/i,
+      runtime: /\.(dll|dylib|so(\.\d+)*)$/i, lua: /\.(dll|dylib|so(\.\d+)*)$/i, templates: /\.(json|lua|ks|png)$/i,
       debug: /./, terminal: /./,
     }
     const pattern = patterns[component]

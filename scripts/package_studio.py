@@ -24,7 +24,7 @@ TOOLCHAIN_SCHEMA = 1
 STUDIO_PROTOCOL = 1
 TOOLCHAIN_FILE = "STUDIO-TOOLCHAIN.json"
 SCRIPT_TYPES = (".py", ".lua", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt")
-TEMPLATE_TYPES = (".json", ".lua", ".ks")
+TEMPLATE_TYPES = (".json", ".lua", ".ks", ".png")
 
 
 @dataclass(frozen=True)
@@ -279,6 +279,10 @@ def verify_author_sources(engine, manifest):
     Only this comparison tolerates Git's CRLF conversion. The manifest and
     runtime always use SHA-256 of the exact staged bytes.
     """
+    def comparable(path):
+        content = path.read_bytes()
+        return content if path.suffix == ".png" else content.replace(b"\r\n", b"\n")
+
     for group, folder, suffixes in (("scripts", "scripts", SCRIPT_TYPES),
                                     ("templates", "tools/project_templates", TEMPLATE_TYPES)):
         source = ROOT / folder
@@ -292,8 +296,7 @@ def verify_author_sources(engine, manifest):
             staged = engine / folder / name
             reference = source / name
             if (name not in names or name not in manifest[group] or reference.is_symlink()
-                    or staged.is_symlink() or reference.read_bytes().replace(b"\r\n", b"\n") !=
-                    staged.read_bytes().replace(b"\r\n", b"\n")):
+                    or staged.is_symlink() or comparable(reference) != comparable(staged)):
                 raise ValueError(f"Installed Studio input does not match this checkout: {folder}/{name}")
 
 
@@ -517,6 +520,7 @@ def check_inputs(engine, python, node, target):
                     "scripts/studio_asset_references.py", "scripts/studio_asset_references.lua",
                     "scripts/studio_localization.py", "scripts/studio_localization.lua", "scripts/studio_diagnostics.py",
                     "scripts/validation_process.py", "tools/project_templates/manifest.json",
+                    "tools/project_templates/basic/assets/bg/station.png",
                     "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt"):
         require_file(engine / reading)
     # Match the three templates offered by GameTasks.createProject, even in native-only packages.

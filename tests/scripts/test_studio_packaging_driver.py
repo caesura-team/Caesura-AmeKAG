@@ -110,6 +110,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 paths.extend(f"tools/project_templates/{template}/{name}"
                              for template in ("blank", "basic", "showcase")
                              for name in ("caesura.project.json", "entry.lua", "story.ks"))
+                paths.append("tools/project_templates/basic/assets/bg/station.png")
                 for name in paths:
                     with self.subTest(missing=name):
                         item = engine / name
@@ -188,7 +189,8 @@ class StudioPackagingDriverTests(unittest.TestCase):
             resources, engine, python, expected = self.packaged_tools(output, target)
             self.seal_payload(resources, target, expected)
             for name in ("scripts/studio_export.py", "scripts/kag/init.lua",
-                         "tools/project_templates/basic/story.ks", "libSDL3.so.1"):
+                         "tools/project_templates/basic/story.ks", "libSDL3.so.1",
+                         "tools/project_templates/basic/assets/bg/station.png"):
                 with self.subTest(component=name), patch("package_studio.subprocess.run") as launch:
                     path = engine / name
                     data = path.read_bytes()
@@ -243,6 +245,15 @@ class StudioPackagingDriverTests(unittest.TestCase):
             export.write_bytes(lf.replace(b"\n", b"\r\n"))
             self.seal_payload(resources, target, expected)
             self.assertEqual(expected["scripts"]["studio_export.py"], sha256(export))
+            art = engine / "tools/project_templates/basic/assets/bg/station.png"
+            raw = art.read_bytes()
+            self.assertEqual(expected["templates"]["basic/assets/bg/station.png"], sha256(art))
+            try:
+                art.write_bytes(raw.replace(b"\r\n", b"\n", 1))
+                with self.assertRaisesRegex(ValueError, "station.png"):
+                    self.seal_payload(resources, target, expected.copy())
+            finally:
+                art.write_bytes(raw)
             export.write_bytes(lf)
             with self.assertRaisesRegex(ValueError, "studio_export.py"):
                 verify_payload(Path(temporary), target, expected, True)
