@@ -49,6 +49,7 @@ constexpr std::size_t MaxAssetChunkBytes = 256 * 1024;
 constexpr std::array AssetKinds = {"bg", "fg", "bgm", "se", "voice"};
 constexpr std::size_t MaxRelativePathBytes = 4096;
 constexpr std::size_t MaxWorkspaceDepth = 64;
+constexpr auto TextTransactionMarker = ".caesura-studio-transaction";
 
 struct Failure : std::runtime_error {
     Failure(const char* value, const char* message) : std::runtime_error(message), code(value) {}
@@ -83,8 +84,15 @@ bool isDocument(const fs::path& path) {
     return extension == ".ks" || extension == ".lua";
 }
 
+bool isTransactionComponent(std::string_view component) {
+    if (!component.starts_with('.')) return false;
+    const auto lower = asciiLower(component);
+    return lower == TextTransactionMarker || lower.starts_with(".caesura-studio-tx-");
+}
+
 bool isPortableComponent(std::string_view component) {
-    if (component.empty() || component.back() == '.' || component.back() == ' ') return false;
+    if (component.empty() || component.back() == '.' || component.back() == ' ' ||
+        isTransactionComponent(component)) return false;
     for (const unsigned char ch : component) {
         if (ch < 32 || std::string_view("\\:\"?*<>|").find(ch) != std::string_view::npos) {
             return false;
@@ -189,6 +197,17 @@ DWORD attributes(const Handle& handle) {
     if (!GetFileInformationByHandle(handle.get(), &info)) openFailed();
     if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) badPath();
     return info.dwFileAttributes;
+}
+
+void rejectTransactionAlias(const fs::path& path) {
+    // A short Windows spelling such as CAESUR~1.KS may alias a recovery
+    // file whose long name was excluded from the visible inventory.
+    if (path.filename().native().find(L'~') == std::wstring::npos) return;
+    WIN32_FIND_DATAW data{};
+    const auto search = FindFirstFileW(path.c_str(), &data);
+    if (search == INVALID_HANDLE_VALUE) openFailed();
+    FindClose(search);
+    if (isTransactionComponent(utf8(fs::path(data.cFileName)))) badPath();
 }
 #endif
 
@@ -311,6 +330,7 @@ public:
         if (!file) openFailed();
         if ((attributes(file) & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
             GetFileType(file.get()) != FILE_TYPE_DISK) badPath();
+        rejectTransactionAlias(path);
 #else
         static_cast<void>(sharedWrite);
         Handle file(::openat(descriptor(), leaf.c_str(),
@@ -515,12 +535,16 @@ public:
 private:
 #if defined(_WIN32)
     void openDirectory(const fs::path& path, bool forCreation = false) {
-        Handle folder(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        // Attribute-only access does not enforce deny-delete sharing on a
+        // Windows directory. Keep the path fixed until publication completes.
+        Handle folder(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE,
                                   nullptr, OPEN_EXISTING,
                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
         if (!folder) openFailed();
         const auto attrs = attributes(folder);
         if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) badPath();
+        rejectTransactionAlias(path);
         if (forCreation) {
             if ((attrs & FILE_ATTRIBUTE_HIDDEN) != 0) badPath();
             // An 8.3 alias may resolve to a hidden or excluded directory.
@@ -982,7 +1006,24 @@ private:
         return Json{{"id", id}, {"error", {{"code", code}, {"message", message}}}}.dump();
     }
 
+    // A second window can begin a batch while an ordinary save is staged
+    // or waiting for a reader. Check both at dispatch and before publishing.
+    // Only the host's recovery service may interpret or remove this marker.
+    void requireWritable(const Directory* parent = nullptr, const fs::path& relative = {}) const {
+        if (m_directory.occupied(TextTransactionMarker)) {
+            throw Failure("TEXT_RECOVERY_REQUIRED", "Review the pending multi-file save before writing.");
+        }
+        const Directory current(m_root);
+        if (current.identity() != m_directory.identity() ||
+            (parent && !relative.empty() && Directory(current, relative).identity() != parent->identity())) {
+            throw Failure("PROJECT_CHANGED", "The selected project directory changed. Reopen the project.");
+        }
+    }
+
     Json dispatch(std::string_view method, const Json& params) {
+        if (method == "document.save" || method == "document.create" || method == "assets.import") {
+            requireWritable();
+        }
         if (method == "workspace.info") return info();
         if (method == "assets.list") return assets();
         if (method == "assets.inspectImport" || method == "assets.inspectSource" || method == "assets.import") {
@@ -1133,7 +1174,11 @@ private:
 
         // A dialog may use a native alias for the containing folder (e.g.
         // /var on macOS). The selected leaf itself is always opened no-follow.
-        const Directory outside(fs::canonical(source.parent_path()));
+        const auto sourceFolder = fs::canonical(source.parent_path());
+        for (const auto& component : sourceFolder) {
+            if (isTransactionComponent(utf8(component))) badPath();
+        }
+        const Directory outside(sourceFolder);
         const auto file = outside.openFile(leaf, false);
         const auto selected = inspectAsset(m_crypto, file, leaf, nullptr, false);
         if (method == "assets.inspectSource") {
@@ -1144,6 +1189,7 @@ private:
         if (copy && (stringArgument(params, "sourceRevision") != selected.stamp ||
                      stringArgument(params, "sourceSha256") != selected.sha256)) assetChanged();
         const bool mustExist = inspect || (reviewed && !copy);
+        if (!inspect) requireWritable();
         const auto assetRoot = mustExist ? Directory(m_directory, "assets", true) : m_directory.ensureChild("assets", true);
         const auto destination = mustExist ? Directory(assetRoot, kind, true) : assetRoot.ensureChild(kind, true);
         std::optional<AssetVersion> existing;
@@ -1171,6 +1217,7 @@ private:
         }
         if (!replace && destination.occupied(target)) collision();
         const fs::path scratch = stagingName();
+        requireWritable(&destination, category);
         StagedFile staged(destination, scratch);
         const auto stagedKey = staged.trackAsset();
         if (!selected.same(inspectAsset(m_crypto, file, leaf, &staged, false))) assetChanged();
@@ -1197,6 +1244,7 @@ private:
             auto backup = scratch;
             backup.replace_extension(".bak");
             if (!matches(scratch, true)) assetChanged();
+            requireWritable();
             destination.replaceAsset(scratch, target, backup, matches);
             // Content is already committed. Do not invite another write if
             // the system was unable to remove a temporary recovery entry.
@@ -1208,6 +1256,7 @@ private:
         } else if (!destination.publishAsset(scratch, target, [&](const Handle& pending) {
             const auto actual = inspectAsset(m_crypto, pending, leaf);
             if (actual.key != stagedKey || actual.sha256 != selected.sha256) assetChanged();
+            requireWritable(&destination, category);
         })) collision();
         return result;
     }
@@ -1275,6 +1324,7 @@ private:
 
         Json result = {{"path", path}, {"text", text}, {"revision", revision(m_crypto, text)}};
         const auto publish = [&](const Directory& folder) {
+            requireWritable(&folder, relative.parent_path());
             StagedFile staged(folder, stagingName());
             if (!staged.append(text) || !staged.finish()) {
                 throw Failure("WRITE_FAILED", "The new script could not be written.");
@@ -1301,6 +1351,7 @@ private:
                     throw Failure("ENTRY_WOULD_CHANGE", "The new filename would change the project entry.");
                 }
             }
+            requireWritable(&folder, relative.parent_path());
             if (!staged.publishNew(relative.filename())) {
                 throw Failure("DOCUMENT_EXISTS", "A project file with this name already exists.");
             }
@@ -1309,6 +1360,7 @@ private:
         if (parent == fs::path("assets") / "script") {
             // Empty templates lack the canonical destination of [call] and
             // [jump]. Keep both parent handles alive through publication.
+            requireWritable();
             const auto assets = m_directory.ensureChild("assets", true);
             const auto scripts = assets.ensureChild("script", true);
             publish(scripts);
@@ -1347,11 +1399,13 @@ private:
         checkRevision(current);
 
         const auto publish = [&] {
+            requireWritable(&folder, relative.parent_path());
             StagedFile staged(folder, stagingName());
             if (!staged.append(text) || !staged.finish(current.info.permissions)) {
                 throw Failure("WRITE_FAILED", "The staged document could not be written.");
             }
             checkRevision(readFile(folder, leaf));
+            requireWritable(&folder, relative.parent_path());
             return staged.publish(leaf);
         };
         auto outcome = publish();

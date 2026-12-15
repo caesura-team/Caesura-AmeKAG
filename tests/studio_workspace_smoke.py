@@ -69,7 +69,7 @@ class StudioWorkspaceTest(unittest.TestCase):
         close.argtypes = (wintypes.HANDLE,)
         close.restype = wintypes.BOOL
 
-        for competing in (False, True):
+        for competing in ("none", "external", "transaction"):
             with self.subTest(competing=competing), ThreadPoolExecutor(max_workers=1) as pool:
                 self.story.write_bytes(self.text.encode("utf-8"))
                 # Wait for the actual staging path, not a guess about engine startup time.
@@ -80,12 +80,17 @@ class StudioWorkspaceTest(unittest.TestCase):
                         pending = pool.submit(self.requests, ("document.save", params))
                         self.assertEqual(wait(notice, 5000), 0)
                         time.sleep(0.035)
-                        if competing:
+                        if competing == "external":
                             self.story.write_bytes(b"external revision")
+                        if competing == "transaction":
+                            (self.root / ".caesura-studio-transaction").mkdir()
                     reply, = pending.result(timeout=10)
                 finally:
                     close(notice)
-                if competing:
+                if competing == "transaction":
+                    self.assertEqual(reply.get("error", {}).get("code"), "TEXT_RECOVERY_REQUIRED", reply)
+                    self.assertEqual(self.story.read_bytes(), self.text.encode("utf-8"))
+                elif competing == "external":
                     self.assertEqual(reply.get("error", {}).get("code"), "REVISION_CONFLICT", reply)
                     self.assertEqual(self.story.read_bytes(), b"external revision")
                 else:
@@ -127,6 +132,107 @@ class StudioWorkspaceTest(unittest.TestCase):
         replies = [json.loads(line) for line in proc.stdout.splitlines()]
         self.assertEqual([reply["id"] for reply in replies], list(range(len(requests))))
         return replies
+
+    def test_live_workspace_pins_or_rechecks_the_selected_directory(self):
+        # Opening another process and waiting for workspace.info guarantees
+        # the worker already owns the original root, without timing sleeps.
+        moved = self.work / "moved"
+        with subprocess.Popen([str(ENGINE), "--studio-workspace", str(self.root)], cwd=self.work,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as proc, ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                def request(method, params):
+                    wire = json.dumps({"id": 1, "method": method, "params": params}) + "\n"
+                    proc.stdin.write(wire.encode("utf-8"))
+                    proc.stdin.flush()
+                    return json.loads(pool.submit(proc.stdout.readline).result(timeout=10))
+
+                self.assertEqual(request("workspace.info", {})["result"]["entry"], "scenes/第二幕.ks")
+                if os.name == "nt":
+                    # Attribute access alone does not deny a Windows rename.
+                    with self.assertRaises(PermissionError):
+                        self.root.rename(moved)
+                    self.assertEqual(request("document.read", {"path": "story.ks"})["result"]["text"], "")
+                else:
+                    self.root.rename(moved)
+                    self.root.mkdir()
+                    (self.root / "story.ks").write_bytes(b"other project")
+                    reply = request("document.save", {"path": "story.ks", "text": "bad",
+                                                      "expectedRevision": digest("")})
+                    self.assertEqual(reply.get("error", {}).get("code"), "PROJECT_CHANGED", reply)
+                    self.assertEqual((moved / "story.ks").read_bytes(), b"")
+                    self.assertEqual((self.root / "story.ks").read_bytes(), b"other project")
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                    raise
+        if os.name == "nt":
+            self.root.rename(moved)  # the directory was released at shutdown
+            self.assertEqual((moved / "story.ks").read_bytes(), b"")
+
+    def test_unknown_transaction_marker_is_kept_read_only(self):
+        marker = self.root / ".caesura-studio-transaction"
+        marker.write_bytes(b"unknown")
+        self.check_pending_transaction()
+        self.assertEqual(marker.read_bytes(), b"unknown")
+
+    def test_pending_text_transaction_blocks_writes_but_keeps_ordinary_reads(self):
+        marker = self.root / ".caesura-studio-transaction"
+        marker.mkdir()
+        (marker / "journal.json").write_bytes(b"unverified")
+        self.check_pending_transaction()
+        self.assertEqual((marker / "journal.json").read_bytes(), b"unverified")
+
+    def check_pending_transaction(self):
+        source = self.work / "picture.png"
+        source.write_bytes(b"\x89PNG\r\n\x1a\npayload")
+        info, read, inspected, save, create, imported = self.requests(
+            ("workspace.info", {}),
+            ("document.read", {"path": "scenes/第二幕.ks"}),
+            ("assets.inspectSource", {"source": str(source), "kind": "bg"}),
+            ("document.save", {"path": "scenes/第二幕.ks", "text": "bad",
+                               "expectedRevision": digest(self.text)}),
+            ("document.create", {"path": "assets/script/new.ks", "text": "bad"}),
+            ("assets.import", {"source": str(source), "kind": "bg"}))
+        self.assertEqual(info["result"]["entry"], "scenes/第二幕.ks")
+        self.assertEqual(read["result"]["text"], self.text)
+        self.assertEqual(inspected["result"]["sourceSha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+        self.assertEqual([r.get("error", {}).get("code") for r in (save, create, imported)],
+                         ["TEXT_RECOVERY_REQUIRED"] * 3)
+        self.assertFalse((self.root / "assets").exists())
+        self.assertEqual(self.story.read_bytes(), self.text.encode("utf-8"))
+
+    def test_transaction_paths_are_not_documents_or_assets_even_when_named_like_media(self):
+        scripts = ["scenes/.CAESURA-STUDIO-TX-fake.lua", "scenes/.caesura-studio-transaction/backup.ks"]
+        pictures = ["assets/bg/.caesura-studio-tx-1.png", "assets/bg/.caesura-studio-transaction/file.png"]
+        for name in scripts + pictures:
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b"private")
+        (self.root / "scenes/.legacy.ks").write_bytes(b"ordinary legacy script")
+        info, assets, *blocked = self.requests(
+            ("workspace.info", {}), ("assets.list", {}),
+            *(("document.read", {"path": name}) for name in scripts),
+            *(("document.save", {"path": name, "expectedRevision": digest("private"), "text": "bad"})
+              for name in scripts),
+            *(("assets.read", {"path": name, "offset": 0, "length": 5}) for name in pictures))
+        self.assertEqual(info["result"]["documents"],
+                         ["broken.ks", "scenes/.legacy.ks", "scenes/第二幕.ks", "story.ks"])
+        self.assertEqual(assets["result"]["assets"], [])
+        self.assertEqual([r.get("error", {}).get("code") for r in blocked], ["INVALID_PATH"] * len(blocked))
+        for name in scripts + pictures:
+            self.assertEqual((self.root / name).read_bytes(), b"private")
+        marker = self.root / ".caesura-studio-transaction"
+        marker.mkdir()
+        (marker / "recovery.ks").write_bytes(b"private")
+        info, rejected = self.requests(("workspace.info", {}),
+                                       ("document.read", {"path": ".caesura-studio-transaction/recovery.ks"}))
+        self.assertNotIn(".caesura-studio-transaction/recovery.ks", info["result"]["documents"])
+        self.assertEqual(rejected["error"]["code"], "INVALID_PATH")
 
     def test_recovery_copy_preserves_legacy_and_explicit_entries(self):
         manifest = self.root / "caesura.project.json"
