@@ -35,6 +35,8 @@ function explanation({ code, message, action }: OperationIssue) {
       return '请先在工程中创建 .ks 剧本，或打开包含入口剧本的工程。'
     case 'INVALID_OUTPUT':
       return '请选择工程和 Studio 安装目录之外的可写文件夹。'
+    case 'OUTPUT_NOT_WRITABLE':
+      return '无法写入这个目录。请选择有写入权限的文件夹，或检查已有游戏包是否正被其他程序使用。'
     case 'INPUT_CHANGED':
       return '导出期间工程或工具发生了变化。请确认磁盘上的文件已保存，再重新导出。'
     case 'PROFILE_WRITE_FAILED':
@@ -42,7 +44,7 @@ function explanation({ code, message, action }: OperationIssue) {
     case 'CONNECTION_LOST':
       return '无法连接 Studio 服务。请先保留当前文稿，再重试。'
   }
-  if (/^(EACCES|EPERM|EROFS|OUTPUT_NOT_WRITABLE)$/.test(code) ||
+  if (/^(EACCES|EPERM|EROFS)$/.test(code) ||
       /\[(?:WinError 5|Errno (?:13|30))\]|\b(?:EACCES|EPERM|EROFS)\b/i.test(message)) {
     if (exporting) return '文件访问被拒绝。请检查素材的读取权限，并选择有写入权限的导出目录。'
     return '文件访问被拒绝。请检查文件的读取权限和目标目录的写入权限。'

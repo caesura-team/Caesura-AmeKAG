@@ -1,0 +1,141 @@
+"""Exercise Studio output creation and transaction rollback in private directories."""
+import errno
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import caesura_build as build  # noqa: E402
+import studio_export as export  # noqa: E402
+
+
+def exercise(root, fault):
+    """Inject one mkdir boundary in a child, without editing ACLs or tempfile globals."""
+    output = root / "output"
+    attempts = []
+
+    def audit(event, args):
+        if event == "subprocess.Popen":
+            raise AssertionError("The packager must not start after a failed reservation")
+        if event != "os.mkdir":
+            return
+        path = Path(args[0])
+        if path.parent != output or path in attempts:
+            return
+        if fault.startswith("backup") and not path.name.startswith(".second.previous-"):
+            return
+        attempts.append(path)
+        print("attempt", path.name, file=sys.stderr)
+        if len(attempts) > 8:
+            raise AssertionError("Unbounded output directory retry")
+        if fault == "collision" or fault == "exhausted":
+            if fault == "exhausted" or len(attempts) == 1:
+                path.mkdir()
+                (path / "note").write_bytes(b"belongs to another job")
+            return
+        if fault == "read-only":
+            raise OSError(errno.EROFS, "read-only output", str(path))
+        raise PermissionError(errno.EACCES, "access denied", str(path))
+
+    sys.addaudithook(audit)
+    if fault in ("stage", "read-only"):
+        # Only input hashing is reached. No external interpreter is executed.
+        os.environ["CAESURA_LUA"] = os.environ["CAESURA_NODE"] = sys.executable
+        sys.argv = ["studio_export.py", "--project", str(root / "project"), "--entry", "story.ks",
+                    "--target", "web", "--output", str(output)]
+        return export.main()
+
+    items = [(root / name, output / name, build._output_state(output / name))
+             for name in ("first", "second")]
+    try:
+        build._publish_outputs(items)
+    except PermissionError:
+        if fault != "backup":
+            raise
+    except FileExistsError:
+        if fault != "exhausted":
+            raise
+    return 0
+
+
+class StudioExportStageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="studio-export-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve(strict=True)
+        self.output = self.root / "output"
+        self.output.mkdir()
+        (self.root / "project").mkdir()
+        (self.root / "project/story.ks").write_bytes(b"[end]")
+        for name in ("first", "second"):
+            (self.root / name).write_bytes(b"new")
+            (self.output / name).write_bytes(b"previous")
+
+    def probe(self, fault, returncode=0):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()),
+             "--probe", str(self.root), fault],
+            cwd=self.root, capture_output=True, input="continue\n", text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(result.returncode, returncode, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr, result.stderr)
+        return result
+
+    def assert_preserved(self):
+        for name in ("first", "second"):
+            self.assertEqual((self.root / name).read_bytes(), b"new")
+            self.assertEqual((self.output / name).read_bytes(), b"previous")
+
+    def test_denied_stage_is_reported_once_before_running_packager(self):
+        for fault in ("stage", "read-only"):
+            with self.subTest(fault=fault):
+                result = self.probe(fault, 1)
+                self.assertEqual(result.stderr.count("attempt "), 1)
+                reply = json.loads(result.stdout.splitlines()[-1])
+                self.assertEqual((reply["event"], reply["code"]), ("error", "OUTPUT_NOT_WRITABLE"))
+                self.assert_preserved()
+                self.assertEqual(sorted(p.name for p in self.output.iterdir()), ["first", "second"])
+
+    def test_denied_second_backup_rolls_back_first_output(self):
+        result = self.probe("backup")
+        self.assertEqual(result.stderr.count("attempt "), 1)
+        self.assert_preserved()
+        self.assertEqual(sorted(p.name for p in self.output.iterdir()), ["first", "second"])
+
+    def test_real_name_collision_retries_without_touching_foreign_data(self):
+        result = self.probe("collision")
+        self.assertEqual(result.stderr.count("attempt "), 3)
+        for name in ("first", "second"):
+            self.assertEqual((self.output / name).read_bytes(), b"new")
+        foreign, = self.output.glob(".first.previous-*")
+        self.assertEqual((foreign / "note").read_bytes(), b"belongs to another job")
+
+    def test_repeated_name_collisions_have_a_small_limit(self):
+        result = self.probe("exhausted")
+        count = result.stderr.count("attempt ")
+        self.assertTrue(1 < count <= 8)
+        self.assert_preserved()
+        self.assertEqual(len(list(self.output.glob(".first.previous-*/note"))), count)
+
+    def test_reservation_refuses_redirected_parent(self):
+        alias = self.root / "redirect"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(self.output), str(alias))
+            self.addCleanup(alias.rmdir)
+        else:
+            alias.symlink_to(self.output, target_is_directory=True)
+        with self.assertRaises(build.BuildError):
+            build._reserve_output_directory(alias, export.STAGE_PREFIX)
+        self.assert_preserved()
+        self.assertEqual(sorted(p.name for p in self.output.iterdir()), ["first", "second"])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--probe":
+        sys.exit(exercise(Path(sys.argv[2]), sys.argv[3]))
+    unittest.main()

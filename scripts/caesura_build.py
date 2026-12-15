@@ -46,11 +46,13 @@ io.open — a game placed anywhere else cannot perform cross-scene [jump] at run
 """
 
 import datetime
+import errno
 import hashlib
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -282,6 +284,24 @@ def _prepare_zip(path: Path):
     return state, receipt_state
 
 
+def _reserve_output_directory(parent: Path, prefix: str) -> Path:
+    """Claim one private sibling. A writable flag does not prove Windows ACL access."""
+    for _ in range(8):
+        _no_output_links(parent)
+        candidate = parent / (prefix + secrets.token_urlsafe(6))
+        try:
+            candidate.mkdir(mode=0o700)
+        except (FileExistsError, PermissionError) as error:
+            # Windows can also report access denied for an existing name.
+            # Never retry based on os.access(parent, W_OK) alone.
+            if (isinstance(error, FileExistsError) or os.name == "nt") and os.path.lexists(candidate):
+                continue
+            raise
+        _no_output_links(candidate)
+        return candidate
+    raise FileExistsError(errno.EEXIST, "Could not reserve a unique output directory", str(parent))
+
+
 def _publish_outputs(items, *, no_clobber_files=False) -> None:
     """Promote only complete candidates; restore earlier names on ordinary I/O failure.
 
@@ -298,7 +318,7 @@ def _publish_outputs(items, *, no_clobber_files=False) -> None:
         for index, (source, destination, expected) in enumerate(items):
             destination.parent.mkdir(parents=True, exist_ok=True)
             if expected is not None:
-                container = Path(tempfile.mkdtemp(prefix="." + destination.name + ".previous-", dir=destination.parent))
+                container = _reserve_output_directory(destination.parent, "." + destination.name + ".previous-")
                 backup = container / "previous"
                 try:
                     destination.rename(backup)

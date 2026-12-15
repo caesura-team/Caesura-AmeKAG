@@ -115,7 +115,8 @@ describe('Studio workbench', () => {
 
   it.each(['web', 'windows', 'native'] as const)('keeps the %s export target and asks for a writable location', async target => {
     const failed = { jobId: 'broken', phase: 'failed', target, output: 'E:/只读目录', log: '诊断记录', cancellable: false,
-      error: { code: 'EXPORT_FAILED', message: '[WinError 5] Access is denied' } } satisfies StudioExportJob
+      error: target === 'windows' ? { code: 'OUTPUT_NOT_WRITABLE', message: '目标不可用' }
+        : { code: 'EXPORT_FAILED', message: '[WinError 5] Access is denied' } } satisfies StudioExportJob
     const startExport = vi.fn<NonNullable<StudioBridge['startExport']>>()
       .mockResolvedValueOnce(ok(failed)).mockResolvedValueOnce(ok(null))
     const host = target === 'native' ? 'darwin' : 'win32'

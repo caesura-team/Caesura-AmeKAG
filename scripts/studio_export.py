@@ -2,6 +2,7 @@
 """Cooperate with Studio across safe gates, then promote verified game outputs."""
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from caesura_build import (  # noqa: E402
     ROOT, BuildError, _file_sha256, _no_output_links, _output_state, _output_tree,
-    _prepare_out, _prepare_zip, _publish_outputs, _zip_receipt, find_engine,
+    _prepare_out, _prepare_zip, _publish_outputs, _reserve_output_directory, _zip_receipt, find_engine,
     find_lua, find_node, resolve_project, runtime_libs,
 )
 
@@ -27,6 +28,12 @@ class ExportError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
         self.code = code
+
+
+def output_error(error, fallback="EXPORT_FAILED"):
+    if isinstance(error, PermissionError) or getattr(error, "errno", None) == errno.EROFS:
+        return ExportError("OUTPUT_NOT_WRITABLE", str(error))
+    return ExportError(fallback, str(error))
 
 
 def send(event, **fields):
@@ -178,7 +185,10 @@ def run_export(args):
         raise ExportError("TARGET_UNSUPPORTED", "Windows export requires the Windows author package.")
     project = resolve_project(str(args.project))
     engine = find_engine(str(args.engine) if args.engine else None) if args.target != "web" else None
-    output = prepare_output(args.output, project)
+    try:
+        output = prepare_output(args.output, project)
+    except OSError as error:
+        raise output_error(error) from error
     stem = project.name
     is_web = args.target == "web"
     folder_name = stem + ("-web" if is_web else "-game")
@@ -192,8 +202,11 @@ def run_export(args):
     inputs = snapshot_inputs(project, engine, args.target)
 
     checkpoint("building")
-    stage = Path(tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=output))
-    stat = stage.stat()
+    try:
+        stage = _reserve_output_directory(output, STAGE_PREFIX)
+        stat = stage.stat()
+    except OSError as error:
+        raise output_error(error) from error
     stage_identity = stat.st_dev, stat.st_ino
 
     try:
@@ -233,7 +246,7 @@ def run_export(args):
                 )
             ])
         except (BuildError, OSError) as error:
-            raise ExportError("PUBLISH_FAILED", str(error)) from error
+            raise output_error(error, "PUBLISH_FAILED") from error
         return result
     finally:
         remove_stage(stage, output, stage_identity)
