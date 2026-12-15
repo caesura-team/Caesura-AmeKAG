@@ -2,6 +2,15 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('caesuraStudio', {
   authorPlatform: process.platform,
+  readIdentity: id => ipcRenderer.invoke('studio:read-identity',id),
+  planIdentity: (id,input) => ipcRenderer.invoke('studio:plan-identity',id,input),
+  applyIdentity: (id,token) => ipcRenderer.invoke('studio:apply-identity',id,token),
+  distributionOptions: id => ipcRenderer.invoke('studio:distribution-options',id),
+  chooseInstallerTools: id => ipcRenderer.invoke('studio:choose-installer-tools',id),
+  chooseInstallerIcon: (id,reset) => ipcRenderer.invoke('studio:choose-installer-icon',id,reset),
+  buildInstaller: (id,jobId) => ipcRenderer.invoke('studio:build-installer',id,jobId),
+  buildMobileProject: (id,jobId,platform,number) => ipcRenderer.invoke('studio:build-mobile-project',id,jobId,platform,number),
+  showInstaller: (id,jobId,platform) => ipcRenderer.invoke('studio:show-installer',id,jobId,platform),
   ...(process.argv.includes('--studio-terminal') && {
     terminal: (id, input) => ipcRenderer.invoke('studio:terminal', id, input),
     onTerminalEvent: callback => {
@@ -11,8 +20,12 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
     },
   }),
   sourceControl: (id, input) => ipcRenderer.invoke('studio:source-control', id, input),
+  saveHandoff: (id,report) => ipcRenderer.invoke('studio:save-handoff',id,report),
   languageQuery: (id, input) => ipcRenderer.invoke('studio:language-query', id, input),
   cancelIndex: id => ipcRenderer.invoke('studio:cancel-index', id),
+  exploreRoutes: (id,input) => ipcRenderer.invoke('studio:explore-routes',id,input),
+  cancelRoutes: id => ipcRenderer.invoke('studio:cancel-routes',id),
+  inspections: (id,command) => ipcRenderer.invoke('studio:inspections',id,command),
   debugStart: (id, runId, options) => ipcRenderer.invoke('studio:debug-start', id, runId, options),
   debugCommand: (id, runId, input) => ipcRenderer.invoke('studio:debug-command', id, runId, input),
   onDebugEvent: callback => {

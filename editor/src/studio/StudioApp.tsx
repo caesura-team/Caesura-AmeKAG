@@ -26,6 +26,11 @@ import { QuickAccess, type QuickMode, type StudioCommand } from './QuickAccess'
 import { TranslationView } from './TranslationView'
 import { SceneComposer } from './SceneComposer'
 import { StoryGraphView } from './StoryGraphView'
+import { CastPanel } from './cast/CastPanel'
+import { SkinPanel } from './skin/SkinPanel'
+import { InspectionsPanel } from './inspections/InspectionsPanel'
+import { RoutePanel } from './routes/RoutePanel'
+import { BuildCenter } from './BuildCenter'
 import { ProjectSymbols } from './navigation/ProjectSymbols'
 import { useStoryIndex } from './navigation/useStoryIndex'
 import { EditReview } from './navigation/EditReview'
@@ -148,6 +153,11 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
       options={{
         ariaLabel: '剧本文本',
         readOnly,
+        // A late word suggestion must not replace the last line when a
+        // writer presses Enter. KAG suggestions remain available via Tab.
+        ...(path.toLowerCase().endsWith('.ks')
+          ? {acceptSuggestionOnEnter:'off' as const,wordBasedSuggestions:'off' as const}
+          : {acceptSuggestionOnEnter:'on' as const,wordBasedSuggestions:'matchingDocuments' as const}),
         fontFamily: "'Caesura Studio CJK', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace",
         fontSize: 15,
         glyphMargin: debug.supported && path.toLowerCase().endsWith('.ks'),
@@ -175,6 +185,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const [newScript, setNewScript] = useState(false)
   const [replaceFocus, setReplaceFocus] = useState(0)
   const [showGraph, setShowGraph] = useState(false)
+  const [showCast,setShowCast] = useState(false)
+  const [showSkin,setShowSkin] = useState(false)
+  const [showRoutes,setShowRoutes] = useState(false)
+  const [showInspections,setShowInspections] = useState(false)
+  const [showBuild,setShowBuild] = useState(false)
   const [symbolsOpen,setSymbolsOpen] = useState(false)
   const [symbol,setSymbol] = useState<Target>()
   const [showFrame, setShowFrame] = useState(false)
@@ -288,7 +303,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     composerVisible: preferred.composerVisible && (!oneSide || side === 'right'),
   }
   const stageVisible = !oneSide || side === 'right'
-  const modal = creating || inspecting || newScript || showFrame || showGraph || symbolsOpen || !!edits.review || showProblems || showTranslation || !!switchRequest ||
+  const modal = creating || inspecting || newScript || showFrame || showGraph || showCast || showBuild || showSkin ||
+    showRoutes || showInspections ||
+    symbolsOpen || !!edits.review || showProblems || showTranslation || !!switchRequest ||
     !!debug.savePrompt || !!debug.writeback || !!debug.editingPoint
   const canSave = !busy && !project?.recovery?.blocked && !!active && dirty(active) && !active.draft && !active.conflict && !active.checkingDisk
   const fileBlocked = busy || !!state.reading
@@ -421,7 +438,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   if (project) {
     if (edits.undo) commands.push({ id:'undo-group',label:'撤销整组',group:'编辑',disabled:edits.disabled,run:() => edits.replay('undo') })
     if (edits.redo) commands.push({ id:'redo-group',label:'重做整组',group:'编辑',disabled:edits.disabled,run:() => edits.replay('redo') })
-    if (edits.selected && bridge.saveBatch) commands.push({ id:'save-group',label:'保存整组',group:'编辑',
+    if (edits.selected && bridge.saveBatch && state.pendingGroups?.some(row => row.id===edits.selected?.id)) commands.push({ id:'save-group',label:'保存整组',group:'编辑',
       disabled:edits.disabled || !state.files.some(file => dirty(file) && edits.selected!.files.some(row => row.path === file.saved.path)),
       run:() => void workspace.saveGroup(edits.selected!) })
     const point = (edit: boolean, inline = false) => {
@@ -475,6 +492,16 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     )
     if (storyIndex.supported) commands.push({ id:'project-symbols',label:'工程导航',group:'剧情',shortcut:modifier + 'T',
       disabled:fileBlocked,run:() => {setSymbol(undefined);setSymbolsOpen(true)} })
+    if (storyIndex.supported) commands.push({id:'cast',label:'角色与台词',group:'剧情',disabled:edits.disabled,
+      run:() => setShowCast(true)})
+    if (storyIndex.supported) commands.push({id:'skin',label:'游戏界面',group:'剧情',disabled:edits.disabled,
+      run:() => setShowSkin(true)})
+    if (bridge.exploreRoutes && bridge.cancelRoutes) commands.push({id:'routes',label:'路线探索',group:'核验',
+      disabled:!canRun || !project.entry,run:()=>setShowRoutes(true)})
+    if (bridge.inspections) commands.push({id:'inspections',label:'检查插件',group:'核验',
+      disabled:fileBlocked,run:()=>setShowInspections(true)})
+    if (managedExport && bridge.readIdentity) commands.push({id:'build-center',label:'构建中心',group:'导出',
+      disabled:fileBlocked && !state.exportJob,run:() => setShowBuild(true)})
     if (bridge.sceneBoundaries) commands.push({ id: 'graph', label: '剧情图', group: '剧情', disabled: busy, run: () => {
       setSymbol(undefined);setShowGraph(true)
     } })
@@ -590,6 +617,15 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         : command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
       onClick={command.run}>{command.label}</button>
   }
+  const exportProgress = state.exportJob && (
+    <ExportProgress job={state.exportJob} statusError={state.exportStatusError} actionError={state.exportActionError}
+      canRetry={state.exportJob.target === 'web' ? canExportWeb : canPreview} onDismiss={workspace.dismissFailedExport}
+      onRetry={() => void workspace.runProject(state.exportJob?.target === 'web' ? 'export-web' : 'export-windows')}
+      cancelling={!!state.exportCancelPending} onCancel={bridge.cancelExport ? () => void workspace.cancelExport() : undefined}
+      onShow={bridge.showExport ? () => void workspace.showExport() : undefined} />
+  )
+  const buildBlocked = debug.started || previewActive ? '请先停止调试和预览。' : state.projectError?.message ??
+    (state.files.some(f => f.conflict || f.draft || f.checkingDisk) ? '有草稿或冲突尚未处理，请回到编辑器核对。' : undefined)
   return (
     <main className="studio-app" aria-label="Caesura Studio" data-appearance={appearance} data-debug={debug.view.phase}>
       {project && <header className="studio-top">
@@ -612,10 +648,11 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
         {project && <nav className="studio-toolbar" aria-label="工程操作">
           <div className="studio-action-group">{action('save', 'studio-primary')}{action('save-all')}</div>
-          <div className="studio-action-group">{action('project-symbols')}{action('graph')}{action('problems')}{action('translation')}</div>
+          <div className="studio-action-group">{action('project-symbols')}{action('graph')}{action('cast')}{action('skin')}{action('translation')}</div>
+          <div className="studio-action-group">{action('problems')}{action('routes')}{action('inspections')}</div>
           {debug.supported && <DebugControls debug={debug} commands={commands} />}
           <div className="studio-action-group">{action(previewActive && bridge.previewStop ? 'stop-preview' : 'preview')}{action('frame')}</div>
-          <div className="studio-action-group">{action('export-native')}{action('export-web')}</div>
+          <div className="studio-action-group">{action('build-center')}{action('export-native')}{action('export-web')}</div>
           <div className="studio-action-group studio-project-actions">{action('duplicate')}{action('close')}</div>
         </nav>}
       </header>}
@@ -626,19 +663,19 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             'export-web': '正在导出 Web 游戏…', 'export-windows': '正在导出桌面游戏…' }[state.projectOperation]}
         </div>
       )}
-      {state.exportJob && (
-        <ExportProgress job={state.exportJob} statusError={state.exportStatusError} actionError={state.exportActionError}
-          canRetry={state.exportJob.target === 'web' ? canExportWeb : canPreview} onDismiss={workspace.dismissFailedExport}
-          onRetry={() => void workspace.runProject(state.exportJob?.target === 'web' ? 'export-web' : 'export-windows')}
-          cancelling={!!state.exportCancelPending} onCancel={bridge.cancelExport ? () => void workspace.cancelExport() : undefined}
-          onShow={bridge.showExport ? () => void workspace.showExport() : undefined} />
-      )}
+      {!showBuild && exportProgress}
       {project?.recovery && <div className="studio-message studio-warning" role={project.recovery.blocked ? 'alert' : 'status'}>
         {project.recovery.blocked && <strong>只读恢复</strong>} {project.recovery.message}
       </div>}
       {edits.pending && <div className="studio-message" role="status">正在索引工程，完成后继续{edits.pending === 'f2' ? '重命名' : '定位'}。按 Esc 取消。</div>}
       {edits.error && <div className="studio-message studio-error" role="alert">
         {edits.error} <button type="button" onClick={() => edits.notify('')}>关闭提示</button>
+      </div>}
+      {workspace.relatedDrafts.length>0 && project && <div className="studio-message studio-warning" role="status">
+        <span>还有 {workspace.relatedDrafts.length} 份同组文稿待核对 · {workspace.relatedDrafts[0]}</span>
+        {project.documents.includes(workspace.relatedDrafts[0]) ?
+          <button type="button" disabled={fileBlocked} onClick={()=>navigateFile(workspace.relatedDrafts[0])}>打开下一份关联文稿</button> :
+          <span>找不到关联文件，请先恢复到原位置。</span>}
       </div>}
       {edits.selected && !debug.started && <div className="studio-message studio-batch-actions">
         <span>{edits.selected.title} · {edits.selected.files.length} 份文稿</span>
@@ -688,6 +725,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             {navigator === 'debug' && <DebugSidebar debug={debug} canStart={!fileBlocked && !!project.entry && canDebug} />}
             {navigator === 'scm' && layout.navigatorVisible && <SourceControlView key={project.sessionId}
               project={project} bridge={bridge} busy={fileBlocked || debug.started}
+              index={storyIndex} onPropose={edits.propose}
               dirtyPaths={new Set(state.files.filter(file => dirty(file) || file.draft || file.conflict).map(file => file.saved.path))}
               onNavigate={navigateFile} />}
             <aside className="studio-files" aria-label="工程剧本" hidden={navigator !== 'files'}>
@@ -804,8 +842,10 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           {hasComposer && active && documentPath && (
             <div className="studio-composer-dock" id="studio-composer-dock" hidden={!layout.composerVisible}>
             <SceneComposer key={project.sessionId + '/' + documentPath} bridge={bridge}
+              performanceBlocked={storyIndex.supported && !storyIndex.view ? storyIndex.error ?? '正在索引剧本，完成后可预览修改。' : undefined}
+              onPropose={storyIndex.supported ? edits.propose : undefined}
               sessionId={project.sessionId} path={documentPath} source={displaySource(active.text)}
-              disabled={busy || !!active.draft || !!active.conflict}
+              disabled={busy || !!project.recovery?.blocked || !!active.draft || !!active.conflict}
               onInsert={sourceEditor.insert} onChangeSource={sourceEditor.change} onNavigate={sourceEditor.navigate}
               projectDocuments={project.documents} savedForAssetChange={canRun && !state.projectError && !previewActive}
               onNavigateReference={sourceEditor.navigateLine} renameAsset={bridge.assetRename ? workspace.renameAsset : undefined} />
@@ -836,6 +876,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
 
       {showTranslation && project && bridge.localizeLint && (
         <TranslationView key={project.sessionId} bridge={bridge} sessionId={project.sessionId}
+          project={project} index={storyIndex}
+          onPropose={(title,changes) => { edits.propose(title,changes);setShowTranslation(false) }}
+          onNavigate={(path,source,start) => {setShowTranslation(false);void sourceEditor.navigate(path,source,start)}}
           onClose={() => setShowTranslation(false)} />
       )}
       {showProblems && project && bridge.checkProject && (
@@ -860,6 +903,30 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           }}
           onClose={() => setShowFrame(false)} />
       )}
+      {showRoutes && project && <RoutePanel key={project.sessionId} bridge={bridge} project={project} saved={canRun}
+        onClose={()=>setShowRoutes(false)}
+        onNavigate={(path,source,offset)=>{setShowRoutes(false);void sourceEditor.navigate(path,source,offset)}}/>}
+      {showInspections && project && <InspectionsPanel bridge={bridge} project={project}
+        document={active ? {path:active.saved.path,text:displaySource(active.text)} : undefined}
+        onClose={()=>setShowInspections(false)}
+        onReveal={(path,line,column)=>{setShowInspections(false);void sourceEditor.navigateLine(path,line,column)}}/>}
+      {showSkin && project && <SkinPanel key={project.sessionId} bridge={bridge} project={project} index={storyIndex}
+        onClose={() => setShowSkin(false)}
+        onPropose={(title,changes) => { edits.propose(title,changes);setShowSkin(false) }}
+        onNavigate={(path,source,start) => {setShowSkin(false);void sourceEditor.navigate(path,source,start)}}/>}
+      {showCast && project && <CastPanel key={project.sessionId} bridge={bridge} project={project} index={storyIndex}
+        activePath={documentPath} onClose={() => setShowCast(false)}
+        onPropose={(title,changes) => { edits.propose(title,changes);setShowCast(false) }}
+        onNavigate={(path,source,start) => {setShowCast(false);void sourceEditor.navigate(path,source,start)}}/>}
+      {showBuild && project && <BuildCenter key={project.sessionId} bridge={bridge} project={project} tools={tools}
+        blocked={buildBlocked} dirty={state.files.filter(dirty).length} busy={busy} onSave={() => void saveAll()} job={state.exportJob}
+        onBuild={target => void workspace.runProject(target === 'web' ? 'export-web' : 'export-windows')}
+        onNavigate={(path,line,column) => {setShowBuild(false);void sourceEditor.navigateLine(path,line,column)}}
+        onClose={() => setShowBuild(false)} onInspect={() => {setShowBuild(false);checkTools()}}
+        onRefresh={() => void workspace.refreshInventory()}
+        progress={<>{exportProgress}
+          {state.error && <p className="studio-error" role="alert">{typeof state.error === 'string' ? state.error : state.error.message}</p>}
+        </>} />}
       {edits.review && <EditReview request={edits.review} current={storyIndex.current(edits.review.view)}
         onApply={edits.apply} onClose={() => { edits.close();sourceEditor.focusGroup(groups.selected) }} />}
       {symbolsOpen && project && <ProjectSymbols index={storyIndex} initial={symbol}

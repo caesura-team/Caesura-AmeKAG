@@ -4,6 +4,39 @@ const path = require('node:path')
 const { PassThrough, Writable } = require('node:stream')
 const test = require('node:test')
 const { StudioExportJobs } = require('./export-jobs.cjs')
+const { verifyArtifact } = require('./export-jobs.cjs')
+const fs = require('node:fs/promises')
+const os = require('node:os')
+const {createHash} = require('node:crypto')
+
+test('rejects a completed event for the wrong directory, format, or duplicate name',async () => {
+  const file = {name:'ok.zip',sha256:'f'.repeat(64),size:10}
+  for (const fault of ['directory','duplicate','format','newline']) {
+    const {jobs,root,gate,send,close} = fixture()
+    const {jobId} = jobs.start('a',{},'native',root)
+    for (const phase of ['building','verifying','publishing']) gate(phase)
+    const name = fault === 'format' ? 'ok.exe' : fault === 'newline' ? 'a\nb.zip' : 'ok.zip'
+    send({event:'complete',output:fault === 'directory' ? path.dirname(root) : root,
+      artifacts:fault === 'duplicate' ? [file,file] : [{...file,name}]})
+    close(0)
+    assert.equal((await jobs.wait('a',jobId)).phase,'failed',fault)
+  }
+})
+
+test('rechecks a ZIP receipt against the file before revealing or handing it to another builder',async t => {
+  const output = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'Studio delivery ')))
+  t.after(() => fs.rm(output,{recursive:true,force:true}))
+  const bytes = Buffer.from('1234')
+  const item = {name:'成品.zip',size:4,sha256:createHash('sha256').update(bytes).digest('hex')}
+  const job = {phase:'succeeded',output,artifacts:[item]}
+  const file = path.join(output,item.name)
+  await fs.writeFile(file,bytes)
+  assert.equal(await verifyArtifact(job),file)
+  await fs.writeFile(file,'0000')
+  await assert.rejects(verifyArtifact(job),{code:'ARTIFACT_CHANGED'})
+  await assert.rejects(verifyArtifact({...job,phase:'publishing'}),{code:'EXPORT_PENDING'})
+  await assert.rejects(verifyArtifact({...job,artifacts:[{...item,name:'../other.zip'}]}),{code:'ARTIFACT_CHANGED'})
+})
 
 function fixture() {
   const root = path.resolve('output directory')

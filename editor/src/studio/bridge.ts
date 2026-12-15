@@ -45,6 +45,7 @@ export interface StudioDocument {
 }
 
 export interface StudioDraft {
+  related?: string[]
   path: string
   text: string
   baseRevision: string
@@ -77,6 +78,8 @@ export interface StudioImportConflict {
 }
 
 export interface StudioSceneOutline {
+  performance?: import('./performance/types').PerformanceSequence[]
+  performanceUnavailable?: boolean
   scenes: { label: string | null; offset: number }[]
   labels: string[]
   appendOffset: number
@@ -136,6 +139,17 @@ export interface StudioCheckReport {
 
 export type StudioExportTarget = 'native' | 'windows' | 'web'
 
+export type GameIdentity = {gameId:string;name:string;version:string}
+export type InstallerOptions = {format:'windows-installer'|'linux-appimage'|'macos-dmg';suffix:string;available:boolean;icon?:string}
+export type MobileReceipt = GameIdentity & {platform:'android'|'ios';buildNumber:number;applicationId:string
+  sourceSha256:string;projectSha256:string;runtimeReady:boolean;resourceCount:number
+  artifacts:{name:string;size:number;sha256:string}[]}
+export type InstallerReceipt = GameIdentity & {format:InstallerOptions['format'];sourceSha256:string;inventorySha256:string
+  sizeGroups?:Record<string,number>
+  architecture:string;entry:string;checks:{files:number;signature:string;notarization?:string;runtime?:string}
+  artifacts:{name:string;size:number;sha256:string}[]}
+export type IdentityPlan = {token:string;action:'upgrade'|'update'|'independent';before:GameIdentity|null;after:GameIdentity}
+
 export interface StudioExportJob {
   jobId: string
   target: StudioExportTarget
@@ -191,8 +205,14 @@ export interface StudioBridge extends TerminalBridge {
   duplicateRecent?(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   relocateRecent?(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   sourceControl?(sessionId: string, input: ScmRequest): Promise<StudioResult<ScmReply>>
+  saveHandoff?(sessionId:string,report:import('./scm/handoff').HandoffReport):Promise<StudioResult<boolean>>
   languageQuery?(sessionId: string, input: LanguageInput): Promise<StudioResult<LanguageResult>>
   cancelIndex?(sessionId: string): Promise<StudioResult<boolean>>
+  exploreRoutes?(sessionId:string,input:import('./routes/types').RouteInput):
+    Promise<StudioResult<import('./routes/types').RouteReport>>
+  cancelRoutes?(sessionId:string):Promise<StudioResult<boolean>>
+  inspections?(sessionId:string,command:import('./inspections/types').InspectionCommand):
+    Promise<StudioResult<import('./inspections/types').InspectionReport>>
   debugStart?(sessionId: string, runId: string, options: DebugOptions): Promise<StudioResult<{ runId: string }>>
   debugCommand?(sessionId: string, runId: string, input: DebugCommand): Promise<StudioResult<unknown>>
   onDebugEvent?(callback: (event: DebugEvent) => void): () => void
@@ -201,6 +221,15 @@ export interface StudioBridge extends TerminalBridge {
   assetReferences?(sessionId: string, asset: string, newLeaf?: string): Promise<StudioResult<StudioAssetReferenceReport>>
   assetRename?(sessionId: string, asset: string, newLeaf: string, revision: string): Promise<StudioResult<StudioAssetReferenceReport>>
   authorPlatform?: string
+  readIdentity?(id:string):Promise<StudioResult<GameIdentity|null>>
+  distributionOptions?(id:string):Promise<StudioResult<InstallerOptions|null>>
+  chooseInstallerTools?(id:string):Promise<StudioResult<InstallerOptions|null>>
+  chooseInstallerIcon?(id:string,reset:boolean):Promise<StudioResult<InstallerOptions|null>>
+  buildInstaller?(id:string,jobId:string):Promise<StudioResult<InstallerReceipt>>
+  buildMobileProject?(id:string,jobId:string,platform:'android'|'ios',buildNumber:number):Promise<StudioResult<MobileReceipt>>
+  showInstaller?(id:string,jobId:string,platform?:'android'|'ios'):Promise<StudioResult<unknown>>
+  planIdentity?(id:string,input:{name:string;version:string;independent:boolean}):Promise<StudioResult<IdentityPlan>>
+  applyIdentity?(id:string,token:string):Promise<StudioResult<{identity:GameIdentity;backup:string|null;changed:boolean}>>
   localizeLint?(sessionId: string, language: string): Promise<StudioResult<StudioTranslationReport>>
   localizeExport?(sessionId: string, language: string): Promise<StudioResult<{ output: string } | null>>
   localizePreview?(sessionId: string, language: string): Promise<StudioResult<StudioTranslationReport | null>>

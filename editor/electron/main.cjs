@@ -5,6 +5,12 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { StudioProjects } = require('./projects.cjs')
 const { TextTransactions } = require('./text-transactions.cjs')
+const { GameIdentity } = require('./game-identity.cjs')
+const { verifyArtifact } = require('./export-jobs.cjs')
+const { Distribution } = require('./distribution.cjs')
+const { RouteExplorer } = require('./route-explorer.cjs')
+const { StudioInspections } = require('./inspections.cjs')
+const { reviewHandoff } = require('./handoff.cjs')
 const { CreationTarget } = require('./creation-target.cjs')
 const { windowSize, rememberWorkspaces } = require('./appearance.cjs')
 const { AssetImports } = require('./asset-import.cjs')
@@ -32,6 +38,10 @@ let creationTarget
 let imports
 let gameTasks
 let studioTools
+let distribution
+let routes
+let inspections
+const indexEpoch = new Map()
 const sourceControl = new SourceControl()
 const diagnostics = app.isPackaged ? new StudioDiagnostics(
   () => inspectToolchain({ resources: process.resourcesPath, studioVersion: app.getVersion() }),
@@ -118,6 +128,10 @@ function publishToStudio(channel, event) {
 }
 
 async function retireTools(id) {
+  indexEpoch.delete(id)
+  distribution?.retire(id)
+  inspections?.retire(id)
+  await routes?.cancel(id)
   imports?.retire(id)
   await Promise.allSettled([terminal.retire(id), studioTools.retire(id), sourceControl.retire(id), gameTasks?.stopPreview()])
 }
@@ -252,6 +266,34 @@ async function copyProject(root, checkSource) {
 }
 
 function registerProjectIpc() {
+  routes = new RouteExplorer({projects,tasks:gameTaskService,verify:async id=>{
+    await diagnostics?.requireLua()
+    await projects.writable(id)
+  }})
+  inspections = new StudioInspections(nodePath(),app.getPath('userData'),{
+    worker:path.join(app.isPackaged ? process.resourcesPath : editorRoot,'professional','inspection-worker.cjs'),
+    verify:async () => {
+      if (!diagnostics) return
+      const report=await diagnostics.report(true)
+      if (report.checks.terminal.some(item=>['manifest','studio','node'].includes(item.component))) {
+        throw studioError('TOOLS_NOT_FOUND','随附的 Node.js 未通过校验，请检查安装。')
+      }
+    },
+  })
+  const bundledTools = path.join(process.resourcesPath,'toolchain','player')
+  const toolRoot = (!app.isPackaged && process.env.CAESURA_STUDIO_PLAYER_TOOLS) || bundledTools
+  const plugin = (!app.isPackaged && process.env.CAESURA_STUDIO_NSIS_PLUGIN) || path.join(bundledTools,'StdUtils.dll')
+  distribution = new Distribution({
+    toolsRoot:process.platform === 'darwin' ? undefined : process.platform === 'win32' && toolRoot === bundledTools
+      ? path.join(bundledTools,'nsis') : toolRoot,
+    plugin:process.platform === 'win32' ? plugin : undefined,
+    job:(id,jobId) => { projects.require(id);return gameTaskService().exportStatus(id,jobId) },
+    verify:async () => { await diagnostics?.require('native',true);return toolchainPaths() },
+  })
+  const identity = new GameIdentity({projects,verify:async () => {
+    await diagnostics?.require('native',true)
+    return toolchainPaths()
+  }})
   const guarded = new Set(['studio:source-control','studio:terminal','studio:open-workbench','studio:duplicate-project',
     'studio:localize-apply','studio:asset-rename','studio:import-asset','studio:debug-start','studio:preview-start',
     'studio:preview-frame','studio:start-export','studio:export-windows','studio:export-web'])
@@ -263,13 +305,48 @@ function registerProjectIpc() {
       () => projects.require(id)),
     'studio:source-control': (id, input) => sourceControl.request(projects.require(id).workspace, input,
       () => projects.require(id)),
-    'studio:cancel-index': id => studioTools.cancelIndex(id),
+    'studio:save-handoff': async (id,report) => {
+      projects.require(id)
+      const result=await dialog.showSaveDialog(mainWindow,{
+        title:'另存交接清单',defaultPath:'caesura-handoff.json',filters:[{name:'交接清单',extensions:['json']}],
+      })
+      if (result.canceled || !result.filePath) return false
+      if (!/\.json$/i.test(result.filePath)) throw studioError('INVALID_PATH','请选择 JSON 文件。')
+      const contents=await reviewHandoff(projects,id,report)
+      projects.require(id)
+      try { await fs.promises.writeFile(result.filePath,contents,{flag:'wx',mode:0o600}) }
+      catch { throw studioError('WRITE_FAILED','请选择可写目录中的新文件名。') }
+      return true
+    },
+    'studio:cancel-index': id => {
+      projects.require(id)
+      indexEpoch.set(id,Symbol())
+      return studioTools.cancelIndex(id)
+    },
+    'studio:explore-routes': (id,input) => routes.run(id,input),
+    'studio:cancel-routes': id => routes.cancel(id),
+    'studio:inspections': (id,command) => inspections.request(projects,id,command),
     'studio:language-query': async (id, input) => {
+      const epoch=indexEpoch.get(id)
       await diagnostics?.requireLua()
+      if (input?.method==='semantics' && epoch!==indexEpoch.get(id)) throw studioError('LANGUAGE_CANCELLED','索引请求已取消。')
       return studioTools.language(id, input)
     },
     'studio:debug-start': (id, runId, options) => studioTools.start(id, runId, options),
-    'studio:debug-command': (id, runId, input) => studioTools.command(id, runId, input),
+    'studio:debug-command': async (id, runId, input) => {
+      if (input?.command !== 'exportRoute') return studioTools.command(id,runId,input)
+      const request = {command:'failureRoute',pauseId:input.pauseId}
+      await studioTools.command(id,runId,request)
+      const chosen = await dialog.showSaveDialog(mainWindow,{
+        title:'保存最小调试路线',defaultPath:'caesura-route.json',filters:[{name:'路线 JSON',extensions:['json']}],
+      })
+      if (chosen.canceled || !chosen.filePath) return false
+      if (!/\.json$/i.test(chosen.filePath)) throw studioError('INVALID_PATH','请选择一个新的 JSON 文件。')
+      const report = await studioTools.command(id,runId,request)
+      try { await fs.promises.writeFile(chosen.filePath,JSON.stringify(report,null,2)+'\n',{flag:'wx',mode:0o600}) }
+      catch { throw studioError('WRITE_FAILED','请选择尚不存在的文件名，并确认目录可写。') }
+      return true
+    },
     'studio:preview-stop': async id => {
       projects.require(id)
       await gameTasks?.stopPreview()
@@ -326,6 +403,52 @@ function registerProjectIpc() {
     },
     'studio:relocate-recent': relocateRecent,
     'studio:refresh-project': id => projects.refresh(id),
+    'studio:read-identity': id => identity.read(id),
+    'studio:plan-identity': (id,input) => identity.plan(id,input),
+    'studio:apply-identity': (id,token) => identity.apply(id,token),
+    'studio:distribution-options': id => {
+      projects.require(id)
+      return distribution.options(id)
+    },
+    'studio:choose-installer-tools': async id => {
+      projects.require(id)
+      const win = process.platform === 'win32'
+      if (!win && process.platform !== 'linux') throw studioError('INVALID_TARGET','此平台不需要另选工具。')
+      const choice = await dialog.showOpenDialog(mainWindow,{
+        title:win ? '选择 NSIS 3.0.4.1 工具目录' : '选择含 mksquashfs 和 runtime 的 AppImage 工具目录',
+        properties:['openDirectory'],
+      })
+      if (choice.canceled || !choice.filePaths[0]) return null
+      projects.require(id)
+      const plugin = win ? await dialog.showOpenDialog(mainWindow,{
+        title:'选择 x86-unicode 目录中的 StdUtils.dll',filters:[{name:'StdUtils',extensions:['dll']}],properties:['openFile'],
+      }) : undefined
+      if (win && (plugin.canceled || !plugin.filePaths[0])) return null
+      projects.require(id)
+      return distribution.selectTools(id,choice.filePaths[0],plugin?.filePaths[0])
+    },
+    'studio:choose-installer-icon': async (id,reset) => {
+      projects.require(id)
+      if (reset === true) return distribution.selectIcon(id,null)
+      const selected = await dialog.showOpenDialog(mainWindow,{
+        title:'选择独立游戏图标',properties:['openFile'],filters:[{name:'PNG',extensions:['png']}],
+      })
+      projects.require(id)
+      return selected.canceled || !selected.filePaths[0] ? null : distribution.selectIcon(id,selected.filePaths[0])
+    },
+    'studio:build-installer': (id,jobId) => projects.runTransition(async () => {
+      await projects.writable(id)
+      return distribution.build(id,jobId)
+    }),
+    'studio:build-mobile-project': (id,jobId,platform,number) => projects.runTransition(async () => {
+      await projects.writable(id)
+      return distribution.buildMobile(id,jobId,platform,number)
+    }),
+    'studio:show-installer': async (id,jobId,platform) => {
+      const filename = await distribution.resolve(id,jobId,platform)
+      projects.require(id)
+      shell.showItemInFolder(filename)
+    },
     'studio:confirm-window-close': () => {
       closeApproved = true
       setImmediate(() => mainWindow?.close())
@@ -466,11 +589,12 @@ function registerProjectIpc() {
       projects.require(id)
       return gameTaskService().cancelExport(id, jobId)
     },
-    'studio:show-export': (id, jobId) => {
+    'studio:show-export': async (id, jobId) => {
       projects.require(id)
       const job = gameTaskService().exportStatus(id, jobId)
-      if (job.phase !== 'succeeded') throw studioError('EXPORT_PENDING', 'The game package is not ready.')
-      shell.showItemInFolder(path.join(job.output, job.artifacts[0].name))
+      const filename = await verifyArtifact(job)
+      projects.require(id)
+      shell.showItemInFolder(filename)
     },
     'studio:export-windows': id => exportProject(id, 'windows'),
     'studio:export-web': id => exportProject(id, 'web'),
@@ -604,7 +728,8 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', event => {
     if (quitting || !projects) return
     event.preventDefault()
-    projects.dispose().finally(() => gameTasks?.dispose()).finally(() => {
+    Promise.allSettled([distribution?.active,routes?.dispose(),inspections?.dispose()])
+      .then(() => projects.dispose()).finally(() => gameTasks?.dispose()).finally(() => {
       quitting = true
       session.defaultSession.flushStorageData()
       app.quit()

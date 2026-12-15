@@ -1,0 +1,34 @@
+.studio-dialog.studio-build-center { width: min(900px, 94vw); max-height: 88vh; overflow: auto; padding: 0 22px 12px; }
+.studio-build-center header { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; }
+.studio-build-center h2 { font-size: 18px; margin: 0; }
+.studio-build-center h3 { font-size: 14px; margin: 0 0 14px; }
+.studio-build-center :is(p,code,dt,dd) { font-size: 12px; overflow-wrap: anywhere; line-height: 1.6; }
+.studio-build-center p:not([class]), .studio-build-center dt { color: var(--fg-dim); margin: 10px 0 4px; }
+.studio-build-center .build-columns { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); }
+.build-columns > section { padding: 18px 20px 16px 0; min-width: 0; }
+.build-columns > section + section { padding: 18px 0 16px 20px; border-left: 1px solid var(--border); }
+.studio-build-center .build-name { display: grid; grid-template-columns: auto minmax(0,1fr) minmax(78px, 25%); gap: 10px; align-items: end; }
+.studio-build-center .build-icon { color: var(--accent); padding: 3px; display: inline-flex; }
+.studio-build-center label { font-size: 12px; }
+.studio-build-center .build-name input { width: 100%; display: block; margin-top: 4px; border: 1px solid var(--border); background: var(--bg-input); color: inherit; padding: 7px; border-radius: 6px; font-size: 13px; }
+.studio-build-center .build-split { display: flex; align-items: center; gap: 6px; margin-top: 15px; }
+.studio-build-center .build-targets { display: flex; gap: 4px; background: var(--bg-input); padding: 3px; border-radius: 7px; }
+.studio-build-center .build-targets button { flex: 1; border: 1px solid transparent; background: transparent; }
+.studio-build-center .build-targets button[aria-pressed="true"] { background: var(--bg-panel); border-color: var(--border); color: inherit; }
+.studio-build-center dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 15px; align-items: baseline; }
+.studio-build-center dl :is(dt,dd) { margin: 0; }
+.studio-build-center .studio-dialog-actions { justify-content: flex-start; margin-top: 14px; }
+.studio-build-center .build-confirm { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; }
+.studio-build-center .build-issues button { display: block; text-align: left; margin-top: 5px; white-space: normal; overflow-wrap: anywhere; }
+.studio-build-center .studio-export-progress { margin: 5px 0; max-height: none; }
+.studio-build-center .studio-export-progress pre { max-height: 200px; overflow: auto; }
+.studio-build-center .build-installer { border-top: 1px solid var(--border); padding: 14px 0 6px; }
+.studio-build-center .build-installer h3 { margin: 0; }
+.studio-build-center .build-mobile { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+.studio-build-center .build-installer summary { font-size: 13px; cursor: pointer; margin-block: 5px; }
+.studio-build-center .build-mobile input { width: 110px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 5px; color: inherit; padding: 5px; }
+@media (max-width: 730px) {
+  .studio-build-center .build-columns { grid-template-columns: minmax(0, 1fr); }
+  .build-columns > section, .build-columns > section + section { padding: 15px 0; border-left: 0; }
+  .build-columns > section + section { border-top: 1px solid var(--border); }
+}
