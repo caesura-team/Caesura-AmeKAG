@@ -156,7 +156,8 @@ function Gallery.show(ctx, startId)
     h = h or vh
 
     -- Layer 1: Dark semi-transparent full-screen overlay background
-    local overlayTex = solid(0, 0, 0, 180)
+    local page=ctx.ui_theme and require("kag.ui_theme").menu(ctx,1)
+    local overlayTex = page and page.paint(solid,"panel") or solid(0, 0, 0, 180)
     ownedTextures["_gallery_overlay"] = overlayTex
     local overlay = layers.ensure(ctx, "_gallery_overlay", 95)
     overlay.visible = true
@@ -177,6 +178,11 @@ function Gallery.show(ctx, startId)
     -- Same per-frame pattern as MusicRoom/ChapterSelect.
     while true do
         Gallery._renderCurrent(ctx)
+        if page then
+            local state=ctx.galleryState
+            local label="CG  "..state.index.." / "..#state.cgs.."    "..state.cgs[state.index].name
+            page.draw(layers.queue_overlay_text or backend.render_text,label)
+        end
         coroutine.yield()
         if scope.token.cancelled or ctx.galleryState ~= galleryState then return end
 
@@ -272,6 +278,11 @@ function Gallery._renderCurrent(ctx)
         layer.w, layer.h = w - 120, h - 160
     end
 
+    if ctx.ui_theme then
+        local box=require("kag.ui_theme").current(ctx).nodes.command
+        layer.x,layer.y,layer.w,layer.h=box.x,box.y,box.w,box.h
+        return
+    end
     -- Title bar: "CG Gallery" on top
     backend.render_text("CG Gallery", 32, 16, 255, 200, 60, 255)
 

@@ -2,6 +2,7 @@
 // wasmoon. Prefers the pre-baked story bundle (ks_bake --web) for
 // zero-parse scene starts; falls back to raw .ks sources.
 import { createTouchChoices, fitPlayerStage } from './stage-layout.js'
+import { attachUiTheme, confirmSlotDelete } from './ui-theme.js'
 import { createPlayer } from './bridge.js'
 import { buildSceneOptions } from './scene-options.js'
 import { createPlayerSettings, VOLUME_BUSSES } from './player-settings.js'
@@ -402,6 +403,7 @@ async function runScene(name) {
   log('running ' + name)
   statusEl.textContent = 'running…'
   const runOpts = {
+    realtime: true,
     autoClick: settings.get('autoClick'),
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
@@ -435,6 +437,7 @@ async function advance(pointer = null) {
   // textSpeed/skip ride along so a mid-run setting toggle takes effect on the
   // next advanced page (the bridge re-applies them to the live/wrapped ctx).
   const advOpts = {
+    realtime: true,
     autoClick: false, maxFrames: 5000, advance: true, advanceScene: sel,
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
@@ -474,7 +477,11 @@ document.getElementById('advance').addEventListener('click', () => {
   void advance()
 })
 const choose = point => advance(point).catch(error => log('input error: ' + String(error?.message || error).slice(0,120)))
-const touchChoices = createTouchChoices(stage, player.core, choose)
+const themeUI = attachUiTheme(stage, player.core, choose,storyBundle?.assets)
+const touchChoices = createTouchChoices(stage, themeUI?.touch ?? player.core, choose)
+if (themeUI) window.addEventListener('pagehide', event => {
+  if (!event.persisted) themeUI.destroy()
+})
 stage.addEventListener('click', (event) => {
   if (event.button !== 0 || event.defaultPrevented || touchChoices?.active) return
   const rect = stage.getBoundingClientRect()
@@ -551,7 +558,7 @@ async function renderSlots() {
       log('loading slot ' + s.slot + '…')
       // Loading restores the displayed page; only subsequent player input
       // may consume its wait. The bridge also serves automatic test drivers.
-      const out = await player.loadSlot(s.slot, { autoClick: false })
+      const out = await player.loadSlot(s.slot, { autoClick: false, realtime:true })
       syncTextures()
       await renderer.render()
       syncBacklog()
@@ -564,6 +571,10 @@ async function renderSlots() {
     const delBtn = document.createElement('button')
     delBtn.textContent = 'Delete'
     delBtn.addEventListener('click', () => {
+      if (player.core.uiTheme) {
+        confirmSlotDelete(row,s,player,renderSlots)
+        return
+      }
       player.deleteSlot(s.slot)
       log('deleted slot ' + s.slot)
       renderSlots()
@@ -633,6 +644,7 @@ bindLegacyImport(identity, item => {
 // rejection is reported instead of becoming an unhandled rejection (main.mjs
 // counts those as page errors via window.__caesuraErrors).
 const frame = () => {
+  themeUI?.sync()
   touchChoices?.sync()
   if (player.isWaitingForAudio) {
     void player.tickAudio().then((out) => {

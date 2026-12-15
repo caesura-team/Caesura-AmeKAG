@@ -81,12 +81,15 @@ function ChapterSelect.show(ctx)
     bg.visible = true
     local vw, vh = require("viewport").wh()  -- viewported from 1280x720
     bg.x, bg.y, bg.w, bg.h = 0, 0, vw, vh
-    texture = solid(0, 0, 0, 210)
+    local page=ctx.ui_theme and require("kag.ui_theme").menu(ctx,math.min(12,#chapters))
+    local draw=layers.queue_overlay_text or backend.render_text
+    texture = page and page.paint(solid,"panel") or solid(0, 0, 0, 210)
     bg.texture = texture
 
     local cursor, scroll, ITEMS = 1, 0, 12
     while true do
-        backend.render_text("Chapter Select / 章节选择", 20, 8, 255, 200, 60, 255)
+        if page then page.draw(draw,"Chapter Select / 章节选择")
+        else backend.render_text("Chapter Select / 章节选择", 20, 8, 255, 200, 60, 255) end
         local y = 52
         local last = math.min(scroll + ITEMS, #chapters)
         for i = scroll + 1, last do
@@ -96,14 +99,18 @@ function ChapterSelect.show(ctx)
             if i == cursor then r, g, b = 255, 220, 80 end
             -- Read badge: ✓ read / · new (seen_scenes-driven, per collect)
             local badge = ch.read and "[OK] " or "[..] "
-            backend.render_text(prefix .. badge .. ch.name, 30, y, r, g, b, 255)
+            if page then page.draw(draw,prefix..badge..ch.name,i-scroll,i==cursor)
+            else backend.render_text(prefix .. badge .. ch.name, 30, y, r, g, b, 255) end
             y = y + 44
         end
         backend.render_text("[Up/Down] Select  [Enter] Jump  [Esc] Cancel", 20, vh - 30, 120, 120, 160, 255)
         coroutine.yield()
         if scope.token.cancelled then return end
 
-        if _G._GAME_KEY_UP == true then
+        local hit=page and page.pressed()
+        if hit and chapters[hit+scroll] then
+            return finish(chapters[hit+scroll].label)
+        elseif _G._GAME_KEY_UP == true then
             _G._GAME_KEY_UP = false
             cursor = math.max(1, cursor - 1)
         elseif _G._GAME_KEY_DOWN == true then

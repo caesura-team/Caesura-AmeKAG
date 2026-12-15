@@ -94,7 +94,7 @@ function TitleMenu.show(ctx)
     local ok, focus = pcall(backend.get_input_focus)
     local previousBackendFocus = ok and type(focus) == "string" and focus
         or (previousFocus == "kag" and "KAG" or "GAME")
-    local bg, texture, cleaned
+    local bg, texture, cleaned, art, image
     local function cleanup()
         if cleaned then return end
         cleaned = true
@@ -104,6 +104,8 @@ function TitleMenu.show(ctx)
             pcall(remove_layer, bg)
         end
         if texture then pcall(backend.destroy_texture, texture) end
+        if art then art.visible,art.texture=false,nil;pcall(remove_layer,art) end
+        if image then pcall(backend.destroy_texture,image) end
         if ctx.input_focus == "title" then
             ctx.input_focus = previousFocus
             for _, key in ipairs({"UP", "DOWN", "ENTER", "ESC"}) do
@@ -126,20 +128,37 @@ function TitleMenu.show(ctx)
     bg.x, bg.y = 0, 0
     local vw, vh = require("viewport").wh()  -- viewported from 1280x720
     bg.w, bg.h = vw, vh
-    texture = solid(8, 8, 20, 255)
+    local page = ctx.ui_theme and require("kag.ui_theme").menu(ctx,#menuItems)
+    texture = page and page.paint(solid,"panel",255) or solid(8, 8, 20, 255)
     bg.texture = texture
+    if page and ctx.ui_theme.components.image.asset~="" then
+        local ok,value=pcall(backend.load_texture,ctx.ui_theme.components.image.asset)
+        if ok and value and value~=0 then
+            image=value
+            art=create_layer(ctx,"_title_art",91)
+            local box=page.layout.nodes.image
+            art.visible,art.texture=true,image
+            art.x,art.y,art.w,art.h=box.x,box.y,box.w,box.h
+        end
+    end
 
     local cursor = 1
     while true do
         clear_text()
         -- Title
-        draw_text(i18n.t("title_screen"), math.floor(vw / 2) - 120, 180, 220, 180, 80, 255)
+        if page then
+            page.draw(draw_text,ctx.ui_theme.title~="" and ctx.ui_theme.title or i18n.t("title_screen"))
+        else
+            draw_text(i18n.t("title_screen"), math.floor(vw / 2) - 120, 180, 220, 180, 80, 255)
+        end
 
         -- Menu items
         local y = 320
         for i, key in ipairs(menuItems) do
             local label = i18n.t(key)
-            if i == cursor then
+            if page then
+                page.draw(draw_text,(i==cursor and "> " or "  ")..label,i,i==cursor)
+            elseif i == cursor then
                 draw_text("> " .. label, math.floor(vw / 2) - 80, y, 255, 220, 80, 255)
             else
                 draw_text("  " .. label, math.floor(vw / 2) - 80, y, 180, 180, 200, 255)
@@ -152,6 +171,7 @@ function TitleMenu.show(ctx)
         if scope.token.cancelled then return end
 
         -- Input (polled one-shot globals)
+        local hit=page and page.pressed()
         if _G._GAME_KEY_UP == true then
             _G._GAME_KEY_UP = false
             cursor = cursor - 1
@@ -160,8 +180,9 @@ function TitleMenu.show(ctx)
             _G._GAME_KEY_DOWN = false
             cursor = cursor + 1
             if cursor > #menuItems then cursor = 1 end
-        elseif _G._GAME_KEY_ENTER == true then
+        elseif _G._GAME_KEY_ENTER == true or hit then
             _G._GAME_KEY_ENTER = false
+            cursor=hit or cursor
             local key = menuItems[cursor]
             if key == "new_game" then return finish("new")
             elseif key == "continue" then return finish("continue")

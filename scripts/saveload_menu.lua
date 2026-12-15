@@ -41,7 +41,7 @@ function SaveLoad.show(ctx, mode, existingOnly)
         if texture then pcall(backend.destroy_texture, texture) end
         if ctx.input_focus == "saveload" then
             ctx.input_focus = previousFocus
-            for _, key in ipairs({"UP", "DOWN", "ENTER", "ESC"}) do
+            for _, key in ipairs({"UP", "DOWN", "ENTER", "ESC", "BACKSPACE"}) do
                 _G["_GAME_KEY_" .. key] = false
             end
             pcall(backend.set_input_focus, previousBackendFocus)
@@ -60,7 +60,8 @@ function SaveLoad.show(ctx, mode, existingOnly)
     bg.visible = true
     local vw, vh = require("viewport").wh()  -- viewported from 1280x720
     bg.x, bg.y, bg.w, bg.h = 0, 0, vw, vh
-    texture = solid(0, 0, 0, 210)
+    local page = ctx.ui_theme and require("kag.ui_theme").menu(ctx,8)
+    texture = page and page.paint(solid,"panel") or solid(0, 0, 0, 210)
     bg.texture = texture
 
     require("kag.commands.save").listsaves(ctx, {})
@@ -82,13 +83,17 @@ function SaveLoad.show(ctx, mode, existingOnly)
     end
     local count = #slotIds
     local cursor, scroll, ITEMS = 1, 0, 8
+    local pending
     while true do
         clear_text()
         local title = (mode == "save") and "Save / 保存" or "Load / 读档"
-        draw_text(title, 20, 8, 255, 200, 60, 255)
+        if page then
+            page.draw(draw_text,pending and ("Delete #" .. pending.slot .. "? Enter / Esc") or title)
+        else draw_text(title, 20, 8, 255, 200, 60, 255) end
         local y = 52
         if count == 0 then
-            draw_text("No saves / 暂无存档", 40, y, 255, 255, 255, 255)
+            if page then page.draw(draw_text,"No saves / 暂无存档",1,false,true)
+            else draw_text("No saves / 暂无存档", 40, y, 255, 255, 255, 255) end
         end
         for i = scroll + 1, math.min(scroll + ITEMS, count) do
             local slot = slotIds[i]
@@ -103,22 +108,52 @@ function SaveLoad.show(ctx, mode, existingOnly)
             local prefix = (i == cursor) and "> " or "  "
             local r, g, b = 255, 255, 255
             if i == cursor then r, g, b = 255, 220, 80 end
-            draw_text(prefix .. label, 40, y, r, g, b, 255)
+            if page then page.draw(draw_text,prefix..label,i-scroll,i==cursor,mode=="load" and not m)
+            else draw_text(prefix .. label, 40, y, r, g, b, 255) end
             y = y + 52
         end
-        draw_text("[Up/Down] Select  [Enter] Confirm  [Esc] Cancel", 20, vh - 30, 120, 120, 160, 255)
+        draw_text(page and "Enter · Esc · Backspace: Delete" or "[Up/Down] Select  [Enter] Confirm  [Esc] Cancel",
+            20, vh - 30, 120, 120, 160, 255)
         coroutine.yield()
         if scope.token.cancelled then return end
 
-        if _G._GAME_KEY_UP == true then
+        local hit=page and page.pressed()
+        if pending then
+            if _G._GAME_KEY_ESC then
+                _G._GAME_KEY_ESC,pending=false,nil
+            elseif _G._GAME_KEY_ENTER then
+                _G._GAME_KEY_ENTER=false
+                local ok,list=pcall(KAG.list_saves)
+                for _,live in ipairs(ok and type(list)=="table" and list or {}) do
+                    if live.slot==pending.slot and live.scene==pending.scene and
+                            live.timestamp==pending.timestamp and live.token_index==pending.token_index then
+                        local called,removed=pcall(KAG.delete_save,pending.slot)
+                        if not called or not removed then print("[SaveLoad] Could not delete selected slot") end
+                        return finish(nil)
+                    end
+                end
+                print("[SaveLoad] Slot changed. Deletion cancelled.")
+                return finish(nil)
+            end
+        elseif page and _G._GAME_KEY_BACKSPACE then
+            _G._GAME_KEY_BACKSPACE=false
+            local slot=slotIds[cursor]
+            local current=meta[slot]
+            if current and type(slot)=="number" and slot>=0 and slot<=99 and slot==math.floor(slot)
+                and type(current.timestamp)=="number" and type(KAG.delete_save)=="function" then
+                pending={slot=slot,timestamp=current.timestamp,scene=current.scene,token_index=current.token_index}
+            end
+        elseif _G._GAME_KEY_UP == true then
             _G._GAME_KEY_UP = false
             cursor = math.max(1, cursor - 1)
         elseif _G._GAME_KEY_DOWN == true then
             _G._GAME_KEY_DOWN = false
             cursor = math.min(math.max(1, count), cursor + 1)
-        elseif _G._GAME_KEY_ENTER == true then
+        elseif _G._GAME_KEY_ENTER == true or hit then
             _G._GAME_KEY_ENTER = false
-            if slotIds[cursor] ~= nil then
+            if hit and hit+scroll<=count then cursor=hit+scroll end
+            if (not hit or hit+scroll<=count) and slotIds[cursor] ~= nil and
+                    (not page or mode~="load" or meta[slotIds[cursor]]) then
                 return finish({ slot = slotIds[cursor], action = mode })
             end
         elseif _G._GAME_KEY_ESC == true then

@@ -241,6 +241,12 @@ function M.prepare(state, safe_path, loader)
     candidate.currentScene = state.scene_path
     local scene = prepared_scene(state.scene_path)
     candidate.tokens, candidate.labelMap = scene.tokens, M.copy(scene.labels or {})
+    -- The current chapter can supply an upgraded skin to an old save.
+    -- A cross-chapter resume uses the original declaration when needed.
+    if state.ui_theme_data or package.loaded["kag.ui_theme"] then
+        local ui = require("kag.ui_theme")
+        ui.attach(candidate,ui.declaration(scene.tokens) or state.ui_theme_data)
+    end
     candidate._resume_index = position(state.token_index, scene.tokens)
     candidate._restoredWait=WaitState.prepare(state.wait_snapshot,
         candidate.current_scene,candidate.tokens,candidate._resume_index)
@@ -305,6 +311,8 @@ function M.apply_values(ctx, candidate)
     ctx._restoredWait=candidate._restoredWait
     ctx._resumePageWait=candidate._resumePageWait
     ctx.textbox_style=candidate.textbox_style -- nil also clears a reused host context
+    ctx.ui_theme,ctx.ui_theme_data,ctx.ui_theme_issue = candidate.ui_theme,candidate.ui_theme_data,candidate.ui_theme_issue
+    ctx._theme_dialog,ctx._theme_layout = nil,nil
     for key, value in pairs(candidate) do
         if key ~= "control" and key ~= "language" and key ~= "language_default" and key ~= "_locale" and key ~= "text_snapshot"
             and key ~= "_presentation" then ctx[key] = value end

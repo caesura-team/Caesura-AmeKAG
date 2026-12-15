@@ -49,17 +49,24 @@ function HistoryUI.show(ctx)
     end
 
     local previous_focus = ctx.input_focus or "kag"
+    local themedBackground, themedTexture
     local scope <close> = setmetatable({}, {__close = function()
         if ctx.input_focus == "history" then
             ctx.input_focus = previous_focus
             pcall(function() backend.set_input_focus(string.upper(previous_focus)) end)
         end
         HistoryUI._hideAll(ctx)
+        if themedTexture then
+            if themedBackground.texture==themedTexture then themedBackground.texture=nil end
+            pcall(backend.destroy_texture,themedTexture)
+        end
     end})
     ctx.input_focus = "history"
     local selected = #ctx.backlog
     local scroll   = 0
     local ITEMS    = 12
+    local page = ctx.ui_theme and require("kag.ui_theme").menu(ctx,ITEMS)
+    local draw = layers.queue_overlay_text or backend.render_text
 
     -- Filter state: F key cycles 0=all, 1=voice-only, 2=sprite-only.
     local filter = 0
@@ -96,11 +103,30 @@ function HistoryUI.show(ctx)
     bgLayer.visible = true
     titleLayer.visible = true
     footerLayer.visible = true
+    if page then
+        titleLayer.visible,footerLayer.visible=false,false
+        themedBackground,themedTexture=bgLayer,page.paint(solid,"panel")
+        bgLayer.x,bgLayer.y,bgLayer.w,bgLayer.h = 0,0,page.layout.width,page.layout.height
+        bgLayer.texture=themedTexture
+    end
 
     while true do
         local w, h = require("viewport").wh()  -- viewported from 1280x720
         local footerY = h - 30
 
+        if page then
+            local total=filteredCount()
+            local hint=({"All","Voice","Sprite"})[filter+1]
+            page.draw(draw,"Backlog · "..hint.." · "..selected.." / "..total)
+            for i=scroll+1,math.min(scroll+ITEMS,total) do
+                local entry=ctx.backlog[filteredIndex(i)]
+                local body=entry.text or ""
+                local last=utf8.offset(body,121)
+                if last then body=body:sub(1,last-1).."…" end
+                local line=(i==selected and "> " or "  ")..(entry.name or "").."  "..body
+                page.draw(draw,line,i-scroll,i==selected)
+            end
+        else
         -- Full-screen dark overlay
         bgLayer.x, bgLayer.y = 0, 0
         bgLayer.w, bgLayer.h = w, h
@@ -127,7 +153,7 @@ function HistoryUI.show(ctx)
         local lastVisible = math.min(scroll + ITEMS, totalShown)
         for i = scroll + 1, lastVisible do
             local e = ctx.backlog[filteredIndex(i)]
-            local isSelected = (filteredIndex(i) == selected)
+            local isSelected = (i == selected)
 
             -- Highlight selected entry
             if isSelected then
@@ -180,6 +206,7 @@ function HistoryUI.show(ctx)
                          or (filter == 1) and "Voice-only"
                          or "Sprite-only"
         backend.render_text("[Up/Down] Navigate  [Enter] Jump  [V] Voice  [F] Filter: " .. filterLabel .. "  [Esc] Close", 20, footerY + 3, 60, 200, 120, 255)
+        end
 
         -- Yield to engine frame
         coroutine.yield()
@@ -191,6 +218,7 @@ function HistoryUI.show(ctx)
             if wheel > 0 then selected = math.max(1, selected - 1)
             else selected = math.min(filteredCount(), selected + 1) end
         end
+        local hit=page and page.pressed()
         if key_consumed("_GAME_KEY_F") then
             -- Cycle filter; reselect the last filtered entry.
             filter = (filter + 1) % 3
@@ -199,8 +227,9 @@ function HistoryUI.show(ctx)
             selected = math.max(1, selected - 1)
         elseif key_consumed("_GAME_KEY_DOWN") then
             selected = math.min(filteredCount(), selected + 1)
-        elseif key_consumed("_GAME_KEY_ENTER") then
-            local e = ctx.backlog[selected]
+        elseif key_consumed("_GAME_KEY_ENTER") or (hit and hit+scroll<=filteredCount()) then
+            if hit and hit+scroll<=filteredCount() then selected=hit+scroll end
+            local e = ctx.backlog[filteredIndex(selected)]
             if e and e.scene and e.token_index then
                 return { jump = true, scene = e.scene, index = e.token_index }
             end
@@ -210,7 +239,7 @@ function HistoryUI.show(ctx)
         -- V: replay voice (key dispatched by the engine when available)
         if _G._GAME_KEY_V == true then
             _G._GAME_KEY_V = false
-            local e = ctx.backlog[selected]
+            local e = ctx.backlog[filteredIndex(selected)]
             -- Voice file from a crafted save: require an audio extension AND
             -- reject traversal so SoLoud never decodes an arbitrary file.
             local v = e and e.voice
@@ -227,7 +256,7 @@ function HistoryUI.show(ctx)
         elseif selected >= scroll + ITEMS then
             scroll = selected - ITEMS + 1
         end
-        scroll = math.max(0, math.min(#ctx.backlog - ITEMS, scroll))
+        scroll = math.max(0, math.min(filteredCount() - ITEMS, scroll))
     end
 end
 

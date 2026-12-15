@@ -85,6 +85,7 @@ local function cleanup(ctx, owner)
         pcall(backend.set_input_focus, state.previousBackendFocus)
     end
     state.items = {}
+    state.page = nil
     state.panelX, state.panelY, state.panelW, state.panelH = nil, nil, nil, nil
     state.previousFocus, state.previousBackendFocus = nil, nil
     return true
@@ -216,6 +217,12 @@ function Settings.show(ctx, edits_only)
     local panelH = 420
     local panelX = (w - panelW) / 2
     local panelY = (h - panelH) / 2
+    local page = ctx.ui_theme and require("kag.ui_theme").menu(ctx,#state.items)
+    state.page = page
+    if page then
+        local box = page.layout.nodes.menu
+        panelX,panelY,panelW,panelH = box.x,box.y,box.w,box.h
+    end
 
     -- Layer 1: Dark semi-transparent full-screen background
     local bg = create_layer(ctx, "_settings_bg", 94)
@@ -231,7 +238,7 @@ function Settings.show(ctx, edits_only)
     border.visible = true
     border.x, border.y = panelX - 2, panelY - 2
     border.w, border.h = panelW + 4, panelH + 4
-    border.texture = solid(80, 80, 180, 255)
+    border.texture = page and page.paint(solid,"accent",255) or solid(80, 80, 180, 255)
 
     -- Layer 3: Panel background (slightly dark blue-ish panel)
     local panel = create_layer(ctx, "_settings_panel", 96)
@@ -239,15 +246,15 @@ function Settings.show(ctx, edits_only)
     panel.visible = true
     panel.x, panel.y = panelX, panelY
     panel.w, panel.h = panelW, panelH
-    panel.texture = solid(15, 15, 40, 235)
+    panel.texture = page and page.paint(solid,"panel") or solid(15, 15, 40, 235)
 
     -- Layer 4: Cursor highlight layer (colored rectangle behind selected row)
     local cursor = create_layer(ctx, "_settings_cursor", 97)
     state.cursorLayer = cursor
     cursor.visible = true
-    cursor.texture = solid(60, 100, 200, 100)
-    cursor.w = panelW - 80
-    cursor.h = 28
+    cursor.texture = page and page.paint(solid,"accent",45) or solid(60, 100, 200, 100)
+    cursor.w = page and page.w or panelW - 80
+    cursor.h = page and page.step or 28
 
     -- Store panel geometry for rendering
     state.panelX = panelX
@@ -263,7 +270,12 @@ function Settings.show(ctx, edits_only)
         coroutine.yield()
         if scope.token.cancelled or state.scope ~= scope then return end
 
-        if _G._GAME_KEY_UP == true then
+        local hit = page and page.pressed()
+        if hit then
+            state.cursor = hit
+            if state.items[hit].key=="back" then break end
+            Settings._adjust(ctx,1)
+        elseif _G._GAME_KEY_UP == true then
             _G._GAME_KEY_UP = false
             state.cursor = math.max(1, state.cursor - 1)
         elseif _G._GAME_KEY_DOWN == true then
@@ -361,6 +373,11 @@ end
 -- declarative layout is coordinate-equivalent to the old absolute layout).
 -- Returns { startY, lineH, rowY = function(i) }, where rowY(i)/rowX(i) are ints.
 function Settings._rowGeometry(ctx)
+    local page = state.page
+    if page then
+        return {startY=page.y,lineH=page.step,rowY=function(i) return page.y+(i-1)*page.step end,
+            rowX=function() return page.x end}
+    end
     local px = state.panelX or 340
     local py = state.panelY or 120
     local startY = py + 50
@@ -407,10 +424,11 @@ function Settings._render(ctx)
     -- Title: "Settings / 設置" at top of panel
     local titleStr = "Settings / 設置"
     local titleX = px + (pw - #titleStr * 9) / 2  -- rough centering
-    draw_text(titleStr, titleX, py + 12, 255, 200, 60, 255)
+    if state.page then state.page.draw(draw_text,titleStr)
+    else draw_text(titleStr, titleX, py + 12, 255, 200, 60, 255) end
 
     -- Title separator line
-    draw_text(string.rep("-", math.floor(pw / 9)), px + 20, py + 28, 80, 80, 140, 200)
+    if not state.page then draw_text(string.rep("-", math.floor(pw / 9)), px + 20, py + 28, 80, 80, 140, 200) end
 
     -- Menu items
     -- R107-A PILOT: row x/y for the 3 volume-slider rows come from the
@@ -441,12 +459,13 @@ function Settings._render(ctx)
         elseif item.type == "toggle" and item.value then
             r, g, b = 100, 255, 100  -- green for ON toggles
         end
-        draw_text(line, lineX, lineY, r, g, b, 255)
+        if state.page then state.page.draw(draw_text,line,i,isSelected)
+        else draw_text(line, lineX, lineY, r, g, b, 255) end
     end
 
     -- Cursor highlight position (position behind the selected row)
     if state.cursorLayer then
-        state.cursorLayer.x = px + 26
+        state.cursorLayer.x = state.page and state.page.x or px + 26
         state.cursorLayer.y = geo.rowY(state.cursor) - 2
     end
 
@@ -578,6 +597,7 @@ end
 -- ===========================================================================
 function Settings.onClick(ctx, x, y)
     if not state.active then return false end
+    if state.page and (x<state.page.x or x>=state.page.x+state.page.w) then return false end
     -- Map y coordinate to menu item within the panel. Row geometry (including
     -- the declarative 3 volume-slider rows) is sourced from _rowGeometry so
     -- click targetting stays aligned with the rendered layout.

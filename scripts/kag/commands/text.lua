@@ -11,6 +11,7 @@ local Operation = require("kag.operation")
 local TextScene = require("kag.text_scene")
 local TextLayout = require("kag.text_layout")
 local FontState = require("kag.font_state")
+local TextCommands = {}
 
 -- NVL mode (Ren'Py parity): full-screen accumulated text block. Text
 -- lines append below the previous one instead of replacing the message
@@ -177,6 +178,19 @@ local function _drawMessage(ctx, entry, yOverride)
     local msgY = yOverride or opts.msgY or 0
     local color = opts.color
     local lineHeight = opts.lineHeight
+    local theme = not nvl and ctx.ui_theme and require("kag.ui_theme").current(ctx)
+    local size,width = opts.font_size or lineHeight,opts.maxWidth
+    if theme then
+        local body,dialog = theme.nodes.body,theme.nodes.dialog
+        msgX,msgY,color,lineHeight = body.x,body.y,theme.text,theme.line
+        size,width = theme.font,body.w
+        if ctx._theme_dialog ~= theme then
+            local rgb = theme.panel
+            TextCommands.textbox(ctx,{x=dialog.x,y=dialog.y,w=dialog.w,h=dialog.h,
+                color=table.concat({rgb.r,rgb.g,rgb.b},","),opacity=ctx.ui_theme.opacity,visible=true})
+            ctx._theme_dialog = theme
+        end
+    end
     -- Index of the first draw this call will append: every draw below is
     -- marked as a page-source draw so a language hot-switch redraw can
     -- drop exactly the old page and replay it (foreign draws like [ruby]
@@ -242,8 +256,10 @@ local function _drawMessage(ctx, entry, yOverride)
                 local box = require("layers").get("_textbox")
                 nameY = math.max(box and box.y or 0, msgY - lineHeight - DOCKED_NAME_GAP)
             end
+            local anchor = theme and theme.nodes.speaker
             TextScene.add_text(
-                ctx, "[" .. speaker .. "]", opts.nameX or 540, nameY, color,
+                ctx, "[" .. speaker .. "]", anchor and anchor.x or opts.nameX or 540,
+                anchor and anchor.y or nameY, theme and theme.accent or color,
                 nil, 1, false, false, true)
         end
     end
@@ -253,18 +269,18 @@ local function _drawMessage(ctx, entry, yOverride)
             msgY = TextScene.add_wrapped_spans(ctx, spans, {
                 x = msgX,
                 y = msgY,
-                max_width = opts.maxWidth,
+                max_width = width,
                 line_height = lineHeight,
-                font_size = opts.font_size or lineHeight,
+                font_size = size,
                 color = color,
             })
         else
             msgY = TextScene.add_wrapped(ctx, message, {
                 x = msgX,
                 y = msgY,
-                max_width = opts.maxWidth,
+                max_width = width,
                 line_height = lineHeight,
-                font_size = opts.font_size or lineHeight,
+                font_size = size,
                 color = color,
             })
         end
@@ -274,6 +290,13 @@ local function _drawMessage(ctx, entry, yOverride)
     local st = TextScene.get_state(ctx)
     for i = firstIdx, #st.draws do
         st.draws[i]._page_src = true
+        if theme then
+            st.draws[i].scale = (st.draws[i].scale or 1) * theme.font / math.max(1,opts.font_size or 24)
+        end
+    end
+    if theme then
+        local body=theme.nodes.body
+        ctx.ui_overflow = msgY>body.y+body.h and {id="body",token=ctx._executing_index} or nil
     end
     return msgY, plain
 end
@@ -287,6 +310,25 @@ local function _renderChoices(ctx, buttons)
     TextScene.remove_group(ctx, "choices")
     local startY = 450
     local lineHeight = resolve_line_height(ctx)
+    if ctx.ui_theme then
+        local ui = require("kag.ui_theme")
+        local layout = ui.current(ctx)
+        local rows = ui.choice_rows(layout,buttons)
+        ctx._choiceFocus = math.min(#buttons,ctx._choiceFocus or 1)
+        ctx.ui_overflow = nil
+        for idx,choice in ipairs(buttons) do
+            local row = rows[idx]
+            choice.x,choice.y,choice.w,choice.h,choice.index = row.x,row.y,row.w,row.h,idx
+            local top = row.y + math.floor((row.h-#row.lines*row.line)/2)
+            local selected = idx==ctx._choiceFocus
+            for line,text in ipairs(row.lines) do
+                TextScene.add_text(ctx,text.text,row.x+8,top+(line-1)*row.line,
+                    selected and layout.accent or layout.text,"choices",row.font/lineHeight,selected,false,true)
+            end
+            if row.overflow then ctx.ui_overflow={id="button",token=ctx._executing_index,index=idx} end
+        end
+        return
+    end
     for idx, choice in ipairs(buttons) do
         local y = startY + (idx - 1) * (lineHeight + 8)
         -- Choice hit regions go live together. The preceding line's
@@ -301,7 +343,6 @@ local function _renderChoices(ctx, buttons)
     end
 end
 
-local TextCommands = {}
 local input_layer_serial = 0
 
 -- =============================================================================
@@ -1521,6 +1562,7 @@ function TextCommands.endbutton(ctx, params)
             _G._KAG_onClick = oldClick
         end
         ctx._choiceMode = false
+        ctx._choiceFocus,ctx._themeChoiceInput = nil,nil
         ctx.waiting_input = false
         ctx._choiceButtons = nil
         ctx._choiceButtonsActive = nil
@@ -1539,6 +1581,29 @@ function TextCommands.endbutton(ctx, params)
     ctx._choiceMode = true
     ctx.waiting_input = true
 
+    local function choose(choice)
+        ctx._selectedChoice = choice
+        ctx._choiceMode = false
+        ctx._choiceButtonsActive = nil
+        ctx.waiting_input = false
+        if _G._KAG_onClick == clickHandler then _G._KAG_onClick = oldClick end
+    end
+    if ctx.ui_theme then
+        ctx._themeChoiceInput = function()
+            if cleaned or operation.token.cancelled or not ctx._choiceMode then return end
+            local active = ctx._choiceButtonsActive
+            if _G._GAME_KEY_DOWN or _G._GAME_KEY_UP then
+                local change = _G._GAME_KEY_DOWN and 1 or -1
+                _G._GAME_KEY_DOWN,_G._GAME_KEY_UP = false,false
+                ctx._choiceFocus = (ctx._choiceFocus - 1 + change) % #active + 1
+                _renderChoices(ctx,active)
+            elseif _G._GAME_KEY_ENTER then
+                _G._GAME_KEY_ENTER = false
+                choose(active[ctx._choiceFocus])
+            end
+        end
+    end
+
     -- Override the global click callback for choice detection. The engine
     -- dispatches clicks with no arguments (coalesced); read the mouse
     -- position from the per-frame globals instead.
@@ -1554,16 +1619,13 @@ function TextCommands.endbutton(ctx, params)
         local vw, _ = require("viewport").wh()
         for index, choice in ipairs(buttons) do
             local next_choice = buttons[index + 1]
-            if y >= (choice.y - 6) and y <= (choice.y + choice.h + 10)
+            if ctx.ui_theme then
+                if type(x)=="number" and type(y)=="number" and x>=choice.x and x<choice.x+choice.w
+                    and y>=choice.y and y<choice.y+choice.h then choose(choice); return end
+            elseif y >= (choice.y - 6) and y <= (choice.y + choice.h + 10)
                and (not next_choice or y < next_choice.y)
                and x >= 0 and x <= (vw or 1920) then
-                ctx._selectedChoice = choice
-                ctx._choiceMode = false
-                ctx._choiceButtonsActive = nil
-                ctx.waiting_input = false
-                if _G._KAG_onClick == clickHandler then
-                    _G._KAG_onClick = oldClick
-                end
+                choose(choice)
                 return
             end
         end

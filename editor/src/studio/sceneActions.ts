@@ -27,7 +27,8 @@ export function quoted(value: string) {
   if (!/['\r\n]/.test(value) && !value.endsWith('\\')) return "'" + value + "'"
   // Match the runtime tokenizer's named long value, choosing a delimiter
   // absent from the author's input. Both quote styles remain visible in-game.
-  const used = new Set([...value.matchAll(/\](?=(=+)\])/g)].map((match) => match[1].length))
+  // The first closing bracket can also complete a suffix like "]=".
+  const used = new Set([...(value + ']').matchAll(/\](?=(=+)\])/g)].map((match) => match[1].length))
   let length = 1
   while (used.has(length)) length++
   const separator = '='.repeat(length)

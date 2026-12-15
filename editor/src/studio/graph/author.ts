@@ -145,11 +145,11 @@ export function replace(file:IndexedFile, span:Literal, value:string):Positioned
   const delimiter = /(["']|\[=+\[)$/.exec(before)?.[0]
   if (delimiter && after.startsWith(delimiter.replaceAll('[',']'))) {
     if (delimiter.length === 1 ? !value.includes(delimiter) && !value.endsWith('\\') :
-        !value.includes(delimiter.replaceAll('[',']'))) return {...span,text:value}
+        !(value + ']').includes(delimiter.replaceAll('[',']'))) return {...span,text:value}
     const extent = {start:span.start-delimiter.length,end:span.end+delimiter.length}
     return {...extent,expected:slice(file,extent),text:quoted(value)}
   }
-  return {...span,text:value && !/[\s\]"']/.test(value) ? value : quoted(value)}
+  return {...span,text:value && !/[\s[\]"']/.test(value) ? value : quoted(value)}
 }
 
 function editable(view:IndexView, from:Scene, edge:Edge) {

@@ -91,6 +91,9 @@ local function capture_state(ctx)
     -- Scene path: scheduler writes current_scene (snake_case) on
     -- jump/call/link; currentScene is the legacy camelCase alias.
     state.scene_path = ctx.current_scene or ctx.currentScene or ""
+    -- Store only the bounded declarative payload. Geometry, textures and
+    -- per-choice input closures belong to the live presentation.
+    state.ui_theme_data = ctx.ui_theme_data
 
     -- Backlog (recent N entries)
     state.backlog = {}

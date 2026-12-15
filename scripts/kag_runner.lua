@@ -160,6 +160,10 @@ local function cancel_session_work(owner)
         if not ok and not failed then failed, first_error = true, tostring(err) end
     end
     cleanup(function() require("kag.operation").cancel_all(owner) end)
+    if owner._cameraOffset then
+        cleanup(function() require("backend").set_screen_offset(0, 0) end)
+        owner._cameraOffset = nil
+    end
     local tweens = owner.tweens
     owner.tweens = {}
     cleanup(function()
@@ -635,6 +639,8 @@ function kag_runner.start(scene_path, options)
     ctx.label_index = nil  -- resume path: rebuild for the restored scene
     ctx.current_scene = scene_path
     ctx.currentScene = scene_path  -- also set camelCase for text/save commands
+    local theme = package.loaded["kag.ui_theme"]
+    if theme then theme.attach(ctx,theme.declaration(scene.tokens)) end
 
     -- Fresh session: reset session-local control-flow stacks and the
     -- macro expansion depth tracker (round 75 -- they live on ctx now so
@@ -920,6 +926,8 @@ function kag_runner.update(dt)
             end
         end
     end
+
+    if ctx and ctx._choiceMode and ctx._themeChoiceInput then ctx._themeChoiceInput() end
 
     -- Honour [p] click-wait: don't auto-advance when waiting for user input,
     -- EXCEPT in auto mode, which advances after a short delay (like a
