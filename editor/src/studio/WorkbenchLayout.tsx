@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Glyph } from './launcher/Symbol'
 
 const storageKey = 'caesura.studio.workbench.v1'
 
@@ -13,7 +14,14 @@ const defaults = {
 }
 
 export type PaneWidth = 'navigatorWidth' | 'composerWidth' | 'stageWidth'
-type Layout = typeof defaults
+export const presetLabels = { writing: '编剧', stage: '演出', debug: '调试' } as const
+export type WorkbenchPreset = keyof typeof presetLabels
+type Layout = typeof defaults & { preset?: WorkbenchPreset }
+const presets: Record<WorkbenchPreset, Layout> = {
+  writing: { ...defaults, navigatorWidth: 216, composerVisible: false, preset: 'writing' },
+  stage: { ...defaults, navigatorVisible: false, composerWidth: 406, preset: 'stage' },
+  debug: { ...defaults, navigatorWidth: 264, composerVisible: false, stageWidth: 520, preset: 'debug' },
+}
 
 const bounds: Record<PaneWidth, readonly [number, number]> = {
   navigatorWidth: [176, 396],
@@ -36,7 +44,8 @@ function restore(): Layout {
     }
     const flag = (key: 'navigatorVisible' | 'composerVisible' | 'wordWrap' | 'minimap') =>
       typeof saved[key] === 'boolean' ? saved[key] : defaults[key]
-    return { navigatorWidth: width('navigatorWidth'), composerWidth: width('composerWidth'), stageWidth: width('stageWidth'),
+    return { preset: typeof saved.preset === 'string' && Object.hasOwn(presets, saved.preset) ? saved.preset : undefined,
+      navigatorWidth: width('navigatorWidth'), composerWidth: width('composerWidth'), stageWidth: width('stageWidth'),
       navigatorVisible: flag('navigatorVisible'), composerVisible: flag('composerVisible'),
       wordWrap: flag('wordWrap'), minimap: flag('minimap') }
   } catch { return defaults }
@@ -56,16 +65,35 @@ export function useWorkbenchLayout() {
   }, [])
 
   function set<K extends keyof Layout>(key: K, value: Layout[K]) {
-    setLayout((current) => ({ ...current, [key]: value }))
+    setLayout(current => current[key] === value ? current : { ...current, preset: undefined, [key]: value })
   }
 
   const navigatorMax = clampWidth('navigatorWidth', Math.floor(viewport * 0.30))
-  const composerMax = clampWidth('composerWidth', Math.floor(viewport * 0.36))
-  const stageMax = clampWidth('stageWidth', Math.min(viewport * .52,
-    viewport - 366 - (layout.navigatorVisible ? Math.min(layout.navigatorWidth, navigatorMax) : 0)))
-  return { layout, set, reset: () => setLayout(defaults), navigatorMax, composerMax, stageMax,
+  const compact = viewport < 890
+  const remaining = viewport - 350 - (!compact && layout.navigatorVisible ? Math.min(layout.navigatorWidth, navigatorMax) : 0)
+  const composerMax = clampWidth('composerWidth', Math.min(viewport * .36, remaining))
+  const stageMax = clampWidth('stageWidth', Math.min(viewport * .52, remaining))
+  return { layout, compact, set, reset: () => setLayout(defaults), choose: (preset: WorkbenchPreset) => setLayout(presets[preset]),
+    navigatorMax, composerMax, stageMax,
     stageWidth: Math.min(layout.stageWidth, stageMax),
     navigatorWidth: Math.min(layout.navigatorWidth, navigatorMax), composerWidth: Math.min(layout.composerWidth, composerMax) }
+}
+
+export function LayoutSwitcher({ preset, choose, reset, debug, disabled }: {
+  preset?: WorkbenchPreset; choose: (preset: WorkbenchPreset) => void; reset: () => void
+  debug: boolean; disabled: boolean
+}) {
+  return <div className="studio-layout-switch">
+    <select aria-label="工作区布局" title="选择工作区布局" value={preset ?? ''} disabled={disabled}
+      onChange={event => choose(event.target.value as WorkbenchPreset)}>
+      <option value="" disabled>工作区布局</option>
+      {Object.entries(presetLabels).map(([value, label]) =>
+        <option key={value} value={value} disabled={value === 'debug' && !debug}>{label}布局</option>)}
+    </select>
+    <button type="button" aria-label="还原工作台布局" title="还原工作台布局" disabled={disabled} onClick={reset}>
+      <Glyph name="refresh" size={16} />
+    </button>
+  </div>
 }
 
 export function PaneDivider({ pane, width, maximum, onWidth }: {

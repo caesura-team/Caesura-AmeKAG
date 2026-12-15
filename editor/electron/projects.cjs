@@ -35,6 +35,11 @@ function verifyWorkspace(info) {
   }
   info.documents.forEach(verifyPath)
   if (info.entry || info.documents.length) verifyPath(info.entry)
+  if (info.compatibility !== undefined &&
+      (!['explicit', 'inferred', 'unmanaged'].includes(info.compatibility?.entryMode) ||
+       typeof info.compatibility.version !== 'string' || info.compatibility.version.length > 128)) {
+    throw studioError('WORKER_PROTOCOL', 'The project compatibility summary is invalid.')
+  }
 }
 
 function verifyText(text) {
@@ -187,6 +192,16 @@ class StudioProjects {
   async open(selectedRoot) {
     if (selectedRoot === null) return null
     return this.runTransition(() => this.openDirectory(selectedRoot))
+  }
+
+  async openPublished(root, folderId) {
+    return this.runTransition(async () => {
+      const folder = await directory(root)
+      if (!folderId || folder.folderId !== folderId) {
+        throw studioError('CREATED_NOT_OPENED', '刚创建的工程位置发生了变化，请先核对原件。')
+      }
+      return this.openDirectory(root, folder)
+    })
   }
 
   get recentFile() {
@@ -360,14 +375,14 @@ class StudioProjects {
         }
         await directory(root, folder)
         if (this.disposed) throw studioError('STALE_SESSION', 'Studio 正在关闭。')
-        const project = { ...folder, name: info.name, entry: info.entry, entryRevision }
+        const project = { ...folder, name: info.name, entry: info.entry, entryRevision, compatibility: info.compatibility }
         const remaining = records.filter(item =>
           item.projectId !== projectId && item.projectId !== previous?.projectId)
         const publish = () => bindDrafts(destination, approved?.drafts ?? [], folder.folderId,
           () => writeJson(this.recentFile, [project, ...remaining].slice(0, maxRecent)))
         workspace = {
           root, projectId, name: info.name, sessionId: randomUUID(), entry: info.entry, documents: info.documents,
-          ...notices,
+          ...(info.compatibility && { compatibility: info.compatibility }), ...notices,
         }
         if (previous && approved.drafts.length) {
           await moveDrafts(this.draftDirectory(previous.projectId), destination, publish)
@@ -414,8 +429,9 @@ class StudioProjects {
     this.require(sessionId)
     verifyWorkspace(info)
     const prior = session.workspace
-    session.workspace = { ...session.workspace, name: info.name, entry: info.entry, documents: info.documents }
-    if (prior.name !== info.name || prior.entry !== info.entry) {
+    session.workspace = { ...session.workspace, name: info.name, entry: info.entry, documents: info.documents,
+      ...(info.compatibility && { compatibility: info.compatibility }) }
+    if (prior.name !== info.name || prior.entry !== info.entry || !isDeepStrictEqual(prior.compatibility, info.compatibility)) {
       await this.rememberEntry(session, prior.entry === info.entry ? session.entryRevision : undefined)
       this.require(sessionId)
     }
@@ -431,7 +447,7 @@ class StudioProjects {
       const records = await this.readRecents()
       const current = records.find(item => item.projectId === projectId)
       if (!current) return
-      Object.assign(current, { entry, name, entryRevision: revision })
+      Object.assign(current, { entry, name, entryRevision: revision, compatibility: session.workspace.compatibility })
       await writeJson(this.recentFile, records)
       session.entryRevision = revision
     }).catch(() => {
@@ -513,14 +529,31 @@ class StudioProjects {
     return { assets: response.assets.map(asset => verifyAsset(asset)) }
   }
 
-  async importAsset(sessionId, source, kind) {
+  async inspectImport(sessionId, source, kind, sourceOnly = false) {
+    assetDialogFilters(kind)
+    const { worker } = this.require(sessionId)
+    const info = await worker.request(sourceOnly ? 'assets.inspectSource' : 'assets.inspectImport', { source, kind })
+    this.require(sessionId)
+    return verifyAsset(info, kind)
+  }
+
+  async hasDrafts(sessionId) {
+    await this.profileWrites
+    const { workspace } = this.require(sessionId)
+    const files = await draftNames(this.draftDirectory(workspace.projectId))
+    this.require(sessionId)
+    return files.some(file => !['.DS_Store', 'Thumbs.db', 'desktop.ini'].includes(file))
+  }
+
+  async importAsset(sessionId, source, kind, reviewed) {
     assetDialogFilters(kind)
     if (typeof source !== 'string' || !path.isAbsolute(source)) {
       throw studioError('INVALID_ASSET', 'Select a local asset file.')
     }
     const { worker } = this.require(sessionId)
-    const asset = await worker.request('assets.import', { source, kind })
+    const asset = await worker.request('assets.import', { ...reviewed, source, kind })
     this.require(sessionId)
+    if (reviewed && asset?.name !== reviewed.name) throw studioError('ASSET_CHANGED', '素材文件名发生变化，请刷新目录。')
     return verifyAsset(asset, kind)
   }
 

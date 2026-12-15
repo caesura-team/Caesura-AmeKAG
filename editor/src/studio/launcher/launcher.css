@@ -96,6 +96,15 @@
 }
 .start-inspect span { font-size: .73em; color: var(--start-amber); }
 .start-inspect svg:last-child { margin-left: auto; color: var(--start-ink); }
+@media (min-width: 1250px) {
+  .studio-welcome { max-width: 1700px; }
+  .start-header > div svg { width: 2.1vw; max-width: 36px; height: auto; }
+  .start-header h1 { font-size: clamp(27px, 2.05vw, 35px); letter-spacing: .018em; }
+  .start-header nav svg, .start-locate svg { width: 1.35em; height: 1.35em; }
+  .start-header kbd { font-size: .86em; }
+  .start-project svg { width: clamp(33px, 2.65vw, 44px); height: auto; }
+  .start-head h2 { letter-spacing: .035em; }
+}
 .studio-check-dialog {
   width: min(clamp(780px,75vw,1120px), calc(100% - 40px)); padding: 0 clamp(20px, 2.7vw, 42px);
   border: 1px solid #799995; border-radius: 14px;

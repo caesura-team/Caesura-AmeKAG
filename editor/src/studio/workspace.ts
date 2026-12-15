@@ -3,6 +3,8 @@ import { exportFinished, request, type StudioAssetReferenceReport, type StudioBr
 import { applySourceChanges, displaySource, type SourceChange } from './sourceText'
 import type { ReplacementFile } from './searchReplace'
 import type { OperationIssue, RunAction } from './RecoveryNotice'
+import type { StudioCreation } from './bridge'
+import type { Opening } from './launcher/intro'
 
 interface OpenDocument {
   saved: StudioDocument
@@ -13,7 +15,8 @@ interface OpenDocument {
   checkingDisk?: boolean
 }
 
-type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate' | { template: StudioTemplate }
+type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate'
+  | { template: StudioTemplate; input?: StudioCreation; opening?: Opening; created?: () => void }
   | (StudioRecentProject & { recentAction?: 'duplicate' | 'relocate' })
 
 interface Workbench {
@@ -44,6 +47,7 @@ const dirty = (file: OpenDocument) => file.text !== file.saved.text
 export function useStudioWorkspace(bridge: StudioBridge) {
   const [state, setState] = useState(empty)
   const live = useRef(state)
+  const initialLine = useRef<(Opening & { sessionId: string; entry: string })>()
   const draftsOnDisk = useRef(new Map<string, StudioDraft>())
   const pendingDrafts = useRef(new Map<string, Promise<boolean>>())
   const exportObservation = useRef(0)
@@ -307,11 +311,13 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }
   }
 
-  async function showProject(project: StudioWorkspace | null) {
+  async function showProject(project: StudioWorkspace | null, opening?: Opening) {
     if (project?.sessionId === live.current.project?.sessionId) return
 
     draftsOnDisk.current.clear()
     pendingDrafts.current.clear()
+    initialLine.current = project && opening
+      ? { ...opening, sessionId: project.sessionId, entry: project.entry } : undefined
     update((current) => ({ ...empty, recent: current.recent, project, busy: current.busy,
       projectResult: project?.draftRemainder
         ? { message: '已保留未完成的草稿文件。当前只读取完整草稿，请在搬移工程前备份并检查 Studio 用户目录中的 drafts。' }
@@ -545,9 +551,13 @@ export function useStudioWorkspace(bridge: StudioBridge) {
           if (action.recentAction === 'relocate') return bridge.relocateRecent!(action.projectId)
           return bridge.reopenProject(action.projectId)
         }
-        return bridge.createProject!(action.template)
+        return action.input ? bridge.createProject!(action.template, action.input) : bridge.createProject!(action.template)
       })
-      if (result.ok && result.value) await showProject(result.value)
+      if (result.ok && result.value) {
+        const created = typeof action === 'object' && 'template' in action ? action : undefined
+        created?.created?.()
+        await showProject(result.value, created?.opening)
+      }
       if (!result.ok && result.error.code !== 'CANCELLED') {
         const recent = typeof action === 'object' && 'projectId' in action ? action : undefined
         const issue: OperationIssue = {
@@ -745,6 +755,12 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   return {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
+    takeInitialLine(sessionId: string, path: string, text: string) {
+      const requested = initialLine.current
+      if (!requested || requested.sessionId !== sessionId || requested.entry !== path) return
+      initialLine.current = undefined
+      if (requested.story === text) return requested
+    },
     openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, retryRead, resolveConflict,
     startComposition, endComposition, refreshInventory, askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
     dismissError: () => update(current => ({ ...current, error: undefined })),

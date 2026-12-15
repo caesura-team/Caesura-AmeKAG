@@ -17,6 +17,9 @@ const labels: Record<RecoveryAction, [string, string]> = {
 
 function explanation({ code, message, action }: OperationIssue) {
   const exporting = action === 'export-web' || action === 'export-windows'
+  if (message.includes('Unfinished Studio asset transaction:')) {
+    return '发现上次素材导入的恢复文件。请先备份工程和恢复文件，核对原素材后再导出。'
+  }
   switch (code) {
     case 'PROJECT_CHANGED':
       if (action === 'open') return '工程位置或剧本内容与原记录不一致。请先核对目录和原稿。'

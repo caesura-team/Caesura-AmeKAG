@@ -2,7 +2,7 @@ import Editor from '@monaco-editor/react'
 import type * as monaco from 'monaco-editor'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { registerKagLanguage } from '../ide/kagLanguage'
-import { request, type StudioBridge, type StudioDiagnostic, type StudioTemplate } from './bridge'
+import { request, type StudioBridge, type StudioDiagnostic } from './bridge'
 import { registerStudioLanguage } from './language'
 import { bindDebugEditor } from './debug/editorBindings'
 import { debugCommands, DebugControls, DebugDialogs, Icon } from './debug/Controls'
@@ -16,6 +16,7 @@ import { ExportProgress } from './ExportProgress'
 import { RecoveryNotice } from './RecoveryNotice'
 import { DocumentReview } from './DocumentReview'
 import { StartCenter, StartHeader } from './launcher/StartCenter'
+import { NewProject } from './launcher/NewProject'
 import { ToolDialog, useToolCheck } from './launcher/ToolCheck'
 import { bindEditorSession } from './editorSession'
 import { ProblemsView } from './ProblemsView'
@@ -32,7 +33,7 @@ import { NewDocument } from './NewDocument'
 import { SourceControlView } from './scm'
 import { modelUri } from './modelEdits'
 import { WorkspaceSearch } from './WorkspaceSearch'
-import { PaneDivider, useWorkbenchLayout } from './WorkbenchLayout'
+import { LayoutSwitcher, PaneDivider, presetLabels, useWorkbenchLayout, type WorkbenchPreset } from './WorkbenchLayout'
 import './studio.css'
 import './debug/debug.css'
 
@@ -161,7 +162,6 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const [showFrame, setShowFrame] = useState(false)
   const [showProblems, setShowProblems] = useState(false)
   const [showTranslation, setShowTranslation] = useState(false)
-  const [template, setTemplate] = useState<StudioTemplate>('basic')
   const [quick, setQuick] = useState<{ mode: QuickMode; sequence: number } | null>(null)
   const quickSequence = useRef(0)
   const [navigator, setNavigator] = useState<'files' | 'search' | 'debug' | 'scm'>('files')
@@ -177,7 +177,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const previousFocus = useRef<HTMLElement>()
   const recentFiles = useRef<{ sessionId?: string; paths: string[] }>({ paths: [] })
   const tabStrip = useRef<HTMLDivElement>(null)
-  const { layout, set: setLayout, reset: resetLayout, navigatorWidth, composerWidth,
+  const [side, setSide] = useState<'left' | 'right'>('right')
+  const { layout: preferred, compact, set: setLayout, reset: resetLayout, choose: chooseLayout, navigatorWidth, composerWidth,
     navigatorMax, composerMax, stageMax, stageWidth } = useWorkbenchLayout()
   const saving = state.files.some((file) => file.saving)
 
@@ -256,6 +257,15 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const isKag = !!documentPath?.toLowerCase().endsWith('.ks')
   const hasSymbols = !!bridge.sceneBoundaries && isKag
   const hasComposer = hasSymbols && !debug.started
+  // Compact mode changes only what fits on screen. Restoring the window
+  // must recover both panels, their widths and the unsaved composer form.
+  const oneSide = compact && preferred.navigatorVisible && (debug.started || (hasComposer && preferred.composerVisible))
+  const layout = {
+    ...preferred,
+    navigatorVisible: preferred.navigatorVisible && (!oneSide || side === 'left'),
+    composerVisible: preferred.composerVisible && (!oneSide || side === 'right'),
+  }
+  const stageVisible = !oneSide || side === 'right'
   const modal = creating || inspecting || newScript || showFrame || showGraph || showProblems || showTranslation || !!switchRequest ||
     !!debug.savePrompt || !!debug.writeback || !!debug.editingPoint
   const canSave = !busy && !!active && dirty(active) && !active.draft && !active.conflict && !active.checkingDisk
@@ -275,15 +285,27 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   }
 
   function showNavigator(view: 'files' | 'search' | 'debug' | 'scm') {
+    setSide('left')
     setNavigator(view)
     setLayout('navigatorVisible', true)
     if (view === 'search') setSearchFocus((current) => current + 1)
   }
 
+  function changeLayout(preset?: WorkbenchPreset) {
+    if (fileBlocked) return
+    if (preset) chooseLayout(preset)
+    else { groups.reset(); resetLayout() }
+    setSide(preset === 'debug' ? 'left' : 'right')
+    setNavigator(preset === 'debug' ? 'debug' : 'files')
+    setPanel(preset === 'debug' ? 'console' : null)
+  }
+
   useEffect(() => {
-    setNavigator('files')
+    const inspect = layout.preset === 'debug' && debug.supported
+    setSide(inspect ? 'left' : 'right')
+    setNavigator(inspect ? 'debug' : 'files')
     setNewScript(false)
-    setPanel(null)
+    setPanel(inspect ? 'console' : null)
     lastPanel.current = undefined
     setIssues([])
     setPreviewRunning(false)
@@ -370,7 +392,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const commands: StudioCommand[] = [
     { id: 'open', label: '打开工程', group: '工程', disabled: busy || !canOpen, run: () => workspace.askProjectAction('open') },
   ]
-  if (bridge.createProject) commands.push({ id: 'new', label: '新建工程', group: '工程', disabled: busy || !canCreate, run: () => setCreating(true) })
+  if (bridge.createProject) commands.push({ id: 'new', label: '新建工程', group: '工程', disabled: busy || !canCreate,
+    run: () => { workspace.dismissError(); setCreating(true) } })
   if (bridge.toolReport) commands.push({ id: 'inspect', label: '工具体检', group: 'Studio', run: checkTools })
   if (bridge.openGuide) commands.push({ id: 'help', label: '帮助', group: 'Studio', run: () => void workspace.openGuide() })
   if (project) {
@@ -410,14 +433,18 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       { id: 'save-all', label: '保存全部', group: '编辑', shortcut: `${modifier}Shift+S`, disabled: busy || !hasDirty, run: () => void saveAll() },
       { id: 'close', label: '关闭工程', group: '工程', disabled: busy, run: () => workspace.askProjectAction('close') },
       { id: 'navigator', label: layout.navigatorVisible ? '隐藏左侧栏' : '显示左侧栏', group: '布局', shortcut: `${modifier}B`,
-        run: () => setLayout('navigatorVisible', !layout.navigatorVisible) },
+        run: () => { setSide('left'); setLayout('navigatorVisible', !layout.navigatorVisible) } },
       { id: 'composer', label: layout.composerVisible ? '隐藏剧情制作栏' : '显示剧情制作栏', group: '布局',
-        disabled: !hasComposer, run: () => setLayout('composerVisible', !layout.composerVisible) },
+        disabled: !hasComposer, run: () => { setSide('right'); setLayout('composerVisible', !layout.composerVisible) } },
       { id: 'word-wrap', label: layout.wordWrap ? '关闭自动换行' : '开启自动换行', group: '编辑器',
         run: () => setLayout('wordWrap', !layout.wordWrap) },
       { id: 'minimap', label: layout.minimap ? '隐藏编辑器缩略图' : '显示编辑器缩略图', group: '编辑器',
         run: () => setLayout('minimap', !layout.minimap) },
-      { id: 'reset-layout', label: '还原工作台布局', group: '布局', run: () => { groups.reset(); resetLayout() } },
+      ...(Object.keys(presetLabels) as WorkbenchPreset[]).map(preset => ({
+        id: 'preset-' + preset, label: '切换到' + presetLabels[preset] + '布局', group: '布局',
+        disabled: fileBlocked || (preset === 'debug' && !debug.supported), run: () => changeLayout(preset),
+      })),
+      { id: 'reset-layout', label: '还原工作台布局', group: '布局', disabled: fileBlocked, run: () => changeLayout() },
     )
     if (bridge.sceneBoundaries) commands.push({ id: 'graph', label: '剧情图', group: '剧情', disabled: busy, run: () => setShowGraph(true) })
     if (bridge.checkProject) {
@@ -540,6 +567,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             <button type="button" title={commandShortcut} onClick={() => openQuick('commands')}>命令面板</button>
           </div>
           <div className="studio-title-actions">
+            <LayoutSwitcher preset={layout.preset} choose={changeLayout} reset={() => changeLayout()}
+              debug={debug.supported} disabled={fileBlocked} />
             {action('open')}{action('new')}{action('workbench')}{action('inspect')}{action('help')}
           </div>
         </div>
@@ -578,7 +607,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       {typeof state.error === 'string' && <div className="studio-message studio-error" role="alert">{state.error}</div>}
       {state.projectError && <RecoveryNotice issue={state.projectError} disabled={busy}
         onRetry={() => void workspace.refreshInventory()} />}
-      {issue && <RecoveryNotice issue={issue} onRetry={retryOperation} onDismiss={workspace.dismissError}
+      {issue && !(creating && issue.action === 'create') && <RecoveryNotice issue={issue} onRetry={retryOperation} onDismiss={workspace.dismissError}
         disabled={!canRetry} />}
       {project && !project.documents.length && !issue && <section className="studio-message studio-empty-project" role="status">
         <span>此文件夹中没有剧本。请选择包含 .ks 剧本的工程目录，或在当前目录新建剧本。</span>
@@ -616,6 +645,13 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               <div className="studio-pane-heading">
                 <div className="studio-explorer-actions"><h2>工程剧本</h2>{action('new-document')}</div>
                 <p className="studio-project-root" title={project.root}>{project.root}</p>
+                {project.compatibility && <details className="studio-project-info">
+                  <summary>工程信息</summary>
+                  <div>{({ explicit: '清单指定入口', inferred: '按文件自动选择入口', unmanaged: '无清单，按文件自动选择入口' })[project.compatibility.entryMode]}</div>
+                  <code>{project.entry || '尚无剧本'}</code>
+                  {project.compatibility.version && <div>工程版本　{project.compatibility.version}</div>}
+                  {tools.report?.engineVersion && <div>当前引擎　{tools.report.engineVersion}</div>}
+                </details>}
               </div>
               <WorkspaceExplorer key={project.sessionId} documents={project.documents} activePath={state.active}
                 busy={fileBlocked} onOpen={navigateFile} />
@@ -658,6 +694,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
                   <Icon name="split" size={16} />
                 </button>
                 {action('navigator')}{hasComposer && action('composer')}
+                {debug.started && oneSide && <button type="button" onClick={() => setSide(stageVisible ? 'left' : 'right')}>
+                  {stageVisible ? '显示侧栏' : '显示舞台'}
+                </button>}
               </div>
             </div>
 
@@ -705,8 +744,8 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             </footer>
           </section>
           {debug.started && <>
-            <PaneDivider pane="stageWidth" width={stageWidth} maximum={stageMax} onWidth={width => setLayout('stageWidth', width)} />
-            <div id="studio-stage-dock">
+            {stageVisible && <PaneDivider pane="stageWidth" width={stageWidth} maximum={stageMax} onWidth={width => setLayout('stageWidth', width)} />}
+            <div id="studio-stage-dock" hidden={!stageVisible}>
               <Stage key={debug.runId} visual={debug.view.visual} png={debug.view.png} busy={debug.view.pending}
                 onAction={debug.stage} />
             </div>
@@ -719,7 +758,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               sessionId={project.sessionId} path={documentPath} source={displaySource(active.text)}
               disabled={busy || !!active.draft || !!active.conflict}
               onInsert={sourceEditor.insert} onChangeSource={sourceEditor.change} onNavigate={sourceEditor.navigate}
-              projectDocuments={project.documents} savedForAssetChange={canRun}
+              projectDocuments={project.documents} savedForAssetChange={canRun && !state.projectError && !previewActive}
               onNavigateReference={sourceEditor.navigateLine} renameAsset={bridge.assetRename ? workspace.renameAsset : undefined} />
             </div>
           )}
@@ -781,29 +820,13 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             sourceEditor.change(path, source, edits)
           }} />
       )}
-      {creating && (
-        <div className="studio-dialog-backdrop">
-          <form className="studio-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-create-title"
-            onSubmit={(event) => {
-              event.preventDefault()
-              setCreating(false)
-              workspace.askProjectAction({ template })
-            }}>
-            <h2 id="studio-create-title">新建工程</h2>
-            <label className="studio-template">选择模板
-              <select autoFocus value={template} onChange={(event) => setTemplate(event.target.value as StudioTemplate)}>
-                <option value="basic">入门短篇</option>
-                <option value="blank">空白工程</option>
-                <option value="showcase">功能示例</option>
-              </select>
-            </label>
-            <div className="studio-dialog-actions">
-              <button type="button" onClick={() => setCreating(false)}>取消</button>
-              <button className="studio-primary" type="submit">选择工程位置</button>
-            </div>
-          </form>
-        </div>
-      )}
+      {creating && <NewProject bridge={bridge} busy={state.busy} suspended={!!switchRequest}
+        issue={issue?.action === 'create' ? issue.message : state.draftError ??
+          (typeof state.error === 'string' ? state.error + ' 可再次点击创建工程并选择保留草稿。' : undefined)}
+        close={() => { setCreating(false); if (issue?.action === 'create') workspace.dismissError() }}
+        submit={(template, input, opening) => workspace.askProjectAction({
+          template, input, opening, created: () => setCreating(false),
+        })} />}
       {state.switchRequest && (
         <div className="studio-dialog-backdrop">
           <section className="studio-dialog" role="dialog" aria-modal="true" aria-labelledby="studio-switch-title">

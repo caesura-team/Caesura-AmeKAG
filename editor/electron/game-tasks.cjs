@@ -133,14 +133,24 @@ class StudioGameTasks {
     this.disposing = false
   }
 
-  async createProject(destination, template) {
+  async createProject(destination, template, story, parentId) {
     if (!['blank', 'basic', 'showcase'].includes(template)) {
       throw studioError('INVALID_TEMPLATE', 'Choose a Studio project template.')
     }
-    return this.#cli(['create', path.basename(destination), '--template', template, '--out', destination])
+    if (story !== undefined && (template !== 'basic' || typeof story !== 'string' ||
+        !story.trim() || !story.isWellFormed() || story.includes('\0') || Buffer.byteLength(story) > 2 * 1024 * 1024)) {
+      throw studioError('INVALID_STORY', '首幕内容无效，请检查台词与选项。')
+    }
+    const expected = parentId ? ['--expected-parent', parentId] : []
+    return this.#cli(['create', '--template', template, '--out', destination, '--studio-json', ...expected, '--', path.basename(destination)],
+      { createInput: JSON.stringify({ schema: 1, story }) })
   }
 
-  async duplicateProject(project, destination) {
+  async duplicateProject(project, destination, parentId) {
+    if (parentId) {
+      return this.#cli(['duplicate', project.root, '--out', destination, '--expected-parent', parentId,
+        '--expected-source', project.folderId], { createInput: '' })
+    }
     return this.#cli(['duplicate', project.root, '--out', destination])
   }
 
@@ -621,7 +631,7 @@ class StudioGameTasks {
     return path.join(this.engineRoot, 'external', 'lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
   }
 
-  async #cli(args, { structuredOutput = false, signal } = {}) {
+  async #cli(args, { structuredOutput = false, signal, createInput } = {}) {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const cli = path.join(this.engineRoot, 'scripts', signal ? 'studio_preview_build.py' : 'caesura.py')
     const lua = this.#lua()
@@ -633,11 +643,23 @@ class StudioGameTasks {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const command = run(this.python, ['-I', '-B', '-X', 'utf8', cli, ...args], this.engineRoot, {
       env: { ...process.env, CAESURA_LUA: lua, PYTHONUTF8: '1' },
-      input: structuredOutput ? '' : undefined, signal,
+      input: createInput ?? (structuredOutput ? '' : undefined), signal,
     }).closed
     this.commands.add(command)
     const result = await command.finally(() => this.commands.delete(command))
     signal?.throwIfAborted()
+    if (createInput !== undefined) {
+      let report
+      try { report = JSON.parse(result.stdout.trim().split('\n').at(-1)) } catch { /* Incomplete response */ }
+      if (result.code !== 0 || report?.ok !== true) {
+        const known = ['INVALID_TEMPLATE', 'INVALID_STORY', 'INVALID_PROJECT_NAME', 'PROJECT_EXISTS', 'CREATE_FAILED']
+        if (report?.ok === false && known.includes(report.code) && typeof report.message === 'string') {
+          throw studioError(report.code, report.message)
+        }
+        throw studioError('CREATE_FAILED', '无法确认新工程。请先核对保存位置与工具体检结果。')
+      }
+      return report
+    }
     if (result.code !== 0) {
       throw studioError('BUILD_FAILED', result.logs.trim() || 'The author tool exited before completing.')
     }

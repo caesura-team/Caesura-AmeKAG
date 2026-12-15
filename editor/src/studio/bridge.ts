@@ -34,6 +34,7 @@ export interface StudioWorkspace extends StudioRecentProject {
   entry: string
   documents: string[]
   draftRemainder?: boolean
+  compatibility?: { entryMode: 'explicit' | 'inferred' | 'unmanaged'; version: string }
 }
 
 export interface StudioDocument {
@@ -49,6 +50,8 @@ export interface StudioDraft {
 }
 
 export type StudioTemplate = 'blank' | 'basic' | 'showcase'
+export interface StudioProjectFolder { token: string; root: string }
+export interface StudioCreation { name: string; token: string; story?: string }
 
 export type StudioAssetKind = 'bg' | 'fg' | 'bgm' | 'se' | 'voice'
 
@@ -56,6 +59,20 @@ export interface StudioAsset {
   path: string
   kind: StudioAssetKind
   name: string
+  recoveryPending?: boolean
+}
+
+export type ImportResolution = 'keep' | 'rename' | 'replace' | 'cancel'
+export interface StudioImportConflict {
+  conflict: true
+  protectedName?: boolean
+  token: string
+  asset: StudioAsset
+  identical: boolean
+  blocked?: string
+  suggestion: string
+  references: StudioAssetReferenceReport['references']
+  unproven: StudioAssetReferenceReport['unproven']
 }
 
 export interface StudioSceneOutline {
@@ -190,12 +207,16 @@ export interface StudioBridge extends TerminalBridge {
   previewFrame?(sessionId: string, input?: { frameId: string; x: number; y: number } |
     { frameId: string; stopAt: number }): Promise<StudioResult<StudioFrame>>
   listAssets?(sessionId: string): Promise<StudioResult<{ assets: StudioAsset[] }>>
-  importAsset?(sessionId: string, kind: StudioAssetKind): Promise<StudioResult<StudioAsset | null>>
+  importAsset?(sessionId: string, kind: StudioAssetKind): Promise<StudioResult<StudioAsset | StudioImportConflict | null>>
+  resolveImport?(sessionId: string, token: string, action: ImportResolution, name?: string): Promise<StudioResult<StudioAsset | null>>
+  showAssetBackup?(sessionId: string, path: string): Promise<StudioResult<null>>
   assetPreviewUrl?(sessionId: string, path: string): Promise<StudioResult<string>>
   sceneBoundaries?(sessionId: string, input: { path: string; text: string }): Promise<StudioResult<StudioSceneOutline>>
   openGuide?(): Promise<StudioResult<unknown>>
   openWorkbench?(sessionId: string): Promise<StudioResult<{ launched: true }>>
-  createProject?(template: StudioTemplate): Promise<StudioResult<StudioWorkspace | null>>
+  chooseProjectFolder?(): Promise<StudioResult<StudioProjectFolder | null>>
+  forgetProjectFolder?(token: string): Promise<StudioResult<null>>
+  createProject?(template: StudioTemplate, input?: StudioCreation): Promise<StudioResult<StudioWorkspace | null>>
   duplicateProject?(sessionId: string): Promise<StudioResult<StudioWorkspace | null>>
   previewStart?(sessionId: string): Promise<StudioResult<{ running: boolean }>>
   exportWindows?(sessionId: string): Promise<StudioResult<{ output: string; log: string } | null>>

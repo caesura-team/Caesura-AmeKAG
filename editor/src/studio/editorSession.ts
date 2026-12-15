@@ -80,6 +80,16 @@ export function bindEditorSession(
     const { model, doc: { saved }, project } = current
     if (restored.has(saved.path)) return
     restored.add(saved.path)
+    const opening = workspace.takeInitialLine(sessionId, saved.path, model.getValue())
+    if (opening) {
+      const first = model.getPositionAt(opening.start)
+      const last = model.getPositionAt(opening.end)
+      editor.setSelection({ selectionStartLineNumber: first.lineNumber, selectionStartColumn: first.column,
+        positionLineNumber: last.lineNumber, positionColumn: last.column })
+      editor.revealPositionInCenterIfOutsideViewport(first)
+      editor.focus()
+      return
+    }
     const data = selections().find(row => row.project === project && row.path === saved.path && row.revision === saved.revision)
     if (!data) return
     const selection = data.selection

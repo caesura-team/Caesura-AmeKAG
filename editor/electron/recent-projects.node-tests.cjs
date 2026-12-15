@@ -118,6 +118,19 @@ async function handoff(t, factory) {
   }
 }
 
+test('opening a published project checks the original folder before changing the active workspace', async t => {
+  const { projects, prior, other } = await fixture(t)
+  const stat = await fs.stat(other, { bigint: true })
+  const published = hash(stat.dev + ':' + stat.ino)
+  await fs.rename(other, other + '-published')
+  await writeProject(other)
+  await assert.rejects(projects.openPublished(other, published), { code: 'CREATED_NOT_OPENED' })
+  assert.equal(projects.require(prior.sessionId).workspace, prior)
+  assert.equal((await projects.recentProjects()).length, 1)
+  const real = await projects.openPublished(other + '-published', published)
+  assert.equal(real.root, other + '-published')
+})
+
 test('confirmed relocation transfers checked drafts once and releases the old path for reuse', t => handoff(t))
 
 if (process.env.CAESURA_TEST_ENGINE) test('native workspace verifies entry and both draft revisions over a restart', t => {

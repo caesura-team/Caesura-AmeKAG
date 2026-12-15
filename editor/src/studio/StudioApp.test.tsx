@@ -49,6 +49,86 @@ afterEach(cleanup)
 describe('Studio workbench', () => {
   afterEach(() => window.localStorage.clear())
 
+  it('shows one side at a time on a narrow display and restores the expanded layout on resize', async () => {
+    const width = window.innerWidth
+    const resize = (value: number) => {
+      Object.defineProperty(window, 'innerWidth', { value, configurable: true })
+      fireEvent(window, new Event('resize'))
+    }
+    try {
+      resize(641)
+      render(<StudioApp bridge={bridge({
+        sceneBoundaries: vi.fn(async () => ok({ labels: [], scenes: [], appendOffset: 0 })),
+      })} />)
+      await open()
+      const sidebar = () => screen.getByLabelText('工程剧本').closest('[hidden]')
+      const right = () => screen.getByLabelText('剧情制作').closest('[hidden]')
+      expect(sidebar()).not.toBeNull()
+      expect(right()).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '剧本' }))
+      expect(sidebar()).toBeNull()
+      expect(right()).not.toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '显示剧情制作栏' }))
+      expect(sidebar()).not.toBeNull()
+      expect(right()).toBeNull()
+      resize(1450)
+      expect(sidebar()).toBeNull()
+      expect(right()).toBeNull()
+    } finally { resize(width) }
+  })
+
+  it('switches workspaces without closing views, removing breakpoints or saving drafts', async () => {
+    const api = bridge({ debugStart: vi.fn(), debugCommand: vi.fn(), onDebugEvent: () => () => {},
+      sceneBoundaries: vi.fn(async () => ok({ labels: [], scenes: [], appendOffset: 0 })) })
+    render(<StudioApp bridge={api} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '一段未保存的新对白' } })
+    fireEvent.keyDown(window, { key: 'F9' })
+    fireEvent.keyDown(window, { key: '\\', ctrlKey: true })
+    const presets = screen.getByLabelText('工作区布局')
+    const choose = (value: string) => fireEvent.change(presets, { target: { value } })
+    choose('writing')
+    expect(screen.getByLabelText('剧情制作').closest('[hidden]')).not.toBeNull()
+    expect(screen.getAllByDisplayValue('一段未保存的新对白')).toHaveLength(2)
+    choose('stage')
+    expect(screen.getByLabelText('剧情制作').closest('[hidden]')).toBeNull()
+    expect(screen.getByLabelText('工程剧本').closest('[hidden]')).not.toBeNull()
+    choose('debug')
+    expect(screen.getByLabelText('运行和调试')).toBeTruthy()
+    expect(screen.getByLabelText(/移除断点 story.ks/)).toBeTruthy()
+    expect(api.debugStart).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '还原工作台布局' }))
+    expect(screen.getByDisplayValue('一段未保存的新对白')).toBeTruthy()
+    expect(screen.getByLabelText('工程剧本').closest('[hidden]')).toBeNull()
+    expect(screen.getByLabelText('剧情制作').closest('[hidden]')).toBeNull()
+    choose('debug')
+    expect(screen.getByLabelText(/移除断点 story.ks/)).toBeTruthy()
+    expect(api.saveDocument).not.toHaveBeenCalled()
+    expect(api.closeProject).not.toHaveBeenCalled()
+  })
+
+  it('keeps the new title and old draft when saving before a project switch fails', async () => {
+    const api = bridge({
+      chooseProjectFolder: async () => ok({ root: 'E:/作品', token: 'folder' }),
+      createProject: vi.fn(async () => ok({ ...project, sessionId: 'two' })),
+      saveDocument: async () => ({ ok: false, error: { code: 'READ_ONLY', message: '原稿只读' } }),
+    })
+    render(<StudioApp bridge={api} />)
+    const editor = await open()
+    fireEvent.change(editor, { target: { value: '旧稿待保存' } })
+    fireEvent.click(screen.getByRole('button', { name: '新建工程' }))
+    fireEvent.change(screen.getByLabelText('工程名称'), { target: { value: '新作 第一天' } })
+    fireEvent.click(screen.getByRole('button', { name: '创建工程' }))
+    fireEvent.click(await screen.findByRole('button', { name: '保存全部并继续' }))
+    expect((await screen.findByText(/可再次点击创建工程并选择保留草稿/)).textContent).toContain('原稿只读')
+    expect(api.createProject).not.toHaveBeenCalled()
+    expect(screen.getByDisplayValue('新作 第一天')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '创建工程' }))
+    fireEvent.click(await screen.findByRole('button', { name: '保留草稿' }))
+    await waitFor(() => expect(api.createProject).toHaveBeenCalledOnce())
+    expect(api.storeDraft).toHaveBeenCalledWith(project.sessionId, expect.objectContaining({ text: expect.stringContaining('旧稿待保存') }))
+  })
+
   it('explains a broken manifest, keeps the old draft and reopens through the normal switch guard', async () => {
     const openProject = vi.fn<StudioBridge['openProject']>().mockResolvedValueOnce(ok(project))
       .mockResolvedValueOnce({ ok: false, error: { code: 'INVALID_MANIFEST', message: 'Expected JSON object.' } })
@@ -319,7 +399,9 @@ describe('Studio workbench', () => {
     const button = screen.getByRole('button', { name: '新建终端' })
     fireEvent.keyDown(button, { key: 'F5' })
     fireEvent.keyDown(button, { key: 'p', ctrlKey: true })
-    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.queryByRole('combobox', { name: '快速打开' })).toBeNull()
+    expect(screen.getAllByRole('combobox')).toEqual([screen.getByLabelText('工作区布局')])
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(desktop.debugStart).not.toHaveBeenCalled()
     fireEvent.keyDown(button, { key: '`', code: 'Backquote', ctrlKey: true })
     expect(screen.queryByRole('button', { name: '新建终端' })).toBeNull()

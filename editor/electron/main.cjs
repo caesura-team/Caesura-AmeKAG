@@ -1,9 +1,12 @@
-const { app, BrowserWindow, dialog, ipcMain, net, protocol, session, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, screen, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { StudioProjects } = require('./projects.cjs')
+const { CreationTarget } = require('./creation-target.cjs')
+const { AssetImports } = require('./asset-import.cjs')
+const { directory } = require('./recent-projects.cjs')
 const { assetDialogFilters, mintAssetPreview, serveAssetPreview } = require('./asset-preview.cjs')
 const { WorkspaceWorker, engineCandidates, studioError } = require('./workspace.cjs')
 const { StudioGameTasks } = require('./game-tasks.cjs')
@@ -22,6 +25,8 @@ const workbenchRoot = (!app.isPackaged && process.env.CAESURA_STUDIO_WORKBENCH_R
   path.join(process.resourcesPath, 'workbench')
 let mainWindow = null
 let projects
+let creationTarget
+let imports
 let gameTasks
 let studioTools
 const sourceControl = new SourceControl()
@@ -110,6 +115,7 @@ function publishToStudio(channel, event) {
 }
 
 async function retireTools(id) {
+  imports?.retire(id)
   await Promise.allSettled([terminal.retire(id), studioTools.retire(id), sourceControl.retire(id), gameTasks?.stopPreview()])
 }
 
@@ -223,16 +229,23 @@ async function confirmLegacyDrafts({ name, root, draftCount }) {
 }
 
 async function copyProject(root, checkSource) {
+  const source = await directory(root)
+  if (!source.folderId || await checkSource() !== root) throw studioError('PROJECT_CHANGED', '请先核对原工程。')
   const target = await dialog.showSaveDialog(mainWindow, {
     title: '复制已保存工程', defaultPath: path.join(path.dirname(root), path.basename(root) + ' 副本'),
   })
   if (target.canceled || !target.filePath) return null
   await diagnostics?.require('native', true)
-  await projects.ensureFreshCopyDestination(target.filePath)
-  if (await checkSource() !== root) throw studioError('PROJECT_CHANGED', '原工程位置已变化，请重新选择。')
-  await gameTaskService().duplicateProject({ root }, target.filePath)
-  await checkSource()
-  return projects.open(target.filePath)
+  const selection = new CreationTarget([process.resourcesPath, app.getPath('userData')])
+  const { token } = await selection.select(path.dirname(target.filePath))
+  return selection.use({ token, name: path.basename(target.filePath) }, async (destination, verify) => {
+    await projects.ensureFreshCopyDestination(destination)
+    if (await checkSource() !== root) throw studioError('PROJECT_CHANGED', '原工程位置已变化，请重新选择。')
+    const result = await gameTaskService().duplicateProject(source, destination, await verify())
+    await checkSource()
+    await verify()
+    return projects.openPublished(destination, result.folderId)
+  })
 }
 
 function registerProjectIpc() {
@@ -319,7 +332,14 @@ function registerProjectIpc() {
         title: '导入素材', properties: ['openFile'], filters: assetDialogFilters(kind),
       })
       const source = selected.filePaths[0]
-      return selected.canceled || !source ? null : projects.importAsset(id, source, kind)
+      return selected.canceled || !source ? null : imports.begin(id, source, kind)
+    },
+    'studio:resolve-import': (id, token, action, leaf) => imports.resolve(id, token, action, leaf),
+    'studio:show-asset-backup': async (id, relative) => {
+      const file = await imports.backup(id, relative)
+      projects.require(id)
+      shell.showItemInFolder(file)
+      return null
     },
     'studio:read-document': (id, relative) => projects.read(id, relative),
     'studio:create-document': (id, relative, text, preserveEntry) => projects.createDocument(id, relative, text, preserveEntry),
@@ -327,16 +347,26 @@ function registerProjectIpc() {
     'studio:load-draft': (id, relative) => projects.loadDraft(id, relative),
     'studio:store-draft': (id, draft) => projects.storeDraft(id, draft),
     'studio:clear-draft': (id, relative, text) => projects.clearDraft(id, relative, text),
-    'studio:create-project': async template => {
-      const target = await dialog.showSaveDialog(mainWindow, {
-        title: '新建工程', defaultPath: path.join(app.getPath('documents'), '我的作品'),
+    'studio:choose-project-folder': async () => {
+      const reply = await dialog.showOpenDialog(mainWindow, {
+        title: '选择新工程的保存文件夹', defaultPath: app.getPath('documents'),
+        properties: ['openDirectory', 'createDirectory'],
       })
-      if (target.canceled || !target.filePath) return null
-      await diagnostics?.require('native', true)
-      await projects.ensureFreshCopyDestination(target.filePath)
-      await gameTaskService().createProject(target.filePath, template)
-      return projects.open(target.filePath)
+      if (reply.canceled || !reply.filePaths[0]) return null
+      return creationTarget.select(reply.filePaths[0])
     },
+    'studio:forget-project-folder': token => { creationTarget.forget(token); return null },
+    'studio:create-project': (template, input) => creationTarget.use(input, async (target, verify) => {
+      await diagnostics?.require('native', true)
+      await projects.ensureFreshCopyDestination(target)
+      const result = await gameTaskService().createProject(target, template, input.story, await verify())
+      try {
+        await verify()
+        return await projects.openPublished(target, result.folderId)
+      } catch {
+        throw studioError('CREATED_NOT_OPENED', '工程已经建好，请核对保存位置并使用“打开工程”重试。')
+      }
+    }),
     'studio:preview-start': id => gameTaskService().startPreview(projects.require(id).workspace),
     'studio:duplicate-project': async id => copyProject(await projects.activeDirectory(id), () => projects.activeDirectory(id)),
     'studio:preview-frame': async (id, input) => {
@@ -454,11 +484,12 @@ async function createWindow() {
   if (app.isPackaged) additionalArguments.push('--studio-packaged')
   if (fs.existsSync(workbenchExecutable(workbenchRoot))) additionalArguments.push('--studio-workbench')
   if (fs.existsSync(terminalWorker) && fs.existsSync(nodePath())) additionalArguments.push('--studio-terminal')
+  const { width, height } = screen.getPrimaryDisplay().workAreaSize
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 960,
-    minHeight: 600,
+    width: Math.min(1440, width),
+    height: Math.min(900, height),
+    minWidth: Math.min(640, width),
+    minHeight: Math.min(400, height),
     title: 'Caesura Studio',
     backgroundColor: '#1e1e2e',
     webPreferences: {
@@ -472,6 +503,7 @@ async function createWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   function detachRenderer() {
     launchProject = Promise.resolve(null)
+    creationTarget.forget(creationTarget.selection?.token)
     reviewedTranslation = reviewedAsset = undefined
     if (projects.active) void retireTools(projects.active.workspace.sessionId)
   }
@@ -502,6 +534,21 @@ if (!app.requestSingleInstanceLock()) {
       throw new Error('Studio UI is missing. Run npm run build in the editor directory before local development.')
     }
     projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools, confirmLegacyDrafts)
+    creationTarget = new CreationTarget([process.resourcesPath, app.getPath('userData')])
+    imports = new AssetImports(projects, async (workspace, asset) => {
+      await diagnostics?.require('native', true)
+      await projects.activeDirectory(workspace.sessionId)
+      return gameTaskService().assetReferences(workspace, asset)
+    }, async kind => {
+      assetDialogFilters(kind)
+      const { engineRoot } = toolchainPaths()
+      try {
+        return await fs.promises.readdir(path.join(engineRoot, 'assets', kind))
+      } catch (error) {
+        if (error.code === 'ENOENT') return []
+        throw studioError('INVALID_ASSET', '无法核对安装包的共享素材，请检查工具体检。')
+      }
+    })
     studioTools = new StudioTools({
       projects, tasks: gameTaskService, checkDebug: () => diagnostics?.require('debug', true),
       professional: path.join(app.isPackaged ? process.resourcesPath : editorRoot, 'professional'),
