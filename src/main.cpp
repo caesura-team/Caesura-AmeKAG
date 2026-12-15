@@ -1373,6 +1373,7 @@ extern "C" int main(int argc, char* argv[]) {
             printf("Usage: %s [options]\n", prog.c_str());
             printf("\n");
             printf("Caesura (AmeKAG) -- cross-platform visual novel engine.\n");
+            puts("  Studio workspace protocol: Caesura.Studio.Workspace/1");
             printf("\n");
             printf("Options:\n");
             printf("  --capabilities-json   print effective build capability facts and exit\n");

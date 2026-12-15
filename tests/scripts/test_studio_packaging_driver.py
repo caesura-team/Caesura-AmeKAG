@@ -58,6 +58,19 @@ def windows_image(*imports, delayed=()):
     return image
 
 
+def mach_fixture(code, signature_length):
+    # Structural fixture only. A re-sign changes the signature and the two
+    # lengths in __LINKEDIT but must never authorize changed executable bytes.
+    image = bytearray(256 + signature_length)
+    struct.pack_into("<8I", image, 0, 0xfeedfacf, 0x0100000C, 0, 2, 2, 88, 0, 0)
+    struct.pack_into("<II16sQQQQ", image, 32, 0x19, 72, b"__LINKEDIT",
+                     0, signature_length, 256, signature_length)
+    struct.pack_into("<4I", image, 104, 0x1d, 16, 256, signature_length)
+    image[128:128+len(code)] = code
+    struct.pack_into(">II", image, 256, 0xfade0cc0, signature_length)
+    return image
+
+
 class StudioPackagingDriverTests(unittest.TestCase):
 
     def studio_inputs(self, resources, target):
@@ -65,7 +78,11 @@ class StudioPackagingDriverTests(unittest.TestCase):
         python = resources / "toolchain/python"
         for name in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
                      "scripts/studio_preview_build.py", "scripts/studio_preview_layers.lua", "scripts/validation_process.py",
-                     "scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua",
+                     "scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua", "scripts/kag.lua",
+                     "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_diagnostics.py",
+                     "scripts/studio_asset_references.py", "scripts/studio_asset_references.lua",
+                     "scripts/studio_localization.py", "scripts/studio_localization.lua",
+                     "scripts/package_game.mjs", "scripts/web_capability_profile.mjs",
                      "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt",
                      "LICENSE", target.sdl_pattern.replace("*", "1")):
             item = engine / name
@@ -89,7 +106,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 check_inputs(engine, python, None, target)
                 paths = ["scripts/caesura_build.py", "scripts/studio_preview_build.py", "scripts/studio_preview_layers.lua",
                          "scripts/validation_process.py", "scripts/config.lua", "scripts/kag/init.lua",
-                         "scripts/kag_runner.lua"]
+                         "scripts/kag_runner.lua", "scripts/studio_scene_outline.lua", "scripts/sandbox.lua"]
                 paths.extend(f"tools/project_templates/{template}/{name}"
                              for template in ("blank", "basic", "showcase")
                              for name in ("caesura.project.json", "entry.lua", "story.ks"))
@@ -107,28 +124,155 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 check_inputs(engine, python, None, target)
 
     def packaged_tools(self, output, target):
-        from package_studio import sha256, stage_professional
+        from package_studio import sha256, stage_professional, studio_versions
         resources = output / target.resources[0]
         engine, python = self.studio_inputs(resources, target)
-        (resources / "app.asar").write_bytes(b"packaged")
+        shutil.copytree(Path(__file__).resolve().parents[2] / "scripts", engine / "scripts",
+                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
+        with (engine / target.engine).open("ab") as stream:
+            stream.write(b"Caesura (AmeKAG) v" + studio_versions()[1].encode() + b"\0")
+            stream.write(b"INVALID_ENTRY\0ENTRY_WOULD_CHANGE\0")
+            stream.write(b"A copy cannot install a game bootstrap script.\0")
+        with (engine / target.lua).open("ab") as stream:
+            stream.write(b"$LuaVersion: Lua 5.4.7  Copyright")
         expected = {
             "professional": stage_professional(Path(__file__).resolve().parents[2] / "editor",
                                                resources / "professional"),
             "engineSha256": sha256(engine / target.engine),
             "luaSha256": sha256(engine / target.lua),
-            "python": {"sha256": sha256(python / target.python)},
+            "python": {"version": "Python 3.12.16", "sha256": sha256(python / target.python)},
         }
         return resources, engine, python, expected
 
-    def test_macos_changed_tool_requires_signed_bundle_verification(self):
+    def seal_payload(self, resources, target, expected, signed=False):
+        from package_studio import write_toolchain
+        options = write_toolchain(resources / "engine", resources / "toolchain/python", target, expected,
+                                  signed_mac=signed)
+        metadata = {"version": expected["studioVersion"]}
+        for option in options:
+            key, value = option.removeprefix("--config.extraMetadata.").split("=", 1)
+            metadata[key] = value
+        package = json.dumps(metadata).encode()
+        header = json.dumps({"files": {"package.json": {"size": len(package), "offset": "0"}}}).encode()
+        padded = header + bytes(-len(header) % 4)
+        framing = struct.pack("<4I", 4, len(padded) + 8, len(padded) + 4, len(header))
+        (resources / "app.asar").write_bytes(framing + padded + package)
+
+    def test_host_checks_toolchain_revision_and_external_manifest_pin(self):
         from package_studio import verify_payload
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            resources, engine, python, expected = self.packaged_tools(output, target)
+            manifest = engine / "STUDIO-TOOLCHAIN.json"
+            self.seal_payload(resources, target, expected)
+            verify_payload(output, target, expected, True)
+            for name, value in (("schema", 123), ("protocolVersion", 100),
+                                ("platform", "windows-x64"), ("engineVersion", "99.0.0"),
+                                ("studioVersion", "99.0.0")):
+                with self.subTest(field=name):
+                    changed = {**expected, name: value}
+                    manifest.write_text(json.dumps(changed), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, name):
+                        verify_payload(output, target, changed, True)
+            manifest.write_text(json.dumps(expected), encoding="utf-8")
+            (resources / "app.asar").write_bytes(b"no pinned digest")
+            with self.assertRaisesRegex(ValueError, "app.asar"):
+                verify_payload(output, target, expected, True)
+
+    def test_installed_template_script_and_library_changes_fail_before_invocation(self):
+        from package_studio import verify_payload
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            resources, engine, python, expected = self.packaged_tools(output, target)
+            self.seal_payload(resources, target, expected)
+            for name in ("scripts/studio_export.py", "scripts/kag/init.lua",
+                         "tools/project_templates/basic/story.ks", "libSDL3.so.1"):
+                with self.subTest(component=name), patch("package_studio.subprocess.run") as launch:
+                    path = engine / name
+                    data = path.read_bytes()
+                    path.write_bytes(data + b"changed")
+                    try:
+                        with self.assertRaisesRegex(ValueError, Path(name).name):
+                            verify_payload(output, target, expected, True)
+                        launch.assert_not_called()
+                    finally:
+                        path.write_bytes(data)
+
+    def test_package_rejects_unsupported_protocol_and_tool_versions(self):
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            resources, engine, python, expected = self.packaged_tools(Path(temporary), target)
+            for key, bad in (("python", "Python 3.13.0"), ("node", "v24.14.9"), ("node", "v25.1.0")):
+                with self.subTest(version=bad):
+                    changed = {**expected, key: {"version": bad, "sha256": "0" * 64}}
+                    with self.assertRaisesRegex(ValueError, key.title()):
+                        self.seal_payload(resources, target, changed)
+            executable = engine / target.engine
+            executable.write_bytes(executable.read_bytes().replace(b"ENTRY_WOULD_CHANGE", b"older protocol"))
+            with self.assertRaisesRegex(ValueError, "protocol"):
+                self.seal_payload(resources, target, expected)
+
+    def test_explicit_protocol_overrides_legacy_fingerprints_and_rejects_unknown_versions(self):
+        from package_studio import sha256
+        target = host_target("win32", "AMD64")
+        with tempfile.TemporaryDirectory() as temporary:
+            resources, engine, _, expected = self.packaged_tools(Path(temporary), target)
+            executable = engine / target.engine
+            original = executable.read_bytes()
+            old = original.replace(b"A copy cannot install a game bootstrap script.", b"")
+            for image in (old, original + b"Caesura.Studio.Workspace/2\0",
+                          original + b"Caesura.Studio.Workspace/1\0Caesura.Studio.Workspace/10\0"):
+                executable.write_bytes(image)
+                expected["engineSha256"] = sha256(executable)
+                with self.assertRaisesRegex(ValueError, "protocol"):
+                    self.seal_payload(resources, target, expected)
+            executable.write_bytes(old + b"Caesura.Studio.Workspace/1\0")
+            expected["engineSha256"] = sha256(executable)
+            self.seal_payload(resources, target, expected)
+            self.assertEqual(expected["protocolVersion"], 1)
+
+    def test_input_scripts_match_checkout_across_line_endings_but_package_hashes_use_exact_bytes(self):
+        from package_studio import sha256, verify_payload
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            resources, engine, _, expected = self.packaged_tools(Path(temporary), target)
+            export = engine / "scripts/studio_export.py"
+            lf = export.read_bytes().replace(b"\r\n", b"\n")
+            export.write_bytes(lf.replace(b"\n", b"\r\n"))
+            self.seal_payload(resources, target, expected)
+            self.assertEqual(expected["scripts"]["studio_export.py"], sha256(export))
+            export.write_bytes(lf)
+            with self.assertRaisesRegex(ValueError, "studio_export.py"):
+                verify_payload(Path(temporary), target, expected, True)
+            for name in ("scripts/caesura_build.py", "scripts/studio_export.py", "scripts/kag/init.lua",
+                         "tools/project_templates/basic/story.ks"):
+                with self.subTest(file=name):
+                    source = engine / name
+                    original = source.read_bytes()
+                    try:
+                        source.unlink()
+                        with self.assertRaisesRegex(ValueError, source.name):
+                            self.seal_payload(resources, target, expected)
+                        source.write_bytes(original + b" ")
+                        with self.assertRaisesRegex(ValueError, source.name):
+                            self.seal_payload(resources, target, expected)
+                    finally:
+                        source.write_bytes(original)
+
+    def test_macos_changed_tool_requires_signed_bundle_verification(self):
+        from package_studio import sha256, verify_payload
         target = host_target("darwin", "arm64")
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
             resources, engine, _, expected = self.packaged_tools(output, target)
-            (engine / "STUDIO-TOOLCHAIN.json").write_text(json.dumps(expected), encoding="utf-8")
             tool = engine / target.lua
-            tool.write_bytes(tool.read_bytes() + b"rewritten by signing")
+            code = b"$LuaVersion: Lua 5.4.7  Copyright"
+            tool.write_bytes(mach_fixture(code, 20))
+            expected["luaSha256"] = sha256(tool)
+            self.seal_payload(resources, target, expected, signed=True)
+            tool.write_bytes(mach_fixture(code, 100))
             with patch("package_studio.subprocess.run") as launch:
                 with self.assertRaisesRegex(ValueError, "lua"):
                     verify_payload(output, target, expected, True)
@@ -139,6 +283,11 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 launch.side_effect = OSError("codesign unavailable")
                 with self.assertRaisesRegex(OSError, "codesign unavailable"):
                     verify_payload(output, target, expected, False)
+                launch.reset_mock()
+                tool.write_bytes(mach_fixture(b"unrelated tool", 100))
+                with self.assertRaisesRegex(ValueError, "lua"):
+                    verify_payload(output, target, expected, False)
+                launch.assert_not_called()
 
     def test_payload_rejects_replaced_tools_by_name_before_launching_node(self):
         from package_studio import TERMINAL_JS, sha256, verify_payload
@@ -162,11 +311,11 @@ class StudioPackagingDriverTests(unittest.TestCase):
             profile.parent.mkdir(parents=True)
             profile.write_bytes(b"{}")
             expected.update({
-                "node": {"sha256": sha256(node)},
+                "node": {"version": "v22.23.2", "sha256": sha256(node)},
                 "terminal": terminal,
                 "webProfileSha256": sha256(profile),
             })
-            (engine / "STUDIO-TOOLCHAIN.json").write_text(json.dumps(expected), encoding="utf-8")
+            self.seal_payload(resources, target, expected)
             with patch("package_studio.subprocess.run") as launch:
                 verify_payload(output, target, expected, True)
                 launch.assert_called_once()

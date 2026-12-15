@@ -21,6 +21,11 @@ def digest(text):
 
 
 class StudioWorkspaceTest(unittest.TestCase):
+    def test_native_help_advertises_the_workspace_protocol(self):
+        result = subprocess.run([str(ENGINE), "--help"], cwd=self.work,
+                                capture_output=True, timeout=10, check=True)
+        self.assertIn(b"Studio workspace protocol: Caesura.Studio.Workspace/1", result.stdout)
+
     def test_save_with_short_lived_reader_checks_disk_again_before_publication(self):
         params = {"path": "scenes/第二幕.ks", "text": self.text + "编辑器的内容\r\n",
                   "expectedRevision": digest(self.text)}
