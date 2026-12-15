@@ -52,6 +52,7 @@ module.exports = {
   nsis: {
     oneClick: true,
     perMachine: false,
+    deleteAppDataOnUninstall: false,
     artifactName: 'Caesura-Studio-${version}-Windows-${arch}.${ext}',
   },
 }

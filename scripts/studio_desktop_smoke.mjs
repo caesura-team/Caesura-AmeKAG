@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -39,6 +39,35 @@ const original = '\uFEFF*start\r\n[ch name="旁白" text="纸上有一封信。"
 const inserted = '[ch name="旁白" text="从 Studio 保存后的台词 🌙"]\r\n'
 const filename = path.join(project, 'story.ks')
 await writeFile(filename, original)
+const profile = path.join(evidenceDirectory, 'profile')
+
+// Copy only files generated in this smoke test. Do not copy a real author's
+// profile, follow profile links, back up browser caches or overwrite a backup.
+async function snapshotSettings(source, destination) {
+  await mkdir(destination, { mode: 0o700 })
+  const inventory = {}
+  async function copy(relative) {
+    const file = path.join(source, relative)
+    const target = path.join(destination, relative)
+    const info = await lstat(file)
+    if (info.isDirectory()) {
+      await mkdir(target, { mode: 0o700 })
+      for (const entry of (await readdir(file)).sort()) await copy(path.join(relative, entry))
+      return
+    }
+    assert.ok(info.isFile() && info.nlink === 1, 'Unexpected fixture profile entry: ' + relative)
+    const content = await readFile(file)
+    await writeFile(target, content, { flag: 'wx', mode: 0o600 })
+    assert.deepEqual(await readFile(target), content)
+    inventory[relative] = createHash('sha256').update(content).digest('hex')
+  }
+  const names = await readdir(source)
+  assert.ok(names.includes('recent-projects.json'))
+  for (const name of ['recent-projects.json', 'drafts', 'Local Storage', 'Preferences']) {
+    if (names.includes(name)) await copy(name)
+  }
+  return inventory
+}
 
 async function until(operation, description) {
   const deadline = Date.now() + 20000
@@ -64,23 +93,23 @@ function atEditorLine(evaluate, expected) {
   })()`)
 }
 
-async function withStudio(name, action, binary = executable, forceExit = false) {
+async function withStudio(name, action, binary = executable, forceExit = false, settings = profile) {
   try {
-    await runStudio(name, action, binary, forceExit)
+    await runStudio(name, action, binary, forceExit, settings)
   } catch (error) {
     if (error.code !== 'STUDIO_CDP_BLOCKED_PORT') throw error
     // Chromium and fetch apply different rules to ephemeral ports. Retry
     // only when fetch explicitly refused the port, before any UI action.
     await copyFile(path.join(evidenceDirectory, name + '.log'),
       path.join(evidenceDirectory, name + '-blocked-cdp-port.log'))
-    await runStudio(name, action, binary, forceExit)
+    await runStudio(name, action, binary, forceExit, settings)
   }
 }
 
-async function runStudio(name, action, binary, forceExit) {
+async function runStudio(name, action, binary, forceExit, settings) {
   const studio = spawn(binary, [
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-    '--user-data-dir=' + path.join(evidenceDirectory, 'profile'), '--project', project,
+    '--user-data-dir=' + settings, '--project', project,
   ], { stdio: ['ignore', 'pipe', 'pipe'] })
   let logs = ''
   let socket
@@ -292,6 +321,19 @@ if (!checkRecovery || upgradeFrom) {
       return content.replaceAll('\u00a0', ' ').includes('从 Studio 保存后的台词 🌙')
     }, 'the saved dialogue in the reopened editor')
     assert.equal(await readFile(filename, 'utf8'), original + inserted)
+  }
+  if (upgradeFrom) {
+    const backup = path.join(evidenceDirectory, 'prior-profile')
+    const inventory = await snapshotSettings(profile, backup)
+    await writeFile(path.join(evidenceDirectory, 'prior-profile.sha256.json'), JSON.stringify(inventory, null, 2))
+    if (checkRecovery) {
+      const restored = path.join(evidenceDirectory, 'restored-profile')
+      await withStudio('upgrade-abrupt-exit', verifySavedDialogue, executable, true)
+      assert.equal(await readFile(filename, 'utf8'), original + inserted)
+      assert.deepEqual(await snapshotSettings(backup, restored), inventory)
+      await withStudio('restore-prior-profile', verifySavedDialogue, path.resolve(upgradeFrom), false, restored)
+      console.log('Restored the verified pre-upgrade profile to a fresh directory after interrupting the new application.')
+    }
   }
   await withStudio('reopen', verifySavedDialogue)
   if (upgradeFrom) {
