@@ -469,6 +469,13 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:CaesuraAmeKAG>
     )
     set_tests_properties(CaesuraStudioWorkspace PROPERTIES LABELS "entry;cli;rpc;studio" TIMEOUT 120)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "^Ninja" AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME CaesuraMsvcHeaderDependencies
+            COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_msvc_incremental.py
+                    --cmake "${CMAKE_COMMAND}" --compiler "${CMAKE_CXX_COMPILER}"
+                    --generator "${CMAKE_GENERATOR}" --ninja "${CMAKE_MAKE_PROGRAM}")
+        set_tests_properties(CaesuraMsvcHeaderDependencies PROPERTIES LABELS "qa;build" TIMEOUT 120)
+    endif()
     add_test(NAME CaesuraPlayerProfile
         COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_player_profile.py
                 --engine $<TARGET_FILE:CaesuraAmeKAG>)

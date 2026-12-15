@@ -16,7 +16,6 @@
 
 local flow = require("flow")
 local scheduler = require("scheduler")
-local compiler = require("kag.compiler")
 
 local kag_runner = {}
 
@@ -1050,8 +1049,9 @@ function kag_runner.update(dt)
             end
             -- Only authored string choices have a qualified target. A history
             -- entry retains its saved path and numeric resume position.
-            local anchor
+            local anchor, compiler
             if type(target) == "string" and target:find("::", 1, true) then
+                compiler = require("kag.compiler")
                 path, anchor = compiler.split_scene_target(target)
             end
             local safe_scene = type(flow.is_restore_scene) == "function"
@@ -1063,7 +1063,8 @@ function kag_runner.update(dt)
             end
             local scene = flow.load_scene(path)
             if scene then
-                local entry = compiler.scene_entry(scene.tokens, anchor)
+                local entry = 1
+                if anchor then entry = compiler.scene_entry(scene.tokens, anchor) end
                 if not entry then
                     print("[KAG Runner] Missing or ambiguous choice label: " .. target)
                     finish_session(true)
