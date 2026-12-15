@@ -45,6 +45,27 @@ test('creating a first KAG file asks the engine to reselect the entry and preser
 })
 
 
+test('a recovered copy takes its entry guard from the active host session', async t => {
+  const { one, userData } = await fixture(t)
+  const writes = []
+  const projects = new StudioProjects(userData, root => ({
+    async request(method, params) {
+      if (method === 'workspace.info') return { root, name: '短篇', entry: 'chapter.ks',
+        documents: ['chapter.ks', ...writes.map(write => write.path)] }
+      assert.equal(method, 'document.create')
+      writes.push(params)
+      return { ...params, revision: 'a'.repeat(64) }
+    },
+    async close() {},
+  }))
+  t.after(() => projects.dispose())
+  const { sessionId } = await projects.open(one)
+  await projects.createDocument(sessionId, 'chapter_副本.ks', '文本', true)
+  assert.deepEqual(writes, [{ path: 'chapter_副本.ks', text: '文本', expectedEntry: 'chapter.ks' }])
+  await assert.rejects(projects.createDocument(sessionId, 'a.ks', '文本', 'story.ks'), { code: 'INVALID_REQUEST' })
+  assert.equal(writes.length, 1)
+})
+
 test('a cancelled or failed switch leaves the current project usable and success invalidates it', async (t) => {
   const { one, two, userData } = await fixture(t)
   const canonicalOne = await fs.realpath(one)

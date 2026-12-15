@@ -239,7 +239,7 @@ function registerProjectIpc() {
       return selected.canceled || !source ? null : projects.importAsset(id, source, kind)
     },
     'studio:read-document': (id, relative) => projects.read(id, relative),
-    'studio:create-document': (id, relative, text) => projects.createDocument(id, relative, text),
+    'studio:create-document': (id, relative, text, preserveEntry) => projects.createDocument(id, relative, text, preserveEntry),
     'studio:save-document': (id, relative, text, revision) => projects.save(id, relative, text, revision),
     'studio:load-draft': (id, relative) => projects.loadDraft(id, relative),
     'studio:store-draft': (id, draft) => projects.storeDraft(id, draft),

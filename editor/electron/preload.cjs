@@ -41,7 +41,8 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   assetPreviewUrl: (sessionId, path) => ipcRenderer.invoke('studio:asset-preview-url', sessionId, path),
   importAsset: (sessionId, kind) => ipcRenderer.invoke('studio:import-asset', sessionId, kind),
   readDocument: (sessionId, path) => ipcRenderer.invoke('studio:read-document', sessionId, path),
-  createDocument: (sessionId, path, text) => ipcRenderer.invoke('studio:create-document', sessionId, path, text),
+  createDocument: (sessionId, path, text, preserveEntry) =>
+    ipcRenderer.invoke('studio:create-document', sessionId, path, text, preserveEntry),
   saveDocument: (sessionId, path, text, revision) =>
     ipcRenderer.invoke('studio:save-document', sessionId, path, text, revision),
   loadDraft: (sessionId, path) => ipcRenderer.invoke('studio:load-draft', sessionId, path),

@@ -14,6 +14,7 @@ import { displaySource } from './sourceText'
 import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
 import { RecoveryNotice } from './RecoveryNotice'
+import { DocumentReview } from './DocumentReview'
 import { ProblemsView } from './ProblemsView'
 import { checkLabels, targets, useProjectChecks } from './projectChecks'
 import { QuickAccess, type QuickMode, type StudioCommand } from './QuickAccess'
@@ -215,7 +216,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const debug = useKagDebugger(bridge, workspace, sourceEditor, () => showNavigator('debug'), setPanel)
   const checks = useProjectChecks(bridge, workspace, debug.append)
   const issueCount = issues.length + checks.issues.length
-  const canRun = !debug.started && !busy && !hasDirty && !state.files.some((file) => file.draft || file.conflict)
+  const canRun = !debug.started && !busy && !hasDirty && !state.files.some((file) => file.draft || file.conflict || file.checkingDisk)
   const canPlay = canRun && !!project?.entry
   const issue = typeof state.error === 'object' ? state.error : undefined
   const retry = issue?.action
@@ -229,7 +230,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const hasComposer = hasSymbols && !debug.started
   const modal = creating || newScript || showFrame || showGraph || showProblems || showTranslation || !!switchRequest ||
     !!debug.savePrompt || !!debug.writeback || !!debug.editingPoint
-  const canSave = !busy && !!active && dirty(active) && !active.draft && !active.conflict
+  const canSave = !busy && !!active && dirty(active) && !active.draft && !active.conflict && !active.checkingDisk
   const fileBlocked = busy || !!state.reading
   const modifier = bridge.authorPlatform === 'darwin' ? '⌘' : 'Ctrl+'
   const fileShortcut = `${modifier}P`
@@ -601,6 +602,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
                 <div key={file.saved.path} className="studio-tab" data-active={file.saved.path === state.active}>
                   <button type="button" onClick={() => void workspace.openDocument(file.saved.path)} title={file.saved.path}>
                     {file.saved.path.split('/').at(-1)}{dirty(file) && <span aria-label="未保存"> ●</span>}
+                    {(file.draft || file.conflict) && <span className="studio-warning" aria-label="有待比较的版本"> ◇</span>}
                   </button>
                   <button
                     type="button"
@@ -626,30 +628,18 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
             {state.readError && (
               <div className="studio-message studio-error" role="alert">
                 <span>{state.readError.path} · {state.readError.message}</span>
-                <button type="button" onClick={() => { if (state.readError) void workspace.openDocument(state.readError.path) }}>重试读取</button>
+                <button type="button" disabled={fileBlocked} onClick={() => void workspace.retryRead()}>重试读取</button>
               </div>
             )}
 
-            {active?.draft && documentPath && (
-              <div className="studio-review studio-warning">
-                <p>找到未保存的草稿。</p>
-                {active.draft.baseRevision !== active.saved.revision && (
-                  <>
-                    <p>草稿创建后，磁盘版本发生了变化。请比较两版再决定。</p>
-                    <VersionColumns disk={active.saved.text} local={active.draft.text} />
-                  </>
-                )}
-                <button type="button" onClick={() => workspace.resolveDraft(documentPath, true)}>恢复草稿</button>
-                <button type="button" onClick={() => workspace.resolveDraft(documentPath, false)}>丢弃草稿</button>
-              </div>
-            )}
-            {active?.conflict && documentPath && (
-              <div className="studio-review studio-warning">
-                <p>磁盘版本已经更新，请选择要继续编辑的内容。</p>
-                <VersionColumns disk={active.conflict.text} local={active.text} />
-                <button type="button" onClick={() => workspace.resolveConflict(documentPath, true)}>保留我的内容</button>
-                <button type="button" onClick={() => workspace.resolveConflict(documentPath, false)}>载入磁盘版本</button>
-              </div>
+            {documentPath && active && (active.draft || active.conflict ||
+              (dirty(active) && state.readError?.path === documentPath)) && (
+              <DocumentReview key={project.sessionId + '/' + documentPath}
+                unreadable={!active.draft && !active.conflict}
+                disk={active.conflict ?? active.saved} local={active.draft?.text ?? active.text} draft={active.draft}
+                disabled={fileBlocked || !!active.checkingDisk} onRead={() => void workspace.compareDisk(documentPath)}
+                onCopy={bridge.createDocument ? (path, text) => workspace.createDocument(path, text, true) : undefined}
+                onChoose={keep => active.draft ? workspace.resolveDraft(documentPath, keep) : workspace.resolveConflict(documentPath, keep)} />
             )}
 
             <EditorGroups key={'groups:' + project.sessionId} groups={groups} focus={focusGroup} dirty={dirty}
@@ -812,14 +802,5 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
       )}
     </main>
-  )
-}
-
-function VersionColumns({ disk, local }: { disk: string; local: string }) {
-  return (
-    <div className="studio-versions">
-      <section><h3>磁盘内容</h3><pre>{displaySource(disk)}</pre></section>
-      <section><h3>我的内容</h3><pre>{displaySource(local)}</pre></section>
-    </div>
   )
 }

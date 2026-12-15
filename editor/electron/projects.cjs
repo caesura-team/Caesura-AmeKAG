@@ -210,15 +210,17 @@ class StudioProjects {
     return this.requestDocument(sessionId, 'document.read', { path: relative })
   }
 
-  async createDocument(sessionId, relative, text) {
+  async createDocument(sessionId, relative, text, preserveEntry = false) {
     verifyPath(relative)
     verifyText(text)
+    if (typeof preserveEntry !== 'boolean') throw studioError('INVALID_REQUEST', 'Invalid copy option.')
     if (!/\.(?:ks|lua)$/i.test(relative)) throw studioError('INVALID_PATH', '请选择 .ks 或 .lua 文件。')
     return this.runTransition(async () => {
       const active = this.require(sessionId)
       const draft = await this.loadDraft(sessionId, relative)
       if (draft) throw studioError('DRAFT_EXISTS', '同名剧本有待恢复的草稿，请使用其他文件名。')
-      const result = await this.requestDocument(sessionId, 'document.create', { path: relative, text })
+      const guard = preserveEntry ? { expectedEntry: active.workspace.entry } : {}
+      const result = await this.requestDocument(sessionId, 'document.create', { path: relative, text, ...guard })
       // The engine owns manifest precedence and entry selection. Creating
       // story.ks can replace a Lua or nested fallback immediately.
       try {

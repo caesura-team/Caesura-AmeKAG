@@ -106,6 +106,37 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.assertEqual([reply["id"] for reply in replies], list(range(len(requests))))
         return replies
 
+    def test_recovery_copy_preserves_legacy_and_explicit_entries(self):
+        manifest = self.root / "caesura.project.json"
+        manifest.write_text('{"name":"old project"}', encoding="utf-8")
+        (self.root / "story.ks").unlink()
+        (self.root / "broken.ks").unlink()
+        (self.root / "chapter.ks").write_bytes(b"first")
+        before = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        for name in ("chapter-副本.ks", "a.ks", "story.ks"):
+            with self.subTest(copy=name):
+                reply, = self.requests(("document.create", {
+                    "path": name, "text": self.text, "expectedEntry": "chapter.ks",
+                }))
+                self.assertEqual(reply.get("error", {}).get("code"), "ENTRY_WOULD_CHANGE", reply)
+                self.assertFalse((self.root / name).exists())
+        self.assertEqual(before, {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()})
+        copy, info = self.requests(("document.create", {
+            "path": "chapter_副本.ks", "text": self.text, "expectedEntry": "chapter.ks",
+        }), ("workspace.info", {}))
+        self.assertEqual(copy["result"]["text"], self.text)
+        self.assertEqual(info["result"]["entry"], "chapter.ks")
+        self.assertEqual((self.root / "chapter_副本.ks").read_bytes(), self.text.encode("utf-8"))
+        manifest.write_text('{"entry":"scenes/第二幕.ks"}', encoding="utf-8")
+        stale, copy, info = self.requests(
+            ("document.create", {"path": "z.ks", "text": self.text, "expectedEntry": "chapter.ks"}),
+            ("document.create", {"path": "a.ks", "text": self.text, "expectedEntry": "scenes/第二幕.ks"}),
+            ("workspace.info", {}))
+        self.assertEqual(stale["error"]["code"], "PROJECT_CHANGED")
+        self.assertFalse((self.root / "z.ks").exists())
+        self.assertEqual(copy["result"]["text"], self.text)
+        self.assertEqual(info["result"]["entry"], "scenes/第二幕.ks")
+
     def test_unicode_workspace_and_typed_read_errors(self):
         info, doc, empty, missing, bad_encoding, outside = self.requests(
             ("workspace.info", {}),
@@ -126,6 +157,54 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.assertEqual(missing["error"]["code"], "NOT_FOUND")
         self.assertEqual(bad_encoding["error"]["code"], "INVALID_UTF8")
         self.assertEqual(outside["error"]["code"], "INVALID_PATH")
+
+    def test_invalid_explicit_entry_never_opens_a_different_story(self):
+        manifest = self.root / "caesura.project.json"
+        (self.root / "folder.ks").mkdir()
+        (self.root / "notes.txt").write_bytes(b"not a script")
+        (self.root / "story.ks").write_bytes(b"\xef\xbb\xbf*start\r\nother story\r\n")
+
+        def snapshot():
+            return {file.relative_to(self.work): file.read_bytes()
+                    for file in self.work.rglob("*") if file.is_file()}
+
+        for entry in ("missing.ks", "../outside.ks", str(self.story), "scenes\\第二幕.ks",
+                      "folder.ks", "notes.txt", "", None, False, 12, {}, ["story.ks"]):
+            with self.subTest(entry=entry):
+                value = json.dumps({"entry": entry}, ensure_ascii=False)
+                manifest.write_bytes(("\ufeff" + value + "\r\n").encode("utf-8"))
+                before = snapshot()
+                info, = self.requests(("workspace.info", {}))
+                self.assertEqual(snapshot(), before)
+                self.assertEqual(info.get("error", {}).get("code"), "INVALID_ENTRY", info)
+                self.assertNotIn("result", info)
+
+        # A valid entry can still be selected after correcting only the manifest.
+        (self.root / "entry.lua").write_bytes(b"error('must never run on open')")
+        manifest.write_bytes(b'{"entry":"entry.lua"}')
+        before = snapshot()
+        info, = self.requests(("workspace.info", {}))
+        self.assertEqual(info["result"]["entry"], "entry.lua")
+        self.assertEqual(snapshot(), before)
+
+    def test_legacy_entry_selection_without_an_explicit_field(self):
+        manifest = self.root / "caesura.project.json"
+        original = b'\xef\xbb\xbf{"name":"legacy"}\r\n'
+        manifest.write_bytes(original)
+        (self.root / "broken.ks").unlink()
+        (self.root / "entry.lua").write_bytes(b"return {}")
+        (self.root / "a.lua").write_bytes(b"return true")
+        (self.root / "a.KS").write_bytes(b"*start")
+        for expected in ("story.ks", "a.KS", "scenes/第二幕.ks", "entry.lua", "a.lua"):
+            with self.subTest(entry=expected):
+                info, = self.requests(("workspace.info", {}))
+                self.assertEqual(info["result"]["entry"], expected)
+                self.assertEqual(manifest.read_bytes(), original)
+            (self.root / expected).unlink()
+        manifest.unlink()
+        info, = self.requests(("workspace.info", {}))
+        self.assertEqual(info["result"]["entry"], "")
+        self.assertFalse(manifest.exists())
 
     def test_save_retry_conflict_and_reopen(self):
         first = {"path": "scenes/第二幕.ks", "text": self.text + "新台词\r\n",
@@ -375,6 +454,9 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.assertNotIn("linked/escape.ks", info["result"]["documents"])
         self.assertEqual(read["error"]["code"], "INVALID_PATH")
         self.assertEqual(save["error"]["code"], "INVALID_PATH")
+        (self.root / "caesura.project.json").write_bytes(b'{"entry":"linked/escape.ks"}')
+        rejected, = self.requests(("workspace.info", {}))
+        self.assertEqual(rejected.get("error", {}).get("code"), "INVALID_ENTRY", rejected)
         self.assertEqual((external / "escape.ks").read_bytes(), b"external")
 
 

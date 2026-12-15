@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -632,6 +633,33 @@ void collectDocuments(const Directory& folder, const fs::path& relative, std::si
     });
 }
 
+// Use the sorted, project-confined inventory for both real and proposed
+// workspaces. Never resolve an untrusted manifest path against the host.
+std::string chooseWorkspaceEntry(const std::vector<std::string>& documents,
+                                 const std::optional<std::string>& explicitEntry) {
+    const auto hasDocument = [&documents](const auto& path) {
+        return std::binary_search(documents.begin(), documents.end(), path);
+    };
+    if (explicitEntry) {
+        if (!hasDocument(*explicitEntry)) {
+            throw Failure("INVALID_ENTRY", "caesura.project.json entry must name an existing project script.");
+        }
+        return *explicitEntry;
+    }
+    if (hasDocument("story.ks")) return "story.ks";
+    std::string entry;
+    for (const auto& path : documents) {
+        if (!asciiLower(path).ends_with(".ks")) continue;
+        if (entry.empty() || std::count(path.begin(), path.end(), '/') <
+                             std::count(entry.begin(), entry.end(), '/')) {
+            entry = path;
+        }
+    }
+    if (entry.empty() && hasDocument("entry.lua")) entry = "entry.lua";
+    if (entry.empty() && !documents.empty()) entry = documents.front();
+    return entry;
+}
+
 struct Asset {
     std::string path;
     std::string kind;
@@ -759,14 +787,15 @@ private:
         throw Failure("UNKNOWN_METHOD", "This workspace operation is unavailable.");
     }
 
-    Json info() {
-        std::vector<std::string> documents;
-        std::size_t inventoryBytes = 0;
-        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
-        std::sort(documents.begin(), documents.end());
-        auto name = utf8(m_root.filename());
-        if (name.empty()) name = utf8(m_root);
-        std::string entry;
+    struct Manifest {
+        std::string name;
+        std::optional<std::string> entry;
+    };
+
+    Manifest readManifest() const {
+        Manifest result;
+        result.name = utf8(m_root.filename());
+        if (result.name.empty()) result.name = utf8(m_root);
         try {
             const auto manifest = Json::parse(readFile(m_directory, "caesura.project.json").text,
                                               nullptr, false);
@@ -774,34 +803,28 @@ private:
                 throw Failure("INVALID_MANIFEST", "caesura.project.json must contain a JSON object.");
             }
             if (manifest.contains("name") && manifest["name"].is_string()) {
-                name = manifest["name"].get<std::string>();
+                result.name = manifest["name"].get<std::string>();
             }
-            if (manifest.contains("entry") && manifest["entry"].is_string()) {
-                entry = manifest["entry"].get<std::string>();
+            if (manifest.contains("entry")) {
+                if (!manifest["entry"].is_string()) {
+                    throw Failure("INVALID_ENTRY", "caesura.project.json entry must be a script path string.");
+                }
+                result.entry = manifest["entry"].get<std::string>();
             }
         } catch (const Failure& error) {
             if (std::string_view(error.code) != "NOT_FOUND") throw;
         }
-        const auto hasDocument = [&documents](const auto& path) {
-            return std::binary_search(documents.begin(), documents.end(), path);
-        };
-        if (!hasDocument(entry)) {
-            if (hasDocument("story.ks")) {
-                entry = "story.ks";
-            } else {
-                entry.clear();
-                for (const auto& path : documents) {
-                    if (!asciiLower(path).ends_with(".ks")) continue;
-                    if (entry.empty() || std::count(path.begin(), path.end(), '/') <
-                                             std::count(entry.begin(), entry.end(), '/')) {
-                        entry = path;
-                    }
-                }
-                if (entry.empty() && hasDocument("entry.lua")) entry = "entry.lua";
-                if (entry.empty() && !documents.empty()) entry = documents.front();
-            }
-        }
-        return {{"root", utf8(m_root)}, {"name", std::move(name)}, {"entry", std::move(entry)},
+        return result;
+    }
+
+    Json info() {
+        std::vector<std::string> documents;
+        std::size_t inventoryBytes = 0;
+        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+        std::sort(documents.begin(), documents.end());
+        auto manifest = readManifest();
+        auto entry = chooseWorkspaceEntry(documents, manifest.entry);
+        return {{"root", utf8(m_root)}, {"name", std::move(manifest.name)}, {"entry", std::move(entry)},
                 {"documents", documents}};
     }
 
@@ -940,6 +963,23 @@ private:
             StagedFile staged(folder, stagingName());
             if (!staged.append(text) || !staged.finish()) {
                 throw Failure("WRITE_FAILED", "The new script could not be written.");
+            }
+            if (params.contains("expectedEntry")) {
+                // Recovery copies are part of the script inventory. Re-evaluate
+                // the fallback with the proposed file before publishing it.
+                const auto& expected = stringArgument(params, "expectedEntry");
+                const auto explicitEntry = readManifest().entry;
+                documents.clear();
+                inventoryBytes = path.size() + 3;
+                collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+                std::sort(documents.begin(), documents.end());
+                if (chooseWorkspaceEntry(documents, explicitEntry) != expected) {
+                    throw Failure("PROJECT_CHANGED", "The project entry changed before creating the copy.");
+                }
+                documents.insert(std::lower_bound(documents.begin(), documents.end(), path), path);
+                if (chooseWorkspaceEntry(documents, explicitEntry) != expected) {
+                    throw Failure("ENTRY_WOULD_CHANGE", "The new filename would change the project entry.");
+                }
             }
             if (!staged.publishNew(relative.filename())) {
                 throw Failure("DOCUMENT_EXISTS", "A project file with this name already exists.");

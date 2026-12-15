@@ -188,7 +188,7 @@ export interface StudioBridge extends TerminalBridge {
   recentProjects(): Promise<StudioResult<StudioRecentProject[]>>
   closeProject(sessionId: string): Promise<StudioResult<unknown>>
   readDocument(sessionId: string, path: string): Promise<StudioResult<StudioDocument>>
-  createDocument?(sessionId: string, path: string, text: string): Promise<StudioResult<StudioDocument & {
+  createDocument?(sessionId: string, path: string, text: string, preserveEntry?: boolean): Promise<StudioResult<StudioDocument & {
     entry?: string; documents?: string[]; refreshFailed?: boolean
   }>>
   saveDocument(sessionId: string, path: string, text: string, expectedRevision: string): Promise<StudioResult<StudioDocument>>

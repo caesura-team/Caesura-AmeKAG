@@ -10,6 +10,7 @@ interface OpenDocument {
   saving: boolean
   draft?: StudioDraft
   conflict?: StudioDocument
+  checkingDisk?: boolean
 }
 
 type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate' | StudioRecentProject | { template: StudioTemplate }
@@ -69,19 +70,22 @@ export function useStudioWorkspace(bridge: StudioBridge) {
           if (result.value.sessionId !== project.sessionId) return
           update((current) => ({ ...current, project: result.value }))
         }
-        const clean = files.filter((file) => !dirty(file) && !file.saving && !file.draft && !file.conflict)
+        const clean = files.filter((file) => !dirty(file) && !file.saving && !file.draft && !file.conflict && !file.checkingDisk)
         for (const { saved } of clean) {
           if (stopped || live.current.project?.sessionId !== project.sessionId) break
           const result = await request(() => bridge.readDocument(project.sessionId, saved.path))
           if (stopped || live.current.project?.sessionId !== project.sessionId) break
+          if (!live.current.files.some(file => file.saved === saved && !file.checkingDisk && !file.saving)) continue
           if (!result.ok) {
             update((current) => ({ ...current, readError: { path: saved.path, message: result.error.message } }))
             continue
           }
-          if (result.value.path !== saved.path || result.value.revision === saved.revision) continue
+          if (result.value.path !== saved.path) continue
           update((current) => {
             if (current.project?.sessionId !== project.sessionId || current.busy || current.switchRequest) return current
-            return { ...current, files: current.files.map((file) => file.saved === saved &&
+            const readError = current.readError?.path === saved.path ? undefined : current.readError
+            if (result.value.revision === saved.revision) return { ...current, readError }
+            return { ...current, readError, files: current.files.map((file) => file.saved === saved &&
               !dirty(file) && !file.saving && !file.draft && !file.conflict
               ? { ...file, saved: result.value, text: result.value.text } : file) }
           })
@@ -159,7 +163,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     const { project, files, reading } = live.current
     if (!project || reading) return
     if (files.some((file) => file.saved.path === path)) {
-      update((current) => ({ ...current, active: path, readError: undefined }))
+      update((current) => ({ ...current, active: path,
+        readError: current.readError?.path === path ? current.readError : undefined }))
       return
     }
 
@@ -188,7 +193,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }))
   }
 
-  async function createDocument(path: string, text: string) {
+  async function createDocument(path: string, text: string, recoveryCopy = false) {
     const { project, files, busy, reading, switchRequest } = live.current
     const create = bridge.createDocument
     if (!project || !create || busy || reading || switchRequest) throw new Error('请稍后再新建剧本。')
@@ -197,18 +202,22 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     }
     update(current => ({ ...current, busy: true, error: undefined }))
     try {
-      const reply = await request(() => create(project.sessionId, path, text))
-      if (live.current.project?.sessionId !== project.sessionId) return
+      const reply = await request(() => create(project.sessionId, path, text, recoveryCopy))
+      if (live.current.project?.sessionId !== project.sessionId) throw new Error('工程已切换，请在原工程中核对文件。')
       if (!reply.ok) {
         const messages: Record<string, string> = {
           DOCUMENT_EXISTS: '同名文件已存在，未覆盖任何内容。', INVALID_PATH: '文件名无效或目录不可用。',
+          DRAFT_EXISTS: '同名剧本有待恢复的草稿，请使用其他文件名。',
+          ENTRY_WOULD_CHANGE: '此文件名会改变工程入口。请保留原文件名并在后面加上「_副本」。',
+          PROJECT_CHANGED: '工程入口已变化。请先保留草稿并重新打开工程。',
           NOT_FOUND: '目录不存在。请选择已有目录或 assets/script。', WRITE_FAILED: '无法创建剧本，请检查目录写入权限。',
         }
         throw new Error(messages[reply.error.code] ?? reply.error.message)
       }
       const { entry = project.entry, documents, refreshFailed, ...saved } = reply.value
       if (saved.path !== path || saved.text !== text) throw new Error('新建结果不一致，请刷新工程。')
-      update(current => ({ ...current, active: path, readError: undefined,
+      update(current => ({ ...current, active: recoveryCopy ? current.active : path,
+        readError: recoveryCopy ? current.readError : undefined,
         project: { ...project, entry, documents: documents ?? [...new Set([...project.documents, path])].sort() },
         error: refreshFailed ? '文件已创建，工程目录刷新失败。请重新打开工程以确认运行入口。' : undefined,
         files: [...current.files, { saved, text, saving: false }] }))
@@ -350,7 +359,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   async function save(path: string) {
     const { project, files } = live.current
     const file = files.find((doc) => doc.saved.path === path)
-    if (!project || !file || file.saving || file.draft || file.conflict) return false
+    if (!project || !file || file.saving || file.draft || file.conflict || file.checkingDisk) return false
     if (!dirty(file)) return true
     const submitted = file.text
     update((current) => ({ ...current, error: undefined, projectResult: undefined }))
@@ -368,8 +377,9 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       void queueDraft(project, path)
     } else {
       updateFile(path, (current) => ({ ...current, saving: false }))
-      update((current) => ({ ...current, error: `${path} · ${result.error.message}` }))
-      if (/conflict|stale_revision|revision_mismatch/i.test(result.error.code)) await compareDisk(path)
+      if (/conflict|stale_revision|revision_mismatch/i.test(result.error.code)) {
+        await compareDisk(path)
+      } else update((current) => ({ ...current, error: `${path} · ${result.error.message}` }))
     }
     return result.ok
   }
@@ -377,29 +387,59 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   async function saveAll() {
     const paths = live.current.files.filter(dirty).map((file) => file.saved.path)
     for (const path of paths) {
-      if (!(await save(path))) return false
+      if (!(await save(path))) {
+        update(current => {
+          const failed = current.files.find(file => file.saved.path === path)
+          if (!failed) return current
+          return { ...current, active: path,
+            error: current.error ?? `保存全部已在 ${path} 停止。请先处理这份文稿，再保存剩余修改。` }
+        })
+        return false
+      }
     }
     return true
   }
 
   async function compareDisk(path: string) {
-    const project = live.current.project
-    if (!project) return
+    const { project, files } = live.current
+    const original = files.find(file => file.saved.path === path)
+    if (!project || !original || original.saving || original.checkingDisk) return
+    updateFile(path, file => ({ ...file, checkingDisk: true }))
     const result = await request(() => bridge.readDocument(project.sessionId, path))
-    if (live.current.project?.sessionId !== project.sessionId) return
-    if (result.ok) {
-      updateFile(path, (file) => file.saved.revision === result.value.revision
-        ? file : { ...file, conflict: result.value })
-    } else {
-      update((current) => ({ ...current, error: `${path} · ${result.error.message}` }))
-    }
+    // A closed and reopened tab can have the same path and disk revision.
+    // A retry belongs to the exact snapshot that requested it.
+    if (live.current.project?.sessionId !== project.sessionId ||
+        !live.current.files.some(file => file.saved === original.saved && file.checkingDisk)) return
+    update(current => ({
+      ...current,
+      error: result.ok && result.value.revision === original.saved.revision && dirty(original)
+        ? `${path} 的磁盘内容已恢复，本地修改仍未保存。请确认后重新保存。`
+        : current.error,
+      readError: !result.ok ? { path, message: result.error.message }
+        : current.readError?.path === path ? undefined : current.readError,
+      files: current.files.map(file => {
+        if (file.saved !== original.saved) return file
+        const checked = { ...file, checkingDisk: false }
+        if (!result.ok) return checked
+        const disk = result.value
+        if (file.draft || !dirty(file)) return { ...checked, saved: disk, text: disk.text, conflict: undefined }
+        return { ...checked, conflict: disk.revision === file.saved.revision ? undefined : disk }
+      }),
+    }))
+  }
+
+  function retryRead() {
+    const path = live.current.readError?.path
+    if (!path) return
+    if (live.current.files.some(file => file.saved.path === path)) return compareDisk(path)
+    return openDocument(path)
   }
 
   function resolveConflict(path: string, useLocal: boolean) {
     const project = live.current.project
     if (!project) return
     updateFile(path, (file) => {
-      if (!file.conflict) return file
+      if (!file.conflict || file.checkingDisk) return file
       const saved = file.conflict
       return { ...file, saved, conflict: undefined, text: useLocal ? file.text : saved.text }
     })
@@ -411,7 +451,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     const project = live.current.project
     if (!project) return
     updateFile(path, (file) => {
-      if (!file.draft) return file
+      if (!file.draft || file.checkingDisk) return file
       return { ...file, text: restore ? file.draft.text : file.saved.text, draft: undefined }
     })
     void queueDraft(project, path)
@@ -639,7 +679,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
 
   return {
     state, live, active: state.files.find((file) => file.saved.path === state.active), dirty,
-    openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, resolveConflict,
+    openDocument, closeDocument, createDocument, replaceDocuments, edit, save, saveAll, resolveDraft, compareDisk, retryRead, resolveConflict,
     askProjectAction, runProject, openWorkbench, cancelExport, showExport, renameAsset,
     dismissError: () => update(current => ({ ...current, error: undefined })),
     dismissFailedExport: () => update(current => current.exportJob?.phase === 'failed'

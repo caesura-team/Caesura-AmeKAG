@@ -189,10 +189,15 @@
 .studio-export-progress .studio-recovery { margin-top: 6px; }
 .studio-error { color: var(--err); }
 .studio-warning { color: var(--warn); background: var(--bg-panel); }
-.studio-review > button { margin-right: 6px; }
+.studio-review { max-height: 55vh; overflow: auto; }
+.studio-review-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.studio-review-saved { margin-top: 6px; overflow-wrap: anywhere; color: var(--accent); }
 .studio-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 6px; color: var(--fg); }
 .studio-versions h3 { margin: 0; font-size: 13px; }
-.studio-versions pre { max-height: 24vh; overflow: auto; padding: 8px; margin: 4px 0; background: var(--bg-input); }
+.studio-versions pre {
+  min-height: 2em; max-height: 24vh; overflow: auto; padding: 8px; margin: 4px 0;
+  background: var(--bg-input); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
 .studio-dialog-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: #090910bb; }
 .studio-dialog { width: min(500px, 92vw); padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel); }
 
