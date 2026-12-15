@@ -65,6 +65,29 @@ class StudioSemantics(unittest.TestCase):
         self.assertEqual(played.returncode, 0, (played.stdout[-500:], played.stderr[-600:]))
         return json.loads(played.stdout.split(b"STUDIO-RUNNER ")[-1])
 
+    def test_unclosed_if_diagnostics_use_semantic_offsets_without_duplicates(self):
+        def issues(source):
+            reply = run(SERVICE, source.encode(), "diagnostics")
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            return json.loads(reply.stdout)
+
+        source = '\ufeff; 破损\r\n*surviving\r\n[ch text="雨 🚆"] [if exp="true"]\r\n[ if exp="true"]'
+        display = source.lstrip("\ufeff").replace("\r\n", "\n").encode()
+        starts = [row["start"] for row in self.report(source)["issues"] if row["kind"] == "syntax"]
+        seen = []
+        for row in issues(source):
+            self.assertIn("endif", row["message"])
+            self.assertEqual(row["severity"], 1)
+            seen.append(sum(map(len, display.splitlines(keepends=True)[:row["line"] - 1])) + row["col"] - 1)
+        self.assertEqual(seen, starts)
+        self.assertEqual(issues(source + "[endif][endif]"), [])
+        malformed = issues('[if exp="f.flag &&"]\n[bad attr=')
+        self.assertEqual(sorted((row["line"], row["col"]) for row in malformed), [(1, 1), (2, 1)])
+        self.assertTrue(any("does not compile" in issue["message"] for issue in malformed))
+        self.assertTrue(any("parse stream stopped" in issue["message"] for issue in malformed))
+        opaque = '; [if exp="true"]\n[ch text=[=[literal [if exp="true"]]=]]\n[iscript]\n-- [if exp="true"]\n[endscript]'
+        self.assertEqual(issues(opaque), [])
+
     def test_qualified_labels_keep_full_file_but_span_only_the_bare_name(self):
         report = self.report('*here\n[jump target="第 二幕/站台.ks::*here"]'
                              '[call route.ks::*go][link storage=[=[route.ks::*go]=]]'

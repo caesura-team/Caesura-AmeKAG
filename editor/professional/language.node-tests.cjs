@@ -83,6 +83,19 @@ test('label and file offsets stay precise through BOM, CRLF and UTF-8 text', asy
 // Exercise the same tokenizer and UTF-16 mapping that feed both rename
 // providers. The engine distribution is optional in source-only jobs.
 if (process.env.CAESURA_TEST_ENGINE) {
+  test('a missing endif shares the semantic start and points past the emoji in both editor hosts', async t => {
+    const service = new StudioLanguage(path.resolve(process.env.CAESURA_TEST_ENGINE))
+    t.after(() => service.dispose())
+    const source = '\ufeff; 破损\r\n*surviving\r\n[ch text="雨 🚆"] [if exp="true"]\r\n'
+    const { data } = await service.query(workspace, input('semantics', source))
+    const { issues } = await service.query(workspace, input('diagnostics', source))
+    assert.equal(data.issues[0].start, 41)
+    assert.deepEqual(issues.map(item => [item.line,item.column,item.endColumn,item.severity]), [[3,18,21,'error']])
+    assert.match(issues[0].message, /endif/)
+    const resolved = await service.query(workspace, input('diagnostics', source + '[endif]'))
+    assert.deepEqual(resolved.issues, [])
+  })
+
   test('a macro contributes its static targets once in source order, without editing dialogue or its calls', async t => {
     const service = new StudioLanguage(path.resolve(process.env.CAESURA_TEST_ENGINE))
     t.after(() => service.dispose())
