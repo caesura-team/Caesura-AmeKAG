@@ -1621,7 +1621,13 @@ extern "C" int main(int argc, char* argv[]) {
                 }
                 constexpr auto playerId = CAESURA_APPLE_PLAYER_ID;
                 constexpr bool desktopEditor = false;
+#if defined(CAESURA_APPLE_AUTHORED_GAME)
+                desktopContent = fs::path(resources) / "CaesuraGame";
+                const auto& content = desktopContent;
+                scriptRoot = ScriptRoot::Required;
+#else
                 const auto content = fs::path(resources) / "CaesuraContent";
+#endif
 #else
                 constexpr auto playerId = "com.caesura.amekag";
                 const bool desktopEditor = editorMode && !editorStdio && !studioPreviewStdio;
@@ -1633,7 +1639,7 @@ extern "C" int main(int argc, char* argv[]) {
                 }
 #endif
                 if (!content.empty()) {
-#if !defined(CAESURA_APPLE_PLAYER_ID)
+#if !defined(CAESURA_APPLE_PLAYER_ID) || defined(CAESURA_APPLE_AUTHORED_GAME)
                     if (content.filename() == "CaesuraGame") {
                         if (editorMode || !exportReplayFile.empty()) {
                             fprintf(stderr, "[PlayerProfile] PLAYER_ONLY\n");
@@ -1679,7 +1685,7 @@ extern "C" int main(int argc, char* argv[]) {
         }
 
         std::error_code ec;
-#if defined(__APPLE__) && !defined(CAESURA_APPLE_PLAYER_ID)
+#if (defined(__APPLE__) && !defined(CAESURA_APPLE_PLAYER_ID)) || defined(__ANDROID__)
         if (fs::exists(fs::symlink_status(target / "caesura.game.json", ec))) {
             scriptRoot = ScriptRoot::Required;
         }

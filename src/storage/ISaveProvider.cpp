@@ -30,6 +30,7 @@
 #include <sys/syscall.h>
 #elif defined(__APPLE__)
 #include <stdio.h>
+#include <TargetConditionals.h>
 #endif
 #endif
 #include <fstream>
@@ -290,7 +291,7 @@ bool writeSaveFileAtomically(const std::string& path, const std::string& bytes) 
     }
 }
 
-CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
+static CloudSnapshot readSnapshotAt(const std::string& rawPath, [[maybe_unused]] int directory) {
     constexpr size_t limit = 10u * 1024u * 1024u;
     CloudSnapshot snapshot;
     auto fail = [&](CloudReadState state, CloudReadError error) {
@@ -405,7 +406,12 @@ CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
                 return fail(CloudReadState::Invalid, CloudReadError::InvalidPath);
             return fail(CloudReadState::Failed, CloudReadError::Io);
         };
-        const int root = ::open(path.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        // A player already owns a checked directory descriptor. In
+        // particular, an app sandbox may allow traversal of /data but
+        // forbid opening it for enumeration.
+        if (directory >= 0) parts = {path.filename()};
+        const int root = directory >= 0 ? ::fcntl(directory, F_DUPFD_CLOEXEC, 0)
+            : ::open(path.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (root < 0) return openError(errno, false);
         handles.values.push_back(root);
         for (size_t i = 0; i + 1 < parts.size(); ++i) {
@@ -480,6 +486,10 @@ CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
     }
 }
 
+CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
+    return readSnapshotAt(rawPath, -1);
+}
+
 } // namespace detail
 
 struct PlayerDirectory::State {
@@ -520,11 +530,23 @@ struct PlayerDirectory::State {
         };
         fs::path current = path.root_path();
         bind(current);
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+        // The host supplies the app's own resource directory or private
+        // data root. Retain it directly, then open/create only one plain
+        // child at a time without needing access to other apps' parents.
+        const auto anchor = create ? path.parent_path() : path;
+        descriptor = ::open(anchor.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (descriptor < 0) throw std::runtime_error("Cannot open app-private directory");
+        if (!create) return;
+        const auto parts = path.filename();
 #else
+#ifndef _WIN32
         descriptor = ::open(path.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (descriptor < 0) throw std::runtime_error("Cannot open player root");
 #endif
         const auto parts = path.relative_path();
+#endif
         for (auto it = parts.begin(); it != parts.end(); ++it) {
             if (it->empty() || *it == "." || *it == "..") throw std::runtime_error("Invalid player path");
             const bool make = create && std::next(it) == parts.end();
@@ -588,7 +610,7 @@ std::optional<std::string> PlayerDirectory::read(const std::string& leaf, size_t
     const auto target = m_state->checked(leaf, present);
     if (!present) return std::nullopt;
     if (fs::file_size(target) > limit) throw std::runtime_error("Player file exceeds size limit");
-    auto result = detail::readLocalCloudSnapshot(utf8(target));
+    auto result = detail::readSnapshotAt(utf8(target), m_state->descriptor);
     m_state->checked(leaf, present);
     if (!present || result.state != CloudReadState::Present || result.bytes.size() > limit) {
         throw std::runtime_error("Player file could not be read consistently");
