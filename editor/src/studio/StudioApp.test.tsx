@@ -945,11 +945,18 @@ describe('桌面工程编辑', () => {
     fireEvent.change(editor, { target: { value: '保存后导出' } })
     const exportButton = screen.getByRole('button', { name: '导出 Windows 游戏' }) as HTMLButtonElement
     expect(exportButton.disabled).toBe(true)
+    // Compact layouts display the glyph alone. Both the hover hint and
+    // accessible name must still identify the exact platform and action.
+    expect(exportButton.title).toContain('导出 Windows 游戏')
+    expect(exportButton.title).toContain('先保存')
+    expect(exportButton.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+    expect(screen.getByRole('button',{name:'运行预览'}).getAttribute('aria-label')).toBe('运行预览')
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await screen.findByText('已保存')
     fireEvent.click(screen.getByRole('button', { name: '运行预览' }))
     await screen.findByText('预览已启动')
     expect(previewStart).toHaveBeenCalledWith(project.sessionId)
+    expect(exportButton.title).toBe('导出 Windows 游戏')
     fireEvent.click(exportButton)
     await screen.findByText(/游戏包已导出到 E:/)
     expect(exportWindows).toHaveBeenCalledWith(project.sessionId)

@@ -581,6 +581,11 @@ if (modes.includes('--workbench')) {
     navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
     await call('Emulation.setDeviceMetricsOverride', { width: 960, height: 600, deviceScaleFactor: 1, mobile: false })
     await until(() => evaluate('document.querySelector(".studio-editor").clientWidth >= 300 && document.documentElement.scrollWidth === innerWidth'), 'compact workbench layout')
+    assert.ok(await evaluate(`(() => {
+      const bar = document.querySelector('nav.studio-toolbar')
+      return bar && bar.scrollWidth <= bar.clientWidth + 1 && bar.clientHeight <= 44 &&
+        Array.from(bar.querySelectorAll('button')).every(b => b.title && b.ariaLabel)
+    })()`), 'compact workbench actions must fit one row and retain keyboard and hover labels')
     await evaluate(`${divider}.focus()`)
     await press(call, 'End', 'End', 35)
     const compactWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuemax'))`)

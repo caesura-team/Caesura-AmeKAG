@@ -19,6 +19,7 @@ import { StartCenter } from './launcher/StartCenter'
 import { useSystemAppearance } from './appearance'
 import { NewProject } from './launcher/NewProject'
 import { ToolDialog, useToolCheck } from './launcher/ToolCheck'
+import { ToolLabel } from './ToolLabel'
 import { bindEditorSession, bindPaneViews } from './editorSession'
 import { ProblemsView } from './ProblemsView'
 import { checkLabels, targets, useProjectChecks } from './projectChecks'
@@ -609,13 +610,15 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     const unavailable = (id === 'export-web' && !tools.available('web')) ||
       (['preview', 'frame', 'export-native', 'new', 'duplicate'].includes(id) && !tools.available('native')) ||
       (id === 'open' && !canOpen)
-    return command && <button key={id} type="button" disabled={command.disabled} className={className}
-      title={unavailable ? '请打开工具体检，检查此功能所需的组件'
+    if (!command) return null
+    const hint = unavailable ? '请打开工具体检，检查此功能所需的组件'
         : state.projectError && ['preview', 'frame', 'export-native', 'export-web'].includes(id) ? '请重新检查工程'
         : !project?.entry && ['preview', 'frame', 'export-native', 'export-web'].includes(id)
         ? '先打开或新建入口剧本'
-        : command.shortcut ?? (command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined)}
-      onClick={command.run}>{command.label}</button>
+        : command.disabled && ['运行', '导出', '核验'].includes(command.group) ? '先保存工程修改' : undefined
+    return <button key={id} type="button" disabled={command.disabled} className={className}
+      aria-label={command.label} title={[command.label, command.shortcut, hint].filter(Boolean).join(' · ')}
+      onClick={command.run}><ToolLabel id={id} label={command.label}/></button>
   }
   const exportProgress = state.exportJob && (
     <ExportProgress job={state.exportJob} statusError={state.exportStatusError} actionError={state.exportActionError}

@@ -99,6 +99,7 @@
 }
 .studio-top button, .studio-layout-actions button { padding: 5px 8px; white-space: nowrap; }
 .studio-toolbar {
+  container: tools / inline-size;
   display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 13px;
   background: var(--bg-input); border-top: 1px solid var(--border); overflow-x: auto;
 }
@@ -106,6 +107,28 @@
 .studio-action-group + .studio-action-group:not(:empty) { border-left: 1px solid var(--border); padding-left: 8px; }
 .studio-project-actions { margin-left: auto; }
 .studio-toolbar button:not(.studio-primary) { border-color: transparent; background: transparent; }
+.studio-top .studio-action-group button { min-height: 29px; min-width: 29px; border-radius: 6px; }
+.studio-tool-label { display: grid; place-items: center; }
+.studio-tool-label[data-label="compact"] { --show-icon: block; --show-label: none; }
+@container tools (max-width: 1240px) {
+  .studio-tool-label[data-label="details"] { --show-icon: block; --show-label: none; }
+  .studio-app .studio-action-group { gap: 2px; }
+}
+@container tools (max-width: 1030px) {
+  .studio-tool-label[data-label="navigation"] { --show-icon: block; --show-label: none; }
+  .studio-app .studio-action-group + .studio-action-group:not(:empty) { padding-left: 3px; }
+}
+@container tools (max-width: 820px) {
+  .studio-tool-label { --show-icon: block; --show-label: none; }
+  .studio-app .studio-debug-controls button span { display: none; }
+  .studio-app .studio-action-group { gap: 1px; }
+}
+@container tools (max-width: 700px) {
+  .studio-app .studio-toolbar button { min-width: 26px; padding-inline: 3px; }
+  .studio-app .studio-debug-controls { gap: 0; }
+}
+.studio-tool-label > svg { display: var(--show-icon, none); }
+.studio-tool-label > span { display: var(--show-label, inline); }
 .studio-dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
 .studio-workspace { display: flex; min-height: 0; flex: 1; overflow: hidden; }
@@ -222,7 +245,6 @@
   .studio-brand, .studio-quick-launch kbd { display: none; }
   .studio-launchers .studio-quick-launch { min-width: 0; }
   .studio-top button, .studio-layout-switch select { padding: 4px; font-size: 12px; }
-  .studio-app .studio-toolbar { flex-wrap: wrap; }
   .studio-workspace .studio-document { min-width: min(264px, 47vw); }
   .studio-app .studio-activity { gap: 3px; padding-block: 4px; }
   .studio-app .studio-activity button { padding: 5px 0; }
