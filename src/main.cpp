@@ -1310,6 +1310,7 @@ extern "C" int main(int argc, char* argv[]) {
     bool studioPreviewStdio = false;
     std::filesystem::path resourceRoot;
     std::filesystem::path playerDataRoot, legacySlot;
+    std::shared_ptr<const Caesura::PlayerProfile> playerProfile;
     enum class ScriptRoot { Discover, Required, MinimalRpc };
     ScriptRoot scriptRoot = ScriptRoot::Discover;
     std::filesystem::path desktopContent;
@@ -1632,17 +1633,34 @@ extern "C" int main(int argc, char* argv[]) {
                 }
 #endif
                 if (!content.empty()) {
-                    std::unique_ptr<char, decltype(&SDL_free)> prefs(
-                        SDL_GetPrefPath("Caesura", playerId), SDL_free);
-                    if (!prefs) {
-                        fprintf(stderr, "[main] Cannot locate Apple player profile: %s\n", SDL_GetError());
-                        return 1;
+#if !defined(CAESURA_APPLE_PLAYER_ID)
+                    if (content.filename() == "CaesuraGame") {
+                        if (editorMode || !exportReplayFile.empty()) {
+                            fprintf(stderr, "[PlayerProfile] PLAYER_ONLY\n");
+                            return 1;
+                        }
+                        playerProfile = Caesura::PlayerProfile::open(content, playerDataRoot);
+                        if (!playerProfile) {
+                            fprintf(stderr, "[PlayerProfile] IDENTITY_REQUIRED\n");
+                            return 1;
+                        }
+                        target = Caesura::prepareAppleGameRoot(
+                            content, fs::u8path(playerProfile->saveDirectory()).parent_path());
+                    } else
+#endif
+                    {
+                        std::unique_ptr<char, decltype(&SDL_free)> prefs(
+                            SDL_GetPrefPath("Caesura", playerId), SDL_free);
+                        if (!prefs) {
+                            fprintf(stderr, "[main] Cannot locate Apple player profile: %s\n", SDL_GetError());
+                            return 1;
+                        }
+                        target = prefs.get();
+                        Caesura::prepareApplePlayerRoot(content, target, desktopEditor);
                     }
-                    target = prefs.get();
-                    Caesura::prepareApplePlayerRoot(content, target, desktopEditor);
                     bundledAssets = fs::canonical(content).string();
                 }
-            } catch (const fs::filesystem_error& e) {
+            } catch (const std::exception& e) {
                 fprintf(stderr, "[main] Cannot prepare Apple player: %s\n", e.what());
                 return 1;
             }
@@ -1661,6 +1679,11 @@ extern "C" int main(int argc, char* argv[]) {
         }
 
         std::error_code ec;
+#if defined(__APPLE__) && !defined(CAESURA_APPLE_PLAYER_ID)
+        if (fs::exists(fs::symlink_status(target / "caesura.game.json", ec))) {
+            scriptRoot = ScriptRoot::Required;
+        }
+#endif
         fs::current_path(target, ec);
         if (ec) {
             fprintf(stderr, "[main] Cannot use resource root: %s\n", ec.message().c_str());
@@ -1684,10 +1707,11 @@ extern "C" int main(int argc, char* argv[]) {
 
     // No player storage is selected for an editor, preview or recording.
     // An explicit import is data-only and exits before engine or Lua startup.
-    std::shared_ptr<const Caesura::PlayerProfile> playerProfile;
     if (!editorMode && exportReplayFile.empty()) {
         try {
-            playerProfile = Caesura::PlayerProfile::open(std::filesystem::current_path(), playerDataRoot);
+            if (!playerProfile) {
+                playerProfile = Caesura::PlayerProfile::open(std::filesystem::current_path(), playerDataRoot);
+            }
             if (!playerProfile && (!legacySlot.empty() || !playerDataRoot.empty())) {
                 fprintf(stderr, "[PlayerProfile] IDENTITY_REQUIRED\n");
                 return 1;
