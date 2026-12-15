@@ -215,6 +215,29 @@ class ValidationRunnerTests(unittest.TestCase):
         output = self.repo / "raw/one" / result["checks"][0]["stdout"]["path"]
         self.assertIn(payload, output.read_text(encoding="utf-8"))
 
+    def test_failed_build_preserves_all_checks_but_never_runs_a_leftover_engine(self):
+        probe = "from pathlib import Path; Path('stale-ran').write_text('unsafe')"
+        result = self.execute([
+            self.check("build", "raise SystemExit(9)"),
+            self.check("cpp", probe), self.check("lua-main", probe), self.check("lua-orphan", probe),
+            self.check("coupling", "print('independent')"), self.check("ctest", probe),
+        ])
+        self.assertFalse((self.repo / "stale-ran").exists())
+        self.assertEqual(len(result["checks"]), 6)
+        self.assertEqual(result["checks"][0]["exit_code"], 9)
+        for item in result["checks"][1:]:
+            if item["id"] == "coupling":
+                self.assertEqual(item["exit_code"], 0)
+                continue
+            self.assertEqual(item["error"], "blocked_by_build")
+            self.assertNotEqual(item["exit_code"], 0)
+            self.assertNotIn("executed_program", item)
+            self.assertFalse((self.repo / "raw/one" / item["stdout"]["path"]).read_bytes())
+
+    def test_successful_build_keeps_dependent_programs_and_their_failures(self):
+        result = self.execute([self.check("build"), self.check("cpp", "raise SystemExit(8)"), self.check("ctest")])
+        self.assertEqual([check["exit_code"] for check in result["checks"]], [0, 8, 0])
+
     def test_missing_required_binary_is_recorded_and_not_run(self):
         result = self.execute([self.check(binary="{repo}/missing-program.exe")])
         self.assertNotEqual(result["checks"][0]["exit_code"], 0)

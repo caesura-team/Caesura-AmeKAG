@@ -215,7 +215,8 @@ def _verify_executed_bytes(row: dict, run_dir: Path) -> None:
             row.update(exit_code=125, error="binary_changed")
 
 
-def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str) -> dict:
+def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str,
+                   blocked_by_build: bool = False) -> dict:
     name = check["id"]
     scope = create_capture(run_dir, run_id=run_id, check_id=name, purpose=purpose)
     environment = capture_environment(dict(os.environ), scope=scope)
@@ -228,7 +229,10 @@ def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str) -> 
     }
     binary = Path(check["binary"]) if check.get("binary") else None
     with stdout.open("wb") as out, stderr.open("wb") as err:
-        if binary is not None and not binary.is_file():
+        if blocked_by_build:
+            row.update(exit_code=126, error="blocked_by_build")
+            err.write(b"Build failed. No binary or test from the incomplete build tree was launched.\n")
+        elif binary is not None and not binary.is_file():
             row["error"] = "missing_binary"
             err.write(f"Required binary is missing: {binary}\n".encode("utf-8"))
         else:
@@ -265,7 +269,7 @@ def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str) -> 
     row["stderr"] = _reference(stderr, run_dir)
     _verify_executed_bytes(row, run_dir)
     report = Path(check["report"]) if check.get("report") else None
-    if report is not None and report.is_file():
+    if not blocked_by_build and report is not None and report.is_file():
         row["report"] = _reference(report, run_dir)
     return row
 
@@ -327,8 +331,21 @@ def run_profile(*, repo: Path, profile_file: Path, profile_name: str,
         "started_at": _utc_now(), "toolchain": _toolchain(build_dir),
         "profile_sha256": hashlib.sha256(profile_bytes).hexdigest(),
         "fixture_sha256": fixture_hash, "profile_variables": variables,
-        "checks": [_execute_check(check, run_dir, run_id=run_id, purpose=purpose) for check in checks],
+        "checks": [],
     }
+    # A failed link can leave a mix of old and new objects and an executable
+    # from a previous build. Preserve the failed receipt and the entire check
+    # list, but never start those binaries, even indirectly through CTest.
+    build_failed = False
+    for check in checks:
+        binary = check.get("binary")
+        depends = check["id"] in {"cpp", "lua-main", "lua-orphan", "ctest"} or (
+            binary and Path(binary).resolve().is_relative_to(build_dir))
+        row = _execute_check(check, run_dir, run_id=run_id, purpose=purpose,
+                             blocked_by_build=build_failed and bool(depends))
+        result["checks"].append(row)
+        if check["id"] == "build" and row["exit_code"] != 0:
+            build_failed = True
     result["finished_at"] = _utc_now()
     after = _source_identity(repo)
     result["finished_worktree_fingerprint"] = after["worktree_fingerprint"]
