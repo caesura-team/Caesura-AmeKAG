@@ -10,7 +10,7 @@ export type Preview = { title:string;changes:readonly SourceProposal[];review:st
 export type FilePlan = ReplacementFile & {
   before:string; after:string; snapshot:DocumentSnapshot; patches:TextPatch[]
 }
-export type Group = { sessionId:string;title:string;files:FilePlan[];bytes:number }
+export type Group = { id:symbol;sessionId:string;title:string;files:FilePlan[];bytes:number }
 export type Direction = 'apply'|'undo'|'redo'
 export type History = { past:Group[];future:Group[];latest:Group }
 type Member = { saved:{path:string}; text:string; draft?:unknown; conflict?:unknown; checkingDisk?:boolean }
@@ -79,7 +79,7 @@ export async function compileProposal(sessionId:string,view:IndexView,preview:Pr
     files.push({ path,source,revision:file.revision,edits:result.changes,before:file.raw,after:result.raw,snapshot,patches:bound })
   }
   if (!files.length) throw new Error('没有需要修改的文稿。')
-  return {sessionId,title,files,bytes:beforeBytes + afterBytes}
+  return {id:Symbol(),sessionId,title,files,bytes:beforeBytes + afterBytes}
 }
 
 export function verifyFile(sessionId:string,plan:FilePlan,raw:string,revision:string,version:number) {

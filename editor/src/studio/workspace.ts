@@ -25,6 +25,9 @@ type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate'
 
 interface Workbench {
   history?: History
+  // A settled operation remains undoable without linking future unrelated
+  // saves. Keep only the id and path set for unpublished operations.
+  pendingGroups?: {id:symbol;paths:string[];undo:boolean}[]
   project: StudioWorkspace | null
   recent: StudioRecentProject[]
   files: OpenDocument[]
@@ -286,7 +289,11 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       }
       commit(models)
       const added = [...updated.values()].filter(doc => !files.some(f => f.saved.path === doc.saved.path))
-      update(current => ({...current,history:next,
+      const groups = latest.pendingGroups ?? []
+      const pendingGroups = groups.some(row => row.id===group.id)
+        ? groups.filter(row => row.id!==group.id)
+        : [...groups,{id:group.id,paths:[...updated.keys()],undo:direction==='undo'}]
+      update(current => ({...current,history:next,pendingGroups,
         active:current.active && updated.has(current.active) ? current.active : models[0].path,
         files:[...files.map(file => updated.get(file.saved.path) ?? file),...added],
         projectResult:{message:({apply:'已应用',undo:'已撤销',redo:'已重做'})[direction] + ' · ' + group.title +
@@ -472,6 +479,13 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       return false
     }
     const submitted = new Map(pending.map(file => [file.saved.path,file]))
+    const selectedNames = new Set(selected.map(file => file.saved.path))
+    const links = live.current.pendingGroups ?? []
+    const involved = links.filter(row => row.paths.some(path => submitted.has(path)))
+    if (involved.some(row => row.paths.some(path => !selectedNames.has(path)))) {
+      update(current => ({...current,error:'多组修改涉及同一文稿，请打开关联文件并使用「保存全部」。'}))
+      return false
+    }
     update(current => ({...current,error:undefined,projectResult:undefined,
       files:current.files.map(f => submitted.has(f.saved.path) ? {...f,saving:true} : f)}))
     // A hard exit during publication must have a recoverable draft even
@@ -490,6 +504,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       project:recovery ? {...project,recovery:{blocked:true,message:reply.error.message}} : current.project,
       error:success ? undefined : reply.ok ? '无法核对保存结果，请重新打开工程。' : reply.error.message,
       projectResult:success ? {message:'已将 ' + pending.length + ' 份文稿保存到磁盘。'} : undefined,
+      pendingGroups:success ? current.pendingGroups?.filter(row=>!involved.includes(row)) : current.pendingGroups,
       files:current.files.map(file => {
         const path = file.saved.path
         const original = submitted.get(path)
@@ -510,11 +525,20 @@ export function useStudioWorkspace(bridge: StudioBridge) {
   }
 
   async function saveGroup(group:Group) {
-    const {project,files} = live.current
+    const {project,files,pendingGroups} = live.current
     if (project?.sessionId !== group.sessionId) return false
+    const pending=pendingGroups?.find(row=>row.id===group.id)
+    if (!pending) return false
     const members = files.filter(file => group.files.some(plan => plan.path === file.saved.path))
     if (members.length !== group.files.length) {
       update(current => ({...current,error:'请先重新打开操作组中已关闭的文稿，核对后再保存。'}))
+      return false
+    }
+    if (members.some(file => {
+      const expected=group.files.find(plan=>plan.path===file.saved.path)!
+      return file.text !== (pending.undo ? expected.before : expected.after)
+    })) {
+      update(current=>({...current,error:'应用操作后又编辑了文稿，请先核对差异，确认后使用「保存全部」。'}))
       return false
     }
     return saveSet(members)
@@ -525,10 +549,9 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     const file = files.find((doc) => doc.saved.path === path)
     if (!project || project.recovery?.blocked || !file || live.current.composing || file.saving || file.draft || file.conflict || file.checkingDisk) return false
     if (!dirty(file)) return true
-    const history = live.current.history
-    if (bridge.saveBatch && history && [...history.past,...history.future].some(group =>
-      group.files.some(plan => plan.path === path) && group.files.some(plan => plan.path !== path &&
-        files.some(sibling => sibling.saved.path === plan.path && dirty(sibling))))) {
+    const groups=live.current.pendingGroups
+    if (bridge.saveBatch && groups?.some(group => group.paths.includes(path) && group.paths.some(name =>
+      name!==path && !files.some(sibling=>sibling.saved.path===name && !dirty(sibling))))) {
       update(current => ({...current,error:'此文稿属于未保存的操作组。请使用「保存整组」或「保存全部」。'}))
       return false
     }
@@ -539,6 +562,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
     if (live.current.project?.sessionId !== project.sessionId) return false
     if (result.ok) {
       const saved = result.value
+      if (groups?.length) update(current=>({...current,
+        pendingGroups:current.pendingGroups?.filter(group=>!group.paths.includes(path))}))
       updateFile(path, (current) => ({
         ...current,
         saved,

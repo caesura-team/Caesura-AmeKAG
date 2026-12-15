@@ -9,8 +9,9 @@ import { modelUri } from './modelEdits'
 const mounts = vi.hoisted(() => new Map<string, OnMount>())
 vi.mock('@monaco-editor/react', () => ({
   // The wrapper retains its first onMount callback while Monaco loads.
-  default: ({ path, onMount }: { path: string; onMount: OnMount }) =>
-    <div data-testid="editor" data-path={path} ref={node => {
+  default: ({ path, onMount, options }: { path: string; onMount: OnMount; options: Record<string,string> }) =>
+    <div data-testid="editor" data-path={path} data-enter={options.acceptSuggestionOnEnter}
+      data-words={options.wordBasedSuggestions} ref={node => {
       const id = node?.closest<HTMLElement>('[data-group]')?.dataset.group
       if (id && !mounts.has(id)) mounts.set(id, onMount)
     }} />,
@@ -41,13 +42,17 @@ it.each([true, false])('binds the latest split target after a late Monaco mount 
   fireEvent.click(screen.getByRole('button', {name:'branch.ks'}))
   const uri = modelUri('s','branch.ks')
   await waitFor(() => expect(screen.getAllByTestId('editor')[1].getAttribute('data-path')).toBe(uri))
+  for (const pane of screen.getAllByTestId('editor')) {
+    expect(pane.getAttribute('data-enter')).toBe('off')
+    expect(pane.getAttribute('data-words')).toBe('off')
+  }
   const old = {isDisposed: () => false, uri:{path:'/s/story.ks'}}
   const target = {isDisposed: () => false, uri:{path:'/s/branch.ks'}}
   let attached = old
   const editor = {
     getModel: () => attached,
     setModel: (next: typeof target) => { attached = next },
-    onDidChangeCursorPosition:vi.fn(), onDidChangeModel:vi.fn(), onDidDispose:vi.fn(),
+    onDidChangeCursorPosition:vi.fn(), onWillChangeModel:vi.fn(), onDidChangeModel:vi.fn(), onDidDispose:vi.fn(),
     onDidChangeCursorSelection:vi.fn(), onDidCompositionStart:vi.fn(), onDidCompositionEnd:vi.fn(),
     getPosition: () => null, focus:vi.fn(),
   }
@@ -56,6 +61,7 @@ it.each([true, false])('binds the latest split target after a late Monaco mount 
     editor:{ getModels:() => [], getModel: (key:string) => key === uri && existing ? target : undefined, createModel } }
   act(() => lateMount(editor as unknown as Parameters<OnMount>[0], api as unknown as Parameters<OnMount>[1]))
   expect(attached).toBe(target)
+  expect(editor.onWillChangeModel).toHaveBeenCalledTimes(1)
   if (existing) expect(createModel).not.toHaveBeenCalled()
   else expect(createModel).toHaveBeenCalledWith('branch.ks\n','kag',uri)
 })

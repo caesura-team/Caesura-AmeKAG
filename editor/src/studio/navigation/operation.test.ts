@@ -119,3 +119,16 @@ it('names the actual foreign edit even when later siblings are unchanged',async 
   expect(result.current.state.error).not.toContain('已恢复')
   expect(result.current.state.files.every(result.current.dirty)).toBe(true)
 })
+
+it('releases single-file saves after a completed group and does not silently include unrelated changes',async () => {
+  const {result,group,commit,bridge}=await setup()
+  await act(async () => result.current.runGroup(group,'apply',commit))
+  await act(async () => {expect(await result.current.save('0.ks')).toBe(false)})
+  await act(async () => {expect(await result.current.saveGroup(group)).toBe(true)})
+  bridge.saveDocument=vi.fn(async (_id:string,path:string,text:string) => ok({path,text,revision:hash(text)}))
+  act(() => {result.current.edit('0.ks','later A');result.current.edit('1.ks','later B')})
+  await act(async () => {expect(await result.current.save('0.ks')).toBe(true)})
+  expect(bridge.saveDocument).toHaveBeenCalledOnce()
+  await act(async () => {expect(await result.current.saveGroup(group)).toBe(false)})
+  expect(bridge.saveBatch).toHaveBeenCalledTimes(1)
+})
