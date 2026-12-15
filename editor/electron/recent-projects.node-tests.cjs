@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const { createHash } = require('node:crypto')
 const fs = require('node:fs/promises')
 const os = require('node:os')
@@ -242,6 +242,64 @@ test('legacy S02 draft upgrade is opt-in, checks the selected identity again and
   t.after(() => again.dispose())
   const reopened = await again.reopen(prior.projectId)
   assert.deepEqual(await again.loadDraft(reopened.sessionId, prior.entry), original)
+})
+
+test('an interrupted temporary write does not hide a completed legacy draft or move unreviewed bytes', async t => {
+  const { projects, profile, prior, old, moved, original } = await fixture(t)
+  const file = projects.draftFile(prior.sessionId, prior.entry)
+  await projects.dispose()
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, JSON.stringify(original))
+  const incomplete = file + '.4a84e225-8ad5-4a63-96a0-a74536565e44.tmp'
+  const finder = path.join(path.dirname(file), '.DS_Store')
+  await fs.writeFile(incomplete, '{"text":"未写完')
+  await fs.writeFile(finder, 'not a draft')
+  const next = new StudioProjects(profile, worker, undefined, ({ draftCount }) => draftCount === 1)
+  t.after(() => next.dispose())
+  const opened = await next.reopen(prior.projectId)
+  assert.equal(opened.draftRemainder, true)
+  assert.deepEqual(await next.loadDraft(opened.sessionId, prior.entry), original)
+  await next.close(opened.sessionId)
+  await fs.rename(old, moved)
+  await assert.rejects(next.relocate(prior.projectId, moved, () => assert.fail()), { code: 'PROFILE_READ_FAILED' })
+  await assert.rejects(next.ensureFreshCopyDestination(old), { code: 'DRAFT_EXISTS' })
+  assert.equal(await fs.readFile(incomplete, 'utf8'), '{"text":"未写完')
+  assert.equal(await fs.readFile(finder, 'utf8'), 'not a draft')
+})
+
+test('the previous draft survives a process exit just before publishing the upgraded file', async t => {
+  const { projects, profile, prior, old, original } = await fixture(t)
+  const file = projects.draftFile(prior.sessionId, prior.entry)
+  await projects.dispose()
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, JSON.stringify(original))
+  const child = spawnSync(process.execPath, ['-e', `
+    const [modulePath, profile, root, target] = process.argv.slice(1)
+    const { StudioProjects } = require(modulePath)
+    const fs = require('node:fs/promises')
+    const rename = fs.rename
+    fs.rename = async (from, to) => {
+      if (to === target && from.endsWith('.tmp')) process.exit(86)
+      return rename(from, to)
+    }
+    const stub = () => ({
+      async request() { return { name: '同名短篇', entry: 'story.ks', documents: ['story.ks'] } },
+      async close() {},
+    })
+    new StudioProjects(profile, stub, undefined, () => true).open(root)
+  `, require.resolve('./projects.cjs'), profile, old, file], { windowsHide: true, timeout: 15000, encoding: 'utf8' })
+  assert.equal(child.error, undefined)
+  assert.equal(child.status, 86, child.stderr)
+  assert.equal(await fs.readFile(file, 'utf8'), JSON.stringify(original))
+  const backup = (await fs.readdir(path.join(profile, 'drafts'))).find(name =>
+    name.startsWith('.draft-' + prior.projectId + '-' + path.basename(file)) && name.endsWith('.bak'))
+  assert.ok(backup)
+  assert.equal(await fs.readFile(path.join(profile, 'drafts', backup), 'utf8'), JSON.stringify(original))
+  const next = new StudioProjects(profile, worker, undefined, () => true)
+  t.after(() => next.dispose())
+  const opened = await next.open(old)
+  assert.equal(opened.draftRemainder, true)
+  assert.deepEqual(await next.loadDraft(opened.sessionId, prior.entry), original)
 })
 
 test('moving across a physical copy rebinds only after the base and the location have been approved', async t => {

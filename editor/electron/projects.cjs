@@ -116,9 +116,17 @@ async function readDraft(file) {
   }
 }
 
-async function inspectDrafts(folder, expectedOwner) {
+async function inspectDrafts(folder, expectedOwner, opening) {
   const records = []
   for (const file of await draftNames(folder)) {
+    if (!/^[0-9a-f]{64}\.json$/u.test(file)) {
+      // An interrupted write can leave a partial .tmp alongside valid drafts.
+      // Opening never consumes or removes it. Relocation still rejects any
+      // unverified file instead of silently moving unrelated profile data.
+      if (!opening) throw studioError('PROFILE_READ_FAILED', '草稿目录含未核对的文件。请先备份并核对 Studio 用户目录中的草稿。')
+      if (!['.DS_Store', 'Thumbs.db', 'desktop.ini'].includes(file)) opening.draftRemainder = true
+      continue
+    }
     const draft = await readDraft(path.join(folder, file))
     if (!draft) throw changed('草稿已被移走。')
     if (draft.folderId !== undefined && draft.folderId !== expectedOwner) throw foreignDraft()
@@ -138,8 +146,11 @@ async function bindDrafts(folder, drafts, folderId, publish) {
       const target = path.join(folder, record.file)
       const draft = await readDraft(target)
       if (!draft || digest(JSON.stringify(draft)) !== record.snapshot) throw changed('草稿在确认后发生变化。')
-      const backup = path.join(path.dirname(folder), '.draft-' + randomUUID() + '.bak')
-      await fs.rename(target, backup)
+      const backup = path.join(path.dirname(folder),
+        '.draft-' + path.basename(folder) + '-' + record.file + '-' + randomUUID() + '.bak')
+      // Leave the canonical draft discoverable until writeJson atomically
+      // replaces it. A killed process cannot strand the only copy in a .bak.
+      await fs.copyFile(target, backup, fs.constants.COPYFILE_EXCL)
       backups.push({ target, backup })
       await writeJson(target, { ...draft, folderId })
     }
@@ -293,6 +304,7 @@ class StudioProjects {
       let info = await worker.request('workspace.info')
       verifyWorkspace(info)
       let approved
+      const notices = {}
       const previous = relocation?.previous
       const destination = this.draftDirectory(projectId)
       if (previous) {
@@ -305,7 +317,7 @@ class StudioProjects {
         if (confirmed !== true || this.disposed) return null
       } else {
         await this.profileWrites
-        const drafts = await inspectDrafts(destination, folder.folderId)
+        const drafts = await inspectDrafts(destination, folder.folderId, notices)
         const legacy = drafts.filter(row => !row.folderId)
         if (legacy.length) {
           const prior = (await this.readRecents()).find(item => item.projectId === projectId)
@@ -332,7 +344,7 @@ class StudioProjects {
           if (this.disposed) throw studioError('STALE_SESSION', 'Studio 正在关闭，已取消重新定位。')
           entryRevision = latest.entryRevision
         } else {
-          const drafts = await inspectDrafts(destination, folder.folderId)
+          const drafts = await inspectDrafts(destination, folder.folderId, notices)
           if (approved) {
             info = await worker.request('workspace.info')
             verifyWorkspace(info)
@@ -355,6 +367,7 @@ class StudioProjects {
           () => writeJson(this.recentFile, [project, ...remaining].slice(0, maxRecent)))
         workspace = {
           root, projectId, name: info.name, sessionId: randomUUID(), entry: info.entry, documents: info.documents,
+          ...notices,
         }
         if (previous && approved.drafts.length) {
           await moveDrafts(this.draftDirectory(previous.projectId), destination, publish)
