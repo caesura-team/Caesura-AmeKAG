@@ -1,6 +1,10 @@
 -- Studio insertion points for the raw UTF-8 text provided on stdin.
 -- Parse with the runtime grammar before using token positions. Inserting
 -- inside a macro, Lua block, incomplete tag, or choice would change behavior.
+if ... ~= "studio_scene_outline" and arg and arg[1] == "semantics" then
+    package.path = "scripts/?.lua;scripts/?/init.lua"
+    return require("studio_semantics").serve()
+end
 package.path = "scripts/?.lua;scripts/?/init.lua;" .. package.path
 local tokenizer = require("tokenizer")
 local json = require("capability_json")

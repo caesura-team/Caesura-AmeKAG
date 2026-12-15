@@ -75,6 +75,32 @@ local function is_safe_scene_path(path)
     return path:find("%.ks$") ~= nil
 end
 
+local function scene_target(target)
+    local file, label = target, nil
+    if target:find("::", 1, true) then
+        file, label = compiler.split_scene_target(target)
+    end
+    if file then return "assets/script/" .. file, label end
+end
+
+-- A failed lookup must not publish the new scene's labels, set a pending
+-- restart or change the running caller's stack. Load into locals first.
+local function destination(ctx, path, label, command)
+    if not ctx.load_tokens then return end
+    local stream, labels = ctx.load_tokens(path)
+    if not stream then return end
+    if #stream == 0 and command ~= "jump" then
+        print("[WARN] [" .. command .. "] empty scene: " .. path)
+        return
+    end
+    local entry = compiler.scene_entry(stream, label)
+    if not entry then
+        print("[WARN] [" .. command .. "] missing or ambiguous scene label: " .. path .. "::*" .. label)
+        return
+    end
+    return stream, entry, labels or (stream._compiled and stream._compiled.labels)
+end
+
 -- [round 98] Cross-scene switch budget (dead-loop / overflow guard). A script
 -- that ping-pongs scenes (A<->B via [jump]/[call]/[link]) or nests cross-scene
 -- [call] chains would otherwise run forever under the external frame loop's
@@ -361,9 +387,9 @@ function scheduler.run(ctx, tokens, start_index)
             elseif target:sub(1,1) ~= "*" then
                 -- Cross-scene jump: load new scene file (bare [jump x.ks]
                 -- and named target= both land here -- audit fix)
-                local path = "assets/script/" .. target
+                local path, anchor = scene_target(target)
                 if not is_safe_scene_path(path) then
-                    print("[WARN] [jump] blocked scene path: " .. path)
+                    print("[WARN] [jump] blocked scene path: " .. (path or target))
                 elseif not budget_scene_switch(ctx) then
                     -- [round 98] cross-scene switch budget: an A<->B [jump]
                     -- ping-pong would otherwise spin forever under the external
@@ -373,11 +399,13 @@ function scheduler.run(ctx, tokens, start_index)
                         .. tostring(ctx.current_scene or "?")
                         .. " (possible A<->B ping-pong); switch cut")
                 else
-                    local new_tokens = ctx.load_tokens and ctx.load_tokens(path)
+                    local new_tokens, entry, labels = destination(ctx, path, anchor, "jump")
                     if new_tokens then
                         ctx.tokens = new_tokens
-                        ctx.token_index = 1
-                        ctx.current_scene = path
+                        ctx.token_index, ctx._resume_index = entry, entry
+                        ctx._executing_index, ctx._executing_command = nil, nil
+                        ctx.current_scene, ctx.currentScene = path, path
+                        ctx._scene_changed, ctx.labelMap = true, labels
                         ctx.call_stack = {}
                         ctx.lf = {}  -- jump starts a fresh local frame
                         ctx.layers = {}
@@ -398,7 +426,7 @@ function scheduler.run(ctx, tokens, start_index)
                         use_control_frame()
                         operation.cancel_all(ctx)
                         return
-                    else
+                    elseif not anchor then
                         print("[WARN] [jump] failed to load scene: " .. path)
                     end
                 end
@@ -495,12 +523,12 @@ function scheduler.run(ctx, tokens, start_index)
                     print("[WARN] [call] label not found: " .. label)
                 end
             else
-            local path = "assets/script/" .. target
-            local new_tokens = nil
+            local path, anchor = scene_target(target)
+            local new_tokens, entry, labels
             if not is_safe_scene_path(path) then
-                print("[WARN] [call] blocked scene path: " .. path)
+                print("[WARN] [call] blocked scene path: " .. (path or target))
             else
-                new_tokens = ctx.load_tokens and ctx.load_tokens(path)
+                new_tokens, entry, labels = destination(ctx, path, anchor, "call")
             end
             if new_tokens and budget_scene_switch(ctx) then
                 ctx.call_stack = ctx.call_stack or {}
@@ -516,15 +544,12 @@ function scheduler.run(ctx, tokens, start_index)
                 use_control_frame()
                 tokens = new_tokens
                 ctx.tokens = tokens
-                ctx.current_scene = path
-                ctx.label_index = nil  -- raw tokens: run() entry rebuilds
+                ctx.current_scene, ctx.currentScene = path, path
                 refresh_compiled()
-                -- load_tokens also signals run-ending scene replacements.
-                -- This call has already entered the callee in this coroutine;
-                -- do not let a later callee-local choice inherit that signal.
-                -- Actual cross-scene jump/link replacements still set it.
+                ctx.label_index, ctx.labelMap = compiled.labels, labels or compiled.labels
+                -- Inline calls continue here. Only [jump] needs a restart.
                 ctx._scene_changed = false
-                i = 0
+                i = entry - 1
             elseif new_tokens then
                 -- [round 98] cross-scene switch budget: an A<->B [call] chain
                 -- would grow ctx.call_stack without bound (cross-scene calls
@@ -542,7 +567,7 @@ function scheduler.run(ctx, tokens, start_index)
             local frame = table.remove(ctx.call_stack)
             if frame then
                 ctx.label_index = frame.label_index  -- caller scene again
-                ctx.current_scene = frame.scene       -- caller scene NAME again
+                ctx.current_scene, ctx.currentScene = frame.scene, frame.scene
                 if frame.lf ~= nil then ctx.lf = frame.lf end  -- pop lf frame
                 if frame.mp ~= nil then ctx.mp = frame.mp end
                 if frame.control then use_control_frame(frame.control) end
@@ -551,13 +576,9 @@ function scheduler.run(ctx, tokens, start_index)
                 tokens = frame.tokens
                 ctx.tokens = tokens
                 refresh_compiled()
+                ctx.labelMap = ctx.label_index or compiled.labels
                 i = frame.index - 1
-                -- t43: a cross-scene [call] set _scene_changed via load_tokens
-                -- (to ask update() to re-spawn after a run-ending switch), but
-                -- the coroutine never died -- the call ran inline and we are
-                -- now back in the CALLER's scene. The switch signal is moot;
-                -- leaving it set made the runner's dead-coroutine branch drop
-                -- a still-valid deferred [select] jump (t40 regression).
+                -- A caller's deferred choice is still local after a return.
                 ctx._scene_changed = false
                 -- t49: a deferred choice jump left DANGLING by a callee-internal
                 -- [select] (never consumed before [return]) targets a callee
@@ -580,10 +601,10 @@ function scheduler.run(ctx, tokens, start_index)
                 -- layers/backlog/call_stack -- WARN and keep scene state
                 print("[WARN] [link] missing target/storage parameter")
             else
-            local path = "assets/script/" .. target
-            local new_tokens = nil
+            local path, anchor = scene_target(target)
+            local new_tokens, entry, labels
             if not is_safe_scene_path(path) then
-                print("[WARN] [link] blocked scene path: " .. path)
+                print("[WARN] [link] blocked scene path: " .. (path or target))
             elseif not budget_scene_switch(ctx) then
                 -- [round 98] cross-scene switch budget: WARN + fall through
                 -- and, unlike the normal path, do NOT wipe layers/backlog/
@@ -592,23 +613,24 @@ function scheduler.run(ctx, tokens, start_index)
                     .. tostring(ctx.current_scene or "?") .. " -> " .. path
                     .. "); link cut")
             else
-                -- security info: clear ONLY after the allowlist accepts
-                -- (a blocked traversal link must not wipe scene state)
+                new_tokens, entry, labels = destination(ctx, path, anchor, "link")
+            end
+            if new_tokens then
+                -- Do not clear the old scene until its replacement is valid.
                 ctx.layers = {}
                 ctx.backlog = {}
                 operation.cancel_all(ctx)
                 ctx.call_stack = {}
                 ctx.lf = {}  -- new scene, new local frame
-                new_tokens = ctx.load_tokens and ctx.load_tokens(path)
-            end
-            if new_tokens then
+                use_control_frame()
+                ctx._undoStack = {}
                 tokens = new_tokens
                 ctx.tokens = tokens
-                ctx.token_index = 1
-                ctx.current_scene = path
-                ctx.label_index = nil  -- raw tokens: run() entry rebuilds
+                ctx.current_scene, ctx.currentScene = path, path
                 refresh_compiled()
-                i = 0
+                ctx.label_index, ctx.labelMap = compiled.labels, labels or compiled.labels
+                ctx._scene_changed = false
+                i = entry - 1
             end
             end
 
@@ -1565,13 +1587,14 @@ function scheduler.run(ctx, tokens, start_index)
         while i > #tokens and ctx.call_stack and #ctx.call_stack > 0 do
             local frame = table.remove(ctx.call_stack)
             ctx.label_index = frame.label_index
-            ctx.current_scene = frame.scene
+            ctx.current_scene, ctx.currentScene = frame.scene, frame.scene
             if frame.lf ~= nil then ctx.lf = frame.lf end
             if frame.mp ~= nil then ctx.mp = frame.mp end
             if frame.control then use_control_frame(frame.control) end
             tokens = frame.tokens
             ctx.tokens = tokens
             refresh_compiled()
+            ctx.labelMap = ctx.label_index or compiled.labels
             i = (frame.index or 1)
             -- t43 (implicit-return mirror of the explicit [return]): caller
             -- scene restored, the cross-scene switch signal is moot.

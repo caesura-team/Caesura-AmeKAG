@@ -16,6 +16,7 @@
 
 local flow = require("flow")
 local scheduler = require("scheduler")
+local compiler = require("kag.compiler")
 
 local kag_runner = {}
 
@@ -479,17 +480,13 @@ end
 
 -- ── Internal: load_tokens wrapper for cross-scene navigation ─────────────────
 -- Called by scheduler.run() when [jump]/[call]/[link] target another .ks file.
--- flow.load_scene returns {tokens, labels, path}; we extract tokens, store
--- labels on ctx, and set _scene_changed so update() knows to re-spawn the coro.
+-- The scheduler publishes the candidate only after it has checked its
+-- destination and transition budget. Keep the live session untouched here.
 
 local function load_tokens(owner, path)
     if changing_session or ctx ~= owner or not owner._session_active then return nil end
     local scene = flow.load_scene(path)
-    if scene then
-        ctx.labelMap = scene.labels
-        ctx._scene_changed = true  -- signal update() to re-spawn coroutine
-        return scene.tokens
-    end
+    if scene then return scene.tokens, scene.labels end
     print("[KAG Runner] Failed to load scene: " .. path)
     return nil
 end
@@ -1051,6 +1048,12 @@ function kag_runner.update(dt)
                 finish_session(true)
                 return false, "label-not-found"
             end
+            -- Only authored string choices have a qualified target. A history
+            -- entry retains its saved path and numeric resume position.
+            local anchor
+            if type(target) == "string" and target:find("::", 1, true) then
+                path, anchor = compiler.split_scene_target(target)
+            end
             local safe_scene = type(flow.is_restore_scene) == "function"
                 and flow.is_restore_scene or require("kag.commands.save")._safeScenePath
             if type(path) ~= "string" or not safe_scene(path) then
@@ -1060,12 +1063,19 @@ function kag_runner.update(dt)
             end
             local scene = flow.load_scene(path)
             if scene then
+                local entry = compiler.scene_entry(scene.tokens, anchor)
+                if not entry then
+                    print("[KAG Runner] Missing or ambiguous choice label: " .. target)
+                    finish_session(true)
+                    return false, "label-not-found"
+                end
                 ctx.tokens = scene.tokens
                 ctx.labelMap = scene.labels
                 ctx.label_index = nil  -- history/choice jump: rebuild
                 ctx.current_scene = path
                 ctx.currentScene = path
-                ctx.token_index = math.max(1, tonumber(target.index) or 1)
+                ctx.token_index = anchor and entry or math.max(1, tonumber(target.index) or 1)
+                ctx._resume_index = ctx.token_index
                 ctx.stop_flag = false
                 ctx._undoStack = {}
                 spawn_scheduler(ctx.token_index)

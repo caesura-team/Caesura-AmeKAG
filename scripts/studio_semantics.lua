@@ -1,0 +1,301 @@
+-- A source index for the two Studio entry points. Only inspect the supplied
+-- buffer. In particular, do not compile expressions, expand macros, resolve
+-- mods, evaluate schema coercions or open an author's files.
+local tokenizer = require("tokenizer")
+local json = require("capability_json")
+local schema = require("kag.schema")
+local compiler = require("kag.compiler")
+local normalize = compiler.normalize_params
+local dependencies = require("kag.asset_dependencies")
+local choice_scene = require("kag.commands.save")._safeScenePath
+require("kag") -- Register the same built-in contracts as the runtime.
+
+local M = {}
+local navigation = { jump="jump", ["goto"]="jump", call="call", link="link", sel="choice", button="choice" }
+local endings = { ["end"]=true, stop=true, ["return"]=true }
+local opens = { ["if"]="endif", ["while"]="endwhile", ["for"]="endfor", switch="endswitch" }
+local closes = { endif=true, endwhile=true, endfor=true, endswitch=true }
+local branches = { ["else"]="if", ["elseif"]="if", case="switch", default="switch" }
+local function report(source)
+    return {schema=1, bytes=#source, complete=true, tokens=json.array(), definitions=json.array(),
+            edges=json.array(), assets=json.array(), exits=json.array(), issues=json.array()}
+end
+
+-- Locations from the grammar include their quote delimiters. Only accept an
+-- exact slice belonging to the effective parameter, never a substring search
+-- across the command or a duplicate parameter.
+local function parameter(source, token, field)
+    local key = tostring(field)
+    local function find(k)
+        for index = #token.params, 1, -1 do
+            if token.params[index][1] == k then return index end
+        end
+    end
+    local index = find(key)
+    if not index then
+        local spec = (schema.specs(token.cmd) or {})[key]
+        if spec and spec.positional_index then index = find(tostring(spec.positional_index)) end
+        if token.cmd == "csp" and key == "name" then index = index or find("1") end
+    end
+    if not index then return end
+    local loc = token.param_spans[index]
+    local value = token.params[index][2]
+    local raw = source:sub(loc.offset, loc.end_offset)
+    local skip = 0
+    if raw ~= value then
+        skip = #(raw:match("^%[=+%[") or raw:match("^[\"']") or "")
+    end
+    if #value > 0 and #raw == #value + 2 * skip and raw:sub(skip + 1, #raw - skip) == value then
+        return loc.offset - 1 + skip, value
+    end
+end
+
+local function location(source, token, start, value)
+    start = start or token.offset - 1
+    value = value or source:sub(token.offset, token.end_offset)
+    return {token=token.id, cmd=token.op, start=start, ["end"]=start+#value, expected=value, from=token.owner}
+end
+
+local function issue(result, source, token, kind, start, value)
+    result.complete = false
+    local item = location(source, token, start, value)
+    item.kind = kind
+    result.issues[#result.issues+1] = item
+end
+
+-- Never emit a partial graph (or the unbounded command name which exhausted
+-- the codec). Model the entire document as one opaque region.
+local function oversized(source)
+    local result = report(source)
+    result.tokens[1] = {token=1, cmd="limit", start=0, ["end"]=#source}
+    issue(result, source, {id=1, op="limit", owner=json.null}, "limit", 0,
+          source:sub(1, (utf8.offset(source, 2) or #source + 1) - 1))
+    return result
+end
+
+-- Token numbers refer to this source snapshot, before runtime macro expansion.
+-- The offset grammar leaves triple-quoted blocks untyped. Match parse() by
+-- dropping only their whitespace-only form. A broken suffix is one opaque
+-- span, so tag-like strings inside incomplete Lua or dialogue never leak out.
+local function source_tokens(source)
+    local rows = tokenizer.parse_with_offsets(source, true)
+    local result, macros = {}, {}
+    local cursor = 1
+    for _, tok in ipairs(rows) do
+        if tok.cmd == "iscript" or tok.cmd == "endscript" or
+                (tok.type == "text" and source:sub(tok.offset, tok.offset + 2) == '"""') then
+            cursor = tok.offset
+            break
+        end
+        cursor = tok.end_offset + 1
+        if tok.type or not source:sub(tok.offset, tok.end_offset):match('^"""%s*"""$') then
+            tok.type = tok.type or "text"
+            if tok.cmd == "macro" then
+                local p = normalize(tok.cmd, tok.params)
+                if p.name or p[1] then macros[p.name or p[1]] = true end
+            end
+            result[#result+1] = tok
+        end
+    end
+    while cursor <= #source do
+        local first = source:find("%S", cursor)
+        if not first then break end
+        if source:sub(first, first) ~= ";" then
+            result[#result+1] = {type="syntax", offset=first, end_offset=#source}
+            break
+        end
+        cursor = (source:find("\n", first, true) or #source) + 1
+    end
+    return result, macros
+end
+
+-- Jump/goto/call consume a leading star locally and otherwise prepend
+-- assets/script/. Link always loads a file. The deferred button/sel handler
+-- instead validates an already-rooted native path in kag_runner.update.
+local function transfer(source, tok, kind, params)
+    local field = params.target and "target" or (kind == "jump" and params.label and "label")
+        or (params.storage and "storage") or 1
+    local target = params[field] or ""
+    local start, value = parameter(source, tok, field)
+    local edge = location(source, tok, start, value)
+    edge.kind, edge.target, edge.mode = kind, target, "invalid"
+    if tok.opaque or (start and value ~= target) or target:find("[$%%]") or target:match("^%s*&") then
+        edge.mode = "dynamic"
+    elseif start and kind ~= "link" and target:match("^%*[%a_][%w_]*$") then
+        edge.mode, edge.name = "label", target:sub(2)
+        edge.start, edge.expected = start + 1, edge.name
+    elseif start then
+        local file, name = compiler.split_scene_target(target)
+        if file and (kind ~= "choice" or choice_scene(file)) then
+            edge.path = kind == "choice" and file or "assets/script/" .. file
+            edge.mode = name and "label" or "file"
+            if name then
+                edge.start, edge.name, edge.expected = edge["end"] - #name, name, name
+            end
+        end
+    end
+    return edge
+end
+
+local function media_edges(source, tokens, result)
+    local media = dependencies.collect(tokens, "")
+    local function append(row, mode)
+        local tok = tokens[row.token]
+        local start, value = parameter(source, tok, row.field)
+        if tok.cmd == "preload" and start then
+            -- The collector separates static/dynamic paths. Keep each item's
+            -- original position, even in repeated or mixed lists.
+            if not tok.paths then
+                tok.paths = {}
+                for pos, piece in value:gmatch("()([^,]+)") do
+                    local leading, text = piece:match("^(%s*)(.-)%s*$")
+                    local normalized = text:gsub("\\", "/")
+                    local slots = tok.paths[normalized] or {next=1}
+                    slots[#slots+1] = {start+pos-1+#leading, text}
+                    tok.paths[normalized] = slots
+                end
+            end
+            local slots = tok.paths[row.path]
+            if slots and slots[slots.next] then
+                start, value = table.unpack(slots[slots.next])
+                slots.next = slots.next + 1
+            end
+        end
+        local item = location(source, tok, start, value)
+        item.path, item.field = row.path, row.field
+        if tok.opaque or not start then mode = "dynamic" end
+        item.mode = mode
+        if mode ~= "static" then issue(result, source, tok, mode, start, value) end
+        result.assets[#result.assets+1] = item
+    end
+    for _, row in ipairs(media.media) do append(row, "static") end
+    for _, row in ipairs(media.dynamic) do append(row, "dynamic") end
+    for _, row in ipairs(media.invalid) do append(row, "invalid") end
+    table.sort(result.assets, function(a, b) return a.start < b.start end)
+end
+
+function M.analyze(source)
+    -- Bound dense command / label / preload lists before allocating a
+    -- potentially huge intermediate PEG stream for a 2 MiB document.
+    if #source > json.MAX_NODES and select(2, source:gsub("[*%[\n,]", "")) > json.MAX_NODES then
+        return oversized(source)
+    end
+    local result = report(source)
+    local tokens, macros = source_tokens(source)
+    if #tokens * 5 > json.MAX_NODES then return oversized(source) end
+    local owner, terminated, uncertain = json.null, false, false
+    local blocks, macro, definitions = {}, {}, {}
+    local choices
+    for i, tok in ipairs(tokens) do
+        local cmd = tok.cmd or (tok.type == "text" and "ch" or tok.type)
+        tok.id, tok.op, tok.owner = i, cmd, owner
+        result.tokens[i] = {token=i, cmd=cmd, start=tok.offset-1, ["end"]=tok.end_offset}
+        local params = tok.cmd and normalize(cmd, tok.params) or {}
+        local conditional = #blocks > 0 or nil
+        tok.opaque = #macro > 0 or macros[cmd]
+        if tok.type == "syntax" then
+            issue(result, source, tok, "syntax")
+        elseif tok.type == "iscript" or cmd == "eval" or cmd == "emb" then
+            issue(result, source, tok, "lua")
+            uncertain = true
+        elseif cmd == "macro" then
+            macro[#macro+1] = tok
+            issue(result, source, tok, "macro")
+        elseif cmd == "endmacro" then
+            if #macro == 0 then issue(result, source, tok, "syntax") else macro[#macro] = nil end
+        elseif tok.opaque or cmd == "erasemacro" then
+            if #macro == 0 or cmd == "label" then issue(result, source, tok, "macro") end
+            if #macro == 0 then uncertain = true end
+            if navigation[cmd] then
+                result.edges[#result.edges+1] = transfer(source, tok, navigation[cmd], params)
+            end
+        elseif cmd == "label" then
+            local start, name
+            if tok.type == "label" then start, name = tok.offset, tok.name
+            else start, name = parameter(source, tok, "name") end
+            if name and name:match("^[%a_][%w_]*$") then
+                local definition = location(source, tok, start, name)
+                definition.name, definition.from = name, nil
+                result.definitions[#result.definitions+1] = definition
+                if definitions[name] then issue(result, source, tok, "duplicate", start, name) end
+                definitions[name] = true
+                if not terminated then
+                    local edge = location(source, tok, start, name)
+                    edge.kind, edge.target, edge.mode, edge.name = "next", "*" .. name, "label", name
+                    edge.conditional = (conditional or uncertain) or nil
+                    result.edges[#result.edges+1] = edge
+                end
+                owner, terminated, uncertain = "*" .. name, false, false
+            else
+                issue(result, source, tok, "invalid")
+            end
+        elseif navigation[cmd] then
+            local kind = navigation[cmd]
+            local edge = transfer(source, tok, kind, params)
+            edge.conditional = conditional or (kind == "choice" and params.cond ~= nil and params.cond ~= "") or nil
+            result.edges[#result.edges+1] = edge
+            if edge.mode == "dynamic" or edge.mode == "invalid" then
+                issue(result, source, tok, edge.mode, edge.start, edge.expected)
+                uncertain = true
+            end
+            if kind == "choice" then
+                choices = choices or {token=tok}
+                if not edge.conditional then choices.visible = true end
+                if edge.target == "" then choices.empty = true end
+            elseif kind ~= "call" and edge.mode ~= "invalid" then
+                if conditional then uncertain = true else terminated = true end
+            end
+        elseif endings[cmd] then
+            local exit = location(source, tok)
+            exit.conditional = conditional
+            result.exits[#result.exits+1] = exit
+            if conditional then uncertain = true else terminated = true end
+        elseif cmd == "select" then
+            choices = choices or {token=tok}
+        elseif cmd == "endselect" or cmd == "endbutton" then
+            if choices and choices.visible and not choices.empty and not conditional then
+                terminated = true
+            elseif choices then
+                uncertain = true
+            end
+            choices = nil
+        elseif opens[cmd] then
+            blocks[#blocks+1] = tok
+        elseif branches[cmd] then
+            local top = blocks[#blocks]
+            if not top or branches[cmd] ~= top.cmd or top.has_else then
+                issue(result, source, tok, "syntax")
+            elseif cmd == "else" then
+                top.has_else = true
+            end
+        elseif closes[cmd] then
+            if #blocks > 0 and opens[blocks[#blocks].cmd] == cmd then
+                blocks[#blocks] = nil
+            else
+                issue(result, source, tok, "syntax")
+            end
+        elseif not schema.isPublicCommand(cmd) then
+            issue(result, source, tok, "unknown")
+            uncertain = true
+        end
+    end
+    if choices then issue(result, source, choices.token, "syntax") end
+    for _, stack in ipairs({blocks, macro}) do
+        for _, token in ipairs(stack) do issue(result, source, token, "syntax") end
+    end
+    media_edges(source, tokens, result)
+    return result
+end
+
+function M.serve()
+    local source = io.read(2097153) or ""
+    if #source > 2097152 or not utf8.len(source) or source:find("\0", 1, true) then
+        io.stderr:write("Expected a UTF-8 KAG buffer up to 2 MiB.\n")
+        os.exit(1)
+    end
+    source = source:gsub("^\239\187\191", ""):gsub("\r\n?", "\n")
+    local encoded = json.encode(M.analyze(source))
+    io.write(encoded or assert(json.encode(oversized(source))))
+end
+
+return M

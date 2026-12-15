@@ -1,0 +1,343 @@
+"""Verify both Studio source views with the installed Lua CLI and real KAG grammar."""
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "tests/fixtures/studio"
+sys.path[:0] = [str(ROOT / "scripts"), str(FIXTURES)]
+from caesura_build import find_lua
+import stress
+
+OUTLINE = "scripts/studio_scene_outline.lua"
+SERVICE = "editor/professional/kag-service.lua"
+MAIN = "assets/script/main.ks"
+ROUTE = "assets/script/route.ks"
+
+
+def run(entry, source, method="semantics"):
+    return subprocess.run([find_lua(), "-E", entry, *([method] if method else [])],
+                          cwd=ROOT, input=source, capture_output=True, timeout=30)
+
+
+class StudioSemantics(unittest.TestCase):
+    def report(self, source):
+        wire = source.encode("utf-8")
+        first, second = (run(entry, wire) for entry in (OUTLINE, SERVICE))
+        for response in (first, second):
+            self.assertEqual(response.returncode, 0, response.stderr[:500])
+        self.assertEqual(first.stdout, second.stdout)
+        actual = json.loads(first.stdout)
+        self.assertEqual(actual["schema"], 1)
+        display = source.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+        self.assertEqual(actual["bytes"], len(display))
+        tokens = actual["tokens"]
+        for index, token in enumerate(tokens, 1):
+            self.assertEqual(token["token"], index)
+            self.assertTrue(0 <= token["start"] < token["end"] <= len(display), token)
+            if index > 1:
+                self.assertLessEqual(tokens[index - 2]["end"], token["start"])
+        for field in ("definitions", "edges", "assets", "exits", "issues"):
+            for item in actual[field]:
+                self.assertTrue(0 < item["token"] <= len(tokens), item)
+                token = tokens[item["token"] - 1]
+                self.assertEqual(token["cmd"], item["cmd"])
+                self.assertTrue(token["start"] <= item["start"] < item["end"] <= token["end"], item)
+                self.assertEqual(display[item["start"]:item["end"]].decode(), item["expected"])
+        return actual
+
+    def play(self, main, route, provider="native"):
+        files = {MAIN: "*main\n[set var=f.hits value=0]\n" + main, ROUTE: route}
+        fixture = FIXTURES / "semantics/runner.lua"
+        with tempfile.TemporaryDirectory(prefix="studio-semantic-") as private:
+            if provider == "native":
+                for path, source in files.items():
+                    dest = Path(private) / path
+                    dest.parent.mkdir(exist_ok=True, parents=True)
+                    dest.write_bytes(source.encode())
+            played = subprocess.run([find_lua(), "-E", fixture, ROOT.as_posix(), provider],
+                                    cwd=private, input=json.dumps(files).encode(),
+                                    capture_output=True, timeout=15)
+        self.assertEqual(played.returncode, 0, (played.stdout[-500:], played.stderr[-600:]))
+        return json.loads(played.stdout.split(b"STUDIO-RUNNER ")[-1])
+
+    def test_qualified_labels_keep_full_file_but_span_only_the_bare_name(self):
+        report = self.report('*here\n[jump target="第 二幕/站台.ks::*here"]'
+                             '[call route.ks::*go][link storage=[=[route.ks::*go]=]]'
+                             '[select][sel target="assets/script/route.ks::*go"][endselect]')
+        self.assertTrue(report["complete"], report["issues"])
+        self.assertEqual([(e["kind"], e["target"], e["path"], e["expected"])
+                          for e in report["edges"] if e["kind"] != "next"], [
+            ("jump", "第 二幕/站台.ks::*here", "assets/script/第 二幕/站台.ks", "here"),
+            ("call", "route.ks::*go", ROUTE, "go"), ("link", "route.ks::*go", ROUTE, "go"),
+            ("choice", ROUTE + "::*go", ROUTE, "go"),
+        ])
+        self.assertTrue(all(e["mode"] == "label" for e in report["edges"]))
+
+    def test_runtime_qualified_jump_link_and_choice_skip_the_prelude(self):
+        other = '[set var=f.prelude value=1]\n*ok\n[inc var=f.hits by=1]'
+        for provider in ("native", "web"):
+            for command in ('[jump target="route.ks::*ok"]', '[goto route.ks::*ok]',
+                            '[link route.ks::*ok]', '[button target="assets/script/route.ks::*ok"][endbutton]',
+                            '[select][sel target="assets/script/route.ks::*ok"][endselect]'):
+                with self.subTest(provider=provider, command=command):
+                    played = self.play(command + '\n[set var=f.fallthrough value=1]\n[end]', other, provider)
+                    self.assertEqual(played["opened"], [MAIN, ROUTE])
+                    self.assertEqual(played["result"], {"hits": 1})
+                    self.assertEqual((played["scene"], played["alias"]), (ROUTE, ROUTE))
+
+    def test_runtime_qualified_call_returns_to_caller_after_restore(self):
+        main = ('[call target="route.ks::*ok"]\n[inc var=f.returned by=1]\n[end]')
+        for ending in ("\n[return]", ""):
+            for provider in ("native", "web"):
+                with self.subTest(ending=ending, provider=provider):
+                    other = ('[set var=f.prelude value=1]\n*ok\n[save slot=4]\n[inc var=f.hits by=1]' + ending)
+                    played = self.play(main, other, provider)
+                    self.assertEqual(played["result"], {"hits": 1, "returned": 1})
+                    self.assertEqual(played["restored"], played["result"])
+                    self.assertEqual(played["saved"], {"scene": ROUTE, "token": 4, "caller": MAIN})
+                    self.assertEqual(played["frames"], 0)
+                    self.assertEqual(played["label"], 1)
+                    for key in ("scene", "alias", "restored_scene", "restored_alias"):
+                        self.assertEqual(played[key], MAIN)
+
+    def test_unknown_or_macro_only_destinations_never_publish_the_candidate(self):
+        for kind in ("jump", "call", "link"):
+            for route in ('*different\n[set var=f.wrong value=1]',
+                          '*absent\n[set var=f.wrong value=1]\n*absent\n[end]',
+                          '[macro name=unsafe]\n*absent\n[set var=f.wrong value=1][endmacro]',
+                          '[macro name=point][label name="%dest%"][set var=f.wrong value=1]'
+                          '[endmacro][point dest=absent]\n[end]'):
+                with self.subTest(kind=kind, route=route):
+                    played = self.play(f'[{kind} route.ks::*absent]\n[set var=f.local value=1][end]', route)
+                    self.assertEqual(played["opened"], [MAIN, ROUTE])
+                    self.assertEqual(played["result"], {"local": 1, "hits": 0})
+                    self.assertEqual(played["frames"], 0)
+                    self.assertEqual((played["scene"], played["alias"]), (MAIN, MAIN))
+                    self.assertTrue(played["same_labels"] and played["same_layers"] and played["same_history"])
+        missing = self.play('[button target=assets/script/route.ks::*missing][endbutton]', '*other\n[inc var=f.hits]')
+        self.assertEqual(missing["reason"], "label-not-found")
+        self.assertEqual(missing["result"]["hits"], 0)
+        self.assertEqual(missing["scene"], MAIN)
+
+    def test_qualified_entry_uses_the_compiled_index_after_macro_expansion(self):
+        route = ('[macro name=twice][set var=f.wrong value=1][set var=f.wrong2 value=1]'
+                 '[endmacro][twice]\n*ok\n[inc var=f.hits by=1]\n[return]')
+        played = self.play('[call route.ks::*ok]\n[end]', route)
+        self.assertEqual(played["entry"], 7)
+        self.assertEqual(played["result"], {"hits": 1})
+        self.assertEqual(played["entered"], ROUTE)
+        self.assertEqual(played["scene"], MAIN)
+        branch = self.play('[macro name=branch][jump target="%dest%::*ok"][endmacro][branch dest=route.ks]', route)
+        self.assertEqual(branch["result"], {"hits": 1})
+        self.assertEqual(branch["scene"], ROUTE)
+
+    def test_unavailable_link_or_empty_inline_stream_does_not_clear_old_scene(self):
+        for command in ('link missing.ks', 'link route.ks', 'call route.ks'):
+            with self.subTest(command=command):
+                played = self.play(f'[{command}]\n[set var=f.returned value=1]\n[end]', "")
+                self.assertEqual(played["scene"], MAIN)
+                self.assertEqual(played["result"], {"hits": 0, "returned": 1})
+                self.assertTrue(played["same_labels"] and played["same_layers"] and played["same_history"])
+
+    def test_serialized_chapters_preserve_source_label_identity(self):
+        main = '[call route.ks::*ok]\n[end]'
+        for provider in ("web", "legacy"):
+            with self.subTest(provider=provider):
+                simple = self.play(main, '*ok\n[inc var=f.hits by=1]\n[return]', provider)
+                self.assertEqual(simple["result"], {"hits": 1})
+                macro = '[macro name=point][label name="%dest%"][inc var=f.hits by=1][endmacro]'
+                generated = self.play(main, macro + '[point dest=ok]\n[return]', provider)
+                self.assertEqual(generated["result"], {"hits": 0})
+        explicit = self.play(main, macro + '*ok\n[inc var=f.hits by=1]\n[return]', "web")
+        self.assertEqual(explicit["result"], {"hits": 1})
+
+    def test_invalid_qualified_targets_are_rejected_before_any_load(self):
+        invalid = ("bad.ks::x", "route.ks::*1a", "route.ks::*a::*b", "route.ks::*a.ks",
+                   "route.ks::*", "../route.ks::*ok", "/route.ks::*ok", "a/./route.ks::*ok",
+                   "a//route.ks::*ok", "a\\route.ks::*ok", "x:route.ks::*ok")
+        script = "\n".join(f'[jump target="{target}"]' for target in invalid)
+        self.assertEqual([e["mode"] for e in self.report(script)["edges"]], ["invalid"] * len(invalid))
+        played = self.play(script + "\n[end]", '*ok\n[inc var=f.hits]')
+        self.assertEqual(played["opened"], [MAIN])
+        local = self.play('[jump storage="route.ks" target="*local"]\n[end]\n*local\n[inc var=f.hits by=1]', '')
+        self.assertEqual(local["opened"], [MAIN])
+        self.assertEqual(local["result"], {"hits": 1})
+
+    def test_spans_cover_only_effective_names_and_files(self):
+        source = ('\ufeff; [jump *comment]\r\n*entry\r\n'
+                  '[ch text="中文 🚂 *wrong"][call storage="side.ks" target=\'*start\']'
+                  '[jump target=*shadow target=[=[*start]=]]\n*start\n'
+                  '[goto label="第 二幕/站台.ks" storage="ignored.ks"]\n'
+                  '[label name="next"][call "chapter.ks"][return]\n')
+        result = self.report(source)
+        self.assertTrue(result["complete"])
+        self.assertEqual([d["name"] for d in result["definitions"]], ["entry", "start", "next"])
+        self.assertEqual([d["expected"] for d in result["definitions"]], ["entry", "start", "next"])
+        edges = result["edges"]
+        self.assertEqual([(e["kind"], e["from"], e["target"], e["expected"]) for e in edges], [
+            ("next", None, "*entry", "entry"),
+            ("call", "*entry", "*start", "start"),
+            ("jump", "*entry", "*start", "start"),
+            ("jump", "*start", "第 二幕/站台.ks", "第 二幕/站台.ks"),
+            ("call", "*next", "chapter.ks", "chapter.ks"),
+        ])
+        self.assertEqual(edges[1]["name"], "start")
+        self.assertEqual(edges[3]["path"], "assets/script/第 二幕/站台.ks")
+        self.assertEqual(result["exits"][0]["cmd"], "return")
+
+    def test_runtime_path_rules_and_choices(self):
+        for command, mode, path in (
+            ("jump story.ks", "file", "assets/script/story.ks"),
+            ("call storage=assets/script/story.ks", "file", "assets/script/assets/script/story.ks"),
+            ("link side.ks", "file", "assets/script/side.ks"),
+            ("link *local", "invalid", None),
+            ("call missing", "invalid", None),
+            ("jump ../escape.ks", "invalid", None),
+            ("jump ./story.ks", "invalid", None),
+            ("call a//route.ks", "invalid", None),
+            ("link a/./route.ks", "invalid", None),
+            ("jump side.ks#next", "invalid", None),
+            ("button storage=assets/script/route.ks", "file", "assets/script/route.ks"),
+            ("button storage=route.ks", "invalid", None),
+            ('jump storage="elsewhere.ks" target="*local"', "label", None),
+        ):
+            with self.subTest(command=command):
+                text = f"[{command}]" + ("[endbutton]" if command.startswith("button") else "")
+                edge, = self.report(text)["edges"]
+                self.assertEqual(edge["mode"], mode)
+                self.assertEqual(edge.get("path"), path)
+        report = self.report('[select][sel *a text="a"][sel target="*b" text="b"][endselect]\n*a\n[end]\n*b\n[stop]')
+        self.assertEqual([e["kind"] for e in report["edges"]], ["choice", "choice"])
+        self.assertEqual([(x["cmd"], x["from"]) for x in report["exits"]], [("end", "*a"), ("stop", "*b")])
+
+    def test_conditions_have_a_possible_fallthrough(self):
+        result = self.report('[if exp="f.flag"][jump *yes][else][end][endif]\n*yes\n[stop]')
+        branch, following = result["edges"]
+        self.assertTrue(branch["conditional"])
+        self.assertEqual(following["kind"], "next")
+        self.assertTrue(following.get("conditional"))
+        self.assertTrue(result["exits"][0]["conditional"])
+        self.assertFalse(result["exits"][1].get("conditional", False))
+        for block in ('[if exp="f.flag"][end][endif]', '[button target=*a cond="f.flag"][endbutton]'):
+            with self.subTest(block=block):
+                fallback = self.report(block + "\n*a\n[stop]")["edges"][-1]
+                self.assertEqual(fallback["kind"], "next")
+                self.assertTrue(fallback.get("conditional"))
+
+    def test_orphan_branches_do_not_enable_safe_rewrites(self):
+        for block in ("[else]", "[elsif exp=1]", "[case 42]", "[default]", "[if exp=1][else][else][endif]"):
+            with self.subTest(block=block):
+                result = self.report(block + "\n*a\n[stop]")
+                self.assertFalse(result["complete"])
+                self.assertIn("syntax", [x["kind"] for x in result["issues"]])
+
+    def test_too_large_index_has_one_located_issue_and_no_partial_claims(self):
+        for text in ("*start\n" + "[p]" * 14000, "[" + "a" * 270000 + "]",
+                     "[iscript]" + "字" * 90000 + "[endscript]", "[p]" * 650000):
+            with self.subTest(prefix=text[:10]):
+                result = self.report(text)
+                self.assertFalse(result["complete"])
+                self.assertEqual([i["kind"] for i in result["issues"]], ["limit"])
+                self.assertEqual(len(result["tokens"]), 1)
+                self.assertFalse(any(result[name] for name in ("definitions", "edges", "assets", "exits")))
+
+    def test_opaque_blocks_and_ambiguity_are_never_silently_expanded(self):
+        result = self.report((FIXTURES / "compat.ks").read_text(encoding="utf-8"))
+        self.assertFalse(result["complete"])
+        kinds = {x["kind"] for x in result["issues"]}
+        self.assertTrue({"unknown", "lua", "macro", "duplicate", "dynamic"}.issubset(kinds), kinds)
+        self.assertEqual(sum(item["name"] == "duplicate" for item in result["definitions"]), 2)
+        real = [e for e in result["edges"] if e["kind"] != "next"]
+        self.assertEqual([(e["mode"], e["target"]) for e in real],
+                         [("label", "*forest"), ("dynamic", "$f.route")])
+        opaque = self.report('[iscript]os.exit(77) -- [jump *no][endscript]\n'
+                             '[macro name=visit][jump target="%dest%"][endmacro][visit dest="*next"]\n'
+                             '""" [jump *not] """\n*next\n[custom target=*wrong]')
+        self.assertFalse(opaque["complete"])
+        self.assertFalse(any(e["mode"] == "label" and e["kind"] != "next" for e in opaque["edges"]))
+        self.assertTrue(any(row["cmd"] == "visit" and row["kind"] == "macro" for row in opaque["issues"]))
+
+    def test_media_uses_runtime_field_precedence_and_safe_exact_slices(self):
+        source = ('[bg file="ignored.png" storage="assets/bg/雨 夜.png"]'
+                  '[ch text="not.png" sprite="assets/fg/1.png" voice=assets/voice/1.wav]'
+                  '[csp name=Mai][playbgm "assets/bgm/train.ogg"]'
+                  '[preload type=audio path=" a.wav, b.wav,a.wav"]'
+                  '[playse storage="$f.sound"][bg storage="../outside.png"]')
+        rows = self.report(source)["assets"]
+        self.assertEqual([(r["path"], r["expected"]) for r in rows[:5]], [
+            ("assets/bg/雨 夜.png", "assets/bg/雨 夜.png"),
+            ("assets/fg/1.png", "assets/fg/1.png"), ("assets/voice/1.wav", "assets/voice/1.wav"),
+            ("assets/char/Mai.png", "Mai"), ("assets/bgm/train.ogg", "assets/bgm/train.ogg"),
+        ])
+        self.assertEqual([r["expected"] for r in rows[5:8]], ["a.wav", "b.wav", "a.wav"])
+        self.assertLess(rows[5]["start"], rows[7]["start"])
+        self.assertEqual([r["mode"] for r in rows[-2:]], ["dynamic", "invalid"])
+
+    def test_incomplete_syntax_keeps_valid_prefix_without_guessing_block_contents(self):
+        for suffix in ('[jump target="*tail"', '[iscript]\n[jump *hidden]', '"""unfinished [jump *hidden]'):
+            with self.subTest(suffix=suffix):
+                report = self.report("*ok\n" + suffix)
+                self.assertFalse(report["complete"])
+                self.assertIn("syntax", [x["kind"] for x in report["issues"]])
+                self.assertEqual([r["name"] for r in report["definitions"]], ["ok"])
+                self.assertFalse(any(e["target"] == "*hidden" for e in report["edges"]))
+        self.assertTrue(self.report("; comment only\n")["complete"])
+        for wire in (b"\xff", b"\0", b"x" * (2 * 1024 * 1024 + 1)):
+            for entry in (OUTLINE, SERVICE):
+                refused = run(entry, wire)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse(refused.stdout)
+
+    def test_previous_outline_index_and_debug_formats_remain_independent(self):
+        wire = b"*begin\n[jump *begin]\n"
+        outline = json.loads(run(OUTLINE, wire, None).stdout)
+        self.assertEqual(outline["labels"], ["*begin"])
+        self.assertEqual(json.loads(run(OUTLINE, wire, "--preview-signature").stdout), {"signature": None})
+        self.assertEqual(json.loads(run(SERVICE, wire, "debug").stdout)["offsets"], [0, 7])
+        self.assertEqual([item["kind"] for item in json.loads(run(SERVICE, wire, "index").stdout)],
+                         ["definition", "reference"])
+
+    def test_frozen_stress_and_deep_chain_each_match_in_both_processes(self):
+        generated = stress.payload()
+        self.assertEqual(hashlib.sha256(generated["stress.json"]).hexdigest(),
+                         (FIXTURES / "stress.sha256").read_text(encoding="ascii").strip())
+        cases = json.loads(generated["stress.json"])["cases"]
+        for name, plan in cases.items():
+            with self.subTest(case=name):
+                chapters = {path[len(name) + 1:]: data for path, data in generated.items()
+                            if path.startswith(name + "/") and path.endswith(".ks")}
+                outgoing, cross, refs = {}, 0, 0
+                for path, data in chapters.items():
+                    report = self.report(data.decode("utf-8"))
+                    self.assertTrue(report["complete"], report["issues"][:4])
+                    outgoing[path, None] = []
+                    for item in report["definitions"]:
+                        outgoing[path, "*" + item["name"]] = []
+                    for item in report["edges"]:
+                        if item["mode"] == "file":
+                            cross += 1
+                            node = (item["path"], None)
+                        else:
+                            self.assertEqual(item["mode"], "label")
+                            node = (path, item["target"])
+                        outgoing[path, item["from"]].append(node)
+                    refs += len(report["assets"])
+                pending, visited = [(plan["entry"], None)], set()
+                while pending:
+                    node = pending.pop()
+                    if node not in visited:
+                        visited.add(node)
+                        pending.extend(outgoing[node])
+                self.assertEqual(len(visited), plan["scenes"])
+                self.assertEqual(len(outgoing), plan["scenes"])
+                self.assertEqual(sum(map(len, outgoing.values())), plan["edges"])
+                self.assertEqual((cross, refs), (plan["cross_file"], plan["assets"]))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -57,6 +57,49 @@ local FLOW = {
     ["stop"] = true,
 }
 
+-- Portable chapter references used by both Studio and runtime transfers.
+-- The caller still applies the host's path policy to the file part. Plain
+-- legacy scene names continue through the original runtime loader.
+function compiler.split_scene_target(target)
+    if type(target) ~= "string" then return end
+    local separator = target:find("::", 1, true)
+    local file = separator and target:sub(1, separator - 1) or target
+    if not file:match("%.ks$") or file:find("..", 1, true) or file:find("[*\\:%c]")
+            or file:match("^/") or file:find("//", 1, true) or ("/" .. file):find("/./", 1, true) then
+        return
+    end
+    if not separator then return file end
+    local name = target:sub(separator + 2):match("^%*([%a_][%w_]*)$")
+    if name then return file, name end
+end
+
+-- Resolve in the final instruction stream: earlier macro expansion can
+-- move the label away from its source ordinal. Unlike legacy local jumps,
+-- a qualified entry must be unambiguous and outside every macro body.
+function compiler.scene_entry(tokens, name)
+    if not name then return 1 end
+    compiler.compile(tokens)
+    local index = tokens._compiled and tokens._compiled.labels[name]
+    if not index then return end
+    local meta = tokens._compiled.flow[index]
+    if meta and meta.qualified ~= nil then
+        return meta.qualified and index or nil
+    end
+    -- Earlier .ksc files lack source provenance. Never guess if a prior
+    -- parameterized macro could have created the requested label.
+    local depth = 0
+    for i, tok in ipairs(tokens) do
+        if tok[1] == "macro" then depth = depth + 1
+        elseif tok[1] == "endmacro" then depth = math.max(0, depth - 1)
+        elseif tok[1] == "label" then
+            local label = tok[2].name
+            if label == name and (i ~= index or depth > 0) then return end
+            if depth > 0 and i < index and type(label) == "string" and label:find("%%[%w_]+%%") then return end
+        end
+    end
+    return index
+end
+
 -- Tokens whose `exp`/`expr`/`cond`/`start`/`end`/`step` params carry
 -- expressions that get compiled once (TJS->Lua translation).
 local EXPR_TOKENS = {
@@ -191,12 +234,18 @@ local function compile_expr_param(tok_cmd, params)
 end
 
 --- Build the label index (first definition wins, KAG3 semantics).
-local function build_labels(tokens)
+local function build_labels(tokens, flow, direct)
     local labels = {}
     for i, tok in ipairs(tokens) do
         if tok[1] == "label" and type(tok[2]) == "table"
             and type(tok[2].name) == "string" then
-            if not labels[tok[2].name] then labels[tok[2].name] = i end
+            local first = labels[tok[2].name]
+            if first then
+                flow[first].qualified = false
+            else
+                labels[tok[2].name] = i
+                flow[i].qualified = direct[tok] == true
+            end
         end
     end
     return labels
@@ -578,7 +627,7 @@ function compiler.compile(tokens)
     -- Inlining after normalization guarantees statically-safe macros are
     -- expanded for real .ks scenes, not just hand-built streams (the
     -- stream may grow here; binding below uses final indices).
-    local norm = {}
+    local norm, direct, macro_depth = {}, {}, 0
     for i, tok in ipairs(tokens) do
         local at = to_array_tok(tok)
         if not at then
@@ -586,6 +635,11 @@ function compiler.compile(tokens)
         else
             at[2] = normalize_params(at[1], at[2])
             norm[i] = at
+            -- Keep identity, not an ordinal: inlining moves source labels
+            -- and creates new ones which are not public chapter entries.
+            if at[1] == "macro" then macro_depth = macro_depth + 1
+            elseif at[1] == "endmacro" then macro_depth = math.max(0, macro_depth - 1)
+            elseif at[1] == "label" and macro_depth == 0 then direct[at] = true end
         end
     end
 
@@ -671,7 +725,7 @@ function compiler.compile(tokens)
     local flow = compile_flow(tokens)
 
     -- 3) Label index (compile-time; scheduler no longer rescans).
-    local labels = build_labels(tokens)
+    local labels = build_labels(tokens, flow, direct)
 
     tokens._compiled = {
         flow = flow,

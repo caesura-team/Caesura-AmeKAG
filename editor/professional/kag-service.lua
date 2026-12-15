@@ -1,6 +1,7 @@
 -- Read only the text buffer supplied by the editor. The working directory
 -- is Studio's engine installation, never the opened project.
 package.path = "scripts/?.lua;scripts/?/init.lua"
+if arg[1] == "semantics" then return require("studio_semantics").serve() end
 local lsp = require("kag.lsp")
 local json = require("capability_json")
 local method = arg[1]
