@@ -6,6 +6,8 @@ import { createPlayer } from './bridge.js'
 import { buildSceneOptions } from './scene-options.js'
 import { createPlayerSettings, VOLUME_BUSSES } from './player-settings.js'
 import { TouchGestureDetector } from './touch-gestures.js'
+import { readGameIdentity } from './game-identity.js'
+import { bindLegacyImport } from './legacy-import-ui.js'
 
 const stage = document.getElementById('stage')
 const releaseStage = fitPlayerStage(stage)
@@ -38,7 +40,8 @@ const wasmFile = (typeof self !== 'undefined' && self.__CAESURA_WASM_FILE__)
   ? self.__CAESURA_WASM_FILE__
   : undefined
 const projectCapabilities = typeof self !== 'undefined' ? self.__CAESURA_PROJECT_CAPABILITIES__ : undefined
-const player = await createPlayer({ scriptsBase: SCRIPTS_BASE, capabilities: projectCapabilities, sceneStage: stage,
+const identity = readGameIdentity(document)
+const player = await createPlayer({ scriptsBase: SCRIPTS_BASE, capabilities: projectCapabilities, sceneStage: stage, gameId:identity.gameId,
   ...(wasmFile ? { wasmFile } : {}) })
 log('engine loaded; kag table ready')
 
@@ -92,7 +95,7 @@ let storyBundleError = null
 // Centralized, persistent settings (language / auto / text speed / skip /
 // per-bus volume). Reading here so the player boots with saved preferences
 // and any UI write propagates to the engine (i18n + audio buses) live.
-const settings = createPlayerSettings()
+const settings = createPlayerSettings({gameId:identity.gameId})
 settings.load()
 // Push the persisted volume / language into the engine at boot.
 applyVolumes(settings.get('volumes'))
@@ -147,11 +150,14 @@ settings.subscribe(({ field, settings: s }) => {
  */
 function resetPlayerSettings() {
   settings.reset()
-  const s = settings.getAll()
-  autoMode = s.autoClick
+  syncAutoMode()
+}
+
+function syncAutoMode() {
+  autoMode = settings.get('autoClick')
   document.getElementById('auto').textContent = autoMode ? '⏸ Auto' : '⏩ Auto'
+  if (autoTimer) clearTimeout(autoTimer)
   if (autoMode) scheduleAuto()
-  else if (autoTimer) clearTimeout(autoTimer)
   syncSettingsControls()
 }
 
@@ -601,6 +607,17 @@ const scheduleAuto = () => {
     scheduleAuto()
   }, 1200)
 }
+
+bindLegacyImport(identity, item => {
+  if (item === 'player-settings') {
+    const loaded = settings.load()
+    applyVolumes(loaded.volumes)
+    void applyLanguage(loaded.language)
+    syncAutoMode()
+  } else {
+    void renderSlots()
+  }
+})
 
 // render loop: sync core state to DOM every frame (CSS transitions
 // interpolate sprite moves/fades between renders).

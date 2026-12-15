@@ -15,6 +15,7 @@ All runs use --out dist/<unique>; the artifact is removed in tearDown.
 import os
 import hashlib
 import json
+from html.parser import HTMLParser
 import tempfile
 import shutil
 import subprocess
@@ -582,6 +583,38 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         (nested / "opening.ks").write_text('[video file="opening.mpg"]\n[end]\n', encoding="utf-8")
         self.unchanged(self.cli("--skip-check", self.project), "video.play")
 
+    def test_invalid_game_identity_fails_closed_before_replacing_previous_output(self):
+        identity = {"name": "雪夜", "gameId": "9e82fab3-f8e8-4cce-8ac7-74272f52290a", "version": "1.0"}
+        for change, reason in (({"gameId": None}, "gameId"), ({"gameId": identity["gameId"].upper()}, "gameId"),
+                               ({"gameId": "../other"}, "gameId"), ({"gameId": ""}, "gameId"),
+                               ({"name": " "}, "game name"), ({"version": 1}, "game version"),
+                               ({"version": "../bad"}, "game version")):
+            with self.subTest(change=change):
+                (self.project / "caesura.project.json").write_text(json.dumps({**identity, **change}), encoding="utf-8")
+                self.unchanged(self.cli("--skip-check", self.project), reason)
+
+    def test_unfinished_studio_edits_block_both_directory_and_explicit_scene_exports(self):
+        self.declare({})
+        nested = self.project / "parts/chapter"
+        nested.mkdir(parents=True)
+        for marker in (self.project / ".caesura-studio-transaction",
+                       nested / ".caesura-studio-tx-0123456789abcdef-01.pending",
+                       nested / ".caesura-studio-tx-0123456789abcdef-01.previous",
+                       self.project / ".caesura-identity-0123456789abcdef.bak"):
+            if marker.name == ".caesura-studio-transaction":
+                marker.mkdir()
+            data = marker / "journal.json" if marker.is_dir() else marker
+            data.write_bytes(b"unfinished")
+            try:
+                for source in (self.project, self.project / "story.ks"):
+                    with self.subTest(marker=marker.name, source=source.name):
+                        self.unchanged(self.cli(source), "Unfinished Studio")
+                        self.assertEqual(data.read_bytes(), b"unfinished")
+            finally:
+                data.unlink()
+                if data != marker:
+                    marker.rmdir()
+
     def test_explicit_entry_outside_selected_files_is_checked(self):
         opening = self.project / "opening.ks"
         opening.write_text('[video file="opening.mpg"]\n[end]\n', encoding="utf-8")
@@ -602,6 +635,8 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         self.assertTrue(report["passed"])
         self.assertIn('"decision": "skip"', json.dumps(report))
         self.assertIn("self.__CAESURA_PROJECT_CAPABILITIES__", (self.out / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn("caesura-game-id", (self.out / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn('"gameId"', (self.out / "offline-assets.js").read_text(encoding="utf-8"))
         self.assertIn("story.ks", report["checked_inputs"])
         profile = json.loads((self.out / "capabilities-build.json").read_text(encoding="utf-8"))
         self.assertEqual(report["profile"], profile)
@@ -693,6 +728,40 @@ class PackageEntryAssetsCliTest(unittest.TestCase):
 
     cli = PackageWebCapabilitiesCliTest.cli
     declare = PackageWebCapabilitiesCliTest.declare
+
+    def test_delivered_html_and_offline_inventory_bind_the_same_escaped_game_identity(self):
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.meta = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "meta" and dict(attrs).get("name", "").startswith("caesura-game-"):
+                    self.meta.append((dict(attrs)["name"], dict(attrs)["content"]))
+
+        name = '雨 & "雪" </title><script>alert(7)</script> $& 🎵'
+        game_id = "9e82fab3-f8e8-4cce-8ac7-74272f52290a"
+        identity = {"name": name, "gameId": game_id, "version": "1.2.3-beta.4+2"}
+        (self.project / "caesura.project.json").write_text(json.dumps(identity), encoding="utf-8")
+        backup = ".caesura-project-" + "a" * 64 + ".bak"
+        (self.project / backup).write_bytes(b"private history")
+        archive = self.fixture / "identified.zip"
+        result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(archive) as package:
+            html = package.read("index.html").decode("utf-8")
+            parser = Tags()
+            parser.feed(html)
+            self.assertCountEqual(parser.meta, [("caesura-game-id", game_id), ("caesura-game-name", name),
+                                                ("caesura-game-version", identity["version"])])
+            self.assertNotIn("<script>alert(7)</script>", html)
+            self.assertNotIn(backup, package.namelist())
+            self.assertNotIn("caesura.project.json", package.namelist())
+            script = package.read("offline-assets.js").decode("utf-8")
+            manifest = json.loads(script.split(" = ", 1)[1].strip().removesuffix(";"))
+            self.assertEqual(manifest["gameId"], game_id)
+            page = next(row for row in manifest["resources"] if row["url"] == "./index.html")
+            self.assertEqual(page["sha256"], hashlib.sha256(html.encode()).hexdigest())
 
     def test_incomplete_asset_replacement_preserves_the_previous_web_package(self):
         def snapshot(root):

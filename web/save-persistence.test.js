@@ -12,6 +12,7 @@ import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { createPlayer } from './bridge.js'
+import { createPlayerSettings } from './player-settings.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const scriptsDir = join(here, '..', 'scripts')
@@ -30,7 +31,58 @@ const NL = String.fromCharCode(10)
 const clearSlots = () => {
   for (const k of Object.keys(localStorage)) if (k.startsWith(SAVE_PREFIX)) localStorage.removeItem(k)
 }
-const mk = () => createPlayer({ scriptsBase: 'http://local/scripts/', fetchImpl: fileFetch, wasmFile })
+const mk = gameId => createPlayer({ scriptsBase: 'http://local/scripts/', fetchImpl: fileFetch, wasmFile, gameId })
+
+describe('game identity on a shared origin', () => {
+  const a = '9e82fab3-f8e8-4cce-8ac7-74272f52290a'
+  const b = '4a763df4-c5f7-4498-a9c1-0b50d38c668e'
+  beforeEach(() => localStorage.clear())
+
+  it('isolates real script saves, manual saves, cold restores, stats and deletion at the same slot', async () => {
+    const scenes = {
+      'a.ks': '[set f.owner = 11]\n[save slot=7]\n[ch text="A"]\n[p]\n[end]',
+      'b.ks': '[set f.owner = 22]\n[ch text="B"]\n[p]\n[end]',
+    }
+    const legacy = 'retained unassigned slot'
+    localStorage.setItem('caesura.save.7', legacy)
+    for (const [gameId, name] of [[a, 'a.ks'], [b, 'b.ks']]) {
+      const player = await mk(gameId)
+      try {
+        expect(player.listSlots()).toEqual([])
+        expect(await player.runScene(scenes[name], name, {autoClick:false})).toMatch(/^WAIT:/)
+        if (gameId === b) expect(await player.saveCurrent(7)).toBe(true)
+        expect(player.listSlots()).toMatchObject([{slot:7, scene:name}])
+      } finally { await player.dispose() }
+    }
+    for (const [gameId, name, owner] of [[a, 'a.ks', 11], [b, 'b.ks', 22]]) {
+      const player = await mk(gameId)
+      try {
+        const raw = localStorage.getItem('caesura.game.' + gameId + '.save.7')
+        expect(player.listSlots()).toMatchObject([{slot:7, scene:name}])
+        expect(player.storageStats()).toEqual({slots:1, bytesUsed:raw.length})
+        expect(await player.loadSlot(7, {sceneSources:scenes, autoClick:false})).toMatch(/^WAIT:/)
+        expect(await player.lua.doString('return __CTXREF.f.owner')).toBe(owner)
+        expect(player.deleteSlot(7)).toBe(true)
+        expect(player.listSlots()).toEqual([])
+      } finally { await player.dispose() }
+    }
+    expect(localStorage.getItem('caesura.save.7')).toBe(legacy)
+  }, 120000)
+
+  it('keeps identified settings through a rename and rejects explicit invalid IDs before loading any data', async () => {
+    createPlayerSettings().set('textSpeed', 5)
+    createPlayerSettings({gameId:a, name:'Twin'}).set('textSpeed', 19)
+    createPlayerSettings({gameId:b, name:'Twin'}).set('textSpeed', 74)
+    expect(createPlayerSettings({gameId:a, name:'Renamed'}).load().textSpeed).toBe(19)
+    expect(createPlayerSettings({gameId:b}).load().textSpeed).toBe(74)
+    expect(createPlayerSettings().load().textSpeed).toBe(5)
+    for (const bad of [null, '', '../', a.toUpperCase(), a.replace('-4cce-', '-5cce-'), [a]]) {
+      expect(() => createPlayerSettings({gameId:bad})).toThrow(/gameId/)
+      await expect(mk(bad)).rejects.toThrow(/gameId/)
+    }
+    expect(() => createPlayerSettings({gameId:a, storageKey:'caesura.player-settings'})).toThrow()
+  })
+})
 
 describe('W2 web storage persistence (real localStorage + fresh instance)', () => {
   beforeAll(async () => { await mk() })

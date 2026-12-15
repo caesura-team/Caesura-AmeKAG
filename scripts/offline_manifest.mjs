@@ -5,6 +5,33 @@ import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+
+export function validateGameId(value) {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)) {
+    throw new TypeError('Invalid gameId: expected a lowercase UUIDv4')
+  }
+  return value
+}
+
+// Only inspect the generated meta element, never game names or arbitrary
+// occurrences of the UUID in scripts. Its bytes also bind the revision below.
+function packagedGameId(html) {
+  let gameId
+  for (const [tag] of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attributes = [...tag.matchAll(/\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)]
+    const values = key => attributes.filter(match => match[1].toLowerCase() === key)
+      .map(match => match[2] ?? match[3] ?? match[4])
+    const names = values('name')
+    if (!names.includes('caesura-game-id')) continue
+    const contents = values('content')
+    if (gameId !== undefined || names.length !== 1 || contents.length !== 1) {
+      throw new Error('Missing or ambiguous gameId metadata')
+    }
+    gameId = validateGameId(contents[0])
+  }
+  return gameId
+}
+
 export function writeOfflineManifest(directory, { requiredAssets = [] } = {}) {
   const root = resolve(directory), files = new Map()
   function add(path) {
@@ -39,7 +66,9 @@ export function writeOfflineManifest(directory, { requiredAssets = [] } = {}) {
     if (!files.has(path)) throw new Error('Missing required offline resource: ' + path)
   }
   for (const file of ['web-assets/glue.wasm', 'scripts/index.json', 'cache/story/story.lua', ...requiredAssets]) requireFile(file)
-  for (const match of files.get('index.html').toString('utf8').matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)=["']([^"']+)["']/gi)) requireFile(match[1])
+  const html = files.get('index.html').toString('utf8')
+  const gameId = packagedGameId(html)
+  for (const match of html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)=["']([^"']+)["']/gi)) requireFile(match[1])
   const app = JSON.parse(files.get('manifest.webmanifest').toString('utf8'))
   requireFile(app.start_url)
   for (const icon of app.icons || []) requireFile(icon.src)
@@ -57,7 +86,7 @@ export function writeOfflineManifest(directory, { requiredAssets = [] } = {}) {
     url: './' + path.split('/').map(encodeURIComponent).join('/'), bytes: bytes.length, sha256: hash(bytes),
   }))
   const worker_sha256 = hash(production)
-  const manifest = { schema: 1, revision: hash(JSON.stringify({ worker_sha256, resources })), worker_sha256,
+  const manifest = { schema: 1, ...(gameId ? { gameId } : {}), revision: hash(JSON.stringify({ worker_sha256, resources })), worker_sha256,
     resources, total_bytes: resources.reduce((sum, item) => sum + item.bytes, 0) }
   // Exclude both generated inventories and the worker itself from resources:
   // no recursive hash cycle, but the revision still binds the worker bytes.

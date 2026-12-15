@@ -14,6 +14,7 @@ import { installSaveValueBridge } from './save-value-bridge.js'
 import { createFontRestore } from './restore-font.js'
 import { createAudioRestore } from './restore-audio.js'
 import { catalogSha256 } from './capability-catalog.js'
+import { gameStoragePrefix } from './game-identity.js'
 
 // modules whose Lua source lives in scripts/ (NOT bindings)
 // layers/audio/etc are C++-binding modules stubbed in JS below (the real
@@ -89,7 +90,8 @@ function syncRestoredHistory(lua, core) {
   lua.global.set('__RESTORED_WEB_BACKLOG', null)
 }
 
-export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch, wasmFile, audioContext, audioAssetUrl = defaultAudioAssetUrl, assetUrl = defaultAudioAssetUrl, decodeImage, storageBackend, capabilities, langBase = langBaseFromScripts(scriptsBase), langs = ['en', 'zh', 'ja'] }) {
+export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch, wasmFile, audioContext, audioAssetUrl = defaultAudioAssetUrl, assetUrl = defaultAudioAssetUrl, decodeImage, storageBackend, gameId, capabilities, langBase = langBaseFromScripts(scriptsBase), langs = ['en', 'zh', 'ja'] }) {
+  const savePrefix = gameStoragePrefix(gameId) + 'save.'
   if (capabilities !== undefined && (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))) {
     throw new TypeError('Project capabilities must be a JSON object')
   }
@@ -183,7 +185,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   // bridges [save]/[load] to a KV store. Default: browser localStorage;
   // tests inject an in-memory backend (jsdom lacks a shared origin).
   const storage = storageBackend ?? makeDefaultStorage()
-  const saveKey = (slot) => 'caesura.save.' + String(slot)
+  const saveKey = (slot) => savePrefix + String(slot)
 
   // ---- collect scripts/*.lua via HTTP ----
   const entries = await (await fetchImpl(scriptsBase + 'index.json')).json()

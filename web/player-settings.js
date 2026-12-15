@@ -9,6 +9,8 @@
 // create isolated instances per case; the player calls createPlayerSettings
 // once and keeps the returned controller.
 
+import { gameStoragePrefix } from './game-identity.js'
+
 // ---- setting schema ---------------------------------------------------
 export const VOLUME_BUSSES = ['bgm', 'se', 'voice']
 
@@ -109,7 +111,7 @@ function defaultStorage() {
 
 // ---- controller ----------------------------------------------------------
 /**
- * createPlayerSettings({ storage?, storageKey? })
+ * createPlayerSettings({ storage?, storageKey? | gameId? })
  * Returns a settings controller bound to one storage backend + key:
  *   .get(key)              — current validated value for one field
  *   .getAll()              — a copy of the full settings object
@@ -122,8 +124,11 @@ function defaultStorage() {
  *   .reset()               — restore defaults (no storage write by default)
  */
 export function createPlayerSettings(opts = {}) {
+  if (opts.gameId !== undefined && opts.storageKey !== undefined) {
+    throw new TypeError('Cannot override the settings key of a gameId')
+  }
+  const key = opts.storageKey ?? (gameStoragePrefix(opts.gameId) + 'player-settings')
   const storage = opts.storage ?? defaultStorage()
-  const key = opts.storageKey ?? DEFAULT_STORAGE_KEY
   // current state (always valid — sanitized on every write/load)
   let state = defaultSettings()
   const listeners = new Set()

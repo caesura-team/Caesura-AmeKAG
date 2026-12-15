@@ -218,13 +218,17 @@ class Cdp {
 const STATE = `(()=>{
  const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{x:r.x,y:r.y,width:r.width,height:r.height,display:s.display,visibility:s.visibility,opacity:s.opacity}};
  const stage=document.getElementById('stage');
+ const tags=document.head?.querySelectorAll('meta[name="caesura-game-id"]')||[];
+ const gameId=tags.length?tags[0].getAttribute('content'):null;
+ if(tags.length>1||tags.length&&!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(gameId))throw new Error('Invalid package gameId');
+ const slotKey=gameId?'caesura.game.'+gameId+'.save.1':'caesura.save.1';
  return {url:location.href,ready:document.readyState,status:document.getElementById('status')?.textContent||'',
   errors:window.__caesuraErrors??null,coreErrors:window.__caesuraCore?.events?.filter(e=>/error|failed/i.test(e.kind))||[],
   log:document.getElementById('log')?.textContent||'',scene:document.getElementById('scene')?.value,
   stage:rect(stage),stageText:stage?.textContent||'',viewport:{width:innerWidth,height:innerHeight},
   presentation:[...document.querySelectorAll('#stage canvas,#stage .caesura-message,#stage img')].map(e=>({tag:e.tagName,rect:rect(e),text:(e.textContent||'').slice(0,500),naturalWidth:e.naturalWidth||0,width:e.width||0,height:e.height||0})),
   audio:{hook:!!window.__caesuraAudio,state:window.__caesuraAudio?.state,clock:window.__caesuraAudio?.currentTime},
-  slotInput:document.getElementById('save-slot')?.value,slot:localStorage.getItem('caesura.save.1'),
+  slotInput:document.getElementById('save-slot')?.value,gameId,slot:document.readyState==='loading'?null:localStorage.getItem(slotKey),
   online:navigator.onLine,serviceWorker:navigator.serviceWorker?.controller?.scriptURL||null,
   wasmPin:self.__CAESURA_WASM_FILE__||null};
 })()`
@@ -445,7 +449,8 @@ async function probe(opt) {
       requireThat(saved.slot.length <= 1024 * 1024, 'Saved slot exceeds diagnostic limit')
       const payload = JSON.parse(saved.slot)
       check('real saved slot identifies a scene and token', typeof payload.scene === 'string' && Number.isFinite(payload.token), { scene: payload.scene, token: payload.token })
-      report.slot = { slot: 1, bytes: Buffer.byteLength(saved.slot), sha256: sha(Buffer.from(saved.slot)), scene: payload.scene, token: payload.token }
+      check('game identity matches the initial player at save time', initial.gameId === saved.gameId, saved.gameId)
+      report.slot = { slot: 1, gameId: saved.gameId, bytes: Buffer.byteLength(saved.slot), sha256: sha(Buffer.from(saved.slot)), scene: payload.scene, token: payload.token }
       const loadSelector = await client.read(session, `(()=>{const rows=[...document.querySelectorAll('#saves .save-entry')],i=rows.findIndex(r=>r.querySelector('.slot-num')?.textContent==='01');if(i<0)return null;const buttons=[...rows[i].querySelectorAll('button')],b=buttons.findIndex(x=>x.textContent==='Load');return b<0?null:'#saves .save-entry:nth-child('+(i+1)+') button:nth-of-type('+(b+1)+')'})()`)
       requireThat(loadSelector, 'Saved slot has no exact Load UI button')
       await trustedClick(loadSelector)
@@ -453,10 +458,11 @@ async function probe(opt) {
         requireThat(!/^load: ERR|^FAILED/.test(value.status), 'Player UI load failed: ' + value.status)
         return /^load:/.test(value.status) && value.log.includes('load result:')
       })
-      check('UI Load keeps original stored slot bytes', sha(Buffer.from(loaded.slot || '')) === report.slot.sha256, loaded.status)
+      check('UI Load keeps original stored slot bytes', loaded.gameId === report.slot.gameId && sha(Buffer.from(loaded.slot || '')) === report.slot.sha256, loaded.status)
       report.ui_save_load = { status: 'OBSERVED', restored_status: loaded.status, cross_process_restore: 'NOT_RUN' }
     } else {
-      check('offline reload retained the original saved bytes', sha(Buffer.from(initial.slot || '')) === opt.previous.slot.sha256, { slot: 1 })
+      check('offline reload retained the original saved bytes', initial.gameId === (opt.previous.slot.gameId ?? null)
+        && sha(Buffer.from(initial.slot || '')) === opt.previous.slot.sha256, { slot: 1, gameId: initial.gameId })
       report.slot = opt.previous.slot
       check('offline document reports network disabled', initial.online === false, initial.online)
     }
