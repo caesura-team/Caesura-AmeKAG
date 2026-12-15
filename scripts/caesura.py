@@ -129,6 +129,12 @@ def cmd_create(args):
         print(f"Error: target directory '{target_dir}' already exists.", file=sys.stderr)
         return 1
 
+    from studio_game_identity import GameIdentityError, new_identity
+    try:
+        identity = new_identity(args.project_name or os.path.basename(os.path.abspath(target_dir)))
+    except GameIdentityError as error:
+        print(f"Invalid project name ({error.code}).", file=sys.stderr)
+        return 1
     shutil.copytree(template_src, target_dir)
 
     # M1-L: post-process caesura.project.json metadata. Pure copytree left
@@ -140,7 +146,8 @@ def cmd_create(args):
     try:
         with open(project_json, "r", encoding="utf-8") as f:
             meta = json.load(f)
-        meta["name"] = args.project_name or os.path.basename(os.path.abspath(target_dir))
+        meta.update(gameId=identity["gameId"], name=identity["name"])
+        meta.setdefault("version", identity["version"])
         if args.description is not None:
             meta["description"] = args.description
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -416,6 +423,7 @@ def main():
                          help="Also ship the repo shared asset pool (assets/), not just what the game needs")
     p_build.add_argument("--dev", action="store_true",
                          help="Keep config.dev_mode = true (default: release, strict sandbox)")
+    p_build.add_argument("--studio-preview", action="store_true", help=argparse.SUPPRESS)
     p_build.set_defaults(func=cmd_build)
 
     # package — distributable archives (desktop ZIP / web bundle)

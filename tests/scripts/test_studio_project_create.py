@@ -48,7 +48,7 @@ class CreateTests(unittest.TestCase):
     def install(self):
         tools = self.work / "install"
         (tools / "scripts").mkdir(parents=True)
-        for file in ("caesura.py", "caesura_build.py", "studio_export.py", "cubism_assets.py"):
+        for file in ("caesura.py", "caesura_build.py", "studio_export.py", "studio_game_identity.py", "cubism_assets.py"):
             shutil.copyfile(CLI.parent / file, tools / "scripts" / file)
         shutil.copytree(TEMPLATES, tools / "tools/project_templates")
         return tools
@@ -117,6 +117,12 @@ class CreateTests(unittest.TestCase):
                                  (name, template, "story.ks"))
                 self.assertEqual(manifest["created"], manifest["modified"])
                 self.assertTrue(manifest["created"])
+                self.assertRegex(manifest["gameId"], r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
+
+    def test_new_games_have_distinct_identities_even_with_the_same_template(self):
+        ids = {json.loads((self.create(name) / "caesura.project.json").read_bytes())["gameId"]
+               for name in ["同一片海", "同一片海 2"]}
+        self.assertEqual(len(ids), 2)
 
     def test_custom_basic_script_is_written_byte_for_byte(self):
         before = tree(TEMPLATES / "basic")
@@ -223,6 +229,7 @@ class CreateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = json.loads((self.work / "legacy/caesura.project.json").read_bytes())
         self.assertEqual((manifest["name"], manifest["description"]), ("旧工程", "说明"))
+        self.assertIn("gameId", manifest)
         self.assertNotIn("entry", manifest)
 
 

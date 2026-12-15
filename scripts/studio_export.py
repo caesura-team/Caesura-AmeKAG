@@ -133,6 +133,8 @@ def _copy_project(project, frozen, inputs):
 
 def validate_candidate(directory, archive, kind):
     native = kind == "caesura-native-output"
+    if kind not in ("caesura-native-output", "caesura-web-output") or archive.suffix.lower() != ".zip":
+        raise ExportError("VERIFY_FAILED", "Unknown Studio ZIP format.")
     required = ("BUILD-INFO.json", ".caesura-output.json") if native else (
         "index.html", "capabilities-build.json", ".caesura-output.json",
     )
@@ -144,9 +146,32 @@ def validate_candidate(directory, archive, kind):
         raise ExportError("VERIFY_FAILED", "The completed package is missing an archive or its receipt.")
     try:
         with zipfile.ZipFile(archive) as package:
-            if package.testzip() is not None:
-                raise ExportError("VERIFY_FAILED", "An archive member did not pass verification.")
-    except zipfile.BadZipFile as error:
+            prefix = archive.stem + "/" if native else ""
+            expected = {prefix + name: (directory / name, sha) for name, sha in candidate["files"].items()}
+            names = package.namelist()
+            if len(names) != len(expected) or set(names) != set(expected):
+                raise ExportError("VERIFY_FAILED", "ZIP files differ from the complete staged inventory.")
+            for member in package.infolist():
+                source, digest_expected = expected[member.filename]
+                if (member.is_dir() or member.flag_bits & 1 or member.file_size != source.stat().st_size
+                        or (member.external_attr >> 16) & 0o170000 not in (0, 0o100000)):
+                    raise ExportError("VERIFY_FAILED", "Unexpected member type or size in ZIP.")
+                with package.open(member) as stream:
+                    digest_actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                if digest_actual != digest_expected:
+                    raise ExportError("VERIFY_FAILED", "ZIP content differs from the staged files.")
+            if native:
+                info = json.loads((directory / "BUILD-INFO.json").read_bytes())
+                if not isinstance(info, dict) or info.get("dev_mode") is not False:
+                    raise ExportError("VERIFY_FAILED", "Player builds must disable developer mode.")
+                identity = info.get("identity")
+                profile = directory / "caesura.game.json"
+                if identity is not None or profile.exists():
+                    from studio_game_identity import validate_identity
+                    if (not profile.is_file() or validate_identity(identity, required=True) != identity
+                            or json.loads(profile.read_bytes()) != {"schema": 1, **identity}):
+                        raise ExportError("VERIFY_FAILED", "Player identity differs from the build record.")
+    except (zipfile.BadZipFile, ValueError, RuntimeError, OSError) as error:
         raise ExportError("VERIFY_FAILED", "The export did not produce a readable archive.") from error
     return candidate, digest, receipt
 
@@ -318,6 +343,11 @@ def create_project(name, template, requested, stream, expected_parent=None):
         raise ProjectError("CREATE_FAILED")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     manifest.update(name=name, entry="story.ks", created=now, modified=now)
+    from studio_game_identity import GameIdentityError, new_identity
+    try:
+        manifest.update(new_identity(name, manifest.get("version", "1.0")))
+    except GameIdentityError as error:
+        raise ProjectError("INVALID_TEMPLATE") from error
     edits = {"caesura.project.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")}
     if story is not None:
         edits["story.ks"] = story

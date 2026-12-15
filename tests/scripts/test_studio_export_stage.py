@@ -1,5 +1,7 @@
 """Exercise Studio output creation and transaction rollback in private directories."""
 import errno
+import hashlib
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -89,6 +91,45 @@ class StudioExportStageTests(unittest.TestCase):
         for name in ("first", "second"):
             self.assertEqual((self.root / name).read_bytes(), b"new")
             self.assertEqual((self.output / name).read_bytes(), b"previous")
+
+    def test_unfinished_writes_are_not_hidden_by_generic_backup_exclusions(self):
+        for pending in [".caesura-studio-transaction", "scripts/.caesura-studio-tx-hold",
+                        "assets/.caesura-identity-fault.bak"]:
+            with self.subTest(pending=pending):
+                path = self.root / "project" / pending
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"recover me")
+                with self.assertRaisesRegex(build.BuildError, "transaction"):
+                    build._output_tree(self.root / "project", ignore_junk=True)
+                self.assertEqual(path.read_bytes(), b"recover me")
+                path.unlink()
+
+    def test_archive_seal_refuses_foreign_bytes_extra_files_and_duplicate_names(self):
+        import warnings
+        directory = self.root / "game"
+        directory.mkdir()
+        (directory / "BUILD-INFO.json").write_bytes(b'{"dev_mode": false}')
+        build._seal_output(directory)
+        archive = self.root / "game.zip"
+        for fault in ("extra", "change", "duplicate", "good"):
+            with self.subTest(fault=fault):
+                with zipfile.ZipFile(archive, "w") as output:
+                    for file in directory.iterdir():
+                        output.writestr("game/" + file.name, b"not original" if fault == "change" else file.read_bytes())
+                    if fault == "extra":
+                        output.writestr("game/private.key", b"must not ship")
+                    elif fault == "duplicate":
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("ignore", UserWarning)
+                            output.writestr("game/BUILD-INFO.json", b'{"dev_mode": false}')
+                build._zip_receipt(archive).write_text(json.dumps({
+                    "kind": "caesura-archive", "schema": 1, "file": archive.name,
+                    "sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}), encoding="utf-8")
+                if fault == "good":
+                    export.validate_candidate(directory, archive, "caesura-native-output")
+                else:
+                    with self.assertRaises(export.ExportError):
+                        export.validate_candidate(directory, archive, "caesura-native-output")
 
     def test_denied_stage_is_reported_once_before_running_packager(self):
         for fault in ("stage", "read-only"):

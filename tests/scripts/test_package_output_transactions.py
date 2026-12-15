@@ -587,7 +587,7 @@ class TestOfflineWebPackaging(unittest.TestCase):
             target = self.tool / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.dist.parent.parent / relative, target)
-        for name in ("caesura.py", "caesura_build.py", "cubism_assets.py", "package_game.mjs"):
+        for name in ("caesura.py", "caesura_build.py", "studio_game_identity.py", "cubism_assets.py", "package_game.mjs"):
             shutil.copy2(ROOT / "scripts" / name, self.tool / "scripts" / name)
         shutil.copytree(self.dist, self.tool / "web/dist")
         for directory in ("fonts", "lang"):

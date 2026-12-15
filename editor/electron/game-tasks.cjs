@@ -435,7 +435,8 @@ class StudioGameTasks {
         frameId: randomUUID(), scene: state.scene, tokenIndex: state.tokenIndex,
         pausedAt: state.pausedAt, requestedStop: replay?.stopAt,
         source: project.entry, revision, fingerprint, logicalWidth: Number(dimensions[1]), logicalHeight: Number(dimensions[2]),
-        anchors: matched && state.scene === buildInfo.entry_scene ? state.anchors : [],
+        anchors: matched && state.scene === buildInfo.entry_scene &&
+          ((state.waiting && state.revealed) || state.pausedAt > 0) ? state.anchors : [],
         width: png.readUInt32BE(16), height: png.readUInt32BE(20), png: frame,
         reusedPreview: Boolean(reusable),
       }
@@ -515,7 +516,7 @@ class StudioGameTasks {
   #buildPreview(project, game, signal) {
     return this.#cli([
       'build', project.root, '--entry', project.entry, '--out', game,
-      '--engine', this.#engine(),
+      '--engine', this.#engine(), '--studio-preview',
     ], { signal })
   }
 

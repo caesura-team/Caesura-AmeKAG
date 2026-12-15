@@ -113,6 +113,11 @@ def _ignore_junk(_dir, names):
 def _check_media_transactions(root, directory, names):
     """Inspect input names before the generic .bak filter can hide a recovery directory."""
     for name in names:
+        folded = name.casefold()
+        if (folded == ".caesura-studio-transaction" or folded.startswith(".caesura-studio-tx-")
+                or (folded.startswith(".caesura-identity-") and folded.endswith(".bak"))):
+            raise BuildError(f"Unfinished Studio text or identity transaction: {name}. "
+                             "Reopen Studio with the original profile and check recovery before exporting.")
         if not name.startswith(".caesura-studio-"):
             continue
         match = STUDIO_MEDIA.fullmatch(name)
@@ -140,10 +145,21 @@ def _copy_staged_file(src, dst):
     return copied
 
 
-def _copy_tree(src: Path, dst: Path) -> None:
+def _private_project_file(name):
+    lower = name.casefold()
+    return (lower in (".env", ".vscode", ".idea", ".codex", ".cache", ".caesura-studio", ".git", ".svn",
+                      "node_modules", "__pycache__") or lower.startswith(".env.")
+            or lower.endswith((".pem", ".pfx", ".p12", ".key", ".pyc", ".pyo", ".bak")))
+
+
+def _copy_tree(src: Path, dst: Path, *, player_project=False) -> None:
     def exclude(directory, names):
         _check_media_transactions(src, directory, names)
-        return _ignore_junk(directory, names)
+        ignored = _ignore_junk(directory, names)
+        if player_project:
+            ignored.extend(name for name in names if _private_project_file(name)
+                           or (Path(directory) == src and name.casefold() in ("saves", "logs", "cache", "settings")))
+        return ignored
 
     dst.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dst, dirs_exist_ok=True, ignore=exclude,
@@ -401,7 +417,8 @@ def _publish_outputs(items, *, no_clobber_files=False) -> None:
 
 
 def _assemble_clean(project: Path, entry_scene: Path, engine: Path, out: Path,
-                    shared_assets: bool, dev_mode: bool, quiet: bool = False, capabilities=None) -> dict:
+                    shared_assets: bool, dev_mode: bool, quiet: bool = False, capabilities=None,
+                    studio_preview=False) -> dict:
     """Assemble privately; failures never expose or remove the old delivery."""
     if out.absolute().is_relative_to(project.resolve()):
         raise BuildError("Output must not be inside the source project: %s" % out)
@@ -414,7 +431,8 @@ def _assemble_clean(project: Path, entry_scene: Path, engine: Path, out: Path,
     with tempfile.TemporaryDirectory(prefix="." + out.name + ".staging-", dir=out.parent) as temporary:
         candidate = Path(temporary) / "game"
         info = assemble(project, entry_scene, engine, candidate,
-                        shared_assets=shared_assets, dev_mode=dev_mode, quiet=quiet, capabilities=capabilities)
+                        shared_assets=shared_assets, dev_mode=dev_mode, quiet=quiet, capabilities=capabilities,
+                        studio_preview=studio_preview)
         _seal_output(candidate)
         _publish_outputs([(candidate, out, previous)])
         return info
@@ -1016,6 +1034,7 @@ DEV_SCRIPT_SUFFIXES = {".py", ".sh", ".bat", ".mjs", ".vdf", ".bak", ".pyc", ".p
 # Match build-only inputs by engine-relative path. Other JSON and text
 # resources may be script data, including those shipped by a game.
 DEV_SCRIPT_PATHS = {
+    "studio_scene_outline.lua", "studio_asset_references.lua", "studio_localization.lua", "studio_semantics.lua",
     "release_input_policy.json", "validation_profiles.json",
     "schemas/validation-evidence.schema.json", "eas/simulator_cwd_probe.c",
     "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt",
@@ -1190,12 +1209,17 @@ def precompile_scenes(out: Path, scene_rels):
 
 
 def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
-             shared_assets: bool, dev_mode: bool, quiet=False, capabilities=None) -> dict:
+             shared_assets: bool, dev_mode: bool, quiet=False, capabilities=None, studio_preview=False) -> dict:
     def say(msg):
         if not quiet:
             print(msg)
 
     game_name = project.name
+    from studio_game_identity import read_identity, GameIdentityError
+    try:
+        identity = read_identity(project)
+    except GameIdentityError as error:
+        raise BuildError("Invalid project identity: " + error.code) from error
     _prepare_out(out)
     out.mkdir(parents=True)
 
@@ -1249,11 +1273,11 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
             % ", ".join(ENGINE_REQUIRED_ASSETS))
     proj_assets = project / "assets"
     if proj_assets.is_dir():
-        _copy_tree(proj_assets, out / "assets")
+        _copy_tree(proj_assets, out / "assets", player_project=True)
 
     # 4. the game itself, under the sandbox-allowlisted projects/ root
     game_root = "projects/%s" % game_name
-    _copy_tree(project, out / "projects" / game_name)
+    _copy_tree(project, out / "projects" / game_name, player_project=True)
     if capabilities is not None and _project_capability_files(out / "projects" / game_name) != capabilities["inputs"]["project_files"]:
         raise BuildError("Copied project differs from the capability-checked inputs.")
     story_rel = "%s/%s" % (game_root, entry_scene.relative_to(project).as_posix())
@@ -1364,14 +1388,25 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
     }
     if capabilities is not None:
         info["capabilities"] = _packaged_capability_report(capabilities, project)
+    storage = "Saves are written to saves/, settings to settings/, logs to logs/."
+    if identity and not studio_preview:
+        info["identity"] = identity
+        (out / "caesura.game.json").write_text(
+            json.dumps({"schema": 1, **identity}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        game_name = identity["name"] + " " + identity["version"]
+        storage = ("Saves and settings are separate for each game ID, in the system preferences folder\n"
+                   "Caesura/Games/" + identity["gameId"] + "/\n"
+                   "Drop an old save_N.json, save_quick.json or save_auto.json on the player window.\n"
+                   "Confirm to back it up and import it. Occupied slots are never overwritten.\n"
+                   "Old Lua settings are not executed or migrated.\n\n"
+                   "请把旧存档文件拖入游戏窗口，核对作品与槽位后确认备份并导入。\n"
+                   "已有存档不会被覆盖，旧版 Lua 设置不会被执行或迁移。")
     (out / "BUILD-INFO.json").write_text(
         json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     (out / "HOW-TO-PLAY.txt").write_text(
         "%s -- Caesura (AmeKAG)\n\n"
-        "Double-click %s to play. Everything needed is in this folder;\n"
-        "no installation, no separate runtime, no manual DLL copying.\n\n"
-        "Saves are written to saves/, settings to settings/, logs to logs/.\n"
-        "Build provenance: BUILD-INFO.json\n" % (game_name, engine.name),
+        "Open %s to play. Keep all files in this folder together.\n\n"
+        "%s\nBuild provenance in BUILD-INFO.json\n" % (game_name, engine.name, storage),
         encoding="utf-8", newline="\n")
     return info
 
@@ -1394,7 +1429,8 @@ def cmd_build(args) -> int:
             print("[build] ks_check: SKIPPED (--skip-check)")
         info = _assemble_clean(project, entry_scene, engine, out,
                                shared_assets=args.with_shared_assets,
-                               dev_mode=args.dev, capabilities=capabilities)
+                               dev_mode=args.dev, capabilities=capabilities,
+                               studio_preview=getattr(args, "studio_preview", False))
     except (BuildError, OSError) as e:
         # OSError: assembly I/O failure (disk full, source vanished, ...).
         # _assemble_clean already removed the partial output (t19/A2); report

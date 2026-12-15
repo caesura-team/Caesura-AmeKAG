@@ -277,7 +277,7 @@ class TestCreateCommand(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             pkg = Path(td) / "pkg"
             (pkg / "scripts").mkdir(parents=True)
-            for name in ("caesura.py", "caesura_build.py", "cubism_assets.py",
+            for name in ("caesura.py", "caesura_build.py", "studio_game_identity.py", "cubism_assets.py",
                          "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt"):
                 shutil.copy2(ROOT / "scripts" / name, pkg / "scripts" / name)
             shutil.copytree(ROOT / "demo" / "example_game", pkg / "demo" / "example_game")
@@ -722,6 +722,35 @@ class TestGameOnlyBuild(unittest.TestCase):
 
 @unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
 class TestStudioMediaTransaction(unittest.TestCase):
+    def test_game_identity_is_in_the_player_not_in_legacy_or_preview(self):
+        with tempfile.TemporaryDirectory(prefix="studio-identity-") as temp:
+            project = Path(temp) / "late"
+            project.mkdir()
+            identity = {"gameId":"d910a456-02c8-4a91-bee9-891ac87f4560","name":"夜航","version":"1.2.3"}
+            (project / "side.ks").write_text("[end]\n", encoding="utf-8")
+            (project / "caesura.project.json").write_text(json.dumps({**identity,"entry":"side.ks"}),encoding="utf-8")
+            (project / ".env").write_text("LOCAL_ONLY=true",encoding="utf-8")
+            (project / "saves").mkdir()
+            (project / "saves/save_3.json").write_text("{}",encoding="utf-8")
+            target = Path(temp) / "game"
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual(json.loads((target / "caesura.game.json").read_bytes()), {"schema":1,**identity})
+            self.assertEqual(json.loads((target / "BUILD-INFO.json").read_bytes())["identity"], identity)
+            self.assertFalse((target / "projects/late/.env").exists())
+            self.assertFalse((target / "projects/late/saves/save_3.json").exists())
+            self.assertFalse((target / "scripts/studio_semantics.lua").exists())
+            self.assertIn(identity["gameId"], (target / "HOW-TO-PLAY.txt").read_text(encoding="utf-8"))
+            preview = Path(temp) / "preview"
+            rc, log = run_cli("build", project, "--out", preview, "--studio-preview")
+            self.assertEqual(rc, 0, log)
+            self.assertFalse((preview / "caesura.game.json").exists())
+            self.assertNotIn("identity", json.loads((preview / "BUILD-INFO.json").read_bytes()))
+            (project / "caesura.project.json").write_text(json.dumps({**identity,"gameId":"invalid"}),encoding="utf-8")
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertNotEqual(rc, 0, log)
+            self.assertEqual(json.loads((target / "caesura.game.json").read_bytes()), {"schema":1,**identity})
+
     def test_held_media_never_replaces_an_existing_native_delivery(self):
         def snapshot(directory):
             return {file.relative_to(directory): hashlib.sha256(file.read_bytes()).digest()
