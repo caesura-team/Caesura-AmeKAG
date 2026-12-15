@@ -1493,6 +1493,36 @@ struct U17InputHarness {
 };
 }
 
+TEST_CASE("Studio player stops on SDL quit and owned window close before further input") {
+    U17InputHarness h;
+    const auto window = SDL_GetWindowID(h.platform->window());
+    bool globalQuit = false;
+    SUBCASE("application quit") { globalQuit = true; }
+    SUBCASE("own window close") {}
+    int ticks = 0;
+    h.engine->run([&] {
+        switch (++ticks) {
+        case 1:
+            h.windowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window + 1);
+            h.mouse();
+            break;
+        case 2:
+            CHECK(h.number("clicks") == 1);
+            if (globalQuit) {
+                SDL_Event quit{};
+                quit.type = SDL_EVENT_QUIT;
+                REQUIRE(SDL_PushEvent(&quit));
+            } else h.windowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+            h.mouse();
+            break;
+        default: h.engine->quit();
+        }
+    });
+    CHECK(ticks == 2);
+    CHECK(h.number("clicks") == 1);
+    CHECK(h.number("updates") == 1);
+}
+
 TEST_CASE("Apple player: a mouse drag must start inside the fixed canvas") {
     U17InputHarness h(true);
     REQUIRE(SDL_SetWindowSize(h.platform->window(), 400, 300));

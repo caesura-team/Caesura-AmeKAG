@@ -138,6 +138,8 @@ private:
     bool initOptionalPhase();
 
     bool         m_running  = false;
+    bool         m_platformCloseRequested = false;
+    bool         m_showDebugOverlay = true;
     uint64_t     m_lastTick = 0;
     bool         m_initAttempted = false;
     bool         m_initialized = false;

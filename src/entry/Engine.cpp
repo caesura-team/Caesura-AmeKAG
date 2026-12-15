@@ -737,6 +737,22 @@ void Engine::run(const OwnerPump& ownerPump) {
         return;
     }
     m_running = true;
+    m_platformCloseRequested = false;
+    // main publishes the selected game's dev_mode after loading its entry
+    // script. Read it once per run, without invoking user table accessors.
+    m_showDebugOverlay = true;
+    if (auto* L = m_lua->state(); L && !m_config.editorMode && !m_config.headless) {
+        lua_pushglobaltable(L);
+        lua_pushliteral(L, "_CAESURA_CONFIG");
+        lua_rawget(L, -2);
+        if (lua_istable(L, -1)) {
+            lua_pushliteral(L, "dev_mode");
+            lua_rawget(L, -2);
+            if (lua_isboolean(L, -1)) m_showDebugOverlay = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+    }
     if (m_config.headless) {
         m_lastTick = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -756,7 +772,9 @@ void Engine::run(const OwnerPump& ownerPump) {
         m_skipLuaCallbacksThisFrame = pumpDebugger();
         publishDebugPauseState();
         processEvents();
-        if (m_shutdownComplete) break;
+        // OwnerPump::quit() finishes the current frame (including audio).
+        // A player window close must instead stop before running game code.
+        if (m_shutdownComplete || m_platformCloseRequested) break;
 
 #if defined(SDL_PLATFORM_IOS)
         // UIKit forbids submitting Metal commands while backgrounded. SDL's
@@ -1410,7 +1428,7 @@ void Engine::processEvents() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         dispatchPlatformEvent(event);
-        if (m_shutdownComplete) return;
+        if (m_shutdownComplete || m_platformCloseRequested) return;
     }
 }
 
@@ -1435,6 +1453,13 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
     if (eventWindow) {
         auto* window = getSDLWindow(m_platformBackend.get());
         if (!window || SDL_GetWindowID(window) != eventWindow) return;
+    }
+    if (event.type == SDL_EVENT_QUIT || (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && eventWindow)) {
+        // Stop on the owner thread. In particular, do not advance a story
+        // or consume another click queued behind the closing window.
+        m_platformCloseRequested = true;
+        m_running = false;
+        return;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
         const bool wasPaused = isLifecyclePaused();
@@ -1775,7 +1800,7 @@ void Engine::render(float dt) {
         DebugManager::instance().endFrameProfile();
     }
 
-    if (m_renderDevice) {
+    if (m_renderDevice && m_showDebugOverlay) {
         m_renderDevice->drawDebugOverlay("Caesura (AmeKAG) v" CAESURA_VERSION);
     }
 

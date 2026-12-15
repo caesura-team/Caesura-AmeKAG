@@ -5,6 +5,7 @@
 #include "render/ScreenshotQueue.h"
 #include "script/vm/LuaManager.h"
 #include <stb/stb_image.h>
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iterator>
@@ -176,6 +177,26 @@ TEST_CASE("U15 engine presents a complete managed frame once") {
     engine.renderOneFrame();
     CHECK(engine.captureFrameForRpc(1,1).empty());
     CHECK(frames.events==closedEvents);
+}
+
+TEST_CASE("Studio player hides the renderer banner in release games and retains developer diagnostics") {
+    Frames frames;
+    Test::LifecycleProbe renderer, animation;
+    auto cfg = configFor(frames, renderer, animation);
+    cfg.editorMode = cfg.headless = false;
+    cfg.frameLimit = 1;
+    Engine engine(std::move(cfg));
+    REQUIRE(engine.init());
+    installFrameScript(engine, frames);
+    bool dev = false;
+    SUBCASE("exported player") {}
+    SUBCASE("developer build") { dev = true; }
+    REQUIRE(luaL_dostring(engine.lua().state(), dev
+        ? "_CAESURA_CONFIG = { dev_mode = true }"
+        : "_CAESURA_CONFIG = { dev_mode = false }") == LUA_OK);
+    engine.run();
+    CHECK(frames.presented == 1);
+    CHECK(std::count(frames.events.begin(), frames.events.end(), "overlay") == (dev ? 1 : 0));
 }
 
 TEST_CASE("U15 engine RPC capture consumes the PNG from its own frame") {
