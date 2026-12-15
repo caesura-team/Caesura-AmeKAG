@@ -339,9 +339,9 @@ cmake --build build --parallel
 
 ## 3. 运行
 
-> **最重要的一条规则：从项目根目录启动。** 引擎把所有资源路径
-> （`assets/`、`demo/`、`scripts/`）相对**当前工作目录 (CWD)** 解析。
-> 从 build 目录启动会找不到资源，导致背景/音频缺失、画面异常。
+从源码运行时，先进入项目根目录，让引擎使用这份工程中的 `assets/`、`demo/` 和 `scripts/`。
+
+Windows 和 Linux 当前源码构建的便携引擎与导出游戏会优先使用程序旁的安装内容。解压时保留整套文件。若报告缺少 `scripts/config.lua` 或 `scripts/kag/init.lua`，请重新解压完整包。不要把其他版本的脚本混进来。旧版 v1.2.1 仍建议从解压根目录启动。
 
 ```bash
 # Windows（在仓库根目录执行）
@@ -352,7 +352,7 @@ cmake --build build --parallel
 ```
 
 你会看到一个窗口渲染 KAG 默认 demo（`demo/galgame_demo.ks`），日志打印
-`[Engine]` 各子系统注册行。按 **Esc** 或关闭窗口退出。
+`[Engine]` 各子系统注册行。关闭窗口即可退出。**Esc** 的作用由剧情脚本决定。
 
 要让原生游戏从标题页开始，在游戏的 `scripts/config.lua` 中设置入口和开场场景。
 
@@ -368,7 +368,7 @@ config.title_story = "demo/galgame_demo.ks"
 
 | 参数 | 作用 |
 |------|------|
-| `--resource-root <dir>` | 指定资源根（须含 `assets/`；优先级：该参数 > 环境变量 `CAESURA_RESOURCE_ROOT` > CWD 上探） |
+| `--resource-root <dir>` | 指定含 `assets/` 的资源根。命令行参数优先于环境变量 `CAESURA_RESOURCE_ROOT`。都未设置时，Windows／Linux 先识别程序所在的发行目录，再对开发树从工作目录上探。macOS 应用使用自身资源与用户数据目录。 |
 | `--editor` | HTTP 编辑器（:9876）。未设 `CAESURA_EDITOR_TOKEN` 时引擎自动生成令牌，打到 stderr 并写入启动目录的 `.caesura-editor-token` |
 | `--editor-insecure` | 关闭编辑器鉴权（仅本机调试；会大声告警） |
 | `--editor-stdio` | stdio JSON-RPC 编辑器 |

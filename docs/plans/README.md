@@ -1,12 +1,14 @@
 # 当前迭代计划
 
-## Studio 产品化 · 2026-12-15 提案
+## Studio 产品化 · 2026-12-15 开始实施
 
-基于已发布的 Engine v1.2.1，围绕“自己的首句 → 双结局短篇 → 独立玩家 → 第二位作者接手”规划下一阶段。先读[迭代总计划](2026-12-14-001-studio-production-roadmap.md)，按[任务表](2026-12-14-002-studio-delivery-backlog.md)选卡，使用[工程与验收手册](2026-12-14-003-studio-engineering-acceptance.md)核对证据。首段估算为 10 轮、20 个工作周。版本、排期和验收目标均待执行，外部条件单独列出。
+基于已发布的 Engine v1.2.1，围绕“自己的首句 → 双结局短篇 → 独立玩家 → 第二位作者接手”推进下一阶段。先读[迭代总计划](2026-12-14-001-studio-production-roadmap.md)，按[任务表](2026-12-14-002-studio-delivery-backlog.md)选卡，使用[工程与验收手册](2026-12-14-003-studio-engineering-acceptance.md)核对证据。首段估算为 10 轮。任务由 Agent 实施，人日估算仅作范围参考，进度以实测证据为准。
+
+[S01–S02 执行记录](2026-12-15-001-studio-production-execution.md) · [Windows 联接超时复核](2026-12-15-002-studio-windows-fixture.md) · [本地单项检查](../guides/studio-focused-checks.md)
 
 用 [AI 开发监控器](../../tools/iteration_console/README.md) 自动观察本仓库的 Codex 主线程、子 Agent、工具调用、补丁和验证。Windows 可双击 [start.cmd](../../tools/iteration_console/start.cmd)。无需手工填报。点击 Agent 或执行轮次查看实际操作，按调用失败筛选重试记录。路线与验收按下方计划核对，轮次结束和工具成功不代表产品验收通过。
 
-本提案承接 11 月作者流程与 12 月桌面工作台。下方按日期保存各轮事实，历史排期和状态以其记录时点为限。运行时可靠性、原生构建与发布约束继续适用。任何开发和发布均以当次授权为准。
+本计划承接 11 月作者流程与 12 月桌面工作台。下方按日期保存各轮事实，历史排期和状态以其记录时点为限。运行时可靠性、原生构建与发布约束继续适用。任何开发和发布均以当次授权为准。
 
 ## 已有实现与历史记录
 
