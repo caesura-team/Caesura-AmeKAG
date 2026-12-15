@@ -320,9 +320,7 @@ class ScopedAssetFiles {
 public:
     bool add(const std::string& subdir, const std::string& name) {
         std::error_code error;
-        // Assets live at the repo root (AssetService uses the sourceRoot),
-        // not the CWD -- the fixture must match the same contract.
-        const auto dir = std::filesystem::path(CAESURA_SOURCE_DIR) / "assets" / subdir;
+        const auto dir = ProjectContext::fromEnvironment().assetRoot() / subdir;
         if (!std::filesystem::exists(dir, error)) {
             if (!std::filesystem::create_directories(dir, error) || error) {
                 return false;
@@ -1447,14 +1445,21 @@ TEST_CASE("ProjectContext::fromEnvironment prefers the injected exe anchor over 
     const ProjectContext ctxBundle = ProjectContext::fromEnvironment(bundleExeDir);
     CHECK(ctxBundle.sourceRoot() == pkg);
 
-    // Empty anchor keeps pre-injection behavior: macro-first (this test binary
-    // ships CAESURA_SOURCE_DIR pointing at the checkout).
-    const ProjectContext ctxDefault = ProjectContext::fromEnvironment();
-#ifndef CAESURA_SOURCE_DIR
-    CHECK(ctxDefault.sourceRoot() == ctxDefault.sourceRoot());  // no macro: any
+    // From a nested directory of an independent package only a Debug
+    // build should still look up a local development checkout.
+    {
+        struct RestoreDirectory {
+            fsn::path original = fsn::current_path();
+            ~RestoreDirectory() { std::error_code ignored; fsn::current_path(original, ignored); }
+        } restore;
+        fsn::current_path(bundleExeDir);
+        const ProjectContext ctxDefault = ProjectContext::fromEnvironment();
+#ifdef CAESURA_DEV_SOURCE_DIR
+        CHECK(ctxDefault.sourceRoot() == fsn::path(CAESURA_SOURCE_DIR));
 #else
-    CHECK(ctxDefault.sourceRoot() == fsn::path(CAESURA_SOURCE_DIR));
+        CHECK(fsn::equivalent(ctxDefault.sourceRoot(), pkg));
 #endif
+    }
 
     fsn::remove_all(pkg, ec);
 }

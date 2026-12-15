@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
+# Only tests need a fixture anchor in all configurations. Keep the UTF-8
+# literal so CJK checkout paths survive the Windows active code page.
+add_compile_definitions(CAESURA_SOURCE_DIR=u8"${CMAKE_SOURCE_DIR}")
 if(CAESURA_REQUIRE_TEST_PREREQUISITES)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 else()
@@ -129,12 +132,6 @@ add_executable(CaesuraTests ${TEST_SOURCES})
 
 target_include_directories(CaesuraTests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-)
-
-target_compile_definitions(CaesuraTests PRIVATE
-    # CAESURA_SOURCE_DIR provided by CaesuraBuildOptions (interface) since
-    # round 133 -- do NOT redefine: duplicate defs with different encodings
-    # broke Chinese repo paths on Windows (ACP conversion throws).
 )
 
 target_link_libraries(CaesuraTests PRIVATE
@@ -272,6 +269,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 if(Python3_EXECUTABLE)
+    add_test(NAME CaesuraDistributionPaths
+        COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_distribution_paths.py
+            --engine "$<TARGET_FILE:CaesuraAmeKAG>" --config "$<CONFIG>")
+    set_tests_properties(CaesuraDistributionPaths PROPERTIES
+        LABELS "qa;package" TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     # Native host process contract; cross/device/Web work is explicitly separate.
     if(NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
         add_test(

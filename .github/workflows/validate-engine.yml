@@ -530,7 +530,8 @@ jobs:
         wget -q https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
         tar xzf SDL3-3.2.0.tar.gz
         cd SDL3-3.2.0
-        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/usr/local
+        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/usr/local \
+          "-DCMAKE_C_FLAGS=-ffile-prefix-map=$PWD=SDL3"
         cmake --build build --parallel $(nproc)
         sudo cmake --install build
         sudo ldconfig
@@ -958,7 +959,8 @@ jobs:
         wget -q https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
         tar xzf SDL3-3.2.0.tar.gz
         cd SDL3-3.2.0
-        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/usr/local
+        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/usr/local \
+          "-DCMAKE_C_FLAGS=-ffile-prefix-map=$PWD=SDL3"
         cmake --build build --parallel $(nproc)
         sudo cmake --install build
         sudo ldconfig
@@ -1112,7 +1114,8 @@ jobs:
         curl -fsSL -o SDL3-3.2.0.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
         tar xzf SDL3-3.2.0.tar.gz
         cd SDL3-3.2.0
-        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-mac"
+        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-mac" \
+          "-DCMAKE_C_FLAGS=-ffile-prefix-map=$PWD=SDL3" "-DCMAKE_OBJC_FLAGS=-ffile-prefix-map=$PWD=SDL3"
         cmake --build build --parallel $(sysctl -n hw.logicalcpu)
         cmake --install build
         cd ..
@@ -1549,6 +1552,7 @@ jobs:
         cmake -S "$SDL_SRC" -B "$SDL_SRC/build-ios" \
           -G Xcode \
           -DCMAKE_SYSTEM_NAME=iOS \
+          "-DCMAKE_C_FLAGS=-ffile-prefix-map=$SDL_SRC=SDL3" "-DCMAKE_OBJC_FLAGS=-ffile-prefix-map=$SDL_SRC=SDL3" \
           -DCMAKE_OSX_ARCHITECTURES=arm64 \
           -DCMAKE_OSX_SYSROOT=iphoneos \
           -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
@@ -1750,6 +1754,7 @@ jobs:
         NDK="$NDK_DIR"
         git clone --depth 1 --branch release-3.2.4 https://github.com/libsdl-org/SDL.git "$RUNNER_TEMP/sdl-src"
         cmake -S "$RUNNER_TEMP/sdl-src" -B "$RUNNER_TEMP/sdl-build" \
+          "-DCMAKE_C_FLAGS=-ffile-prefix-map=$RUNNER_TEMP/sdl-src=SDL3 -ffile-prefix-map=$RUNNER_TEMP/sdl-build=sdl-build" \
           -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
           -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
           -DCMAKE_BUILD_TYPE=Release -DSDL_STATIC=ON -DSDL_SHARED=ON \

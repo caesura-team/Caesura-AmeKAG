@@ -46,6 +46,7 @@ jobs:
             https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
           tar -xzf "$runner/sdl.tar.gz" -C "$runner"
           cmake -S "$runner/SDL3-3.2.0" -B "$runner/sdl-build" -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_C_FLAGS=-ffile-prefix-map=$runner=SDL3" "-DCMAKE_OBJC_FLAGS=-ffile-prefix-map=$runner=SDL3" \
             -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$runner/sdl3-mac"
           cmake --build "$runner/sdl-build" --parallel "$(sysctl -n hw.logicalcpu)"
           cmake --install "$runner/sdl-build"

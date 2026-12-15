@@ -578,9 +578,7 @@ void EditorServer::serverLoop(int port) {
     // template/project/build/package resolution goes through ctx; business
     // handlers must not guess with fs::current_path(). The composition root
     // injects the EXECUTABLE's own directory (src/main.cpp ->
-    // setSourceAnchor, from SDL_GetBasePath); the anchor wins over the
-    // compile-time CAESURA_SOURCE_DIR macro so a release package resolves to
-    // itself even when built on a dev machine (Sprint 4 -- N1).
+    // setSourceAnchor, from SDL_GetBasePath) ahead of the Debug fallback.
     const ProjectContext ctx = ProjectContext::fromEnvironment(m_sourceAnchor);
     // Core Service layer (task book §14): handlers below are thin transport
     // wrappers; business logic lives in the services.

@@ -1191,9 +1191,8 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
     if (insecureNoAuth) editor.setInsecureNoAuth(true);
 
     // Composition-root injection (N1): the editor's ProjectContext resolves
-    // projects/templates from the EXECUTABLE's own directory first, so a
-    // release package resolves to itself even when it was built on a machine
-    // whose CAESURA_SOURCE_DIR macro still points at a live source tree.
+    // projects/templates from the executable's own directory first, ahead
+    // of any local checkout fallback used by a Debug build.
     // SDL_GetBasePath returns UTF-8 -- convert via std::u8string so non-ASCII
     // paths survive the ANSI code page on Windows (same route the removed
     // executableDirectory() used).

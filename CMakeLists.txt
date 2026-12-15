@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 project(CaesuraAmeKAG VERSION 1.3.0 LANGUAGES C CXX)
 include(cmake/CaesuraMsvcDependencies.cmake)
+include(cmake/CaesuraDistributionPaths.cmake)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

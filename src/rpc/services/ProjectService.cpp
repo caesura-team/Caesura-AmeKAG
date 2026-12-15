@@ -85,7 +85,7 @@ constexpr char kImportRootsEnv[] = "CAESURA_EDITOR_IMPORT_ROOTS";
 // the path contains non-ASCII bytes -- a repository under a CJK directory made
 // /api/project/import answer an empty HTTP 500. Decode as UTF-8 first (via
 // char8_t, the same explicit route ProjectContext takes for its u8""
-// CAESURA_SOURCE_DIR macro) and fall back to the native decoding only when the
+// CAESURA_DEV_SOURCE_DIR macro) and fall back to the native decoding only when the
 // UTF-8 reading does not name an existing directory.
 fs::path pathFromUtf8(const std::string& text) {
     try {

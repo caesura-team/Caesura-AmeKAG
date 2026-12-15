@@ -78,10 +78,7 @@ public:
     // Composition-root injection (task book N1): anchor ProjectContext's
     // source-root discovery on the executable's own directory (the caller --
     // src/main.cpp -- derives it from SDL_GetBasePath). When set, that anchor
-    // wins over the compile-time CAESURA_SOURCE_DIR macro, so a release
-    // package resolves its projects/templates root to itself even when it was
-    // built on a machine whose macro still points at a live source tree
-    // (Sprint 4 semantics). Call BEFORE start(); empty = keep macro-first.
+    // wins over the Debug-only checkout fallback. Call before start().
     void setSourceAnchor(std::filesystem::path anchor) {
         m_sourceAnchor = std::move(anchor);
     }

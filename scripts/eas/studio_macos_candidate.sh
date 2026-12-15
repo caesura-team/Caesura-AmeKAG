@@ -45,6 +45,7 @@ echo "::group::Build the native engine"
 curl --fail --location --retry 3 -o "$work/tools/sdl.tar.gz" https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
 tar -xzf "$work/tools/sdl.tar.gz" -C "$work/tools"
 cmake -S "$work/tools/SDL3-3.2.0" -B "$work/sdl-build" -DCMAKE_BUILD_TYPE=Release \
+    "-DCMAKE_C_FLAGS=-ffile-prefix-map=$work=SDL3" "-DCMAKE_OBJC_FLAGS=-ffile-prefix-map=$work=SDL3" \
     -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$work/sdl"
 cmake --build "$work/sdl-build" --parallel "$(sysctl -n hw.logicalcpu)"
 cmake --install "$work/sdl-build"
