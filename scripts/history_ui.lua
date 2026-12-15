@@ -43,27 +43,33 @@ local function key_consumed(name)
     return false
 end
 
-function HistoryUI.show(ctx)
+function HistoryUI.show(ctx, reader)
     if ctx.input_focus == "history" or ctx._settingsActive or not ctx.backlog or #ctx.backlog == 0 then
         return
     end
 
     local previous_focus = ctx.input_focus or "kag"
-    local themedBackground, themedTexture
+    local themedBackground, themedTexture, private
     local scope <close> = setmetatable({}, {__close = function()
         if ctx.input_focus == "history" then
             ctx.input_focus = previous_focus
             pcall(function() backend.set_input_focus(string.upper(previous_focus)) end)
         end
-        HistoryUI._hideAll(ctx)
+        if private then
+            for _,node in ipairs(private) do
+                node.visible,node.texture=false,nil
+                pcall(layers.remove_menu_layer,node)
+            end
+        else HistoryUI._hideAll(ctx) end
         if themedTexture then
             if themedBackground.texture==themedTexture then themedBackground.texture=nil end
             pcall(backend.destroy_texture,themedTexture)
         end
     end})
     ctx.input_focus = "history"
+    if reader then backend.set_input_focus("GAME") end
     local selected = #ctx.backlog
-    local scroll   = 0
+    local scroll   = math.max(0,selected-12)
     local ITEMS    = 12
     local page = ctx.ui_theme and require("kag.ui_theme").menu(ctx,ITEMS)
     local draw = layers.queue_overlay_text or backend.render_text
@@ -97,9 +103,11 @@ function HistoryUI.show(ctx)
     end
 
     -- Overlay layers (created once, reused per frame)
-    local bgLayer   = layers.ensure(ctx, "_history_bg", 94)
-    local titleLayer = layers.ensure(ctx, "_history_title", 95)
-    local footerLayer = layers.ensure(ctx, "_history_footer", 97)
+    local create=page and layers.create_menu_layer or layers.ensure
+    local bgLayer   = create(ctx, "_history_bg", 94)
+    local titleLayer = create(ctx, "_history_title", 95)
+    local footerLayer = create(ctx, "_history_footer", 97)
+    if page and layers.create_menu_layer then private={bgLayer,titleLayer,footerLayer} end
     bgLayer.visible = true
     titleLayer.visible = true
     footerLayer.visible = true
@@ -116,8 +124,10 @@ function HistoryUI.show(ctx)
 
         if page then
             local total=filteredCount()
-            local hint=({"All","Voice","Sprite"})[filter+1]
-            page.draw(draw,"Backlog · "..hint.." · "..selected.." / "..total)
+            local caption=require("kag.ui_theme").caption
+            local hint=({caption("全部","All","全て"),caption("语音","Voice","音声"),
+                caption("立绘","Sprite","立ち絵")})[filter+1]
+            page.draw(draw,caption("历史","Backlog","履歴").." · "..hint.." · "..selected.." / "..total)
             for i=scroll+1,math.min(scroll+ITEMS,total) do
                 local entry=ctx.backlog[filteredIndex(i)]
                 local body=entry.text or ""
@@ -230,7 +240,7 @@ function HistoryUI.show(ctx)
         elseif key_consumed("_GAME_KEY_ENTER") or (hit and hit+scroll<=filteredCount()) then
             if hit and hit+scroll<=filteredCount() then selected=hit+scroll end
             local e = ctx.backlog[filteredIndex(selected)]
-            if e and e.scene and e.token_index then
+            if not reader and e and e.scene and e.token_index then
                 return { jump = true, scene = e.scene, index = e.token_index }
             end
         elseif key_consumed("_GAME_KEY_ESC") then

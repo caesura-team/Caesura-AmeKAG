@@ -94,7 +94,7 @@ result({answer=ctx.f.answer,x=second.x,y=second.y,w=second.w,h=second.h})
 
 
 class Theme(unittest.TestCase):
-    def run_lua(self, script, story="", theme=THEME, dimensions=(1280, 720), how="pointer"):
+    def run_lua(self, script, story="", theme=THEME, dimensions=(1280, 720), how="pointer", other=None):
         if theme is not None:
             raw = json.dumps(theme, ensure_ascii=False, separators=(",", ":"))
             story += "\n; @caesura-ui-v1\n[ui_theme data=[==[" + raw + "]==]]\n"
@@ -102,6 +102,8 @@ class Theme(unittest.TestCase):
             scene = Path(folder) / "assets/script/main.ks"
             scene.parent.mkdir(parents=True)
             scene.write_bytes(story.encode())
+            if other:
+                (scene.parent / "other.ks").write_bytes(other.encode())
             run = subprocess.run([find_lua(), "-E", "-", ROOT.as_posix(), *map(str, dimensions), how],
                                  cwd=folder, input=(START + script).encode(), capture_output=True, timeout=15)
         self.assertEqual(run.returncode, 0, (run.stdout[-550:], run.stderr[-600:]))
@@ -112,6 +114,110 @@ class Theme(unittest.TestCase):
             for mode in ("pointer","keyboard"):
                 with self.subTest(size=size, mode=mode):
                     self.assertEqual(self.run_lua(PLAY, CHOICES, dimensions=size, how=mode)["answer"], 2)
+
+    def test_current_entry_beats_stale_skin_across_chapters_and_removal(self):
+        reply = self.run_lua(r"""
+local runner=require("kag_runner")
+local saves=require("kag.commands.save")
+local path="assets/script/main.ks"
+assert(runner.start(path))
+local function wait()
+    for _=1,40 do
+        if runner.get_ctx().waiting_input then return runner.get_ctx() end
+        runner.update(0.016)
+    end
+    error("page was not reached")
+end
+local c=wait()
+assert(c.current_scene=="assets/script/other.ks" and c.ui_theme.title=="Old")
+assert(slots[4] and slots[4].ui_theme_data)
+local saved=copy(slots[4])
+local function change(skin)
+    local f=assert(io.open(path,"wb"))
+    f:write('*start\n[jump target="other.ks::*target"]\n[end]\n')
+    if skin then f:write('; @caesura-ui-v1\n[ui_theme data=[=['..skin..']=]]\n') end
+    f:close()
+end
+local function restore(expected)
+    assert(saves.load(runner.get_ctx(),{slot=4}))
+    local current=wait()
+    assert(current.current_scene=="assets/script/other.ks")
+    assert((current.ui_theme and current.ui_theme.title)==expected,
+        "wrong active skin: "..tostring(current.ui_theme and current.ui_theme.title))
+end
+change('{"schema":1,"title":"New"}')
+restore("New")
+slots[4].ui_theme_data=nil
+restore("New")
+slots[4]=copy(saved)
+change(nil)
+restore(nil)
+change('{"schema":88,"title":"Invalid"}')
+restore(nil)
+assert(slots[4].ui_theme_data==saved.ui_theme_data)
+result({loaded=runner.get_ctx().tf.load_slot})
+""", '*start\n[jump target="other.ks::*target"]\n[end]\n', {"schema":1,"title":"Old"},
+            other='*target\n[save slot=4]\n[ch text="From the other chapter"]\n[p]\n[end]\n')
+        self.assertEqual(reply, {"loaded":4})
+
+    def test_opt_in_player_start_defers_story_but_never_blocks_studio_sampling(self):
+        story = '*start\n[set var=f.started value=1]\n[ch text="Welcome"]\n[p]\n[end]\n'
+        for host in ("packaged","preview","debug"):
+            with self.subTest(host=host):
+                reply = self.run_lua(r"""
+local runner=require("kag_runner")
+local folder="assets/script/main.ks"
+local layers=require('layers')
+local labels={}
+layers.queue_overlay_text=function(label) labels[label]=true end
+backend.get_input_focus=function() return 'KAG' end
+backend.set_input_focus=function() end
+backend.create_solid_texture=function() return 7 end
+backend.destroy_texture=function() end
+KAG.list_saves=function() return {} end
+if arg[4]=="packaged" then
+    DevCore=setmetatable({}, {__index=function(_,name)
+        if name=="quit" then error("blocked by packaged sandbox") end
+    end})
+end
+if arg[4]~="debug" then CAESURA_STORY_PATH=folder end
+if arg[4]=="preview" then package.loaded.studio_preview_layers={remember=function() end} end
+local function frame(key)
+    if key then _G["_GAME_KEY_"..key]=true end
+    runner.update(0.016)
+end
+assert(runner.start(folder))
+for _=1,8 do frame() end
+local owner=runner.get_ctx()
+assert(owner.ui_theme and owner.ui_theme.systemMenu)
+if arg[4]=="packaged" then
+    assert(not owner.f.started and labels['Station'] and owner.input_focus=="title")
+    assert(not require("kag.commands.save").save(owner,{slot=4}) and not slots[4])
+    frame("ENTER")
+end
+for _=1,20 do frame() end
+owner=runner.get_ctx()
+assert(owner.waiting_input and owner.f.started)
+if arg[4]=="packaged" then
+    frame("ESC")
+    assert(owner.input_focus=="title" and owner.waiting_input)
+    assert(not runner.on_click() and owner.waiting_input)
+    frame("ESC")
+    assert(owner.input_focus=="kag" and owner.waiting_input)
+    -- A line has its own wait. The following explicit [p] is another.
+    for _=1,80 do frame() end
+    frame("ENTER")
+    assert(owner._executing_command=="p" and owner.waiting_input,"line did not advance to [p]")
+    frame("ENTER")
+    for _=1,20 do frame() end
+    local home=runner.get_ctx()
+    assert(home~=owner and home.input_focus=="title" and not home.f.started,"Enter did not return to title")
+    assert(runner.stop() and home.input_focus=="kag")
+    assert(#(owner.active_operations or {})==0 and #(home.active_operations or {})==0)
+end
+result({started=owner.f.started})
+""", story, {"schema":1,"title":"Station","systemMenu":True}, how=host)
+                self.assertEqual(reply, {"started":1})
 
     def test_legacy_or_invalid_descriptor_keeps_classic_input(self):
         for bad in (None, {"schema": 99}, {"schema":1,"components":[{"id":"button","action":"eval"}]}):
@@ -232,6 +338,69 @@ assert(owner.input_focus=='kag')
 result({deleted=deleted})
 """)
         self.assertEqual(reply,{"deleted":[7]})
+
+    def test_closing_themed_pages_releases_only_private_images(self):
+        reply=self.run_lua(r"""
+local ui=require('kag.ui_theme')
+local active,deleted={},{}
+local borrowed,borrowed_art=10,11
+local next_image=12
+local layers=require("layers")
+KAG.list_assets=function() return {"en.lua","zh.lua","ja.lua"} end
+backend.get_input_focus=function() return "KAG" end
+backend.set_input_focus=function() end
+backend.create_solid_texture=function() return borrowed end
+backend.load_texture=function() return borrowed_art end
+backend.destroy_texture=function(id)
+    deleted[#deleted+1]=id
+    active[id]=nil
+end
+KAG.list_saves=function() return {} end
+Restore={
+    prepare_color=function(...) return {type="color"} end,
+    prepare_image=function(path) return {type="image",path=path} end,
+    materialize_image=function(ticket)
+        next_image=next_image+1
+        active[next_image]=ticket
+        return next_image
+    end,
+}
+local c={f={},sf={},tf={},active_operations={},input_focus="kag",backlog={{text="hello"}},unlockedCG={},
+    labelMap={chapter_1=1}}
+local art="assets/bg/morning.png"
+c.unlockedCG[art]=true
+assert(ui.attach(c,'{"schema":1,"systemMenu":true,"components":[{"id":"image","asset":"assets/bg/morning.png"}]}'))
+local body=layers.ensure(c,'_textbox',2)
+body.texture=borrowed
+local background=layers.ensure(c,'story-bg',0)
+background.tex=borrowed_art
+local before=#layers.get_root().children
+local function check_page(fn)
+    local co=coroutine.create(fn)
+    local ok,why=coroutine.resume(co)
+    assert(ok and coroutine.status(co)=="suspended",why)
+    assert(coroutine.close(co))
+    assert(next(active)==nil and #deleted==next_image-12,"menu resource leak or shared texture destroyed")
+    assert(#layers.get_root().children==before and body.texture==borrowed and background.tex==borrowed_art)
+    assert(c.input_focus=="kag" and not next(c.active_operations))
+end
+for i=1,3 do
+    check_page(function() require('saveload_menu').show(c,"save") end)
+    check_page(function() require('title_menu').show(c) end)
+    check_page(function() require('gallery').show(c,nil,ui.media(c.unlockedCG,"cg")) end)
+    check_page(function() require('history_ui').show(c,true) end)
+    check_page(function() require('settings').show(c,true) end)
+    check_page(function() require('music_room').show(c,{{id='a',path='assets/bgm/a.wav',name='a',unlocked=true}}) end)
+    check_page(function() require('chapter_select').show(c) end)
+end
+local seen={}
+for _,id in ipairs(deleted) do
+    assert(id>12 and not seen[id],"menu destroyed a borrowed image or released twice")
+    seen[id]=true
+end
+result({closed=#deleted})
+""")
+        self.assertEqual(reply, {"closed":36})
 
     def test_native_system_pages_use_the_theme_and_do_not_play_locked_tracks(self):
         reply = self.run_lua(r"""

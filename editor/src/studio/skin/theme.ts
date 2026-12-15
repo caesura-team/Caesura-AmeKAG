@@ -18,7 +18,7 @@ export type Node = {
 }
 export type Theme = {
   schema:1; title:string; panel:string; foreground:string; accent:string; muted:string
-  contrast:boolean; fontSize:number; lineGap:number; scale:number; opacity:number; components:Node[]
+  contrast:boolean; systemMenu:boolean; fontSize:number; lineGap:number; scale:number; opacity:number; components:Node[]
 }
 export const limits = {fontSize:[12,64],lineGap:[0,32],scale:[75,175],opacity:[0,255]} as const
 export const colors = {panel:'底色',foreground:'文字',accent:'焦点',muted:'次要文字'}
@@ -32,7 +32,7 @@ export const contrast = {panel:'#000000',foreground:'#ffffff',accent:'#ffed60',m
 // Mirror the serializable defaults of kag/ui_theme.lua. No executable
 // bindings are exposed in the tree. The player owns the allowed actions.
 export function baseline():Theme {
-  return {schema:1,title:'',...schemes.night,fontSize:24,lineGap:6,scale:100,opacity:224,contrast:false,components:[
+  return {schema:1,title:'',...schemes.night,fontSize:24,lineGap:6,scale:100,opacity:224,contrast:false,systemMenu:false,components:[
     {id:'dialog',kind:'container',anchor:'bottom',x:0,y:-3,w:94,h:26},
     {id:'speaker',kind:'text',parent:'dialog',anchor:'top-left',x:4,y:7,w:92,h:22},
     {id:'body',kind:'text',parent:'dialog',anchor:'top-left',x:4,y:32,w:92,h:62},
@@ -71,7 +71,7 @@ export function decodeTheme(raw:unknown):Theme {
       const [min,max] = limits[key as keyof typeof limits]
       if (!integer(value,min,max)) return invalid(key)
     } else if (key in colors && (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value))) return invalid(key)
-    else if (key === 'contrast' && typeof value !== 'boolean') return invalid(key)
+    else if ((key === 'contrast' || key === 'systemMenu') && typeof value !== 'boolean') return invalid(key)
     else if (key === 'title' && (typeof value !== 'string' || bytes(value)>240 || /[\0-\x1f\ud800-\udfff]/u.test(value))) {
       return invalid(key)
     }

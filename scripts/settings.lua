@@ -230,7 +230,8 @@ function Settings.show(ctx, edits_only)
     bg.visible = true
     bg.x, bg.y = 0, 0
     bg.w, bg.h = w, h
-    bg.texture = solid(0, 0, 0, 160)
+    if page then bg.texture=require("kag.ui_theme").color(solid,0,0,0,160)
+    else bg.texture = solid(0, 0, 0, 160) end
 
     -- Layer 2: Panel border (2px visible border around the panel)
     local border = create_layer(ctx, "_settings_border", 95)
@@ -238,7 +239,8 @@ function Settings.show(ctx, edits_only)
     border.visible = true
     border.x, border.y = panelX - 2, panelY - 2
     border.w, border.h = panelW + 4, panelH + 4
-    border.texture = page and page.paint(solid,"accent",255) or solid(80, 80, 180, 255)
+    if page then border.texture=page.paint(solid,"accent",255)
+    else border.texture=solid(80,80,180,255) end
 
     -- Layer 3: Panel background (slightly dark blue-ish panel)
     local panel = create_layer(ctx, "_settings_panel", 96)
@@ -246,13 +248,15 @@ function Settings.show(ctx, edits_only)
     panel.visible = true
     panel.x, panel.y = panelX, panelY
     panel.w, panel.h = panelW, panelH
-    panel.texture = page and page.paint(solid,"panel") or solid(15, 15, 40, 235)
+    if page then panel.texture=page.paint(solid,"panel")
+    else panel.texture=solid(15,15,40,235) end
 
     -- Layer 4: Cursor highlight layer (colored rectangle behind selected row)
     local cursor = create_layer(ctx, "_settings_cursor", 97)
     state.cursorLayer = cursor
     cursor.visible = true
-    cursor.texture = page and page.paint(solid,"accent",45) or solid(60, 100, 200, 100)
+    if page then cursor.texture=page.paint(solid,"accent",45)
+    else cursor.texture=solid(60,100,200,100) end
     cursor.w = page and page.w or panelW - 80
     cursor.h = page and page.step or 28
 
@@ -424,7 +428,7 @@ function Settings._render(ctx)
     -- Title: "Settings / 設置" at top of panel
     local titleStr = "Settings / 設置"
     local titleX = px + (pw - #titleStr * 9) / 2  -- rough centering
-    if state.page then state.page.draw(draw_text,titleStr)
+    if state.page then state.page.draw(draw_text,require("kag.ui_theme").caption("设置","Settings","設定"))
     else draw_text(titleStr, titleX, py + 12, 255, 200, 60, 255) end
 
     -- Title separator line
@@ -471,8 +475,11 @@ function Settings._render(ctx)
 
     -- Keep the controls below the last selectable row.
     local footerY = py + ph + 10
-    draw_text("Up/Down: Select   Left/Right: Adjust   Enter: Confirm   Esc: Back",
-        px + 20, footerY, 150, 150, 200, 255)
+    local hint="Up/Down: Select   Left/Right: Adjust   Enter: Confirm   Esc: Back"
+    if state.page then
+        hint=require("kag.ui_theme").caption("↑↓ 选择   ←→ 调整   Esc 返回",hint,"↑↓ 選択   ←→ 調整   Esc 戻る")
+    end
+    draw_text(hint,px+20,footerY,150,150,200,255)
 end
 
 -- ===========================================================================

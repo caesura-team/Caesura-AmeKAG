@@ -298,6 +298,7 @@ function SaveCommands.save(ctx, params)
         ctx.tf.save_result, ctx.tf.save_error = "error", reason
         return false, reason
     end
+    if ctx._opening_title then return rejected("title-open") end
     if not owner_active() then return rejected("save-owner-expired") end
     ctx._pending_save_slots = ctx._pending_save_slots or {}
     if ctx._pending_save_slots[slot] then return rejected("save-busy") end
@@ -399,7 +400,10 @@ function SaveCommands.prepare_load(params)
     local provider = require("flow")
     local safe_scene = type(provider.is_restore_scene) == "function"
         and provider.is_restore_scene or SaveCommands._safeScenePath
-    local prepared, candidate = pcall(SaveState.prepare, state, safe_scene, provider.prepare_scene)
+    local runner = package.loaded["kag_runner"]
+    local owner = runner and type(runner.get_ctx)=="function" and runner.get_ctx()
+    local entry = owner and owner._theme_entry or rawget(_G,"CAESURA_STORY_PATH")
+    local prepared, candidate = pcall(SaveState.prepare, state, safe_scene, provider.prepare_scene, entry)
     if not prepared then return nil, candidate end
     candidate.tf.load_result, candidate.tf.load_slot = "ok", slot
     candidate.tf.load_meta = meta
@@ -445,6 +449,7 @@ function SaveCommands.load(ctx, params)
         ctx.settingsValues.language = candidate.language
         require("i18n").commit(candidate._locale)
     end
+    if ctx._page_skin_change then require("kag.commands.text").refresh_skin(ctx) end
     ctx._pendingLoadScene = candidate.current_scene
     ctx._pendingLoadToken = candidate._resume_index
     ctx._preparedRestore = candidate

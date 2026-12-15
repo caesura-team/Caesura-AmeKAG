@@ -124,6 +124,34 @@ async function currentI18n() {
 }
 
 describe('bundle cross-scene flow (runFromBundle + __BUNDLE_SCENES)', () => {
+  it('reflows a cross-chapter saved page with the current entry skin and honors explicit removal',async()=>{
+    const entry='themed-project.ks'
+    const opening = (title,color) => {
+      const next=title ? '\n; @caesura-ui-v1\n[ui_theme data=[=['+
+        JSON.stringify({schema:1,systemMenu:true,title,foreground:color})+']=]]' : ''
+      return '[jump saved-chapter.ks]\n[end]'+next
+    }
+    const bake=async (title,color)=>({...await bakeBundle({
+      [entry]:opening(title,color),'saved-chapter.ks':'[ch text="Parked"]\n[p]\n[end]'
+    }),entry})
+    const old=await bake('Old','#012345')
+    expect(await player.runFromBundle(old,entry,{autoClick:false})).toMatch(/^WAIT:/)
+    expect(await player.saveCurrent(45)).toBe(true)
+    const stored=localStorage.getItem('caesura.save.45')
+    expect(stored).toBeTruthy()
+    const updated=await bake('New','#6789ab')
+    expect(await player.runFromBundle(updated,entry,{initialTitle:true})).toBe('TITLE')
+    expect(await player.loadSlot(45,{bundle:updated,autoClick:false})).toMatch(/^WAIT:/)
+    expect(player.core.uiTheme.title).toBe('New')
+    expect(player.core.draws.find(item=>item.t==='Parked')).toMatchObject({r:103,g:137,b:171})
+    const classic=await bake(null)
+    expect(await player.runFromBundle(classic,entry,{initialTitle:true,autoClick:false})).toMatch(/^WAIT:/)
+    expect(await player.loadSlot(45,{bundle:classic,autoClick:false})).toMatch(/^WAIT:/)
+    expect(player.core.uiTheme).toBeNull()
+    expect(player.core.draws.find(item=>item.t==='Parked')).not.toMatchObject({r:1,g:35,b:69})
+    expect(localStorage.getItem('caesura.save.45')).toBe(stored)
+  })
+
   it('uses the same exact scene key for ordinary jumps and restore preparation', async () => {
     const bundle = await bakeBundle({
       'alias_entry.ks': '[jump alias_target.ks]',

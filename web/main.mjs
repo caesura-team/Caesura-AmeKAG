@@ -399,11 +399,12 @@ const syncAudioStatus = () => {
   if (audioStatusEl.textContent !== txt) audioStatusEl.textContent = txt
 }
 
-async function runScene(name) {
+async function runScene(name, { initialTitle=false, fromMenu=false }={}) {
   log('running ' + name)
   statusEl.textContent = 'running…'
   const runOpts = {
     realtime: true,
+    initialTitle, fromMenu,
     autoClick: settings.get('autoClick'),
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
@@ -431,6 +432,7 @@ async function runScene(name) {
 }
 
 async function advance(pointer = null) {
+  if (themeUI?.active || player.core.uiTheme?.opening) return
   const sel = document.getElementById('scene').value
   // VN semantics: advance resumes the previously parked scene cursor one page
   // (desktop on_click parity) instead of re-running the whole scene from token 1.
@@ -458,6 +460,7 @@ async function advance(pointer = null) {
     out = await player.runScene(ks, sel, advOpts)
   }
   statusEl.textContent = 'advance: ' + out
+  if (String(out).startsWith('DONE:')) themeUI?.finished()
   log('advance: ' + out)
   syncTextures()
   await renderer.render()
@@ -466,6 +469,7 @@ async function advance(pointer = null) {
   syncAudioStatus()
 }
 
+let themeUI
 await loadStoryBundle()
 renderSlots()
 bindSettingsControls()
@@ -477,7 +481,15 @@ document.getElementById('advance').addEventListener('click', () => {
   void advance()
 })
 const choose = point => advance(point).catch(error => log('input error: ' + String(error?.message || error).slice(0,120)))
-const themeUI = attachUiTheme(stage, player.core, choose,storyBundle?.assets)
+themeUI = attachUiTheme(stage, player.core, choose,storyBundle?.assets, {
+  start(name) {
+    const entry=name ?? storyBundle?.entry ?? initialScene
+    if (!entry || !Object.hasOwn(storyBundle?.scenes ?? {},entry)) return
+    document.getElementById('scene').value=entry
+    return runScene(entry,{fromMenu:true})
+  },
+  slots:() => player.listSlots(),
+})
 const touchChoices = createTouchChoices(stage, themeUI?.touch ?? player.core, choose)
 if (themeUI) window.addEventListener('pagehide', event => {
   if (!event.persisted) themeUI.destroy()
@@ -546,6 +558,7 @@ async function renderSlots() {
     row.className = 'save-entry'
     row.innerHTML = '<span class="slot-meta">(no saves yet — run a scene, then Save Current)</span>'
     savesEl.appendChild(row)
+    themeUI?.slotsChanged()
     return
   }
   for (const s of slots) {
@@ -556,6 +569,7 @@ async function renderSlots() {
     meta.textContent = 'scene ' + s.scene + ' · token ' + s.token + ' · ' + fmtTime(s.savedAt)
     const loadBtn = document.createElement('button')
     loadBtn.textContent = 'Load'
+    loadBtn.dataset.loadSlot=String(s.slot)
     loadBtn.addEventListener('click', async () => {
       log('loading slot ' + s.slot + '…')
       // Loading restores the displayed page; only subsequent player input
@@ -567,6 +581,7 @@ async function renderSlots() {
       syncEndings()
       syncAudioStatus()
       statusEl.textContent = 'load: ' + out
+      themeUI?.loaded(out)
       log('load result: ' + out)
       renderSlots()
     })
@@ -590,6 +605,7 @@ async function renderSlots() {
     row.appendChild(delBtn)
     savesEl.appendChild(row)
   }
+  themeUI?.slotsChanged()
 }
 
 document.getElementById('save-now').addEventListener('click', async () => {
@@ -648,7 +664,7 @@ bindLegacyImport(identity, item => {
 const frame = () => {
   themeUI?.sync()
   touchChoices?.sync()
-  if (player.isWaitingForAudio) {
+  if (player.isWaitingForAudio && !themeUI?.active) {
     void player.tickAudio().then((out) => {
       if (out == null) return
       syncTextures()
@@ -678,7 +694,7 @@ const initialScene =
     ?? (DEV_MODE ? 'galgame_demo.ks' : null)
 if (initialScene) {
   document.getElementById('scene').value = initialScene
-  void runScene(initialScene)
+  void runScene(initialScene,{initialTitle:!requestedScene && !DEV_MODE})
 } else {
   // Bundle load failed and this is not an explicit dev session: booting a
   // demo scene here is exactly the silent substitution t3 removes. Leave the

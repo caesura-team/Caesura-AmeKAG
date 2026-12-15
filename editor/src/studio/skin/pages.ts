@@ -5,6 +5,7 @@ export const pages = {
   quick:['快捷菜单','Quick menu','クイックメニュー'],settings:['设置','Settings','設定'],
   history:['历史','History','履歴'],saves:['存读档','Save / Load','セーブ・ロード'],
   cg:['CG 鉴赏','Gallery','CG 鑑賞'],music:['音乐鉴赏','Music room','音楽鑑賞'],chapters:['章节选择','Chapters','章選択'],
+  endings:['结局回忆','Endings','回想'],
 }
 export type Page = keyof typeof pages
 export const languages = {zh:'简体中文',en:'English',ja:'日本語'}
@@ -16,8 +17,12 @@ const samples = {
   ja:['凛','雨が上がったね。終電に間に合うかな？','北の駅へ','海沿いを歩く'],
 }
 const menus = {
-  title:[['开始游戏','继续','设置','结局回想'],['New game','Continue','Settings','Endings'],['最初から','続きから','設定','回想']],
-  quick:[['自动','快进','历史','存档','读档'],['Auto','Skip','History','Save','Load'],['オート','スキップ','履歴','セーブ','ロード']],
+  title:[['开始游戏','继续','读档','设置','结局回忆','CG 鉴赏','音乐鉴赏','章节选择'],
+    ['New game','Continue','Load','Settings','Endings','Gallery','Music','Chapters'],
+    ['最初から','続きから','ロード','設定','回想','CG 鑑賞','音楽鑑賞','章選択']],
+  quick:[['继续阅读','历史','存档','读档','设置','标题'],['Resume','History','Save','Load','Settings','Title'],
+    ['戻る','履歴','セーブ','ロード','設定','タイトル']],
+  endings:[['黎明','重逢'],['Dawn','Reunion'],['夜明け','再会']],
   settings:[['语言','文字速度','背景音乐','语音','字幕'],['Language','Text speed','Music','Voice','Captions'],['言語','文字速度','音楽','音声','字幕']],
   history:[['雨停了。','赶得上末班车吗？'],['The rain stopped.','Can we catch the last train?'],['雨が上がった。','終電に間に合う？']],
   saves:[['01 · 月台','02 · 海边','03 · 空槽'],['01 · Station','02 · Seaside','03 · Empty'],['01 · 駅','02 · 海辺','03 · 空き']],

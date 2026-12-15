@@ -302,7 +302,8 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
             if not ok then require('kag.presentation').discard(prepared._presentation) end
           end
         else
-          ok, reason = runner.start(name, {replace=true, batch_seen=opts.autoClick or opts.skip})
+          ok, reason = runner.start(name, {replace=true, batch_seen=opts.autoClick or opts.skip,
+            project_entry=opts.projectEntry,web_title=opts.initialTitle==true,from_menu=opts.fromMenu==true})
         end
         if not ok then
           __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = old_loader, old_has
@@ -317,6 +318,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
         if mode=='load' then runner.get_ctx()._web_restore_history=true end
       end
       local ctx = runner.get_ctx()
+      if ctx._opening_title then publish();return 'TITLE' end
       local cps = tonumber(opts.textSpeed)
       if cps and cps > 0 then ctx.cps=cps; ctx.text_speed=math.max(1,math.floor(1000/cps)) end
       if (mode~='load' and mode~='audio-tick') or opts.skip~=nil then ctx.skip_mode = opts.skip == true end

@@ -155,6 +155,10 @@ function Editor({bridge,project,index,file,view,initial,test,setTest,onPropose}:
           </button>)}
         <label className="skin-checkbox"><input type="checkbox" checked={theme.contrast}
           onChange={e => setTheme({...theme,contrast:e.target.checked})} />高对比度</label>
+        <label className="skin-checkbox"><input type="checkbox" checked={theme.systemMenu}
+          onChange={e => setTheme({...theme,systemMenu:e.target.checked})} />启用标题和快捷菜单</label>
+        <p>{theme.systemMenu ? '导出的游戏先显示标题。阅读时按 Esc 打开菜单，调试与场景预览直接进入剧情。'
+          : '游戏直接进入剧情。开启后可从标题查看已解锁的回忆、章节和鉴赏。'}</p>
       </aside>
       <section className="skin-center">
         <Canvas {...{page,theme,language,width,height,test,example,state}} image={image?.path === logo ? image.url : undefined}

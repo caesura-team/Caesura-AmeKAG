@@ -23,7 +23,7 @@ local anchors = {
 }
 local defaults = {
     schema=1,panel="#152033",foreground="#f6f8fc",accent="#ffd791",muted="#acb7c7",
-    opacity=224,fontSize=24,lineGap=6,scale=100,contrast=false,title="",
+    opacity=224,fontSize=24,lineGap=6,scale=100,contrast=false,title="",systemMenu=false,
 }
 local limits = {fontSize={12,64},lineGap={0,32},scale={75,175},opacity={0,255}}
 local fields = {id=true,kind=true,parent=true,anchor=true,x=true,y=true,w=true,h=true,asset=true,action=true}
@@ -56,7 +56,7 @@ function M.read(raw)
             if type(value)~="string" or not value:match("^#%x%x%x%x%x%x$") then return nil,key end
         elseif key=="title" then
             if type(value)~="string" or #value>240 or value:find("%c") then return nil,key end
-        elseif key=="contrast" then
+        elseif key=="contrast" or key=="systemMenu" then
             if type(value)~="boolean" then return nil,key end
         elseif key=="components" then
             if not json.is_array(value) or #value>#roles then return nil,key end
@@ -124,8 +124,32 @@ function M.declaration(tokens)
     return raw
 end
 
+-- The entry is supplied by the live player, never by the slot. Its current
+-- declaration governs every chapter, including removal of a previous skin.
+-- Prepare the entry without running it or replacing the live scene cache.
+function M.for_scene(ctx,entry,scene,prepare,saved)
+    local raw=M.declaration(scene.tokens)
+    if entry then
+        ctx._theme_entry=entry
+        if entry~=ctx.current_scene then
+            local ok,source=pcall(prepare,entry)
+            raw=ok and source and M.declaration(source.tokens) or nil
+        end
+    elseif not raw then
+        -- Standalone hosts without an entry keep the legacy fallback.
+        raw=saved
+    end
+    return M.attach(ctx,raw)
+end
+
 function M.rgb(color)
     return {r=tonumber(color:sub(2,3),16),g=tonumber(color:sub(4,5),16),b=tonumber(color:sub(6,7),16),a=255}
+end
+
+function M.caption(zh,en,ja)
+    local lang=package.loaded.i18n and package.loaded.i18n.current
+    if lang=="en" then return en end
+    return lang=="ja" and ja or zh
 end
 local function round(n) return math.floor(n+0.5) end
 function M.layout(theme,width,height)
@@ -164,6 +188,22 @@ function M.current(ctx)
     return layout
 end
 
+-- Changing a title or menu label must not retranslate a parked page.
+-- Compare only properties that affect the current dialogue presentation.
+function M.page_change(previous,theme)
+    local old=previous and M.read(previous)
+    local function key(value)
+        if not value then return end
+        local w,h=viewport.wh()
+        local p=M.layout(value,w,h)
+        return json.encode({box=p.nodes.dialog,body=p.nodes.body,speaker=p.nodes.speaker,
+            font=p.font,line=p.line,foreground=value.foreground,panel=value.panel,
+            opacity=value.opacity,accent=value.accent})
+    end
+    if key(old)==key(theme) then return end
+    return old and old.panel or true
+end
+
 function M.choice_rows(layout,buttons)
     local box=layout.nodes.button
     local n=#buttons
@@ -194,6 +234,29 @@ function M.choice_rows(layout,buttons)
     return rows
 end
 
+-- The normal backend caches solids by RGBA and assets by path. A temporary
+-- panel can match a live dialogue texture exactly. Only destroy textures
+-- owned by the panel, never a cached ID still used by the scene.
+function M.color(solid,r,g,b,a)
+    local restore=rawget(_G,"Restore")
+    if restore and restore.prepare_color and restore.materialize_image then
+        local ticket=restore.prepare_color(r,g,b,a)
+        if ticket then return restore.materialize_image(ticket) end
+        return
+    end
+    return solid(r,g,b,a)
+end
+
+function M.picture(load,path)
+    local restore=rawget(_G,"Restore")
+    if restore and restore.prepare_image and restore.materialize_image then
+        local ticket=restore.prepare_image(path)
+        if ticket then return restore.materialize_image(ticket) end
+        return
+    end
+    return load(path)
+end
+
 -- System menus keep their own controller, ownership and cleanup. Geometry,
 -- focus colors and hit testing use the same theme as the dialogue stage.
 function M.menu(ctx,count)
@@ -205,7 +268,7 @@ function M.menu(ctx,count)
     local page = {layout=layout,step=step,x=box.x,y=box.y,w=box.w}
     function page.paint(solid,role,alpha)
         local color = layout[role]
-        return solid(color.r,color.g,color.b,alpha or ctx.ui_theme.opacity)
+        return M.color(solid,color.r,color.g,color.b,alpha or ctx.ui_theme.opacity)
     end
     function page.draw(draw,text,index,selected,disabled)
         local frame = index and box or layout.nodes.heading
@@ -234,6 +297,59 @@ function M.menu(ctx,count)
     return page
 end
 
+-- Accept explicit, project-relative unlocks without guessing a same-stem
+-- file in a different gallery. Saved IDs are data, never arbitrary paths.
+function M.media(values,kind)
+    local entries={}
+    for name,unlocked in pairs(values or {}) do
+        if unlocked==true and type(name)=="string" and #name<=1024
+            and name:match("^assets/") and not name:find("[\\:%c]")
+            and not name:find("..",1,true) and not name:find("//",1,true)
+            and not name:find("/./",1,true) then
+            local folder=name:match("^assets/([^/]+)/")
+            local ext=name:lower():match("%.([^.]+)$")
+            if (kind=="music" and folder=="bgm" and (ext=="wav" or ext=="mp3" or ext=="ogg"))
+                or (kind=="cg" and (folder=="cg" or folder=="fg" or folder=="bg")
+                    and (ext=="png" or ext=="jpeg" or ext=="jpg")) then
+                entries[#entries+1]={id=name,path=name,name=name:match("([^/]+)%.[^.]+$") or name,unlocked=true}
+            end
+        end
+    end
+    table.sort(entries,function(a,b) return a.path<b.path end)
+    return entries
+end
+
+function M.chapters(ctx)
+    local rows=json.array()
+    local unique={}
+    local function add(name)
+        if type(name)=="string" and #name<=1024 and name:match("%.ks$") and not unique[name] then
+            unique[name]=true
+            rows[#rows+1]=name
+        end
+    end
+    for name,seen in pairs(ctx.seen_scenes or {}) do
+        if seen==true or (type(seen)=="table" and next(seen)) or (type(seen)=="number" and seen>0) then add(name) end
+    end
+    for _,name in ipairs(ctx._ui_chapters or {}) do add(name) end
+    if not ctx._opening_title then add(ctx.current_scene) end
+    table.sort(rows)
+    return rows
+end
+
+function M.endings(ctx)
+    local rows=json.array()
+    for id,entry in pairs(ctx.seen_endings or {}) do
+        if type(id)=="string" and type(entry)=="table" and type(entry.scene)=="string"
+            and #entry.scene<=1024 and #id<=256 then
+            local name=type(entry.name)=="string" and #entry.name<=512 and entry.name~="" and entry.name or id
+            rows[#rows+1]={id=id,name=name,scene=entry.scene}
+        end
+    end
+    table.sort(rows,function(a,b) return a.id<b.id end)
+    return rows
+end
+
 -- The Web host receives only presentation data; actions remain with the
 -- trusted player. No project script, expression or arbitrary URL is sent.
 function M.publish(ctx)
@@ -245,20 +361,22 @@ function M.publish(ctx)
     for i,row in ipairs(ctx._choiceButtonsActive or {}) do
         options[i]={text=row.text,x=row.x,y=row.y,w=row.w,h=row.h,index=i}
     end
-    local function names(values, scenes)
+    local function names(values)
         local rows=json.array()
         if type(values)~="table" then return rows end
         for name,enabled in pairs(values) do
-            local visible=enabled==true or (scenes and ((type(enabled)=="table" and next(enabled)) or
-                (type(enabled)=="number" and enabled>0)))
-            if type(name)=="string" and visible and #rows<256 then rows[#rows+1]=name end
+            if type(name)=="string" and #name<=1024 and enabled==true and #rows<256 then rows[#rows+1]=name end
         end
         table.sort(rows)
         return rows
     end
+    local chapters,endings=M.chapters(ctx),M.endings(ctx)
+    for i=#chapters,257,-1 do chapters[i]=nil end
+    for i=#endings,257,-1 do endings[i]=nil end
     local wire=json.encode({schema=1,panel=theme.panel,foreground=theme.foreground,accent=theme.accent,
         muted=theme.muted,title=theme.title,scale=theme.scale,options=options,image=theme.components.image.asset,
-        cg=names(ctx.unlockedCG),music=names(ctx.unlockedMusic),chapters=names(ctx.seen_scenes,true)})
+        systemMenu=theme.systemMenu,opening=ctx._opening_title==true,endings=endings,
+        cg=names(ctx.unlockedCG),music=names(ctx.unlockedMusic),chapters=chapters})
     pcall(sink,wire or "null")
 end
 

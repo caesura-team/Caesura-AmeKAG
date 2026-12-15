@@ -8,19 +8,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Caesura Web Player</title>
+  <!-- The same local fetch supplies the shell and the story's default
+       FontFace. Do not also create a CSS face backed by a second URL load. -->
+  <link rel="preload" as="fetch" href="assets/fonts/NotoSansCJKsc-Regular.otf" crossorigin="anonymous" />
   <style>
-    /* W3: ship the CJK font with the player. @font-face + a real family means
-       the packaged NotoSansCJKsc is used for stage text (font load verified by
-       document.fonts.check in the browser smoke); the stack falls back to
-       system CJK fonts (-apple-system / Segoe UI / PingFang / Noto Sans CJK)
-       when the asset is absent or another script is missing. */
-    @font-face {
-      font-family: 'CaesuraNoto';
-      src: url('assets/fonts/NotoSansCJKsc-Regular.otf') format('opentype');
-      font-weight: 400;
-      font-style: normal;
-      font-display: swap;
-    }
+    /* restore-font.js registers the verified local face as CaesuraNoto. */
     html, body { margin: 0; background: #111; color: #ddd; font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
     /* Reserve the scaled footprint. Transforms leave layout metrics unchanged
        so even fixed-size artwork and absolute authored positions scale together. */

@@ -15,6 +15,20 @@ function setup(options={}) {
 }
 const font={version:1,active:true,font:2,path:'assets/fonts/test.otf',size:24}
 
+it('publishes the decoded default face to the player shell without sharing a resource across hosts',async()=>{
+  const {api,fonts,core,reads}=setup()
+  api.apply_font(await api.prepare_font(api.default_font()))
+  expect(core.font.family).toBe('CaesuraNoto')
+  expect(reads()).toBe(1)
+  const isolated=setup({fontSet:fonts})
+  isolated.api.apply_font(await isolated.api.prepare_font(isolated.api.default_font()))
+  expect(isolated.core.font.family).not.toBe(core.font.family)
+  api.clear_font()
+  expect(fonts.size).toBe(1)
+  isolated.api.clear_font()
+  expect(fonts.size).toBe(0)
+})
+
 it('prepares decoded font bytes before publication and applies without reading again',async()=>{
   const {api,core,fonts,reads}=setup()
   const prepared=await api.prepare_font(font)

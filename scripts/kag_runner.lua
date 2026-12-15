@@ -177,6 +177,14 @@ local function cancel_session_work(owner)
             if not closed then error(err, 0) end
         end)
     end
+    local menu=owner._system_co
+    owner._system_co=nil
+    if menu then
+        cleanup(function()
+            local closed,err=coroutine.close(menu)
+            if not closed then error(err,0) end
+        end)
+    end
     -- Cleanup can enqueue more native work. Invalidate both callback families
     -- after closing scopes, before publishing or resuming another session.
     cleanup(function()
@@ -218,6 +226,10 @@ local function finish_session(retain_context, keep_models)
     if owner._gesture_history_co then
         local status = coroutine.status(owner._gesture_history_co)
         if status == "running" or status == "normal" then return false, "overlay-running" end
+    end
+    if owner._system_co then
+        local status=coroutine.status(owner._system_co)
+        if status=="running" or status=="normal" then return false,"overlay-running" end
     end
     changing_session = true
     retained_save_owner = nil
@@ -447,6 +459,9 @@ local function resume_scheduler(origin, value, expected_owner, expected_co)
     if kag_co and coroutine.status(kag_co) == "dead" and not has_continuation(ctx) then
         local finished, finish_error = finish_session(true)
         if not finished then return false, finish_error end
+        if ctx and ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH") then
+            ctx._return_to_title=true
+        end
     end
     return true, result
 end
@@ -591,12 +606,23 @@ function kag_runner.start(scene_path, options)
     end
 
     local candidate = make_context()
+    if ctx and type(options)=="table" and (options.from_menu or options.return_to_title) and options.project_entry
+        and options.project_entry==ctx._theme_entry and ctx.ui_theme and ctx.ui_theme.systemMenu then
+        -- Keep the gallery and chapter directory. A replay starts with
+        -- fresh story variables and does not mark every line as read.
+        local copy=require("kag.save_state").copy
+        candidate.unlockedCG=copy(ctx.unlockedCG)
+        candidate.unlockedMusic=copy(ctx.unlockedMusic)
+        candidate.seen_endings=copy(ctx.seen_endings or {})
+        candidate._ui_chapters=require("kag.ui_theme").chapters(ctx)
+    end
     if type(options) == "table" and options.batch_seen then
         candidate.seen_scenes = nil
         require("kag.snapshot").begin_seen_batch(candidate)
     end
     local playback_settings = type(options) == "table" and options.playback_settings
     if type(playback_settings) == "table" then
+        candidate.settingsValues=require("kag.save_state").copy(playback_settings)
         for _, key in ipairs({"text_speed", "auto_mode", "skip_mode", "skip_auto", "cc_mode"}) do
             if playback_settings[key] ~= nil then candidate[key] = playback_settings[key] end
         end
@@ -640,7 +666,10 @@ function kag_runner.start(scene_path, options)
     ctx.current_scene = scene_path
     ctx.currentScene = scene_path  -- also set camelCase for text/save commands
     local theme = package.loaded["kag.ui_theme"]
-    if theme then theme.attach(ctx,theme.declaration(scene.tokens)) end
+    if theme then
+        local entry = type(options)=="table" and options.project_entry or scene_path
+        theme.for_scene(ctx,entry,scene,flow.prepare_scene)
+    end
 
     -- Fresh session: reset session-local control-flow stacks and the
     -- macro expansion depth tracker (round 75 -- they live on ctx now so
@@ -659,6 +688,19 @@ function kag_runner.start(scene_path, options)
     -- (a per-run reset would clear it on every scene swap and defeat the
     -- guard). scheduler.budget_scene_switch increments it per allowed switch.
     ctx._sceneSwitches = 0
+
+    -- An opt-in package may present the title before the very first token.
+    -- Debuggers, preview layers and script hosts keep direct startup.
+    if ctx.ui_theme and ctx.ui_theme.systemMenu and not (type(options)=="table" and options.from_menu) then
+        if type(options)=="table" and options.web_title then
+            ctx._opening_title,ctx._session_active=true,false
+            return true,"title"
+        elseif rawget(_G,"CAESURA_STORY_PATH")==scene_path and not package.loaded.studio_preview_layers then
+            ctx._opening_title,ctx._session_active=true,true
+            require("kag.player_menu").open(ctx,true)
+            return true,"title"
+        end
+    end
 
     -- Start coroutine
     spawn_scheduler(1)
@@ -775,6 +817,7 @@ local function commit_restore(owner, prepared)
             candidate.settingsValues = { language = prepared.language }
             require("i18n").commit(prepared._locale)
         end
+        if candidate._page_skin_change then require("kag.commands.text").refresh_skin(candidate) end
         kag_runner.install_error_handler(candidate)
         spawn_scheduler(candidate._resume_index)
     end)
@@ -811,6 +854,30 @@ function kag_runner.update(dt)
     if ctx and ctx._pendingRollback then
         if scheduler_running() then return false, "rollback-pending" end
         return commit_rollback(ctx, ctx._pendingRollback)
+    end
+    if ctx and ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH")
+        and require("kag.player_menu").active(ctx) then
+        if ctx._kag_debug_paused then return false,"kag-paused" end
+        local ready,why=can_resume()
+        if not ready then return false,why end
+        if ctx._return_to_title then
+            ctx._return_to_title=nil
+            return kag_runner.start(ctx._theme_entry,{replace=true,return_to_title=true,
+                project_entry=ctx._theme_entry,playback_settings=ctx.settingsValues})
+        end
+        local menu=require("kag.player_menu")
+        if not ctx._system_co and _G._GAME_KEY_ESC and menu.available(ctx) then
+            _G._GAME_KEY_ESC=false
+            menu.open(ctx,false)
+        end
+        if _G._GAME_KEY_ENTER and not ctx._choiceMode and menu.available(ctx) then
+            _G._GAME_KEY_ENTER=false
+            return kag_runner.on_click(true)
+        end
+        if ctx._system_co then
+            auto_advance_ms=0
+            return menu.update(ctx,kag_runner)
+        end
     end
     if not kag_co and ctx and ctx._gesture_history_co then
         kag_runner.pump_gesture_overlay(ctx)
@@ -1099,6 +1166,11 @@ function kag_runner.update(dt)
         else
             print("[KAG Runner] Script ended")
             finish_session(true)
+            if ctx and ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH")
+                and require("kag.player_menu").active(ctx) then
+                ctx._return_to_title=true
+                return true,"title"
+            end
         end
         return false, "ended"
     end
@@ -1112,6 +1184,10 @@ local cc_bar_tex = nil  -- cached solid texture for the CC backing bar
 function kag_runner.render()
     if not ctx then return false, "no-context" end
     local owner = ctx
+    if ctx._system_co then
+        require("layers").render_overlay_text()
+        return true,0
+    end
     require("kag.commands.video").render(ctx)
     local config = require("config")
     local ok, n = true, require("kag.text_scene").render(ctx)
@@ -1149,6 +1225,9 @@ function kag_runner.render()
 
     local layers = package.loaded["layers"]
     if layers and layers.render_overlay_text then layers.render_overlay_text() end
+    if ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH") then
+        require("kag.player_menu").shortcut(ctx,false)
+    end
     if ok and ctx == owner then owner._render_epoch = (owner._render_epoch or 0) + 1 end
     return ok, n
 end
@@ -1206,8 +1285,11 @@ end
 -- Called when the user clicks (KAG input focus). Resumes the coroutine to
 -- advance past click-blocking operations like [p] (page break).
 
-function kag_runner.on_click()
+function kag_runner.on_click(keyboard)
     if changing_session then return false, "session-changing" end
+    if ctx and ctx._system_co then return false,"menu-open" end
+    if not keyboard and ctx and ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH")
+        and require("kag.player_menu").shortcut(ctx,true) then return false,"menu-open" end
     if render_pending(ctx) then return false, "render-pending" end
     local pending = pending_transaction(ctx)
     if pending then return false, pending end

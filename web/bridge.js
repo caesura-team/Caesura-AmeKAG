@@ -920,7 +920,9 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     async runFromBundle(bundle, sceneKey, opts = {}) {
       if (bundle?.version !== 1) return 'ERR:bundle-format-mismatch'
       if (!bundle?.scenes?.[sceneKey]) return 'ERR:scene-not-in-bundle:' + String(sceneKey)
-      return drive(this, 'bundle', sceneKey, opts, opts.sceneSources ?? {}, bundle.scenes)
+      const entry = typeof bundle.entry === 'string' && Object.hasOwn(bundle.scenes,bundle.entry)
+        ? bundle.entry : sceneKey
+      return drive(this, 'bundle', sceneKey, {...opts,projectEntry:entry}, opts.sceneSources ?? {}, bundle.scenes)
     },
     get isWaitingForAudio() { return audioWaiting && !disposed },
     /** Advance only an existing audio wait, without a click or a new session. */

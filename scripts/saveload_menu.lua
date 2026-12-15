@@ -61,7 +61,9 @@ function SaveLoad.show(ctx, mode, existingOnly)
     local vw, vh = require("viewport").wh()  -- viewported from 1280x720
     bg.x, bg.y, bg.w, bg.h = 0, 0, vw, vh
     local page = ctx.ui_theme and require("kag.ui_theme").menu(ctx,8)
-    texture = page and page.paint(solid,"panel") or solid(0, 0, 0, 210)
+    local caption=page and require("kag.ui_theme").caption
+    if page then texture=page.paint(solid,"panel")
+    else texture=solid(0,0,0,210) end
     bg.texture = texture
 
     require("kag.commands.save").listsaves(ctx, {})
@@ -88,22 +90,23 @@ function SaveLoad.show(ctx, mode, existingOnly)
         clear_text()
         local title = (mode == "save") and "Save / 保存" or "Load / 读档"
         if page then
-            page.draw(draw_text,pending and ("Delete #" .. pending.slot .. "? Enter / Esc") or title)
+            title=mode=="save" and caption("存档","Save","セーブ") or caption("读档","Load","ロード")
+            page.draw(draw_text,pending and (caption("删除","Delete","削除").." #"..pending.slot.."? Enter / Esc") or title)
         else draw_text(title, 20, 8, 255, 200, 60, 255) end
         local y = 52
         if count == 0 then
-            if page then page.draw(draw_text,"No saves / 暂无存档",1,false,true)
+            if page then page.draw(draw_text,caption("暂无存档","No saves","セーブデータなし"),1,false,true)
             else draw_text("No saves / 暂无存档", 40, y, 255, 255, 255, 255) end
         end
         for i = scroll + 1, math.min(scroll + ITEMS, count) do
             local slot = slotIds[i]
             local m = meta[slot]
-            local label = "Slot " .. slot
+            local label = (page and caption("存档 ","Slot ","セーブ ") or "Slot ") .. slot
             if m then
                 local detail = type(m.desc) == "string" and m.desc ~= "" and m.desc or m.scene
                 if type(detail) == "string" and detail ~= "" then label = label .. "  " .. detail end
             else
-                label = label .. " (empty)"
+                label = label .. (page and caption("（空）"," (empty)","（空き）") or " (empty)")
             end
             local prefix = (i == cursor) and "> " or "  "
             local r, g, b = 255, 255, 255
@@ -112,7 +115,8 @@ function SaveLoad.show(ctx, mode, existingOnly)
             else draw_text(prefix .. label, 40, y, r, g, b, 255) end
             y = y + 52
         end
-        draw_text(page and "Enter · Esc · Backspace: Delete" or "[Up/Down] Select  [Enter] Confirm  [Esc] Cancel",
+        draw_text(page and caption("Enter 确认 · Esc 取消 · Backspace 删除","Enter · Esc · Backspace: Delete",
+            "Enter 決定 · Esc 戻る · Backspace 削除") or "[Up/Down] Select  [Enter] Confirm  [Esc] Cancel",
             20, vh - 30, 120, 120, 160, 255)
         coroutine.yield()
         if scope.token.cancelled then return end

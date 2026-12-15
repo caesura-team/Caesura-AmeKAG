@@ -58,7 +58,10 @@ function ChapterSelect.show(ctx)
     local function cleanup()
         if cleaned then return end
         cleaned = true
-        if bg then bg.visible, bg.texture = false, nil end
+        if bg then
+            bg.visible, bg.texture = false, nil
+            if ctx.ui_theme and layers.create_menu_layer then pcall(layers.remove_menu_layer,bg) end
+        end
         if texture then pcall(backend.destroy_texture, texture) end
         if ctx.input_focus == "chapter" then
             ctx.input_focus = previousFocus
@@ -77,13 +80,15 @@ function ChapterSelect.show(ctx)
     ctx.input_focus = "chapter"
     backend.set_input_focus("GAME")
 
-    bg = layers.ensure(ctx, "_chapter_bg", 190)
+    local create=ctx.ui_theme and layers.create_menu_layer or layers.ensure
+    bg = create(ctx, "_chapter_bg", 190)
     bg.visible = true
     local vw, vh = require("viewport").wh()  -- viewported from 1280x720
     bg.x, bg.y, bg.w, bg.h = 0, 0, vw, vh
     local page=ctx.ui_theme and require("kag.ui_theme").menu(ctx,math.min(12,#chapters))
     local draw=layers.queue_overlay_text or backend.render_text
-    texture = page and page.paint(solid,"panel") or solid(0, 0, 0, 210)
+    if page then texture=page.paint(solid,"panel")
+    else texture=solid(0,0,0,210) end
     bg.texture = texture
 
     local cursor, scroll, ITEMS = 1, 0, 12

@@ -12,6 +12,10 @@ export async function installUiTheme(lua, core) {
       if (typeof theme.title !== 'string' || !Number.isInteger(theme.scale) || theme.scale < 75 || theme.scale > 175) return
       if (![theme.music,theme.cg,theme.chapters].every(list =>
         Array.isArray(list) && list.length <= 256 && list.every(name => typeof name === 'string'))) return
+      if (theme.systemMenu !== undefined && typeof theme.systemMenu !== 'boolean') return
+      if (theme.opening !== undefined && typeof theme.opening !== 'boolean') return
+      if (theme.endings !== undefined && (!Array.isArray(theme.endings) || theme.endings.length > 256 ||
+          theme.endings.some(item => typeof item?.name !== 'string' || typeof item.scene !== 'string'))) return
       if (theme.options.some((item,i) => !item || typeof item.text !== 'string' || item.index !== i + 1 ||
         ![item.x,item.y,item.w,item.h].every(n => Number.isFinite(n) && n >= 0 && n <= 65536))) return
       if (![theme.panel, theme.foreground, theme.accent, theme.muted].every(color =>
@@ -22,11 +26,17 @@ export async function installUiTheme(lua, core) {
 }
 
 const labels = {
-  en: ['Title','Story','Settings','History','Save / Load','CG','Music','Chapters','Close','Cancel','Delete','Continue'],
-  zh: ['标题','开始游戏','设置','历史','存读档','鉴赏','音乐','章节','关闭','取消','删除','继续'],
-  ja: ['タイトル','最初から','設定','履歴','セーブ・ロード','鑑賞','音楽','章','閉じる','キャンセル','削除','続ける'],
+  en: ['Title','New game','Settings','History','Save / Load','CG','Music','Chapters','Close','Cancel','Delete','Continue',
+    'Quick menu','Endings','Back','Cannot load this slot. Choose another.','Load','Save Current','Refresh',
+    'Language','Auto','Text speed','Music','Effects','Voice','Reset','No saves yet','Resume'],
+  zh: ['标题','开始游戏','设置','历史','存读档','鉴赏','音乐','章节','关闭','取消','删除','继续',
+    '快捷菜单','结局回忆','返回','无法读取此存档，请另选。','读档','保存当前进度','刷新',
+    '语言','自动','文字速度','音乐','音效','语音','重置','暂无存档','继续阅读'],
+  ja: ['タイトル','最初から','設定','履歴','セーブ・ロード','鑑賞','音楽','章','閉じる','キャンセル','削除','続ける',
+    'クイックメニュー','回想','戻る','読み込めません。別のデータを選んでください。','ロード','現在の進行を保存','更新',
+    '言語','自動','文字速度','音楽','効果音','音声','リセット','セーブデータなし','ゲームに戻る'],
 }
-const surfaces = ['title','start','settings','history','saves','cg','music','chapters']
+const surfaces = ['title','start','settings','history','saves','cg','music','chapters','close','cancel','delete','continue','quick','endings']
 const sections = { settings:'.settings-bar', history:'.backlog-wrap', saves:'.saves-wrap' }
 const sheet = [
   '.story-theme {display:flex; flex-wrap:wrap; align-items:center; gap:.5em; padding:.7em; border-radius:.7em; margin:.6em auto;',
@@ -39,6 +49,11 @@ const sheet = [
   '.story-theme dialog {max-width:min(90vw,850px);max-height:82vh;overflow:auto;padding:1em;overflow-wrap:anywhere}',
   '.story-theme dialog::backdrop {background:rgb(0 0 0/.65)}',
   '.story-theme dialog[open] {display:grid;grid-template-columns:minmax(0,1fr);gap:.65em}',
+  '.story-theme dialog[data-theme-page=title] {width:min(80vw,28em)}',
+  '.story-theme dialog[data-theme-page=title] img {max-height:26vh;margin:auto}',
+  '.story-theme dialog button {min-height:2.4em;white-space:normal}',
+  '.story-theme dialog :is(.backlog-title,.slot-meta,.backlog-entry,.bl-line,.slot-num){color:inherit}',
+  '.story-theme dialog :is(.backlog-entry,.save-entry,.settings-bar){background:transparent}',
   '.story-theme dialog img,.story-theme dialog audio {max-width:100%;max-height:52vh}',
   '.story-theme [data-theme-choice-focus] {max-width:22em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--story-accent)}',
   '.story-theme .controls {display:flex;flex-wrap:wrap;gap:.8em}',
@@ -71,7 +86,7 @@ export function choiceSource(core) {
   }}
 }
 
-export function attachUiTheme(stage,core,choose,assets = []) {
+export function attachUiTheme(stage,core,choose,assets = [],player = {}) {
   const frame = stage?.parentElement, doc = stage?.ownerDocument
   if (frame?.id !== 'stage-frame' || !doc || typeof frame.before !== 'function') return
   const create = (tag,text) => {
@@ -83,7 +98,7 @@ export function attachUiTheme(stage,core,choose,assets = []) {
   const controls = create('nav')
   controls.className = 'story-theme'
   const touch = choiceSource(core)
-  let theme,words,focus,currentDialog,previousNode,pending = false,index = 0
+  let theme,words,focus,currentDialog,previousNode,pending = false,index = 0,finished = false
   const makeButton = (caption,handler,disabled=false) => {
     const button = create('button',caption)
     button.type = 'button'
@@ -97,28 +112,67 @@ export function attachUiTheme(stage,core,choose,assets = []) {
     if (!currentDialog) return
     const {dialog,restore,focusBefore} = currentDialog
     currentDialog = undefined
+    for (const media of dialog.querySelectorAll('audio')) {
+      if (!media.paused) media.pause()
+      media.removeAttribute('src')
+    }
     restore?.()
     if (dialog.open && typeof dialog.close === 'function') dialog.close()
     dialog.remove()
     focusBefore?.focus?.()
   }
   function action(name) {
-    const empty = ['cg','music','chapters'].includes(name) && !theme[name]?.length
-    const button = makeButton(words[surfaces.indexOf(name)],() => open(name),empty)
+    const empty = ['cg','music','chapters','endings'].includes(name) && !theme[name]?.length
+    const button = makeButton(words[surfaces.indexOf(name)],() => open(name,currentDialog?.name),empty)
     button.dataset.themeAction = name
     return button
   }
-  function open(name) {
+  function play(scene) {
     dismiss()
-    if (name === 'start') { doc.getElementById('run')?.click(); return }
+    finished=false
+    if (player.start) void player.start(scene)
+    else doc.getElementById('run')?.click()
+  }
+  function localize(dialog,name) {
+    const set = (id,caption) => {
+      const button=dialog.querySelector('#'+id)
+      if (button) button.textContent=caption
+    }
+    if (name === 'settings') {
+      for (const [i,label] of [...dialog.querySelectorAll('.settings-bar label')].entries()) {
+        if (i<6 && label.firstChild?.nodeType===3) label.firstChild.textContent=words[19+i]+' '
+      }
+      set('settings-reset',words[25])
+    } else if (name === 'saves') {
+      set('save-now',words[17])
+      set('refresh-slots',words[18])
+      for (const button of dialog.querySelectorAll('[data-load-slot]')) {
+        button.textContent=words[16]
+        if (button.nextElementSibling) button.nextElementSibling.textContent=words[10]
+      }
+      const none = dialog.querySelector('.save-entry .slot-meta:only-child')
+      if (none) none.textContent=words[26]
+    }
+    const count=dialog.querySelector('.backlog-title')
+    if (count?.firstChild?.nodeType===3) count.firstChild.textContent=words[surfaces.indexOf(name)]+' ('
+  }
+  function open(name,parent) {
+    dismiss()
+    words=language()
+    if (name === 'start') { play(); return }
     const dialog = create('dialog')
     dialog.dataset.themePage = name
-    const close = makeButton(words[8],dismiss)
+    const atStart = (theme.opening || finished) && name==='title'
+    const back=() => {
+      if (parent) open(parent)
+      else if (!atStart) dismiss()
+    }
+    const close = makeButton(parent ? words[14] : words[8],back)
     close.dataset.themeClose = ''
     const heading = create('strong',name === 'title' && theme.title ? theme.title : words[surfaces.indexOf(name)])
     dialog.setAttribute('aria-label',heading.textContent)
     dialog.append(heading)
-    currentDialog = {dialog,focusBefore:doc.activeElement}
+    currentDialog = {dialog,name,parent,focusBefore:doc.activeElement}
     if (sections[name]) {
       // Move the original controls, including their player-owned listeners
       // and slot IDs. There is exactly one settings and save state.
@@ -127,13 +181,41 @@ export function attachUiTheme(stage,core,choose,assets = []) {
         const mark = doc.createComment(name)
         host.before(mark)
         dialog.append(host)
-        currentDialog.restore = () => mark.replaceWith(host)
+        const save = host.querySelector('#save-now')
+        const wasDisabled=save?.disabled
+        if (save && (theme.opening || finished || theme.options.length)) save.disabled=true
+        currentDialog.restore = () => {
+          if (save) save.disabled=wasDisabled
+          mark.replaceWith(host)
+        }
+        localize(dialog,name)
       }
     } else if (name === 'title') {
       const image = resource(doc,theme.image,'cg')
       if (image) { const art = create('img'); art.src = image; art.alt = ''; dialog.append(art) }
-      dialog.append(makeButton(words[11],dismiss))
-      for (const key of ['start','saves','settings','cg','music','chapters']) dialog.append(action(key))
+      dialog.append(action('start'))
+      if (atStart) {
+        const latest=player.slots?.().sort((a,b) => b.savedAt-a.savedAt)[0]
+        const resume=makeButton(words[11],() => {
+          const live=player.slots().find(slot => slot.slot===latest.slot)
+          if (!live || JSON.stringify(live)!==JSON.stringify(latest)) { open('saves','title'); return }
+          doc.querySelector('[data-load-slot="'+latest.slot+'"]')?.click()
+        },!latest)
+        resume.dataset.themeAction='continue'
+        dialog.append(resume)
+      } else dialog.append(makeButton(words[27],dismiss))
+      for (const key of ['saves','settings','endings','cg','music','chapters']) dialog.append(action(key))
+    } else if (name === 'quick') {
+      dialog.append(makeButton(words[27],dismiss))
+      for (const key of ['history','saves','settings','endings','cg','music','chapters','title']) dialog.append(action(key))
+    } else if (name === 'endings') {
+      const options=[...(doc.getElementById('scene')?.options ?? [])]
+      for (const ending of theme.endings ?? []) {
+        const scene=options.find(o => o.value===ending.scene || 'assets/script/'+o.value===ending.scene)
+        dialog.append(makeButton(ending.name,() => {
+          if (scene?.isConnected) play(scene.value)
+        },!scene))
+      }
     } else if (name === 'chapters') {
       const select = doc.getElementById('scene')
       for (const option of select?.options ?? []) {
@@ -142,7 +224,7 @@ export function attachUiTheme(stage,core,choose,assets = []) {
         dialog.append(makeButton(option.textContent,() => {
           if (!option.isConnected || !available) return
           select.value = key
-          open('start')
+          play(key)
         },!available))
       }
     } else {
@@ -161,12 +243,14 @@ export function attachUiTheme(stage,core,choose,assets = []) {
         dialog.append(media)
       }
     }
-    dialog.append(close)
+    if (!atStart) dialog.append(close)
     controls.append(dialog)
-    dialog.addEventListener('cancel',event => { event.preventDefault(); dismiss() })
+    dialog.addEventListener('cancel',event => { event.preventDefault(); back() })
     if (typeof dialog.showModal === 'function') dialog.showModal()
     else dialog.setAttribute('open','')
-    close.focus()
+    const first=dialog.querySelector('button:not(:disabled)')
+    if (atStart || name==='quick') first?.focus()
+    else close.focus()
   }
   function highlight() {
     const selected = theme?.options[index]
@@ -179,9 +263,21 @@ export function attachUiTheme(stage,core,choose,assets = []) {
     }
   }
   function keydown(event) {
+    if (theme?.systemMenu && !currentDialog && !event.defaultPrevented && !event.repeat &&
+        !event.isComposing && !theme.opening && event.key==='Escape') {
+      event.preventDefault()
+      open('quick')
+      return
+    }
     if (!theme || theme !== core.uiTheme || !frame.isConnected || currentDialog || event.defaultPrevented || event.repeat ||
         event.altKey || event.metaKey || event.ctrlKey || event.target?.closest?.('input,select,button,a,textarea,[contenteditable]')) return
     const n = theme.options.length
+    if (theme.systemMenu && !n && !pending && !event.isComposing && event.key==='Enter') {
+      event.preventDefault()
+      pending=true
+      Promise.resolve(choose(null)).finally(() => { pending=false })
+      return
+    }
     if (!n || pending || !['ArrowUp','ArrowDown','Enter',' '].includes(event.key)) return
     event.preventDefault()
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -196,10 +292,38 @@ export function attachUiTheme(stage,core,choose,assets = []) {
   doc.addEventListener('keydown',keydown)
   return {
     touch,
+    get active() { return !!currentDialog },
+    finished() {
+      if (!core.uiTheme?.systemMenu) return
+      finished=true
+      this.sync()
+      open('title')
+    },
+    slotsChanged() {
+      if (currentDialog?.name==='saves') localize(currentDialog.dialog,'saves')
+    },
+    loaded(out) {
+      if (!currentDialog) return
+      if (!String(out).startsWith('ERR:')) { finished=false;dismiss();return }
+      const dialog=currentDialog.dialog
+      const error=dialog.querySelector('[role=alert]') ?? create('span')
+      error.setAttribute('role','alert')
+      error.textContent=words[15]
+      dialog.prepend(error)
+    },
     sync() {
       const next = core.uiTheme, translated = language()
       if (next !== theme || translated !== words) {
-        if (currentDialog && next) return
+        if (currentDialog && next) {
+          if (translated!==words) {
+            const {name,parent}=currentDialog
+            open(name,parent)
+            for (const button of controls.querySelectorAll(':scope > [data-theme-action]')) {
+              button.textContent=words[surfaces.indexOf(button.dataset.themeAction)]
+            }
+          }
+          return
+        }
         dismiss()
         theme = next; words = translated; index = 0
         controls.remove()
@@ -214,9 +338,12 @@ export function attachUiTheme(stage,core,choose,assets = []) {
         focus.dataset.themeChoiceFocus = ''
         focus.setAttribute('aria-live','polite')
         controls.replaceChildren(create('style',sheet),title,focus)
-        for (const name of ['title','settings','history','saves','cg','music','chapters']) controls.append(action(name))
+        const links=theme.systemMenu ? ['quick','title','settings','history','saves','endings','cg','music','chapters']
+          : ['title','settings','history','saves','cg','music','chapters']
+        for (const name of links) controls.append(action(name))
         frame.before(controls)
         highlight()
+        if (theme.opening) open('title')
       }
       const first = stage.querySelector?.('.caesura-choice')
       if (theme && first && first !== previousNode) { previousNode = first; highlight() }

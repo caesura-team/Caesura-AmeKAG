@@ -208,7 +208,7 @@ local function position(value, tokens)
 end
 
 -- Candidate contains only validated values and freshly loaded executable tokens.
-function M.prepare(state, safe_path, loader)
+function M.prepare(state, safe_path, loader, project_entry)
     if type(state) ~= "table" then error("Invalid saved state", 0) end
     local version = integer(state.schema_version == nil and 1 or state.schema_version, 1, "data schema")
     if version > M.LIVE2D_VERSION then error("Unsupported saved data schema", 0) end
@@ -241,11 +241,12 @@ function M.prepare(state, safe_path, loader)
     candidate.currentScene = state.scene_path
     local scene = prepared_scene(state.scene_path)
     candidate.tokens, candidate.labelMap = scene.tokens, M.copy(scene.labels or {})
-    -- The current chapter can supply an upgraded skin to an old save.
-    -- A cross-chapter resume uses the original declaration when needed.
-    if state.ui_theme_data or package.loaded["kag.ui_theme"] then
+    if project_entry or state.ui_theme_data or package.loaded["kag.ui_theme"] then
         local ui = require("kag.ui_theme")
-        ui.attach(candidate,ui.declaration(scene.tokens) or state.ui_theme_data)
+        ui.for_scene(candidate,project_entry,scene,prepared_scene,state.ui_theme_data)
+        if project_entry and state.ui_theme_data~=candidate.ui_theme_data then
+            candidate._page_skin_change=ui.page_change(state.ui_theme_data,candidate.ui_theme)
+        end
     end
     candidate._resume_index = position(state.token_index, scene.tokens)
     candidate._restoredWait=WaitState.prepare(state.wait_snapshot,
@@ -313,6 +314,7 @@ function M.apply_values(ctx, candidate)
     ctx.textbox_style=candidate.textbox_style -- nil also clears a reused host context
     ctx.ui_theme,ctx.ui_theme_data,ctx.ui_theme_issue = candidate.ui_theme,candidate.ui_theme_data,candidate.ui_theme_issue
     ctx._theme_dialog,ctx._theme_layout = nil,nil
+    ctx._theme_entry,ctx._page_skin_change=candidate._theme_entry,candidate._page_skin_change
     for key, value in pairs(candidate) do
         if key ~= "control" and key ~= "language" and key ~= "language_default" and key ~= "_locale" and key ~= "text_snapshot"
             and key ~= "_presentation" then ctx[key] = value end

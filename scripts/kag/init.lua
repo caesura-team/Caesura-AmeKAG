@@ -77,6 +77,10 @@ local pool       = require("pool")
 
 local i18n       = require("i18n")
 local settings   = require("settings")
+-- Native system pages can first open after the sandbox has disabled searchers.
+local title_ui   = require("title_menu")
+local slot_ui    = require("saveload_menu")
+local player_ui  = require("kag.player_menu")
 
 -- Legacy (backward compat) — removed from auto-load
 -- [R3-FIX] Legacy parser/conductor removed from auto-load. Use tokenizer + scheduler directly.

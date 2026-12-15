@@ -67,3 +67,17 @@ it('offers all system templates, locale preview and no stale write path', async 
   await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('已变化'))
   expect(propose).not.toHaveBeenCalled()
 })
+
+it('turns the system menu on explicitly, including the title and replay template', async () => {
+  const {propose} = await renderSkin()
+  const enable = screen.getByLabelText('启用标题和快捷菜单') as HTMLInputElement
+  expect(enable.checked).toBe(false)
+  fireEvent.click(enable)
+  input('页面模板','endings')
+  expect(screen.getByText('结局回忆',{selector:':not(option)'})).toBeTruthy()
+  expect(propose).not.toHaveBeenCalled()
+  click('预览源码修改')
+  await waitFor(() => expect(propose).toHaveBeenCalledTimes(1))
+  const [change] = propose.mock.calls[0][1]
+  expect(declaration(change.source + change.edits[0].text)!.theme.systemMenu).toBe(true)
+})

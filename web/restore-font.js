@@ -73,6 +73,12 @@ export function createFontRestore({core,fetchImpl=globalThis.fetch,assetUrl=path
       if (!value.active) return clear()
       const face=resource?.face,previous=activeResource?.face
       try {
+        // Let the first player in a document lend the decoded default face
+        // to its controls. Preserve private families for other live hosts.
+        if (face && face!==previous && value.path===DEFAULT_FONT.path &&
+            !Array.from(fontSet).some(other=>other!==previous && other.family==='CaesuraNoto')) {
+          face.family='CaesuraNoto'
+        }
         if (face) fontSet.add(face)
         if (previous && previous!==face) fontSet.delete(previous)
       } catch(error) {
