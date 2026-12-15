@@ -4,6 +4,8 @@
 
 基于已发布的 Engine v1.2.1，围绕“自己的首句 → 双结局短篇 → 独立玩家 → 第二位作者接手”规划下一阶段。先读[迭代总计划](2026-12-14-001-studio-production-roadmap.md)，按[任务表](2026-12-14-002-studio-delivery-backlog.md)选卡，使用[工程与验收手册](2026-12-14-003-studio-engineering-acceptance.md)核对证据。首段估算为 10 轮、20 个工作周。版本、排期和验收目标均待执行，外部条件单独列出。
 
+用[实时迭代控制台](../../tools/iteration_console/README.md)查看任务、依赖、排期和验收。Windows 可双击 [start.cmd](../../tools/iteration_console/start.cmd)。执行者和 Agent 接卡时在仓库根目录运行 `python -B tools/iteration_console/console.py show S01-1`，将编号换成实际任务。在开工、阶段交付、阻塞和复核时用页面或 `update` 记录进展、下一步和证据。进度保存在本机，Git 提交与 CI 结果单独展示。
+
 本提案承接 11 月作者流程与 12 月桌面工作台。下方按日期保存各轮事实，历史排期和状态以其记录时点为限。运行时可靠性、原生构建与发布约束继续适用。任何开发和发布均以当次授权为准。
 
 ## 已有实现与历史记录
