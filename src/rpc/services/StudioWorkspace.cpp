@@ -968,6 +968,11 @@ private:
                 // Recovery copies are part of the script inventory. Re-evaluate
                 // the fallback with the proposed file before publishing it.
                 const auto& expected = stringArgument(params, "expectedEntry");
+                // Native games also load a root entry.lua before the scene.
+                // Protect its portable spelling even on case-sensitive hosts.
+                if (asciiLower(path) == "entry.lua") {
+                    throw Failure("ENTRY_WOULD_CHANGE", "A copy cannot install a game bootstrap script.");
+                }
                 const auto explicitEntry = readManifest().entry;
                 documents.clear();
                 inventoryBytes = path.size() + 3;

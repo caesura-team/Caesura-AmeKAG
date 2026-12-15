@@ -137,6 +137,20 @@ class StudioWorkspaceTest(unittest.TestCase):
         self.assertEqual(copy["result"]["text"], self.text)
         self.assertEqual(info["result"]["entry"], "scenes/第二幕.ks")
 
+    def test_copy_must_not_install_a_game_boot_script(self):
+        for name in ("entry.lua", "ENTRY.LUA"):
+            with self.subTest(copy=name):
+                reply, = self.requests(("document.create", {
+                    "path": name, "text": "-- local copy\n", "expectedEntry": "scenes/第二幕.ks",
+                }))
+                self.assertEqual(reply.get("error", {}).get("code"), "ENTRY_WOULD_CHANGE", reply)
+                self.assertFalse((self.root / name).exists())
+        nested, normal = self.requests(
+            ("document.create", {"path": "scenes/entry.lua", "text": "-- copy", "expectedEntry": "scenes/第二幕.ks"}),
+            ("document.create", {"path": "entry.lua", "text": "-- explicitly requested"}))
+        self.assertEqual(nested["result"]["text"], "-- copy")
+        self.assertEqual(normal["result"]["text"], "-- explicitly requested")
+
     def test_unicode_workspace_and_typed_read_errors(self):
         info, doc, empty, missing, bad_encoding, outside = self.requests(
             ("workspace.info", {}),
