@@ -897,8 +897,10 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
                 return REAL_EXECUTE(report, name, argv, cwd, **kwargs)
             return PackageLaneTests.command(self, report, name, argv, cwd, **kwargs)
         work = base / 'outside-lane'
-        with mock.patch.object(lane, 'ROOT', repo), mock.patch.object(lane, '_source_identity', return_value=SOURCE), \
-             mock.patch.object(lane, '_execute', side_effect=boundary), mock.patch.object(os, 'environ', {**os.environ, 'NODE_OPTIONS': ''}):
+        # Only the command selected by the lane may reach the real Node packer.
+        with lane._environment({'CAESURA_LUA': str(base / 'unselected.lua'), 'NODE_OPTIONS': '--invalid-host-option'}), \
+             mock.patch.object(lane, 'ROOT', repo), mock.patch.object(lane, '_source_identity', return_value=SOURCE), \
+             mock.patch.object(lane, '_execute', side_effect=boundary), lane._environment({'NODE_OPTIONS': ''}):
             report = lane.run_web_lane(game=game, source_sha=SHA, work_dir=work,
                 node_executable=node, lua_executable=lua, browser_executable=Path(sys.executable).resolve())
         error_path = work / 'commands/web-package.stderr.log'
