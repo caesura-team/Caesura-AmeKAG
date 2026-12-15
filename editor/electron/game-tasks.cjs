@@ -1,4 +1,5 @@
-const { spawn } = require('node:child_process')
+const { execFile, spawn } = require('node:child_process')
+const runFile = require('node:util').promisify(execFile)
 const { createHash, randomUUID } = require('node:crypto')
 const fs = require('node:fs/promises')
 const { statSync } = require('node:fs')
@@ -518,6 +519,15 @@ class StudioGameTasks {
       'build', project.root, '--entry', project.entry, '--out', game,
       '--engine', this.#engine(), '--studio-preview',
     ], { signal })
+  }
+
+  async debugInputNames(project,signal) {
+    const script = path.join(this.engineRoot,'scripts','studio_preview_build.py')
+    const args = ['-I','-B','-X','utf8',script,'--input-names',project.root]
+    const { stdout } = await runFile(this.python,args,{
+      cwd:this.engineRoot,signal,windowsHide:true,timeout:30000,maxBuffer:4096,
+    })
+    return stdout.trim()
   }
 
   // Each debugger owns an unpublished build. Never import saves from the

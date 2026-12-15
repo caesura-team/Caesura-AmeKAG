@@ -17,12 +17,15 @@ function buildIdentity(run) {
   for (const [name,hash] of Object.entries(run.revisions).sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0)) {
     if (!safe(name) || !/^[a-f0-9]{64}$/.test(hash)) throw invalid()
     if (name.startsWith('assets/')) media.push([name,hash])
+    if (name.startsWith('scripts/') && name.endsWith('.lua')) source.push(['runtime',name,hash])
     if (!name.startsWith(prefix) || name === info.boot_script) continue
     const relative=name.slice(prefix.length)
     if (/\.(ks|lua)$/i.test(relative) || relative==='caesura.project.json') source.push([relative,hash])
-    if (relative.startsWith('assets/') || /\.(ks|lua)$/i.test(relative) || relative==='caesura.project.json') root.push([relative,hash])
+    else if (!relative.startsWith('assets/')) media.push(['project',relative,hash])
+    root.push([relative,hash])
   }
-  return {root,scriptSha256:digest(source),resourceSha256:digest(media),engineSha256:run.revisions[info.engine_binary]}
+  return {root,names:digest(root.map(([name])=>name).sort()),
+    scriptSha256:digest(source),resourceSha256:digest(media),engineSha256:run.revisions[info.engine_binary]}
 }
 
 async function verifySource(run) {
@@ -47,11 +50,19 @@ async function verifySource(run) {
         for await (const bytes of handle.createReadStream({autoClose:false})) hash.update(bytes)
         const after=await fs.lstat(filename,{bigint:true})
         if (hash.digest('hex')!==wanted || after.ino!==stat.ino || after.mtimeNs!==stat.mtimeNs ||
-            after.dev!==stat.dev || !after.isFile()) throw changed()
+            after.dev!==stat.dev || after.nlink!==1n || !after.isFile() ||
+            path.relative(filename,await fs.realpath(filename))) throw changed()
       } finally { await handle.close() }
     }
   }
-  try { await Promise.all(Array.from({length:3},worker)) } catch { throw changed() }
+  try {
+    await Promise.all(Array.from({length:3},worker))
+    run.ensure()
+    // A new file can shadow an engine asset or make a dynamic reference
+    // resolvable. Recheck the complete input set, including these additions.
+    const names = await run.owner.tasks().debugInputNames(run.project,run.core.cancel.signal)
+    if (names !== run.identity.names) throw changed()
+  } catch { throw changed() }
   run.ensure()
   await run.owner.projects.activeDirectory(run.sessionId)
 }

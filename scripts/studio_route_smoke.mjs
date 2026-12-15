@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, readdir, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile, copyFile, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -101,6 +101,18 @@ try {
   await writeFile(image,Buffer.concat([saved,Buffer.from('changed')]))
   await assert.rejects(ask('rewindChoice',{choiceId:left.choiceId}),{code:'STALE_SOURCE'})
   await writeFile(image,saved)
+  const extra = path.join(root,'assets/fg/新增.png')
+  await writeFile(extra,saved,{flag:'wx'})
+  for (const request of ['failureRoute','stepBack','reverseContinue','rewindChoice']) {
+    await assert.rejects(ask(request,{choiceId:left.choiceId}),{code:'STALE_SOURCE'})
+    assert.equal((await ask('stack'))[0].line,11,'rejecting a changed file set must keep the same pause')
+  }
+  await unlink(extra)
+  await unlink(image)
+  await assert.rejects(ask('failureRoute'),{code:'STALE_SOURCE'})
+  await writeFile(image,saved,{flag:'wx'})
+  await writeFile(path.join(root,'assets','.DS_Store'),'local Finder file',{flag:'wx'})
+  assert.equal((await ask('failureRoute')).resourceSha256,left.resourceSha256)
   await ask('rewindChoice',{choiceId:left.choiceId})
   const restored = audit.restored = await stop(3)
   assert.equal(restored.current.state['f.branch'],'0')

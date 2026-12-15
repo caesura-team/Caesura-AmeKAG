@@ -14,6 +14,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import caesura_build as build  # noqa: E402
 import studio_export as export  # noqa: E402
+from studio_preview_build import input_names  # noqa: E402
 
 
 def exercise(root, fault):
@@ -77,6 +78,23 @@ class StudioExportStageTests(unittest.TestCase):
         for name in ("first", "second"):
             (self.root / name).write_bytes(b"new")
             (self.output / name).write_bytes(b"previous")
+
+    def test_debug_input_set_matches_the_native_copy_including_utf16_order_and_new_media(self):
+        root = self.root / "project"
+        assets = root / "assets"
+        assets.mkdir()
+        for name in (".DS_Store", "signing.jks", "月.png", "\ue001.png", "🌙.png"):
+            (assets / name).write_bytes(b"sample")
+        ordered = ["assets/月.png", "assets/🌙.png", "assets/\ue001.png", "story.ks"]
+        self.assertEqual(set(ordered), set(build._output_tree(root, player=True)["files"]))
+        before = input_names(root)
+        encoded = json.dumps(ordered, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.assertEqual(before, hashlib.sha256(encoded).hexdigest())
+        (assets / "月.png").rename(assets / "灯.png")
+        self.assertNotEqual(input_names(root), before)
+        os.link(assets / "灯.png", assets / "影.png")
+        with self.assertRaises(build.BuildError):
+            input_names(root)
 
     def probe(self, fault, returncode=0):
         result = subprocess.run(
