@@ -198,6 +198,22 @@ class RouteExplorer(unittest.TestCase):
         self.assertEqual(gated["results"][0]["reason"], "media")
         self.assertNotIn("end", {n["cmd"] for n in gated["nodes"]})
 
+    def test_static_gallery_markers_are_reported_without_running_unlocks_or_skipping_barriers(self):
+        tags = ('[unlock type=cg id="assets/bg/港.png"][unlock type=music id="assets/bgm/tide.wav"]'
+                '[ending id=low_tide name="潮落"]')
+        row, = self.report(tags + "[save slot=1][end]")["results"]
+        self.assertEqual((row["status"], row["reason"]), ("barrier", "storage"))
+        report = self.report(tags + "[end]")
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual([n["cmd"] for n in report["nodes"] if n.get("presentation")],
+                         ["unlock", "unlock", "ending"])
+        self.verify(tags + "[end]", report["results"][0])
+        for untrusted in ('[unlock type=steam id=123]', '[unlock type=cg id="&f.name"]',
+                          '[ending id="%ending%"]', '[unlock id=abc cond="false"]', '[ending]'):
+            result = self.report(untrusted + "[end]")
+            self.assertNotIn("end", {n["cmd"] for n in result["nodes"]})
+            self.assertIn(result["results"][0]["status"], ("barrier", "unknown"))
+
     def test_menu_cycles_are_local_and_do_not_swallow_an_exit(self):
         ks = '*again\n[select][sel target=*again text=Again][sel target=*done text=Done][endselect]\n*done\n[end]'
         report = self.report(ks)

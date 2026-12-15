@@ -68,7 +68,7 @@ function Steps({report,row,navigate,disabled}:DetailProps) {
       className="routes-line" title={item.path} onClick={()=>navigate(item)}>
       {tip && <code>{tip}</code>}
       <span>{basename(item.path)} · 第 {item.line} 行</span>
-      {item.presentation && <em>未核对音画</em>}
+      {item.presentation && <em>{item.cmd==='unlock'||item.cmd==='ending' ? '仅记录位置，未写入解锁' : '未核对音画'}</em>}
       <code>[{item.cmd}]</code>
     </button>)}
     {rows.length>size && <div className="routes-pages">
