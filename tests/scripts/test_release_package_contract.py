@@ -79,6 +79,29 @@ class ReleasePackageContract(unittest.TestCase):
         self.assertTrue(report["input_stable"])
         self.assertEqual(pv.verify_stable(report)["status"], "STABLE")
 
+    def test_compressed_tar_materializes_regular_files_in_stream_order(self):
+        source = self.root / "workbench.tar.gz"
+        files = {"lib/z.js": b"last", "a/b.txt": b"first", "lib/m.js": b"middle"}
+        with tarfile.open(source, "w:gz") as archive:
+            for name, data in files.items():
+                item = tarfile.TarInfo(name)
+                item.size = len(data)
+                archive.addfile(item, io.BytesIO(data))
+        offsets = []
+        extract = tarfile.TarFile.extractfile
+
+        def observe(archive, member):
+            offsets.append(member.offset_data)
+            return extract(archive, member)
+
+        with mock.patch.object(tarfile.TarFile, "extractfile", observe):
+            report = self.prepare(source)
+        self.assertEqual(len(offsets), len(files))
+        self.assertEqual(offsets, sorted(offsets), "gzip would re-decode the prefix on each backward seek")
+        for name, data in files.items():
+            self.assertEqual((Path(report["package_path"]) / name).read_bytes(), data)
+        self.assertEqual(pv.verify_stable(report)["status"], "STABLE")
+
     def test_required_external_identity_and_changed_archive_bytes(self):
         source = self.archive()
         expected = self.digest(source)
