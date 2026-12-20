@@ -323,21 +323,25 @@ public:
 
     Handle openFile(const fs::path& leaf, bool sharedWrite = true) const {
 #if defined(_WIN32)
-        const auto path = m_path / leaf;
-        const auto sharing = FILE_SHARE_READ | (sharedWrite ? FILE_SHARE_WRITE : 0);
-        Handle file(CreateFileW(path.c_str(), GENERIC_READ, sharing,
-                                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (!file) openFailed();
-        if ((attributes(file) & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
-            GetFileType(file.get()) != FILE_TYPE_DISK) badPath();
-        rejectTransactionAlias(path);
+        return openWindowsFile(leaf, GENERIC_READ, FILE_SHARE_READ | (sharedWrite ? FILE_SHARE_WRITE : 0));
 #else
         static_cast<void>(sharedWrite);
         Handle file(::openat(descriptor(), leaf.c_str(),
                              O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
         if (!file) openFailed();
-#endif
         return file;
+#endif
+    }
+
+    Handle openForReplace(const fs::path& leaf) const {
+#if defined(_WIN32)
+        // Readers denying delete can outlive the revision read but release
+        // just before MoveFileEx. Wait for them first, then keep writers and
+        // renames out while validating the exact handle we acquired.
+        return openWindowsFile(leaf, GENERIC_READ | DELETE, FILE_SHARE_READ);
+#else
+        return openFile(leaf);
+#endif
     }
 
     Handle createTemporary(const fs::path& leaf) const {
@@ -469,19 +473,18 @@ public:
         throw Failure("WRITE_FAILED", "Keep the .caesura-studio- recovery files and check the destination.");
     }
 
-    ReplaceResult replace(const fs::path& staged, const fs::path& destination) const {
+    ReplaceResult replace(const fs::path& staged, const fs::path& destination, Handle& checked) const {
 #if defined(_WIN32)
         const auto source = m_path / staged;
         const auto target = m_path / destination;
+        // MoveFileEx requires that even our own destination handle be closed.
+        if (!checked.close()) return ReplaceResult::Failed;
         if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             return ReplaceResult::Published;
         }
-        const DWORD error = GetLastError();
-        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED) {
-            return ReplaceResult::Busy;
-        }
-        return ReplaceResult::Failed;
+        return replacementBusy(GetLastError()) ? ReplaceResult::Busy : ReplaceResult::Failed;
 #else
+        static_cast<void>(checked);
         const auto parent = descriptor();
         return ::renameat(parent, staged.c_str(), parent, destination.c_str()) == 0
             ? ReplaceResult::Published : ReplaceResult::Failed;
@@ -534,6 +537,24 @@ public:
 
 private:
 #if defined(_WIN32)
+    static bool replacementBusy(DWORD error) {
+        return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED;
+    }
+
+    Handle openWindowsFile(const fs::path& leaf, DWORD access, DWORD sharing) const {
+        const auto path = m_path / leaf;
+        Handle file(CreateFileW(path.c_str(), access, sharing,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!file) {
+            if ((access & DELETE) && replacementBusy(GetLastError())) return file;
+            openFailed();
+        }
+        if ((attributes(file) & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+            GetFileType(file.get()) != FILE_TYPE_DISK) badPath();
+        rejectTransactionAlias(path);
+        return file;
+    }
+
     void openDirectory(const fs::path& path, bool forCreation = false) {
         // Attribute-only access does not enforce deny-delete sharing on a
         // Windows directory. Keep the path fixed until publication completes.
@@ -669,8 +690,7 @@ struct Document {
     FileInfo info;
 };
 
-Document readFile(const Directory& folder, const fs::path& leaf) {
-    const auto file = folder.openFile(leaf);
+Document readFile(const Handle& file) {
     Document document;
     document.info = fileInfo(file);
     if (document.info.size > MaxDocumentBytes) {
@@ -684,6 +704,10 @@ Document readFile(const Directory& folder, const fs::path& leaf) {
         document.text.append(chunk, bytes);
     }
     return document;
+}
+
+Document readFile(const Directory& folder, const fs::path& leaf) {
+    return readFile(folder.openFile(leaf));
 }
 
 std::string hex(std::span<const uint8_t> bytes) {
@@ -758,9 +782,9 @@ public:
         return true;
     }
 
-    ReplaceResult publish(const fs::path& destination) {
+    ReplaceResult publish(const fs::path& destination, Handle& checked) {
         if (!m_owned) return ReplaceResult::Failed;
-        const auto result = m_folder.replace(m_leaf, destination);
+        const auto result = m_folder.replace(m_leaf, destination, checked);
         if (result == ReplaceResult::Published) m_owned = false;
         return result;
     }
@@ -1404,9 +1428,11 @@ private:
             if (!staged.append(text) || !staged.finish(current.info.permissions)) {
                 throw Failure("WRITE_FAILED", "The staged document could not be written.");
             }
-            checkRevision(readFile(folder, leaf));
+            auto target = folder.openForReplace(leaf);
+            if (!target) return ReplaceResult::Busy;
+            checkRevision(readFile(target));
             requireWritable(&folder, relative.parent_path());
-            return staged.publish(leaf);
+            return staged.publish(leaf, target);
         };
         auto outcome = publish();
 #if defined(_WIN32)

@@ -53,7 +53,18 @@ class StudioWorkspaceTest(unittest.TestCase):
             self.assertEqual(saved.get("result", {}).get("revision"), digest(params["text"]), saved)
             self.assertEqual(self.story.read_bytes(), params["text"].encode("utf-8"))
             return
+        self.check_windows_reader(params, self.text, ("none", "external", "transaction"))
 
+    if os.name == "nt":
+        def test_reader_closing_during_large_revision_check_cannot_lose_an_edit(self):
+            # A large on-disk revision widens the window between the final
+            # read and publication. Keep the replacement small and constant.
+            original = ";" + "a" * 1799999
+            params = {"path": "scenes/第二幕.ks", "text": "working edit",
+                      "expectedRevision": digest(original)}
+            self.check_windows_reader(params, original, ("external",))
+
+    def check_windows_reader(self, params, original, competitors):
         import ctypes
         from ctypes import wintypes
         import time
@@ -69,9 +80,9 @@ class StudioWorkspaceTest(unittest.TestCase):
         close.argtypes = (wintypes.HANDLE,)
         close.restype = wintypes.BOOL
 
-        for competing in ("none", "external", "transaction"):
+        for competing in competitors:
             with self.subTest(competing=competing), ThreadPoolExecutor(max_workers=1) as pool:
-                self.story.write_bytes(self.text.encode("utf-8"))
+                self.story.write_bytes(original.encode("utf-8"))
                 # Wait for the actual staging path, not a guess about engine startup time.
                 notice = change(str(self.story.parent), False, 1)
                 self.assertNotIn(notice, (None, ctypes.c_void_p(-1).value))
@@ -89,7 +100,7 @@ class StudioWorkspaceTest(unittest.TestCase):
                     close(notice)
                 if competing == "transaction":
                     self.assertEqual(reply.get("error", {}).get("code"), "TEXT_RECOVERY_REQUIRED", reply)
-                    self.assertEqual(self.story.read_bytes(), self.text.encode("utf-8"))
+                    self.assertEqual(self.story.read_bytes(), original.encode("utf-8"))
                 elif competing == "external":
                     self.assertEqual(reply.get("error", {}).get("code"), "REVISION_CONFLICT", reply)
                     self.assertEqual(self.story.read_bytes(), b"external revision")
