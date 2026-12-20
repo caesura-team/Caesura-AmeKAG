@@ -328,7 +328,13 @@ LUALIB_API int luaL_fileresult (lua_State *L, int stat, const char *fname) {
 
 
 LUALIB_API int luaL_execresult (lua_State *L, int stat) {
+#if defined(LUA_USE_POSIX)
+  /* POSIX system/pclose return -1 for a host error. A valid wait status
+     may leave errno set by a successful libc fallback (e.g. ENOSYS). */
+  if (stat == -1 && errno != 0)
+#else
   if (stat != 0 && errno != 0)  /* error with an 'errno'? */
+#endif
     return luaL_fileresult(L, 0, NULL);
   else {
     const char *what = "exit";  /* type of termination */
