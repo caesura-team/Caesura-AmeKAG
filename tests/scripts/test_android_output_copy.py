@@ -39,6 +39,10 @@ class AndroidOutputCopyTests(unittest.TestCase):
             temporary = tempfile.TemporaryDirectory(prefix='caesura output copy ')
             self.addCleanup(temporary.cleanup)
             attempt = Path(temporary.name)
+        # Runners can spell their temp root via /var or an 8.3 Windows alias.
+        # Resolve only the fixture's own parent, before creating source and
+        # build trees. Project redirects must still reach the CMake guard.
+        attempt = attempt.resolve(strict=True)
         source = attempt / 'source'
         source.mkdir()
         (source / 'cmake').mkdir()
