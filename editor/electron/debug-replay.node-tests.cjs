@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const {createHash} = require('node:crypto')
-const {mkdtemp, writeFile, link, rm} = require('node:fs/promises')
+const {mkdtemp, realpath, writeFile, link, rm} = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const {minimalRoute} = require('./debug-route.cjs')
@@ -51,7 +51,7 @@ test('even a recomputed checksum cannot authorize malformed requests or non-loca
 })
 
 test('the native picker accepts only a bounded, intact regular JSON file',async t=>{
-  const dir=await mkdtemp(path.join(os.tmpdir(),'caesura-replay-'))
+  const dir=await mkdtemp(path.join(await realpath(os.tmpdir()),'caesura-replay-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
   const file=path.join(dir,'路线.json')
   const receipt=minimalRoute(sample())

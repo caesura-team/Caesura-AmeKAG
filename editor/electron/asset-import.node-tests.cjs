@@ -16,7 +16,7 @@ const inspected = { ...media, existingRevision: '1'.repeat(64), sourceRevision: 
 const real = { sessionId: 'a', projectId: '4'.repeat(64), name: '月台' }
 
 async function fixture(t, options = {}) {
-  const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'Studio import '))
+  const userData = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'Studio import '))
   t.after(() => fs.rm(userData, { recursive: true, force: true }))
   const refs = { oldPath: media.path, passed: true, revision: '5'.repeat(64), issues: [],
     unproven: [], references: [{ path: 'story.ks', line: 4, column: 16, command: 'bg' }] }
