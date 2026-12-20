@@ -1106,7 +1106,17 @@ function compiler.writeCache(tokens, cachePath)
     return wrote and result~=nil and closed and close_result~=nil
 end
 
-function compiler.readCache(cachePath)
+-- deserialize validates the current command contracts before copying the
+-- stream. A scene loader also needs a pristine snapshot for later loads.
+-- Neither caller may own or mutate the private disk-cache entry itself.
+local function restore_cache(data, with_template)
+    local tokens, reason = compiler.deserialize(data)
+    if not tokens then return nil, reason end
+    if with_template then return tokens, copy_serialized(data, {}) end
+    return tokens
+end
+
+function compiler.readCache(cachePath, with_template)
     local opened,f = pcall(io.open,cachePath, "rb")
     if not opened then return nil end
     if not f then return nil end
@@ -1115,13 +1125,13 @@ function compiler.readCache(cachePath)
     if not read or type(text)~='string' or #text==0 then return nil end
     local cached = read_cache[cachePath]
     if cached and cached.text==text then
-        return compiler.deserialize(cached.data)
+        return restore_cache(cached.data, with_template)
     end
     local chunk, err = load(text, "=ksc", "t", {})
     if not chunk then return nil end
     local ok2, data = pcall(chunk)
     if not ok2 or type(data) ~= "table" then return nil end
-    local tokens = compiler.deserialize(data)
+    local tokens, template = restore_cache(data, with_template)
     if not tokens then return nil end
     local n = 0
     for _ in pairs(read_cache) do n = n + 1 end
@@ -1131,6 +1141,7 @@ function compiler.readCache(cachePath)
         for j = 1, math.floor(#keys / 2) do read_cache[keys[j]] = nil end
     end
     read_cache[cachePath] = { text = text, data = data }
+    if with_template then return tokens, template end
     return tokens
 end
 
