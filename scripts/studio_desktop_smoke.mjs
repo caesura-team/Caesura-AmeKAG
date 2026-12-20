@@ -697,6 +697,7 @@ if (modes.includes('--canvas')) {
     await call('Page.bringToFront')
     await call('Emulation.setFocusEmulationEnabled', { enabled: true })
     const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+    await until(() => evaluate(`(${button('查看引擎画面')})?.disabled === false`), 'the engine frame command to become available')
     await evaluate(`(${button('查看引擎画面')}).click()`)
     const point = await until(() => evaluate(`(() => {
       const marker = document.querySelector('.studio-frame-anchor[data-editable=true][aria-label="移动 Aina · 图层 0"]')

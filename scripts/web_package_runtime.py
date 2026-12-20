@@ -458,7 +458,9 @@ class _Service:
 def start_package_server(package_root, scenario_dir, env, *, prefix='/', port=0):
     directory = Path(scenario_dir)
     ready = directory / 'server-ready.json'
-    argv = [sys.executable, '-I', '-S', str(Path(__file__).resolve()), '--serve',
+    # Isolated Python ignores PYTHONDONTWRITEBYTECODE. A cache beside the
+    # bundled scripts would invalidate Studio's verified tool inventory.
+    argv = [sys.executable, '-I', '-B', '-S', str(Path(__file__).resolve()), '--serve',
             '--package-root', str(Path(package_root).resolve(strict=True)), '--ready', str(ready),
             '--prefix', prefix, '--port', str(port)]
     command = _OwnedCommand(argv, directory, env, directory / 'server', timeout=300)

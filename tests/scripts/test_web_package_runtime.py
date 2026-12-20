@@ -52,6 +52,19 @@ class WebPackageRuntimeTests(unittest.TestCase):
         self.addCleanup(service.stop)
         return service
 
+    def test_packaged_server_keeps_the_verified_studio_scripts_bytecode_free(self):
+        scripts = self.root / 'author tools'
+        scripts.mkdir()
+        for name in ('web_package_runtime.py', 'package_runtime.py', 'package_verification.py'):
+            shutil.copyfile(ROOT / 'scripts' / name, scripts / name)
+        before = inspect_inventory(scripts)
+        # Isolated children ignore PYTHONDONTWRITEBYTECODE even if the test
+        # process was started with -B. Check a real import in a clean tree.
+        with mock.patch.object(runtime, '__file__', str(scripts / 'web_package_runtime.py')):
+            service = self.server()
+            self.assertEqual(self.get(service, '/')[0], 200)
+        self.assertEqual(inspect_inventory(scripts), before)
+
     def get(self, service, path):
         with self.opener.open(f'http://127.0.0.1:{service.port}{path}', timeout=4) as response:
             return response.status, response.headers, response.read()
@@ -108,7 +121,7 @@ class WebPackageRuntimeTests(unittest.TestCase):
             'runtime.main()\n', encoding='utf-8')
         def owned_child(argv, *args, **kwargs):
             argv = list(argv)
-            argv[3] = str(wrapper)
+            argv[argv.index('--serve') - 1] = str(wrapper)
             return _OwnedCommand(argv, *args, **kwargs)
         scenario = self.root / 'blocked-startup'
         scenario.mkdir()

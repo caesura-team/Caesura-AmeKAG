@@ -746,7 +746,7 @@ def run_runtime_command(argv: Sequence[str], cwd: str | Path, env: Mapping[str, 
         on_work_exit(WorkProcessExit(identity, completed["actual_exit_code"]))
 
     try:
-        launch = [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+        launch = [sys.executable, "-I", "-B", "-S", str(Path(__file__).resolve()),
                   "--runtime-launcher", str(request_file)]
         options = {"on_process_exit": launcher_exited} if on_work_exit is not None else {}
         report["launcher_exit_code"] = run_owned_command(launch, cwd_path, stdout, stderr, timeout,
