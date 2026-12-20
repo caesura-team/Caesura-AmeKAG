@@ -689,6 +689,9 @@ if (Object.hasOwn(projectDocument, 'gameId')) {
   if (typeof version !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(version)) fail('Invalid game version')
   identityTags = [['id', gameId], ['name', name], ['version', version]]
     .map(([key, value]) => '<meta name="caesura-game-' + key + '" content="' + htmlEscape(value) + '">\n').join('')
+  if (['en','zh','zh-TW','ja'].includes(projectDocument.language)) {
+    identityTags += '<meta name="caesura-game-language" content="' + projectDocument.language + '">\n'
+  }
 }
 const declarationJson = JSON.stringify(projectDocument.capabilities || {}).replace(/</g, '\\u003c')
 const declarationScript = '<script>self.__CAESURA_PROJECT_CAPABILITIES__=' + declarationJson + ';</' + 'script>'

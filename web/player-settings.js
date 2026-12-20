@@ -129,8 +129,15 @@ export function createPlayerSettings(opts = {}) {
   }
   const key = opts.storageKey ?? (gameStoragePrefix(opts.gameId) + 'player-settings')
   const storage = opts.storage ?? defaultStorage()
+  function initialSettings() {
+    const initial = defaultSettings()
+    if (opts.gameId && ['en', 'zh', 'zh-TW', 'ja'].includes(opts.defaultLanguage)) {
+      initial.language = opts.defaultLanguage
+    }
+    return initial
+  }
   // current state (always valid — sanitized on every write/load)
-  let state = defaultSettings()
+  let state = initialSettings()
   const listeners = new Set()
 
   const notify = (field, value, prev) => {
@@ -171,10 +178,11 @@ export function createPlayerSettings(opts = {}) {
     },
     load() {
       const raw = storage.get(key)
-      if (!raw) { state = defaultSettings(); return this.getAll() }
+      if (!raw) { state = initialSettings(); return this.getAll() }
       let parsed = null
       try { parsed = JSON.parse(raw) } catch { /* corrupt payload -> defaults */ }
       state = sanitizeSettings(parsed)
+      if (typeof parsed?.language !== 'string') state.language = initialSettings().language
       return this.getAll()
     },
     save() { persist(); return true },
@@ -185,7 +193,7 @@ export function createPlayerSettings(opts = {}) {
     unsubscribe(fn) { listeners.delete(fn) },
     reset() {
       const prev = state
-      state = defaultSettings()
+      state = initialSettings()
       notify('*', this.getAll(), prev)
       return this.getAll()
     },

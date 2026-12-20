@@ -924,6 +924,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         ? bundle.entry : sceneKey
       return drive(this, 'bundle', sceneKey, {...opts,projectEntry:entry}, opts.sceneSources ?? {}, bundle.scenes)
     },
+    get isDriving() { return driving },
     get isWaitingForAudio() { return audioWaiting && !disposed },
     /** Advance only an existing audio wait, without a click or a new session. */
     async tickAudio() {

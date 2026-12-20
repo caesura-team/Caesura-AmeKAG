@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Caesura Web Player</title>
+  <link rel="stylesheet" href="./player-shell.css" />
   <!-- The same local fetch supplies the shell and the story's default
        FontFace. Do not also create a CSS face backed by a second URL load. -->
   <link rel="preload" as="fetch" href="assets/fonts/NotoSansCJKsc-Regular.otf" crossorigin="anonymous" />
@@ -183,12 +184,13 @@
   <div class="saves-wrap">
     <div class="backlog-title">Save Slots (<span id="saves-count">0</span>)</div>
     <div class="saves-actions">
-      <input id="save-slot" type="number" min="0" max="99" value="1" />
+      <input id="save-slot" type="number" min="0" max="99" value="1" aria-label="Save slot" />
       <button id="save-now">💾 Save Current</button>
       <button id="refresh-slots">⟳ Refresh</button>
       <button id="legacy-review" type="button" aria-expanded="false" aria-controls="legacy-panel" hidden>Import old data…</button>
       <span id="saves-storage" class="slot-storage"></span>
     </div>
+    <div id="save-result" role="status" aria-live="polite"></div>
     <section id="legacy-panel" aria-label="Import old saves and settings" hidden>
       <p>These older saves and settings have no game ID. Check that the selected item belongs to
         <strong id="legacy-target"></strong>.</p>

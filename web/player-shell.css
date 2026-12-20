@@ -1,0 +1,148 @@
+/* Standalone games keep their original controls and event handlers. Only
+   authored system menus take over the viewport and move panels into dialogs. */
+body.game-player :is(#log, #scene, #run, #status), body.game-player > .status-line { display:none }
+body.story-player { background:#080e15; min-height:100dvh; margin:0 }
+body.story-player > :is(.controls, .endings-wrap, .backlog-wrap, .saves-wrap) { display:none }
+body.story-player #stage-frame {
+  position:fixed;
+  inset:0;
+  margin:auto;
+  width:min(100vw, 177.77778dvh);
+  max-width:none;
+  max-height:100dvh;
+}
+body.story-player .story-theme {
+  position:fixed;
+  z-index:100;
+  top:max(12px, env(safe-area-inset-top));
+  right:max(16px, env(safe-area-inset-right));
+  margin:0;
+  padding:0;
+  background:none;
+  font-family:'CaesuraNoto',system-ui,sans-serif;
+}
+body.story-player .story-theme > :is(strong,button:not([data-theme-action=quick])) { display:none }
+body.story-player .story-theme > [data-theme-choice-focus] {
+  position:absolute;
+  clip-path:inset(50%);
+  width:1px;
+  height:1px;
+  overflow:hidden;
+}
+body.story-player .story-theme > [data-theme-action=quick] {
+  font-size:14px;
+  padding:.57em 1em;
+  background:color-mix(in srgb,var(--story-panel) 84%,transparent);
+  border-color:color-mix(in srgb,var(--story-text) 35%,transparent);
+  backdrop-filter:blur(10px);
+}
+body.story-player .story-theme button:enabled { cursor:pointer }
+body.story-player .story-theme dialog {
+  box-sizing:border-box;
+  max-width:min(94vw, 54rem);
+  max-height:88dvh;
+  padding:clamp(14px, 3vw, 28px);
+  border-color:color-mix(in srgb,var(--story-text) 24%,transparent);
+  border-radius:14px;
+  box-shadow:0 1rem 5rem #0006;
+}
+body.story-player .story-theme dialog::backdrop { background:#020812a8; backdrop-filter:blur(7px) }
+body.story-player .story-theme dialog[open][data-theme-page=title] {
+  position:fixed;
+  isolation:isolate;
+  inset:0;
+  box-sizing:border-box;
+  width:100%;
+  max-width:none;
+  height:100dvh;
+  max-height:none;
+  margin:0;
+  padding:clamp(28px, 9dvh, 112px) 8vw;
+  border:0;
+  border-radius:0;
+  grid-template-columns:minmax(0, min(27em, 78vw));
+  align-content:safe center;
+  justify-items:start;
+  gap:clamp(1px,.4dvh,6px);
+  background:var(--story-panel);
+}
+body.story-player .story-theme dialog[data-theme-page=title] img {
+  position:fixed;
+  z-index:-2;
+  inset:0;
+  height:100%;
+  width:100%;
+  max-height:none;
+  object-fit:cover;
+  pointer-events:none;
+}
+body.story-player .story-theme dialog[data-theme-page=title]::before {
+  content:"";
+  position:fixed;
+  z-index:-1;
+  inset:0;
+  background:linear-gradient(90deg,
+    color-mix(in srgb,var(--story-panel) 96%,transparent),
+    color-mix(in srgb,var(--story-panel) 78%,transparent) 23%, transparent 76%);
+  pointer-events:none;
+}
+body.story-player .story-theme [data-theme-page=title] strong {
+  display:block;
+  font-size:clamp(2rem,min(5.6vw,8.5dvh),5em);
+  line-height:1.24;
+  letter-spacing:.055em;
+  max-width:min(78vw,14em);
+  margin:0 0 clamp(12px,4.5dvh,64px);
+}
+body.story-player .story-theme [data-theme-page=title] button {
+  min-width:9em;
+  min-height:2.25em;
+  padding:.34em .6em;
+  margin-left:-.6em;
+  font-size:clamp(1em,2.25dvh,1.4em);
+  text-align:start;
+  letter-spacing:.04em;
+  border-color:transparent;
+  background:none;
+  border-radius:6px;
+}
+body.story-player .story-theme [data-theme-page=title] button:enabled:is(:hover,:focus-visible) {
+  background:color-mix(in srgb,var(--story-accent) 12%,transparent);
+  outline:none;
+  box-shadow:inset 3px 0 var(--story-accent);
+}
+body.story-player .story-theme dialog .settings-bar { max-width:34em; display:grid; gap:1em; padding:1em 0 }
+body.story-player .story-theme dialog .settings-bar label {
+  display:flex; justify-content:space-between; align-items:center; gap:1em; margin:0; color:inherit
+}
+body.story-player .story-theme dialog :is(select,input) { font:inherit; accent-color:var(--story-accent) }
+body.story-player .story-theme dialog input[type=range] { width:min(46vw,18em) }
+#save-result:not(:empty) { margin:.7em 0; font-size:.94em }
+#save-result[data-error] { color:#ffb998 }
+body.story-player .story-theme dialog .saves-wrap { width:min(35em,74vw); margin:0; min-width:0 }
+body.story-player .story-theme dialog .saves-actions { margin-block:.8em; gap:.65em }
+body.story-player .story-theme dialog :is(#saves,#legacy-panel) {
+  background:color-mix(in srgb, var(--story-text) 6%, transparent);
+  color:inherit;
+}
+body.story-player .story-theme dialog #saves { max-height:32dvh }
+body.story-player .story-theme dialog .save-entry { flex-wrap:wrap; min-width:0; row-gap:.4em }
+body.story-player .story-theme dialog .slot-meta { min-width:6em; font-size:14px; overflow-wrap:anywhere }
+body.story-player .story-theme dialog .backlog-title { font-size:.9em }
+body.story-player .story-theme dialog [data-theme-confirm-delete] { flex-basis:100%; display:flex; gap:.5em }
+body.story-player .story-theme dialog .saves-actions button { font-size:.92em }
+body.story-player .story-theme dialog #save-slot { min-height:1.5em; color:inherit; background:none }
+body.story-player .story-theme dialog #legacy-source { max-width:100%; box-sizing:border-box }
+body.story-player .story-theme dialog :is(#legacy-target,#legacy-status:not([data-error])) { color:var(--story-accent) }
+@media (max-height:570px) and (orientation:landscape) {
+  body.story-player .story-theme dialog[open][data-theme-page=title] {
+    grid-template-columns:repeat(2,minmax(0,min(13em,36vw))); padding:6dvh 7vw; gap:3px 1.5em
+  }
+  body.story-player .story-theme [data-theme-page=title] strong { grid-column:1/-1; font-size:2em; margin-bottom:2dvh }
+  body.story-player .story-theme [data-theme-page=title] button { min-width:0; width:100%; padding-block:.25em }
+}
+@media (max-width:650px) {
+  body.story-player .story-theme dialog[data-theme-page=title]::before {
+    background:linear-gradient(90deg,var(--story-panel),color-mix(in srgb,var(--story-panel) 42%,transparent))
+  }
+}

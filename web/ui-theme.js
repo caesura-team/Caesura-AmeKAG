@@ -327,6 +327,7 @@ export function attachUiTheme(stage,core,choose,assets = [],player = {}) {
         dismiss()
         theme = next; words = translated; index = 0
         controls.remove()
+        if (player.packaged) doc.body.classList.toggle('story-player', Boolean(theme?.systemMenu))
         if (!theme) return
         controls.style.setProperty('--story-panel',theme.panel)
         controls.style.setProperty('--story-text',theme.foreground)
@@ -351,6 +352,7 @@ export function attachUiTheme(stage,core,choose,assets = [],player = {}) {
     destroy() {
       dismiss()
       controls.remove()
+      if (player.packaged) doc.body.classList.remove('story-player')
       doc.removeEventListener('keydown',keydown)
     },
   }

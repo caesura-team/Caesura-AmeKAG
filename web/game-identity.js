@@ -16,5 +16,6 @@ export function readGameIdentity(page) {
   }
   const gameId = read('id')
   gameStoragePrefix(gameId)
-  return Object.freeze({ gameId, name:read('name'), version:read('version') })
+  return Object.freeze({ gameId, name:read('name'), version:read('version'),
+    language:gameId ? read('language') : undefined })
 }

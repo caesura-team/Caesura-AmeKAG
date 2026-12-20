@@ -426,6 +426,7 @@ export class DomRenderer {
     const hasText = this.core.font?.active !== false && (draws.length > 0 || this.core.textBuffer.length > 0)
     if (hasText && !this._textEl) {
       this._textEl = document.createElement('div')
+      this._choiceKey = null
       this._textEl.className = 'caesura-message'
       this._textEl.style.position = 'absolute'
       this._textEl.style.left = '0'
@@ -442,8 +443,13 @@ export class DomRenderer {
       // z plus last sibling also avoids overflowing the CSS integer limit.
       setStyle(this._textEl, 'zIndex', messageZ)
       if (this.root.lastElementChild !== this._textEl) this.root.appendChild(this._textEl)
-      this._textEl.textContent = ''
-      if (draws.length > 0) {
+      // Menus are hit targets. Keep the same spans (and keyboard highlight)
+      // when the bridge hands back equivalent rows on a subsequent frame.
+      const choiceKey = draws.some(d => d.choice)
+        ? JSON.stringify([this.core.font?.size, this.core.font?.family, draws]) : null
+      const retained = choiceKey !== null && choiceKey === this._choiceKey
+      if (!retained) this._textEl.textContent = ''
+      if (!retained && draws.length > 0) {
         for (const d of draws) {
           const span = document.createElement('span')
           span.textContent = d.t
@@ -467,7 +473,7 @@ export class DomRenderer {
           }
           this._textEl.appendChild(span)
         }
-      } else {
+      } else if (!retained) {
         // flat fallback: bottom text box
         const box = document.createElement('div')
         box.textContent = this.core.textBuffer
@@ -485,6 +491,7 @@ export class DomRenderer {
         box.style.whiteSpace = 'pre-wrap'
         this._textEl.appendChild(box)
       }
+      this._choiceKey = choiceKey
     }
     if (!hasText && this._textEl) { this._textEl.remove(); this._textEl = null }
     this._renderTransition()
