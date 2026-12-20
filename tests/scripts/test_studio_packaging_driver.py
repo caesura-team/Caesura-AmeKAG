@@ -167,6 +167,84 @@ class StudioPackagingDriverTests(unittest.TestCase):
         framing = struct.pack("<4I", 4, len(padded) + 8, len(padded) + 4, len(header))
         (resources / "app.asar").write_bytes(framing + padded + package)
 
+    def test_only_requested_player_build_tools_may_ship(self):
+        from package_studio import verify_payload
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            resources, _, _, expected = self.packaged_tools(root, target)
+            self.seal_payload(resources, target, expected)
+            verify_payload(root, target, expected, True)
+            tools = resources / "toolchain/player"
+            tools.mkdir()
+            (tools / "runtime-x64").write_bytes(b"unreviewed")
+            with self.assertRaisesRegex(ValueError, "player tools"):
+                verify_payload(root, target, expected, True)
+
+    def test_linux_player_tools_verify_the_installed_bytes_and_exact_inventory(self):
+        from package_studio import sha256, stage_player_tools, verify_payload
+        import studio_player_distribution as distribution
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            resources, _, _, expected = self.packaged_tools(root, target)
+            source = root / "vendor"
+            builder, runtime = source / "linux-x64/mksquashfs", source / "runtime-x64"
+            builder.parent.mkdir(parents=True)
+            builder.write_bytes(b"compiler")
+            runtime.write_bytes(b"runtime")
+            (source / "unused").write_bytes(b"developer-only")
+            tools = resources / "toolchain/player"
+            with patch.dict(distribution.APPIMAGE, {"x64": (sha256(builder), sha256(runtime))}):
+                expected["playerTools"] = stage_player_tools(target, source, None, tools)
+                self.assertEqual(set(expected["playerTools"]), {"linux-x64/mksquashfs", "runtime-x64"})
+                self.assertFalse((tools / "unused").exists())
+                self.seal_payload(resources, target, expected)
+                verify_payload(root, target, expected, True)
+                unexpected = tools / "compiler.log"
+                unexpected.write_bytes(b"private")
+                with self.assertRaisesRegex(ValueError, "player tools"):
+                    verify_payload(root, target, expected, True)
+                unexpected.unlink()
+                (tools / "runtime-x64").write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "player tools"):
+                    verify_payload(root, target, expected, True)
+                runtime.write_bytes(b"wrong")
+                with self.assertRaises(ValueError):
+                    stage_player_tools(target, source, None, root / "broken")
+
+    def test_windows_player_tools_require_a_pinned_separate_plugin_and_keep_the_notice(self):
+        from package_studio import sha256, stage_player_tools, verify_player_tools
+        import studio_player_distribution as distribution
+        target = host_target("win32", "amd64")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            source = root / "NSIS"
+            plugin = root / "StdUtils.dll"
+            plugin.write_bytes(b"approved plugin")
+            pins = {}
+            for name in distribution.NSIS_FILES:
+                item = source / name
+                item.parent.mkdir(parents=True, exist_ok=True)
+                item.write_bytes(name.encode())
+                pins[name] = sha256(item)
+            with patch.dict(distribution.NSIS_FILES, pins), patch.object(distribution, "STDUTILS", sha256(plugin)):
+                for other, selected in [(target, None), (host_target("linux", "x86_64"), plugin),
+                                        (host_target("darwin", "arm64"), None)]:
+                    with self.assertRaises(ValueError):
+                        stage_player_tools(other, source, selected, root / "wrong")
+                tools = root / "player"
+                manifest = stage_player_tools(target, source, plugin, tools)
+                self.assertEqual(manifest, {"nsis/" + k: v for k, v in pins.items()} | {"StdUtils.dll": sha256(plugin)})
+                self.assertEqual((tools / "nsis/COPYING").read_bytes(), b"COPYING")
+                verify_player_tools(tools, target, manifest)
+                (tools / "nsis/Bin/makensis.exe").unlink()
+                with self.assertRaisesRegex(ValueError, "player tools"):
+                    verify_player_tools(tools, target, manifest)
+                plugin.write_bytes(b"changed")
+                with self.assertRaises(ValueError):
+                    stage_player_tools(target, source, plugin, root / "changed")
+
     def test_host_checks_toolchain_revision_and_external_manifest_pin(self):
         from package_studio import verify_payload
         target = host_target("linux", "x86_64")

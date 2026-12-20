@@ -21,6 +21,10 @@ if (process.env.CAESURA_STUDIO_WORKBENCH_ROOT) {
   extraResources.push({ from: process.env.CAESURA_STUDIO_WORKBENCH_ROOT, to: 'workbench' })
 }
 
+if (process.env.CAESURA_STUDIO_PLAYER_ROOT) {
+  extraResources.push({ from: process.env.CAESURA_STUDIO_PLAYER_ROOT, to: 'toolchain/player' })
+}
+
 module.exports = {
   appId: 'dev.caesura.studio',
   productName: 'Caesura Studio',

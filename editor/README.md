@@ -70,6 +70,16 @@ python3 -I scripts/package_studio.py --engine "$STUDIO_ENGINE_ROOT" \
 
 The packaging driver builds the renderer, checks the Web player's source inventory, stages the KAG services and platform-specific PTY binaries, and checks the installed resources against `engine/STUDIO-TOOLCHAIN.json`. Keep the installed scripts and the Web player on the same source revision. Supply `--node` and `--web-dist` together for the Web player and local terminal. Use `--unpacked` to build just the launchable directory or `--electron-dist` to use an existing Electron distribution.
 
+To make the Build Center usable offline through installer creation, include the installer tools when packaging Studio. The files come from the corresponding electron-builder archives. Supply extracted directories on the target host.
+
+| Host | Additional arguments |
+|---|---|
+| Windows x64 | `--player-tools "<nsis-3.0.4.1>" --nsis-plugin "<nsis-resources-3.4.1>/plugins/x86-unicode/StdUtils.dll"` |
+| Linux x64 | `--player-tools "<appimage-12.0.1>"` with `linux-x64/mksquashfs` and `runtime-x64` |
+| macOS arm64 | Use the system DMG tools on macOS. |
+
+The driver stages only the files pinned by `studio_player_distribution.py`, then verifies the packaged inventory under `resources/toolchain/player`. Without these optional arguments, ZIP export remains available. The author can select compatible tools later in the Build Center.
+
 The package pins the inventory digest and expected engine version inside `app.asar`. First-party templates and scripts are compared with the source before sealing. The current engine identifies `Caesura.Studio.Workspace/1` in `--help`. Unknown versions are rejected. An older S02 development binary needs the complete legacy feature markers. Recheck before invoking bundled tools. These checks help diagnose incomplete or incompatible installations. Platform signing and notarization are separate release steps.
 
 | Host | Artifact | Studio resources relative to the unpacked app |

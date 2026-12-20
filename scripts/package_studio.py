@@ -666,6 +666,56 @@ def verify_terminal(root, manifest, target, unsigned):
             raise ValueError(f"Packaged terminal component changed: {name}")
 
 
+def player_tool_pins(target):
+    # Keep the package and the runtime on the same tool allow-list. In
+    # particular, don't ship the whole developer NSIS plugin directory.
+    from studio_player_distribution import APPIMAGE, NSIS_FILES, STDUTILS
+    if target.name == "windows-x64":
+        return {"nsis/" + name: digest for name, digest in NSIS_FILES.items()} | {"StdUtils.dll": STDUTILS}
+    if target.name == "linux-x64":
+        builder, runtime = APPIMAGE["x64"]
+        return {"linux-x64/mksquashfs": builder, "runtime-x64": runtime}
+    raise ValueError(f"External player tools are not used on {target.name}.")
+
+
+def verify_player_tools(root, target, expected):
+    if expected is None:
+        if os.path.lexists(root):
+            raise ValueError("Unexpected bundled player tools.")
+        return
+    if (not root.is_dir() or root.resolve() != root.absolute()
+            or expected != player_tool_pins(target)):
+        raise ValueError("Incorrect bundled player tools for this platform.")
+    observed = {}
+    for item in root.rglob("*"):
+        info = item.lstat()
+        if item.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Unexpected link in the bundled player tools.")
+        if item.is_dir():
+            continue
+        if not item.is_file() or info.st_nlink != 1:
+            raise ValueError("Invalid file in the bundled player tools.")
+        observed[item.relative_to(root).as_posix()] = sha256(item)
+    if observed != expected:
+        raise ValueError("Bundled player tools have changed.")
+
+
+def stage_player_tools(target, source, plugin, destination):
+    from studio_player_distribution import DistributionError, _tool
+    pins = player_tool_pins(target)
+    if not source or (target.name == "windows-x64") != bool(plugin):
+        raise ValueError("Windows player tools need both NSIS and StdUtils. Linux needs only AppImage tools.")
+    destination.mkdir()
+    try:
+        for name, digest in pins.items():
+            origin = plugin if name == "StdUtils.dll" else source / name.removeprefix("nsis/")
+            _tool(origin.absolute(), destination / name, digest)
+    except DistributionError as error:
+        raise ValueError(f"Invalid player tools input {name}: {error}") from error
+    verify_player_tools(destination, target, pins)
+    return pins
+
+
 def verify_payload(output, target, expected, unsigned):
     resources = next((output / item for item in target.resources if (output / item / "app.asar").is_file()), None)
     if resources is None:
@@ -683,6 +733,7 @@ def verify_payload(output, target, expected, unsigned):
     validate_versions(embedded, target)
     verify_app_pin(resources / "app.asar", manifest, expected)
     verify_professional(resources / "professional", expected["professional"])
+    verify_player_tools(resources / "toolchain/player", target, expected.get("playerTools"))
     if node:
         verify_terminal(resources / "studio-pty", expected["terminal"], target, unsigned)
         if sha256(engine / "web/dist/capabilities-build.json") != expected["webProfileSha256"]:
@@ -753,6 +804,11 @@ def package(args, target):
         env.pop("CAESURA_STUDIO_NODE_ROOT", None)
         env.pop("CAESURA_STUDIO_PTY_ROOT", None)
         env.pop("CAESURA_STUDIO_WORKBENCH_ROOT", None)
+        env.pop("CAESURA_STUDIO_PLAYER_ROOT", None)
+        if args.player_tools or args.nsis_plugin:
+            player = payload / "player"
+            toolchain["playerTools"] = stage_player_tools(target, args.player_tools, args.nsis_plugin, player)
+            env["CAESURA_STUDIO_PLAYER_ROOT"] = os.path.relpath(player, editor)
         if getattr(args, "workbench_dist", None):
             from stage_studio_workbench import stage_workbench
             workbench = payload / "workbench"
@@ -794,6 +850,9 @@ def main():
                         help="Optional pinned VSCodium 1.143.17232 archive for Advanced Studio")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--electron-dist", type=Path)
+    parser.add_argument("--player-tools", type=Path,
+                        help="Bundle the pinned local NSIS or AppImage tools for offline player installers")
+    parser.add_argument("--nsis-plugin", type=Path, help="Windows x86-unicode StdUtils.dll for --player-tools")
     parser.add_argument("--unpacked", action="store_true", help="Package the launchable folder")
     parser.add_argument("--unsigned", action="store_true", help="Disable code signing for a test package")
     args = parser.parse_args()
