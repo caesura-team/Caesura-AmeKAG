@@ -35,8 +35,12 @@ async function authoring(current = true) {
   const propose = vi.fn(), change = vi.fn()
   const bridge = {} as StudioBridge
   const project = {sessionId:'1',projectId:'sample',root:'demo',name:'Station',entry:station,documents:[station,east,west]}
-  render(<StoryGraphView bridge={bridge} project={project} semantic={semantic} buffers={new Map()}
+  const { container } = render(<StoryGraphView bridge={bridge} project={project} semantic={semantic} buffers={new Map()}
     activePath={station} onChangeSource={change} onPropose={propose} onNavigate={vi.fn()} onClose={vi.fn()} />)
+  // Chapter collation changes the entry card's row. jsdom doesn't clamp
+  // scrollTop to the board height when the entry is centered on mount.
+  // Scroll to the two fixture cards before exercising the virtualized board.
+  fireEvent.scroll(container.querySelector('.studio-graph-scroll')!, { target: { scrollTop: 0, scrollLeft: 0 } })
   return {check,propose,change}
 }
 
