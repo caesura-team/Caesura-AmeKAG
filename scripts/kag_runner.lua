@@ -870,14 +870,20 @@ function kag_runner.update(dt)
             _G._GAME_KEY_ESC=false
             menu.open(ctx,false)
         end
-        if _G._GAME_KEY_ENTER and not ctx._choiceMode and menu.available(ctx) then
-            _G._GAME_KEY_ENTER=false
-            return kag_runner.on_click(true)
-        end
         if ctx._system_co then
             auto_advance_ms=0
             return menu.update(ctx,kag_runner)
         end
+    end
+    -- The packaged player owns dialogue input even without a title menu.
+    -- Leave choice, IME, modal, and debugger keys with their own handlers.
+    if ctx and _G._GAME_KEY_ENTER and rawget(_G,"CAESURA_STORY_PATH")
+        and not package.loaded.studio_preview_layers and not ctx._choiceMode
+        and require("kag.player_menu").available(ctx) then
+        local ready,why=can_resume()
+        if not ready then return false,why end
+        _G._GAME_KEY_ENTER=false
+        return kag_runner.on_click(true)
     end
     if not kag_co and ctx and ctx._gesture_history_co then
         kag_runner.pump_gesture_overlay(ctx)
@@ -994,7 +1000,8 @@ function kag_runner.update(dt)
         end
     end
 
-    if ctx and ctx._choiceMode and ctx._themeChoiceInput then ctx._themeChoiceInput() end
+    if ctx and ctx._choiceMode and ctx._themeChoiceInput
+        and require("kag.player_menu").available(ctx) then ctx._themeChoiceInput() end
 
     -- Honour [p] click-wait: don't auto-advance when waiting for user input,
     -- EXCEPT in auto mode, which advances after a short delay (like a

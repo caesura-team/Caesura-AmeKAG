@@ -67,7 +67,7 @@ assert(ctx._choiceMode, "did not reach choice")
 local buttons=ctx._choiceButtonsActive
 local first,second=buttons[1],buttons[2]
 local how=arg[4]
-if how=="legacy" then
+if how=="legacy" or how=="classic-keyboard" then
     assert(not ctx.ui_theme and first.y==450)
 else
     assert(ctx.ui_theme and ctx.ui_theme.schema==1, "missing authored theme at first choice")
@@ -77,7 +77,7 @@ else
     _KAG_onClick()
     assert(ctx._choiceMode, "accepted an out-of-box click")
 end
-if how=="keyboard" then
+if how=="keyboard" or how=="classic-keyboard" then
     _GAME_KEY_DOWN=true
     runner.update(0)
     assert(ctx._choiceMode and ctx._choiceFocus==2, "second option was not focused")
@@ -108,6 +108,40 @@ class Theme(unittest.TestCase):
                                  cwd=folder, input=(START + script).encode(), capture_output=True, timeout=15)
         self.assertEqual(run.returncode, 0, (run.stdout[-550:], run.stderr[-600:]))
         return json.loads(run.stdout.split(b"THEME_RESULT ")[-1])
+
+    def test_packaged_plain_dialogue_respects_input_ownership_and_advances_on_enter(self):
+        script = r"""
+CAESURA_STORY_PATH="assets/script/main.ks"
+local runner=require("kag_runner")
+assert(runner.start(CAESURA_STORY_PATH))
+local ctx=runner.get_ctx()
+for _=1,20 do runner.update(0.1) end
+assert(ctx.waiting_input and ctx.f.step==1)
+for _,key in ipairs({"_inputMode","_settingsActive","_kag_debug_paused"}) do
+    ctx[key]=true
+    _GAME_KEY_ENTER=true
+    runner.update(0)
+    assert(ctx.f.step==1 and ctx.waiting_input and _GAME_KEY_ENTER, key)
+    _GAME_KEY_ENTER=false
+    ctx[key]=nil
+end
+for _=1,3 do
+    _GAME_KEY_ENTER=true
+    runner.update(0)
+    assert(not _GAME_KEY_ENTER, "Enter was not consumed at a dialogue wait")
+    for i=1,8 do runner.update(0.016) end
+    if ctx.f.step==2 then break end
+end
+result({step=ctx.f.step,waiting=ctx.waiting_input})
+"""
+        story = '*start\n[set var=f.step value=1]\n[ch text="甲"]\n[p]\n[set var=f.step value=2]\n[ch text="乙"]\n[p]\n[end]'
+        for theme in (None, THEME):
+            with self.subTest(theme=theme):
+                self.assertEqual(self.run_lua(script, story, theme=theme), {"step": 2, "waiting": True})
+
+    def test_classic_packaged_choices_allow_keyboard_with_legacy_coordinates(self):
+        play = 'CAESURA_STORY_PATH="assets/script/main.ks"\n' + PLAY
+        self.assertEqual(self.run_lua(play, CHOICES, theme=None, how="classic-keyboard")["answer"], 2)
 
     def test_real_choice_targets_and_keyboard_in_both_orientations(self):
         for size in ((1920, 1080), (720, 1280), (360, 640)):

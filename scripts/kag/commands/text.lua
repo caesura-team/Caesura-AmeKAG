@@ -335,11 +335,12 @@ local function _renderChoices(ctx, buttons)
     end
     for idx, choice in ipairs(buttons) do
         local y = startY + (idx - 1) * (lineHeight + 8)
+        local selected = ctx._choiceFocus == idx
         -- Choice hit regions go live together. The preceding line's
         -- typewriter counter must never hide a selectable row.
         TextScene.add_text(
             ctx, idx .. ". " .. choice.text, 32, y,
-            { r = 255, g = 255, b = 0, a = 255 }, "choices", 1, false, false, true)
+            { r = 255, g = 255, b = selected and 255 or 0, a = 255 }, "choices", 1, selected, false, true)
         -- Store button region for hit testing
         choice.y = y
         choice.h = lineHeight
@@ -1602,6 +1603,8 @@ function TextCommands.endbutton(ctx, params)
 
     -- Store choice draws in the persistent text scene (shared render
     -- path with the language hot-switch redraw).
+    local keyboard = ctx.ui_theme or (rawget(_G,"CAESURA_STORY_PATH") and not package.loaded.studio_preview_layers)
+    if keyboard then ctx._choiceFocus = 1 end
     _renderChoices(ctx, ctx._choiceButtons)
 
     -- Install click handler for choice mode
@@ -1617,7 +1620,7 @@ function TextCommands.endbutton(ctx, params)
         ctx.waiting_input = false
         if _G._KAG_onClick == clickHandler then _G._KAG_onClick = oldClick end
     end
-    if ctx.ui_theme then
+    if keyboard then
         ctx._themeChoiceInput = function()
             if cleaned or operation.token.cancelled or not ctx._choiceMode then return end
             local active = ctx._choiceButtonsActive
