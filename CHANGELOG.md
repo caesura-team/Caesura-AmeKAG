@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.0]
+
+### Added
+
+- Exported games use a stable project ID to separate saves and settings. Keep the same ID when updating a game. Back up older projects and saves before migrating them.
+- Native and Web players support custom title screens, save menus and galleries. The Web player supports offline reopening after the initial load.
+- Studio 0.2.0 adds cross-chapter editing, character and asset references, multi-track previews, translation review and replayable route checks. The desktop authoring app is distributed separately from the engine packages.
+
+### Changed
+
+- Windows and Linux portable builds locate bundled resources relative to the executable when launched from another directory. Explicit resource roots still take precedence.
+- The build center checks native and Web exports separately. Authors can verify offline updates and restore a previous player package.
+
+### Fixed
+
+- On Windows, Studio now waits for readers blocking replacement before checking the document revision. An intervening external edit is reported as a conflict.
+- The macOS Finder app preserves the SDL Java sources needed for Android export. Packaging checks reject incomplete or unexpected files in that source tree.
+- Web exports honor the project's language and keep choice input stable. Native games recognize theme metadata after a final jump.
+
 ## [1.2.1]
 
 ### Fixed
