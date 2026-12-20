@@ -641,6 +641,21 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 self.assertTrue(os.access(output / "codium", os.X_OK))
                 self.assertEqual((output / "codium-alias").readlink(), Path("codium"))
 
+    def test_windows_installer_handles_mixed_architecture_python_payload(self):
+        import package_studio
+        key = "ELECTRON_BUILDER_7Z_FILTER"
+        # Windows installs the entire portable Python tree, including the
+        # ARM64 launchers in pip's distlib, through the embedded Nsis7z.
+        with patch.dict(os.environ, {key: "ARM"}):
+            self.assertEqual(package_studio.builder_environment(host_target("win32", "AMD64"))[key], "BCJ")
+            self.assertEqual(os.environ[key], "ARM")
+            for target in (host_target("linux", "x86_64"), host_target("darwin", "arm64")):
+                self.assertEqual(package_studio.builder_environment(target)[key], "ARM")
+        with patch.dict(os.environ):
+            os.environ.pop(key, None)
+            self.assertEqual(package_studio.builder_environment(host_target("win32", "AMD64"))[key], "BCJ")
+            self.assertNotIn(key, os.environ)
+
     def test_target_profiles_use_native_bin_and_builder_architecture(self):
         args = argparse.Namespace(out=Path("out"), unpacked=False, electron_dist=None)
         profiles = [

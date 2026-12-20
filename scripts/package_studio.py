@@ -553,6 +553,15 @@ def check_inputs(engine, python, node, target):
             check_windows_crt(executable, target)
 
 
+def builder_environment(target):
+    env = os.environ.copy()
+    if target.name == "windows-x64":
+        # Automatic 7-Zip filtering uses ARM64 blocks for pip's distlib
+        # launchers. Bundled Nsis7z silently skips those blocks on install.
+        env["ELECTRON_BUILDER_7Z_FILTER"] = "BCJ"
+    return env
+
+
 def builder_command(args, target, editor):
     command = ["npm.cmd" if os.name == "nt" else "npm", "exec", "--no", "--", "electron-builder",
                target.builder, target.arch, "--publish", "never", "--config", str(editor / "electron-builder.cjs"),
@@ -799,7 +808,7 @@ def package(args, target):
             "luaSha256": sha256(staged / target.lua),
             "platform": target.name,
         }
-        env = os.environ.copy()
+        env = builder_environment(target)
         env["CAESURA_STUDIO_PROFESSIONAL_ROOT"] = os.path.relpath(payload / "professional", editor)
         env.pop("CAESURA_STUDIO_NODE_ROOT", None)
         env.pop("CAESURA_STUDIO_PTY_ROOT", None)
