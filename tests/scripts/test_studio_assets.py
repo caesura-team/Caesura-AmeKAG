@@ -85,6 +85,110 @@ class AssetReferences(unittest.TestCase):
         self.assertNotEqual(rejected.returncode, 0)
         self.assertEqual(marker.read_bytes(), b"keep")
 
+    def test_rewrite_theme_gallery_and_presets_by_source_position_without_editing_titles(self):
+        self.asset = "assets/fg/原样.png"
+        self.old = self.project / self.asset
+        self.old.parent.mkdir()
+        self.old.write_bytes(b"portrait")
+        ident = "4699d34d-fb34-4291-bd59-1610b25adde8"
+        profile = {"schema": 1, "roles": [], "assets": [{"id": ident, "path": self.asset, "kind": "fg"}]}
+        ui = {"schema": 1, "title": self.asset, "components": [{"id": "image", "asset": self.asset}]}
+        encoded = json.dumps(ui, ensure_ascii=False).replace('"asset": "assets/', '"asset": "assets\\/')
+        raw = ('\ufeff; @caesura-cast-v1 ' + json.dumps(profile, ensure_ascii=False) +
+               '\r\n; 留下 assets/fg/原样.png 和 🚉\n[ch name=雨 text="assets/fg/原样.png" sprite="assets/fg/原样.png"]'
+               '\r\n[unlock type=cg id="assets/fg/原样.png"][unlock name="assets/fg/原样.png"]'
+               '\n[unlock "assets/fg/原样.png"]\r\n[unlock type=music id="assets/fg/原样.png"]\n[end]'
+               '\r\n; @caesura-ui-v1\r\n[ui_theme data=[=[' + encoded + ']=]]\r\n')
+        self.scene.write_bytes(raw.encode())
+        target = "新 画]=]图.png"
+        preview = self.call("--rename", target)
+        self.assertEqual(self.scene.read_bytes(), raw.encode())
+        self.assertCountEqual([row["command"] for row in preview["references"] if row["kind"] == "rewrite"],
+                              ["cast", "ch", "unlock", "unlock", "unlock", "ui_theme"])
+        result = self.call("--rename", target, "--apply", "--expected-revision", preview["revision"])
+        self.assertTrue(result["applied"])
+        self.assertTrue(result["retainsOriginal"])
+        self.assertEqual(self.old.read_bytes(), b"portrait")
+        self.assertEqual(self.old.with_name(target).read_bytes(), b"portrait")
+        changed = self.scene.read_bytes().decode()
+        new = "assets/fg/" + target
+        self.assertIn('; 留下 assets/fg/原样.png 和 🚉\n[ch name=雨 text="assets/fg/原样.png" sprite="' + new + '"]', changed)
+        self.assertIn('[unlock type=cg id="' + new + '"][unlock name="' + new + '"]', changed)
+        self.assertIn('[unlock "' + new + '"]\r\n[unlock type=music id="assets/fg/原样.png"]', changed)
+        profile["assets"][0]["path"] = new
+        self.assertEqual(json.loads(changed.removeprefix('\ufeff; @caesura-cast-v1 ').split('\r\n')[0]), profile)
+        ui["components"][0]["asset"] = new
+        payload = changed.split('[ui_theme data=[=[')[1].removesuffix(']=]]\r\n')
+        self.assertNotIn("]=]", payload)
+        self.assertEqual(json.loads(payload), ui)
+        self.assertEqual(changed.count("\r\n"), raw.count("\r\n"))
+        self.asset = new
+        self.assertEqual(len(self.call()["references"]), 6)
+
+    def test_repeated_preloads_keep_neighbours_and_reject_values_that_would_split_the_list(self):
+        raw = ('[preload type=texture path="assets/bg/原样.png,  assets/bg/other.png, assets/bg/原样.png"]'
+               '[bg storage="assets/bg/原样.png"][end]\n')
+        self.scene.write_bytes(raw.encode())
+        rejected = self.call("--rename", "a,b.png")
+        self.assertFalse(rejected["passed"])
+        self.assertEqual(rejected["issues"][0]["code"], "INVALID_REFERENCE_EDIT")
+        self.assertEqual(self.scene.read_bytes(), raw.encode())
+        self.assertFalse(self.old.with_name("a,b.png").exists())
+        preview = self.call("--rename", "两 处.png")
+        self.assertEqual(len(preview["references"]), 3)
+        applied = self.call("--rename", "两 处.png", "--apply", "--expected-revision", preview["revision"])
+        self.assertTrue(applied["applied"])
+        self.assertEqual(self.scene.read_bytes(), raw.replace("原样.png", "两 处.png").encode())
+
+    def test_long_story_renames_3901_literal_paths_with_one_revision_and_one_commit(self):
+        self.asset = "assets/fg/雨音-春季校服-微笑-通用立绘.png"
+        self.old = self.project / self.asset
+        self.old.parent.mkdir()
+        self.old.write_bytes(b"media")
+        chapters = self.project / "assets/script"
+        chapters.mkdir()
+        original = {}
+        for i, size in enumerate((976, 975, 975, 975)):
+            member = chapters / f"第一幕-章节{i}.ks"
+            body = ('[ch name=雨音 sprite="' + self.asset + '" text="午后的钟"]\n') * size + '[end]\n'
+            original[member] = body.encode()
+            member.write_bytes(original[member])
+        preview = self.call("--rename", "改装.png")
+        self.assertEqual(len(preview["references"]), 3901)
+        self.assertTrue(preview["passed"])
+        for member, before in original.items():
+            self.assertEqual(member.read_bytes(), before)
+        changed = self.call("--rename", "改装.png", "--apply", "--expected-revision", preview["revision"])
+        self.assertTrue(changed["applied"])
+        self.assertEqual(changed["references"], preview["references"])
+        for member, before in original.items():
+            self.assertEqual(member.read_bytes(), before.replace(self.asset.encode(), "assets/fg/改装.png".encode()))
+
+    def test_unknown_dispatch_and_broken_metadata_retain_old_media(self):
+        for body in ('[my_plugin "assets/bg/原样.png"]',
+                     '[if exp=true][bg storage="assets/bg/原样.png"]',
+                     '[ui_theme data=[=[{"schema":1,"schema":2}]=]]'):
+            with self.subTest(body=body):
+                self.scene.write_bytes(body.encode())
+                preview = self.call("--rename", "检查.png")
+                self.assertTrue(preview["retainsOriginal"])
+                self.assertFalse(any(item["kind"] == "rewrite" for item in preview["references"]))
+                self.assertEqual(self.scene.read_bytes(), body.encode())
+
+    def test_opaque_metadata_or_macro_never_loses_the_old_file_or_rewrites_executable_text(self):
+        unsolved = ('; @caesura-cast-v2 {"assets":[{"path":"assets/bg/原样.png"}]}\n'
+                    '[macro name=paint][bg storage="assets/bg/原样.png"][endmacro]\n'
+                    '[unlock type=cg id="${f.art}"]\n'
+                    '[ui_theme data=[=[{"schema":2,"components":[{"id":"image","asset":"assets/bg/原样.png"}]}]=]]\n')
+        self.scene.write_bytes(unsolved.encode())
+        preview = self.call("--rename", "背景.png")
+        self.assertTrue(preview["retainsOriginal"])
+        self.assertFalse(any(row["kind"] == "rewrite" for row in preview["references"]))
+        result = self.call("--rename", "背景.png", "--apply", "--expected-revision", preview["revision"])
+        self.assertTrue(result["applied"])
+        self.assertEqual(self.old.read_bytes(), self.old.with_name("背景.png").read_bytes())
+        self.assertEqual(self.scene.read_bytes(), unsolved.encode())
+
     def test_unproven_paths_and_author_lua_keep_the_original_alias(self):
         computed = self.text + '[bg storage="${dynamic.path}"]\r\n'
         self.scene.write_bytes(computed.encode("utf-8"))

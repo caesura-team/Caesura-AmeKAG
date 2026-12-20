@@ -6,7 +6,7 @@ import type { SourceProposal } from '../navigation/proposal'
 import { planSourceEdits, type PositionedEdit } from '../positionedEdits'
 import { quoted } from '../sceneActions'
 import type { Roster, Row } from './model'
-import { directoryEdit, readDirectory, usable, validName, type Directory } from './profile'
+import { directoryEdit, readDirectory, relinkDirectory, usable, validName, type Directory } from './profile'
 
 export type Update = {row:Row; speaker?:string; text?:string; portrait?:string; voice?:string}
 const stale = () => new Error('剧本或素材已变化，请刷新后重新选择。')
@@ -60,6 +60,7 @@ function builder(view:IndexView) {
   function finish(): SourceProposal[] {
     if (!plans.size) throw new Error('没有发生可应用的改动。')
     return [...plans].map(([file,edits]) => {
+      edits.sort((a,b) => a.start - b.start)
       planSourceEdits(file.source,edits)
       return {path:file.file,source:file.source,edits}
     })
@@ -102,23 +103,42 @@ export function replaceMedia(view:IndexView,entry:string,model:Roster,original:D
   if (!file || model.incomplete.length || !usable(next) || path === next.path ||
       (!path.startsWith('assets/' + next.kind + '/') && !(next.kind === 'fg' && path.startsWith('assets/char/')))) throw stale()
   const plan = builder(view)
+  const utf8 = new TextEncoder()
+  const image = /\.(png|jpe?g)$/i.test(next.path)
   for (const ref of model.references.get(path) ?? []) {
     if (ref.row && ref.field) plan.apply({row:ref.row,[ref.field]:next.path})
     else if (ref.binding) {
       const {binding} = ref
-      if (binding.expected.replaceAll('\\','/') !== path || binding.mode !== 'static') throw stale()
+      if (binding.path !== path || binding.mode !== 'static') throw stale()
+      if (binding.cmd === 'ui_theme' || binding.cmd === 'unlock') {
+        const supported = next.kind === 'bgm' ? /\.(wav|ogg|mp3)$/i.test(next.path) : image
+        if (!supported || utf8.encode(next.path).length > 1024) throw new Error('标题或鉴赏素材的格式或路径长度不受支持。')
+      }
+      if (binding.cmd === 'ui_theme') {
+        // This is inside a JSON string, itself inside a KAG parameter.
+        // Preserve the exact enclosing quotes and all non-image fields.
+        const {start,end,expected,dataBytes} = binding
+        if (binding.field !== 'data' || !dataBytes || JSON.parse('"' + expected + '"') !== path) throw stale()
+        const text = JSON.stringify(next.path).slice(1,-1).replaceAll(']', '\\u005d').replaceAll("'", '\\u0027')
+        if (dataBytes + utf8.encode(text).length - (end - start) > 32768) throw new Error('替换后的界面主题超过 32 KiB。')
+        plan.add(ref.file,{start,end,expected,text})
+        continue
+      }
+      if (binding.expected.replaceAll('\\','/') !== path) throw stale()
       if (binding.cmd === 'preload') {
         // Comma-separated items share one pair of quotes. Requoting a
         // single item could change the neighbouring paths.
-        if (/[\s,\]"']/.test(next.path)) throw new Error('预加载列表含特殊路径，请从源码逐项修改。')
-        plan.add(ref.file,{start:binding.start,end:binding.end,expected:binding.expected,text:next.path})
+        if (next.path.includes(',')) throw new Error('预加载素材路径不能包含逗号。')
+        if (binding.preload === 'single') plan.add(ref.file,replaceLiteral(ref.file,binding,next.path))
+        else {
+          if (/[\]"']/.test(next.path) || (binding.preload !== 'quoted' && /\s/.test(next.path))) {
+            throw new Error('预加载列表含特殊路径，请从源码逐项修改。')
+          }
+          plan.add(ref.file,{start:binding.start,end:binding.end,expected:binding.expected,text:next.path})
+        }
       } else plan.add(ref.file,replaceLiteral(ref.file,binding,next.path))
     }
   }
-  if (original.assets.some(item => item.path === path)) {
-    const directory = structuredClone(original)
-    for (const asset of directory.assets) if (asset.path === path) asset.path = next.path
-    plan.add(file,directoryEdit(file,directory))
-  }
+  for (const edit of relinkDirectory(file,original,path,next.path)) plan.add(file,edit)
   return plan.finish()
 }

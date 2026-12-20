@@ -124,6 +124,43 @@ error('U21_AUTHORED_CODE_MUST_NOT_EXECUTE_WHILE_PACKAGING')
             self.assertIn("dynamic", data["dependencies"])
             self.assertIn(reference, [item["path"] for item in data["dependencies"]["dynamic"]])
 
+    def test_missing_title_or_unlocked_media_preserves_previous_delivery(self):
+        for command, path, tag in (
+            ("ui_theme", "assets/bg/no-title.png",
+             '[ui_theme data=[=[{"schema":1,"components":[{"id":"image","asset":"assets/bg/no-title.png"}]}]=]]'),
+            ("unlock", "assets/bgm/no-gallery-song.ogg", '[unlock type=music id="assets/bgm/no-gallery-song.ogg"]'),
+        ):
+            with self.subTest(command=command):
+                self.write_story('[unlock id="not-a-path"]\n' + tag + '\n[end]\n')
+                before = tree_bytes(self.output)
+                result = self.invoke(self.output, label=self._testMethodName + "-" + command)
+                self.check_preserved(before, result)
+                self.assertIn(path, result.stdout + result.stderr)
+
+    def test_only_the_declared_title_image_and_explicit_gallery_ids_are_packaged_as_media(self):
+        title = "assets/bg/旅程.png"
+        track = "assets/bgm/旅程.wav"
+        for relative in (title, track):
+            (self.project / relative).parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(ROOT / "assets/bg/classroom.png", self.project / title)
+        with wave.open(str(self.project / track), "wb") as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(8000)
+            stream.writeframes(b"\0\0" * 80)
+        self.write_story('[unlock id="scene01"][unlock type=music name="' + track + '"]\n[end]\n'
+                         '[ui_theme data=[=[{"schema":1,"title":"assets/bg/ignored.png",'
+                         '"components":[{"id":"image","asset":"' + title + '"}]}]=]]\n')
+        result = self.invoke(self.output, label=self._testMethodName)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        data = self.inspect_package()
+        if self.kind == "web":
+            self.assertCountEqual(data["assets"], [title, track])
+        else:
+            self.assertEqual(data["missing"], [])
+        for relative in (title, track):
+            self.assertEqual((self.directory / relative).read_bytes(), (self.project / relative).read_bytes())
+
     def test_capability_skipped_media_is_not_claimed_as_verified_or_required(self):
         (self.project / "caesura.project.json").write_text(json.dumps({
             "capabilities": {"optional": ["video.play", "video.ffmpeg"]},

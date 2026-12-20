@@ -350,6 +350,9 @@ class StudioSemantics(unittest.TestCase):
             ("assets/char/Mai.png", "Mai"), ("assets/bgm/train.ogg", "assets/bgm/train.ogg"),
         ])
         self.assertEqual([r["expected"] for r in rows[5:8]], ["a.wav", "b.wav", "a.wav"])
+        self.assertEqual([r["preload"] for r in rows[5:8]], ["quoted"] * 3)
+        bare = self.report('[preload type=texture path=a.png,b.png][preload type=texture path=one.png]')
+        self.assertEqual([r["preload"] for r in bare["assets"]], ["bare", "bare", "single"])
         self.assertLess(rows[5]["start"], rows[7]["start"])
         self.assertEqual([r["mode"] for r in rows[-2:]], ["dynamic", "invalid"])
 
@@ -367,6 +370,34 @@ class StudioSemantics(unittest.TestCase):
                 refused = run(entry, wire)
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertFalse(refused.stdout)
+
+    def test_media_includes_real_gallery_paths_and_only_the_nested_theme_image_field(self):
+        gallery = 'assets/bg/雨 夜.png'
+        music = 'assets/bgm/出发.ogg'
+        data = '{"schema":1,"title":"assets/bg/雨 夜.png","components":[{"id":"image","asset":"assets\\/bg/雨 夜.png"}]}'
+        source = ('\ufeff; 站名 🚉\r\n[unlock type=cg id="' + gallery + '" name=ignored]' +
+                  '[unlock type=music name="' + music + '"][unlock "' + gallery + '"]' +
+                  '[unlock id=scene01][unlock type=cg id="' + music + '"][unlock id="$f.art"]\n'
+                  '[ui_theme data=[=[' + data + ']=]]')
+        report = self.report(source)
+        self.assertEqual([(item["cmd"], item["path"], item["mode"]) for item in report["assets"]], [
+            ('unlock', gallery, 'static'), ('unlock', music, 'static'), ('unlock', gallery, 'static'),
+            ('unlock', '$f.art', 'dynamic'), ('ui_theme', gallery, 'static'),
+        ])
+        self.assertEqual(report["assets"][-1]["expected"], 'assets\\/bg/雨 夜.png')
+
+    def test_cast_asset_ranges_target_only_the_path_and_preserve_escape_spelling(self):
+        item = {"id": "4699d34d-fb34-4291-bd59-1610b25adde8", "kind": "fg", "path": "assets/fg/雨.png"}
+        data = {"schema": 1, "roles": [], "assets": [item]}
+        raw = json.dumps(data).replace("assets/fg", "assets\\/fg")
+        text = "; @caesura-cast-v1 " + raw + "\n[ch text=\"assets/fg/雨.png\"]"
+        ref, = self.report(text)["castAssets"]
+        self.assertEqual(ref["id"], item["id"])
+        expected = text.encode()[ref["start"]:ref["end"]].decode()
+        self.assertEqual(ref["expected"], expected)
+        self.assertEqual(json.loads('"' + expected + '"'), item["path"])
+        self.assertNotIn("castAssets", self.report(text.replace("-v1", "-v2")))
+
 
     def test_previous_outline_index_and_debug_formats_remain_independent(self):
         wire = b"*begin\n[jump *begin]\n"

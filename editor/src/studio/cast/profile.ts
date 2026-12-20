@@ -85,6 +85,35 @@ export function directoryEdit(file:IndexedFile,directory:Directory):PositionedEd
   return {start:0,end:bytes.encode(expected).length,expected,text:expected ? text : text + '\n'}
 }
 
+export function relinkDirectory(file:IndexedFile, directory:Directory, old:string, path:string):PositionedEdit[] {
+  if (!directory.assets.some(item => item.path === old)) return []
+  const spans = file.data.castAssets
+  // Older language services report no JSON ranges. Keep their original
+  // validated, full-line edit as the compatibility path.
+  if (!spans) {
+    const next = structuredClone(directory)
+    for (const item of next.assets) if (item.path === old) item.path = path
+    return [directoryEdit(file,next)]
+  }
+  if (spans.length !== directory.assets.length) throw malformed()
+  const encoder = new TextEncoder()
+  const text = JSON.stringify(path).slice(1,-1)
+  const size = encoder.encode(text).length
+  const originalBytes = encoder.encode(file.source.split('\n',1)[0]).length
+  let length = originalBytes
+  const changes:PositionedEdit[] = []
+  for (const [i,{id,start,end,expected}] of spans.entries()) {
+    const item = directory.assets[i]
+    if (id !== item.id || start <= marker.length || end >= originalBytes ||
+        JSON.parse('"' + expected + '"') !== item.path) throw malformed()
+    if (item.path !== old) continue
+    length += size - (end - start)
+    changes.push({start,end,expected,text})
+  }
+  if (length > maxBytes) throw new Error('替换后的角色表超过 64 KiB。')
+  return changes
+}
+
 export function saveLook(original:Directory, input:LookInput, assets:readonly StudioAsset[], existing?:string) {
   const name = input.name.trim(), outfit = input.outfit.trim(), expression = input.expression.trim()
   if (![name,outfit,expression].every(validName)) throw new Error('请填写角色名、服装与表情，使用静态单行文字。')

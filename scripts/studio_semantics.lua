@@ -202,14 +202,60 @@ local function transfer(source, tok, kind, params)
     return edge
 end
 
+-- Return the raw slice (not the decoded string) so a reviewed patch can
+-- preserve escaping and surrounding bytes, including a title equal to a path.
+local function title_image(start, value, path)
+    local theme, spans = json.decode_with_spans(value)
+    if not json.is_object(theme) or not json.is_array(theme.components) then return end
+    for _, node in ipairs(theme.components) do
+        if json.is_object(node) and node.id == "image" and node.asset == path then
+            local span = spans[node].asset
+            return start + span.start, value:sub(span.start + 1, span["end"])
+        end
+    end
+end
+
+-- A versioned first-line comment, not executable KAG. Use object identity
+-- rather than a textual search so that names, titles and prose are untouched.
+local cast_marker = "; @caesura-cast-v1 "
+local function cast_assets(text)
+    if not text:find("@caesura-cast-", 1, true) then return end
+    if text:find("[\r\n][ \t]*;[ \t]*@caesura%-cast%-") then return nil, true end
+    if not text:find("^[ \t]*;[ \t]*@caesura%-cast%-") then return end
+    local line = text:match("^[^\r\n]+")
+    if not line or line:sub(1, #cast_marker) ~= cast_marker or #line > 65536 then return nil, true end
+    local data, spans = json.decode_with_spans(line:sub(#cast_marker + 1))
+    if not json.is_object(data) or data.schema ~= 1 or not json.is_array(data.roles)
+        or not json.is_array(data.assets) then return nil, true end
+    local entries, seen = json.array(), {}
+    for _, asset in ipairs(data.assets) do
+        if not json.is_object(asset) or type(asset.id) ~= "string" or seen[asset.id]
+            or type(asset.path) ~= "string" or (asset.kind ~= "fg" and asset.kind ~= "voice")
+            or not asset.path:find("^assets/" .. asset.kind .. "/") then return nil, true end
+        seen[asset.id] = true
+        local span = spans[asset].path
+        local first, last = #cast_marker + span.start, #cast_marker + span["end"]
+        entries[#entries + 1] = {start=first, ["end"]=last, expected=text:sub(first + 1, last),
+            dataBytes=#line, cmd="cast", id=asset.id,path=asset.path}
+    end
+    return entries
+end
+
 local function media_edges(source, tokens, result)
     local media = dependencies.collect(tokens, "")
     local function append(row, mode)
         local tok = tokens[row.token]
         local start, value = parameter(source, tok, row.field)
-        if tok.cmd == "preload" and start then
+        local data_bytes, preload
+        if tok.cmd == "ui_theme" and start then
+            data_bytes = #value
+            start, value = title_image(start, value, row.path)
+        elseif tok.cmd == "preload" and start then
             -- The collector separates static/dynamic paths. Keep each item's
             -- original position, even in repeated or mixed lists.
+            local before = source:sub(start, start)
+            local quoted = before == '"' or before == "'" or before == "["
+            local whole = value
             if not tok.paths then
                 tok.paths = {}
                 for pos, piece in value:gmatch("()([^,]+)") do
@@ -224,10 +270,14 @@ local function media_edges(source, tokens, result)
             if slots and slots[slots.next] then
                 start, value = table.unpack(slots[slots.next])
                 slots.next = slots.next + 1
+                preload = value == whole and "single" or (quoted and "quoted" or "bare")
             end
         end
         local item = location(source, tok, start, value)
         item.path, item.field = row.path, row.field
+        item.dataBytes = data_bytes
+        item.preload = preload
+        item.reason = row.reason
         if tok.opaque or not start then mode = "dynamic" end
         item.mode = mode
         if mode ~= "static" then issue(result, source, tok, mode, start, value) end
@@ -239,7 +289,7 @@ local function media_edges(source, tokens, result)
     table.sort(result.assets, function(a, b) return a.start < b.start end)
 end
 
-function M.analyze(source)
+function M.analyze(source, include_tokens)
     -- Bound dense command / label / preload lists before allocating a
     -- potentially huge intermediate PEG stream for a 2 MiB document.
     if #source > json.MAX_NODES and select(2, source:gsub("[*%[\n,]", "")) > json.MAX_NODES then
@@ -350,6 +400,10 @@ function M.analyze(source)
         for _, token in ipairs(stack) do issue(result, source, token, "syntax") end
     end
     media_edges(source, tokens, result)
+    result.castAssets, result.castIssue = cast_assets(source)
+    -- The saved-file rename tool also needs the original parameter bounds
+    -- (including quotes). Never send those internal tokens to the renderer.
+    if include_tokens then return result, tokens end
     return result
 end
 
@@ -364,8 +418,8 @@ function M.serve()
     local encoded = json.encode(result)
     -- A long line may exceed the JSON literal or response limit. Preserve
     -- all navigation data and mark cast data unavailable, never truncated.
-    if not encoded and #result.cast > 0 then
-        result.cast = nil
+    if not encoded and (#result.cast > 0 or result.castAssets) then
+        result.cast, result.castAssets = nil, nil
         encoded = json.encode(result)
     end
     io.write(encoded or assert(json.encode(oversized(source))))

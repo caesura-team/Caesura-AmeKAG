@@ -8,7 +8,10 @@ export type Edge = Literal & {
   condition?: Pick<Literal,'start'|'end'|'expected'>
   lineId?: Param
 }
-export type Asset = Literal & { field: string; path: string; mode: 'static' | 'dynamic' | 'invalid' }
+export type Asset = Literal & {
+  field: string; path: string; mode: 'static' | 'dynamic' | 'invalid'
+  dataBytes?: number; reason?: string; preload?: 'single' | 'quoted' | 'bare'
+}
 export type Param = Pick<Literal, 'start' | 'end' | 'expected'> & { field: string }
 export type CastLine = Span & {
   from: string | null; opaque?: boolean
@@ -20,6 +23,8 @@ export type Semantics = {
   schema: 1; bytes: number; complete: boolean; tokens: Span[]; definitions: Label[]; edges: Edge[]
   assets: Asset[]; issues: Issue[]; exits: (Literal & { from: string | null; conditional?: boolean })[]
   cast?: CastLine[]
+  castAssets?: (Pick<Literal,'start'|'end'|'expected'> & { id:string; path:string })[]
+  castIssue?: boolean
 }
 export type SemanticsSource = { text: string; revision: string; version?: number; dirty?: boolean }
 export type IndexedFile = {
