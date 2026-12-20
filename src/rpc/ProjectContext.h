@@ -44,7 +44,7 @@ public:
 
     fs::path sourceRoot() const { return m_sourceRoot; }
     fs::path projectRoot() const { return m_sourceRoot / "projects"; }
-    fs::path templatesRoot() const { return m_sourceRoot / "tools" / "project_templates"; }
+    fs::path templatesRoot() const { return templateDirectory(m_sourceRoot); }
     fs::path assetRoot() const { return m_sourceRoot / "assets"; }
     fs::path buildRoot() const { return m_buildRoot; }
     fs::path outputRoot() const { return m_buildRoot / "dist"; }
@@ -57,13 +57,25 @@ public:
     }
 
 private:
+    // tools/project_templates marks an installed kit during game startup.
+    // A detached build supplies the editor catalog separately, so launching
+    // its engine in another game's working directory still loads that game.
+    static fs::path templateDirectory(const fs::path& root) {
+        const auto standard = root / "tools" / "project_templates";
+        const auto development = root / "tools" / "editor_templates";
+        std::error_code ec;
+        if (!fs::exists(standard, ec) && !ec && fs::is_regular_file(development / "manifest.json", ec))
+            return development;
+        return standard;
+    }
+
     // A candidate root is either a source checkout (tools/project_templates +
     // src) or a release package layout (tools/project_templates + scripts +
     // demo, NO src/ -- source never ships). Both map to the SAME sourceRoot so
     // Project Manager templates resolve identically in-tree and in a package.
     static bool looksLikeEngineRoot(const fs::path& p) {
         std::error_code ec;
-        if (!fs::exists(p / "tools" / "project_templates", ec)) return false;
+        if (!fs::is_directory(templateDirectory(p), ec)) return false;
         if (fs::exists(p / "src", ec)) return true;                          // checkout
         return fs::exists(p / "scripts", ec) && fs::exists(p / "demo", ec);  // package
     }

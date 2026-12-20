@@ -1,8 +1,7 @@
 // Detached editor builds cannot import a JS module or read the capability
 // catalog from the developer's checkout at run time. Stage only the files
 // enumerated by the verified player, without node_modules or test projects.
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, unlinkSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { copyDirectorySync } from '../scripts/copy_tree.mjs'
@@ -45,19 +44,27 @@ for (const name of Object.keys(profile.source_files)) {
   if (previous && (!previous.isFile() || previous.nlink !== 1)) throw new Error('Invalid build output: ' + file)
   copyFileSync(join(source, name), file)
 }
-// A changed Vite build leaves obsolete named chunks behind on a plain
-// recursive copy. Remove only the previous build's recorded chunks.
-const before = join(target, 'capabilities-build.json')
-if (existsSync(before)) {
-  const old = JSON.parse(readFileSync(before, 'utf8'))
-  for (const name of Object.keys(old.bundle_files ?? {})) {
-    if (/^web-assets\/[a-z0-9_.-]+\.(?:js|css|wasm)$/i.test(name) && !Object.hasOwn(profile.bundle_files, name)) {
-      const file = join(target, name)
-      if (existsSync(file) && createHash('sha256').update(readFileSync(file)).digest('hex') === old.bundle_files[name]) {
-        unlinkSync(file)
-      }
+// Older builds copied the entire Lua tree, including author-only scripts.
+// A directory overlay would leave those files in the delivered runtime.
+// Derive names from real directory entries, never an old manifest, and
+// preserve displaced files outside the player for inspection.
+let previous
+function separateObsolete(from, to) {
+  if (!existsSync(to)) return
+  for (const entry of readdirSync(to, { withFileTypes: true })) {
+    const current = join(from, entry.name)
+    const staged = join(to, entry.name)
+    if (!existsSync(current)) {
+      previous ??= mkdtempSync(join(output, '.previous-web-'))
+      const backup = join(previous, relative(target, staged))
+      if (outside(target, staged) || outside(previous, backup)) throw new Error('Invalid build tree entry')
+      mkdirSync(dirname(backup), { recursive: true })
+      renameSync(staged, backup)
+    } else if (entry.isDirectory()) {
+      separateObsolete(current, staged)
     }
   }
 }
+separateObsolete(player, target)
 copyDirectorySync(player, target)
 verifyWebCapabilityProfile(target, profile, { sourceRoot: output })

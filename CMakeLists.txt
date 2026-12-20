@@ -317,7 +317,7 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         add_custom_target(CaesuraEditorTemplates
             COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/tools/project_templates"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/tools/project_templates"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/tools/editor_templates"
             COMMENT "Staging desktop project templates"
             VERBATIM
         )

@@ -1451,21 +1451,15 @@ void EditorServer::serverLoop(int port) {
     // task-book principle that Editor-internal RPC may evolve freely.
     // ---------------------------------------------------------------------
 
-    // Templates root: tools/project_templates under the resolved engine root
-    // (ctx.sourceRoot() -- the injected exe anchor / macro / CWD walk, NEVER a
-    // separate resolution that could disagree with the services above). Paths
-    // are confined there (no ".." / absolute escapes).
-    const auto templatesRoot = [&ctx]() -> fs::path {
-        return ctx.sourceRoot() / "tools" / "project_templates";
-    };
-
+    // Resolve the same catalog as the project service for both kits and
+    // detached editor builds.
     const auto confineTemplatePath = [&](const std::string& p) -> fs::path {
         std::string norm = p;
         for (auto& ch : norm) if (ch == char(92)) ch = '/';
         if (norm.find("..") != std::string::npos) return {};
         if (!norm.empty() && norm[0] == '/') return {};
         if (norm.find(':') != std::string::npos) return {};   // drive/scheme
-        return templatesRoot() / norm;
+        return ctx.templatesRoot() / norm;
     };
 
     svr.Get("/api/project/templates", [&projects](const httplib::Request& req, httplib::Response& res) {

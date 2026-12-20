@@ -71,7 +71,9 @@ def _open(request, timeout):
 def _repo_root_for_import():
     # A detached build, like an installation, owns its projects next to
     # the executable. Match ProjectContext's precedence for import and cleanup.
-    if all((Path(cwd) / name).is_dir() for name in ("tools/project_templates", "scripts", "demo")):
+    host = Path(cwd)
+    catalog = (host / "tools/project_templates").is_dir() or (host / "tools/editor_templates/manifest.json").is_file()
+    if catalog and (host / "scripts").is_dir() and (host / "demo").is_dir():
         return os.path.abspath(cwd)
     # The test's source anchor also covers presets and out-of-tree builds,
     # whose executable may be more than two parents below (or outside) src/.
