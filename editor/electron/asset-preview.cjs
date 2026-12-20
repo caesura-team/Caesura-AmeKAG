@@ -175,4 +175,4 @@ async function serveAssetPreview(request, read) {
   })
 }
 
-module.exports = { assetDialogFilters, assetInfo, mintAssetPreview, serveAssetPreview }
+module.exports = { assetDialogFilters, assetInfo, mintAssetPreview, serveAssetPreview, verifyRead }

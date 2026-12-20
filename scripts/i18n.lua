@@ -221,8 +221,27 @@ function i18n.placeholder_keys(text)
     return keys
 end
 
-function i18n.localize(text, scene)
+function i18n.stable_key(id)
+    if type(id)=="string" and #id<=64 and id:match("^[A-Za-z][A-Za-z0-9_%-]*$") then
+        return "@line:" .. id
+    end
+end
+
+function i18n.localize(text, scene, id)
     if not text or #text == 0 then return text or "" end
+    local stable = i18n.stable_key(id)
+    if stable then
+        local source = i18n.strings.__studio_line_source
+        local original = type(source)=="table" and source[stable]
+        -- Never silently apply a stale translation to changed dialogue.
+        if original and original~=text then return i18n.expand(text) end
+        local value = i18n.lines[stable]
+        if type(value)=="string" and value~="" then
+            local expansion=i18n.strings.__studio_expand_lines
+            if type(expansion)=="table" and expansion[stable]==1 then return i18n.expand(value) end
+            return value
+        end
+    end
     local lineKey = i18n.line_key(scene, text)
     local line = i18n.lines[lineKey]
     if line == nil or line == "" then

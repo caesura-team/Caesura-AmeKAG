@@ -1,12 +1,16 @@
 import type { PositionedEdit } from './positionedEdits'
+import type { ResolutionState, Target } from '../../professional/semantic-index.mjs'
 
 export interface StoryFragment {
   path: string
   scenes: { label: string | null; offset: number }[]
+  exits?: (string | null)[]
+  unknown?: (string | null)[]
   links: {
     from: string | null
     target: string
-    kind: 'next' | 'jump' | 'choice' | 'call'
+    kind: 'next' | 'jump' | 'choice' | 'call' | 'link'
+    resolution?: Target
     offset: number
     dynamic?: boolean
     edit?: Omit<PositionedEdit, 'text'>
@@ -21,24 +25,30 @@ export interface StoryNode {
   offset: number
   reachable: boolean
   cycle: boolean
+  ambiguous: boolean
+  ending: boolean
+  uncertain: boolean
+  exit: 'exit' | 'unknown' | 'closed'
+  component: number
 }
 export interface StoryEdge extends Omit<Link, 'from'> {
   from: string
   to?: string
   path: string
-  state: 'resolved' | 'missing' | 'dynamic'
+  state: ResolutionState
 }
 
-const nodeId = (path: string, label: string | null) => JSON.stringify([path, label])
+export const nodeId = (path: string, label: string | null) => JSON.stringify([path, label])
+export type StoryGraph = ReturnType<typeof buildStoryGraph>
 
-function reachableFrom(entry: string, outgoing: Map<string, string[]>): Set<string> {
+function reachableFrom(entries: string[], outgoing: Map<string, string[]>): Set<string> {
   const seen = new Set<string>()
-  const queue = [entry]
+  const queue = [...entries]
   for (let i = 0; i < queue.length; i++) {
     const source = queue[i]
     if (seen.has(source)) continue
     seen.add(source)
-    queue.push(...(outgoing.get(source) ?? []))
+    for (const next of outgoing.get(source) ?? []) if (!seen.has(next)) queue.push(next)
   }
   return seen
 }
@@ -89,16 +99,27 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
   const byRuntimePath = new Map<string, string | null>()
   const outgoing = new Map<string, string[]>()
   const incoming = new Map<string, string[]>()
+  const linksFrom = new Map<string, StoryEdge[]>()
+  const linksTo = new Map<string, StoryEdge[]>()
   const edges: StoryEdge[] = []
-  for (const { path, scenes } of fragments) {
+  const exits = new Set<string>()
+  const unknown = new Set<string>()
+  for (const { path, scenes, exits: ends = [], unknown: uncertain = [] } of fragments) {
+    for (const name of ends) exits.add(nodeId(path, name))
+    for (const name of uncertain) unknown.add(nodeId(path, name))
     const runtimePath = path.replace(/^assets\/script\//, '')
     // A duplicated packaged path is ambiguous. Don't fabricate a target.
     byRuntimePath.set(runtimePath, byRuntimePath.has(runtimePath) ? null : path)
     for (const { label, offset } of scenes) {
       const id = nodeId(path, label)
-      nodes.set(id, { id, path, label, offset, reachable: false, cycle: false })
+      const previous = nodes.get(id)
+      if (previous) { previous.ambiguous = true; unknown.add(id); continue }
+      nodes.set(id, { id, path, label, offset, reachable: false, cycle: false, exit: 'unknown',
+        ambiguous: false, uncertain: false, ending: exits.has(id), component: -1 })
       outgoing.set(id, [])
       incoming.set(id, [])
+      linksFrom.set(id, [])
+      linksTo.set(id, [])
     }
   }
   for (const { path, links } of fragments) {
@@ -106,11 +127,41 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
       const from = nodeId(path, link.from)
       if (!nodes.has(from)) continue
       const { target, kind, offset, dynamic, edit } = link
-      const destination = target.startsWith('*') ? nodeId(path, target)
-        : nodeId(byRuntimePath.get(target) ?? '', null)
-      const to = !dynamic && target.length > 0 && nodes.has(destination) ? destination : undefined
-      edges.push({ from, to, path, target, offset, kind, edit, state: dynamic ? 'dynamic' : to ? 'resolved' : 'missing' })
+      const resolved = link.resolution
+      // The language service is authoritative. Older outline-only hosts
+      // know only raw strings and must never guess a remote label by name.
+      let destination: string | undefined
+      let state: ResolutionState = dynamic ? 'dynamic' : resolved?.state ?? 'resolved'
+      if (state === 'resolved') {
+        if (resolved) {
+          destination = nodeId(resolved.file ?? '', resolved.name ? '*' + resolved.name : null)
+        } else if (target.includes('::')) {
+          const match = /^([^:*\\\u0000-\u001f]+\.ks)::(\*[A-Za-z_]\w*)$/.exec(target)
+          if (!match || match[1].includes('..') || match[1].split('/').some(part => !part || part === '.')) {
+            state = 'invalid'
+          } else {
+            destination = nodeId(kind === 'choice' ? match[1] : 'assets/script/' + match[1], match[2])
+          }
+        } else if (target.startsWith('*')) {
+          destination = nodeId(path, target)
+        } else if (byRuntimePath.get(target) === null) {
+          state = 'ambiguous'
+        } else {
+          destination = nodeId(byRuntimePath.get(target) ?? '', null)
+        }
+        if (destination) {
+          const node = nodes.get(destination)
+          if (!target || !node) state = 'missing'
+          else if (node.ambiguous) state = 'ambiguous'
+        }
+      }
+      const to = state === 'resolved' ? destination : undefined
+      const edge = { from, to, path, target, offset, kind, edit, state, resolution:resolved }
+      edges.push(edge)
+      linksFrom.get(from)!.push(edge)
+      if (!to) unknown.add(from)
       if (to) {
+        linksTo.get(to)!.push(edge)
         outgoing.get(from)!.push(to)
         incoming.get(to)!.push(from)
       }
@@ -118,9 +169,10 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
   }
 
   const entryId = nodeId(entry, null)
-  const reachable = reachableFrom(entryId, outgoing)
+  const reachable = reachableFrom([entryId], outgoing)
   const { components, owners } = connectedComponents(nodes.keys(), outgoing, incoming)
-  const program = components.map(() => ({ outgoing: new Set<number>(), predecessors: 0, depth: 0 }))
+  const program = components.map(ids => ({ outgoing: new Set<number>(), predecessors: 0, depth: 0,
+    exit: ids.some(id => exits.has(id)), uncertain: ids.some(id => unknown.has(id)) }))
   for (const { from, to } of edges) {
     if (!to) continue
     const source = owners.get(from)!
@@ -138,6 +190,15 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
       if (--destination.predecessors === 0) ready.push(next)
     }
   }
+  // Reverse topological order visits every successor before its sources.
+  // A cycle can be escapable and still contain an unresolved branch.
+  for (let i = ready.length - 1; i >= 0; i--) {
+    const component = program[ready[i]]
+    for (const next of component.outgoing) {
+      component.exit ||= program[next].exit
+      component.uncertain ||= program[next].uncertain
+    }
+  }
   const columns: StoryNode[][] = []
   components.forEach((component, index) => {
     const { depth } = program[index]
@@ -147,8 +208,11 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
       const node = nodes.get(id)!
       node.reachable = reachable.has(id)
       node.cycle = cycle
+      node.component = index
+      node.uncertain = program[index].uncertain
+      node.exit = program[index].exit ? 'exit' : node.uncertain ? 'unknown' : 'closed'
       column.push(node)
     }
   })
-  return { nodes: [...nodes.values()], edges, columns }
+  return { nodes: [...nodes.values()], edges, columns, byId: nodes, outgoing: linksFrom, incoming: linksTo }
 }

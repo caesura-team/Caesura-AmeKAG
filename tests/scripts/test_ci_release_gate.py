@@ -383,7 +383,7 @@ class GateTests(unittest.TestCase):
         self.assertIsNotNone(gate);self.with_pages()
         output=io.StringIO()
         argv=['--repo',str(self.repo),'--expected',str(self.expected_path),'--policy',str(self.policy_path),'--policy-sha256',sha(self.policy_path),'--producer-outputs',str(self.outputs_path),'--work',str(self.root/'cli-work')]
-        with patch.dict(os.environ,{'GITHUB_TOKEN':self.token}),patch.object(execution,'verify_evidence',return_value=[]),contextlib.redirect_stdout(output):
+        with patch.object(os, 'environ', {**os.environ, 'GITHUB_TOKEN': self.token}),patch.object(execution,'verify_evidence',return_value=[]),contextlib.redirect_stdout(output):
             code=gate.main(argv,api_factory=self.api_factory,downloader=self.downloader)
         result=json.loads(output.getvalue())
         self.assertEqual(code,77);self.assertEqual(result['status'],'FIXTURE_INPUTS_VERIFIED');self.assertNotIn(self.token,output.getvalue())

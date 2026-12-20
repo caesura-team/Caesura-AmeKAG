@@ -1468,6 +1468,14 @@ struct U17InputHarness {
         SDL_FlushEvents(SDL_EVENT_FINGER_DOWN, SDL_EVENT_FINGER_CANCELED);
     }
     ~U17InputHarness() { engine->shutdown(); }
+    static void holdThroughLongPress() {
+        // Observe the same elapsed clock as Engine::pumpGestures. A host
+        // sleep alone need not advance SDL's clock by the requested time.
+        const auto start = SDL_GetTicks();
+        constexpr auto hold = Uint64(GestureDetector::kLongPressMs + 25);
+        SDL_DelayPrecise(SDL_MS_TO_NS(hold));
+        REQUIRE(SDL_GetTicks() - start >= Uint64(GestureDetector::kLongPressMs));
+    }
     double number(const char* key) {
         lua_getglobal(L, key); const auto result = lua_tonumber(L, -1); lua_pop(L, 1); return result;
     }
@@ -1491,6 +1499,36 @@ struct U17InputHarness {
         REQUIRE(SDL_PushEvent(&event));
     }
 };
+}
+
+TEST_CASE("Studio player stops on SDL quit and owned window close before further input") {
+    U17InputHarness h;
+    const auto window = SDL_GetWindowID(h.platform->window());
+    bool globalQuit = false;
+    SUBCASE("application quit") { globalQuit = true; }
+    SUBCASE("own window close") {}
+    int ticks = 0;
+    h.engine->run([&] {
+        switch (++ticks) {
+        case 1:
+            h.windowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED, window + 1);
+            h.mouse();
+            break;
+        case 2:
+            CHECK(h.number("clicks") == 1);
+            if (globalQuit) {
+                SDL_Event quit{};
+                quit.type = SDL_EVENT_QUIT;
+                REQUIRE(SDL_PushEvent(&quit));
+            } else h.windowEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED);
+            h.mouse();
+            break;
+        default: h.engine->quit();
+        }
+    });
+    CHECK(ticks == 2);
+    CHECK(h.number("clicks") == 1);
+    CHECK(h.number("updates") == 1);
 }
 
 TEST_CASE("Apple player: a mouse drag must start inside the fixed canvas") {
@@ -1626,7 +1664,7 @@ TEST_CASE("U17 SDL route: elapsed long press is classified before its queued rel
             CHECK(h.number("clicks") == 0);
             // Exercise the real duration clock, with a margin above the specified
             // threshold. This is a timed gesture, not an async race assumption.
-            SDL_Delay(Uint32(GestureDetector::kLongPressMs + 25));
+            h.holdThroughLongPress();
             h.finger(SDL_EVENT_FINGER_UP, 3, 0); break;
         case 3:
             CHECK(h.number("clicks") == 0); CHECK(h.number("rights") == 1);
@@ -1939,7 +1977,7 @@ TEST_CASE("U17 review regression: multi-contact hold never decays to one-finger 
             for(int i=0;i<fingers;++i) h.finger(SDL_EVENT_FINGER_DOWN, 3, i, .2f+.1f*i, .5f);
             break;
         case 2:
-            SDL_Delay(Uint32(GestureDetector::kLongPressMs+25));
+            h.holdThroughLongPress();
             for(int i=0;i<fingers;++i) h.finger(SDL_EVENT_FINGER_UP, 3, i, .2f+.1f*i, .5f);
             break;
         case 3:

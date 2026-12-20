@@ -4,6 +4,7 @@
 #include <vector>
 #include "api/IRenderDevice.h"
 #include "BgfxQuadBatch.h"
+#include "LayerQuadGeometry.h"
 #include <memory>
 #include <cstdint>
 
@@ -17,6 +18,7 @@ class BgfxDeviceCore;
 struct DrawState {
     bgfx::VertexLayout   posTexLayout;
     std::vector<struct BatchQuad> batchQuads;
+    std::vector<LayerVertices> transformed;
     bool                 batching = false;
     BgfxShaderManager*   shaders  = nullptr;
     BgfxDeviceCore*      device   = nullptr;
@@ -27,6 +29,7 @@ struct BatchQuad {
     bgfx::TextureHandle tex;
     float x, y, w, h;
     uint8_t opacity;
+    uint32_t geometry = 0;  // 1-based only for transformed quads
 };
 
 class BgfxDraw {
@@ -41,6 +44,7 @@ public:
     void beginBatch();
     void flushBatch();
     void blitTexture(uint16_t targetView, uint32_t textureId, float x, float y, float w, float h, uint8_t opacity);
+    bool queueLayerQuad(uint16_t targetView, RenderTextureHandle texture, const RenderLayerQuad& quad);
     void blitTexture(uint16_t targetView, bgfx::TextureHandle tex, float x, float y, float w, float h, uint8_t opacity, bool flipV = false);
 
     void stretchBlt(uint16_t targetView, uint32_t dstTexId, float dx, float dy, float dw, float dh,

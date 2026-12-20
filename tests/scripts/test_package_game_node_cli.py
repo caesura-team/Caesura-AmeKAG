@@ -15,11 +15,13 @@ All runs use --out dist/<unique>; the artifact is removed in tearDown.
 import os
 import hashlib
 import json
+from html.parser import HTMLParser
 import tempfile
 import shutil
 import subprocess
 import sys
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -417,6 +419,7 @@ class PackageLuaSelectionCliTest(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.fixture = Path(self.temporary.name)
         for relative in ("scripts/package_game.mjs", "scripts/copy_tree.mjs", "scripts/offline_manifest.mjs",
+                         "scripts/player_payload.json",
                          "scripts/web_capability_profile.mjs", "web/lua-value.js",
                          "web/capability-catalog.js", "web/package.json",
                          "config/runtime-capabilities.json"):
@@ -524,11 +527,13 @@ class PackageWebCapabilitiesCliTest(unittest.TestCase):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, self.fixture / name)
         (self.fixture / "assets").mkdir()
-        # The real copied player now requires the icons declared by its HTML
-        # and PWA manifest. Keep these platform resources in the fixture so
+        # The copied player preloads the CJK font and declares PWA icons.
+        # Keep these platform resources in the fixture so
         # each test reaches its intended author/capability boundary.
-        for icon in ("icon-192.png", "icon-512.png"):
-            shutil.copy2(ROOT / "assets" / icon, self.fixture / "assets" / icon)
+        for media in ("icon-192.png", "icon-512.png", "fonts/NotoSansCJKsc-Regular.otf"):
+            target = self.fixture / "assets" / media
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy2(ROOT / "assets" / media, target)
         self.project = self.fixture / "项目 空格"
         self.project.mkdir()
         (self.project / "story.ks").write_text("[end]\n", encoding="utf-8")
@@ -581,6 +586,38 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         (nested / "opening.ks").write_text('[video file="opening.mpg"]\n[end]\n', encoding="utf-8")
         self.unchanged(self.cli("--skip-check", self.project), "video.play")
 
+    def test_invalid_game_identity_fails_closed_before_replacing_previous_output(self):
+        identity = {"name": "雪夜", "gameId": "9e82fab3-f8e8-4cce-8ac7-74272f52290a", "version": "1.0"}
+        for change, reason in (({"gameId": None}, "gameId"), ({"gameId": identity["gameId"].upper()}, "gameId"),
+                               ({"gameId": "../other"}, "gameId"), ({"gameId": ""}, "gameId"),
+                               ({"name": " "}, "game name"), ({"version": 1}, "game version"),
+                               ({"version": "../bad"}, "game version")):
+            with self.subTest(change=change):
+                (self.project / "caesura.project.json").write_text(json.dumps({**identity, **change}), encoding="utf-8")
+                self.unchanged(self.cli("--skip-check", self.project), reason)
+
+    def test_unfinished_studio_edits_block_both_directory_and_explicit_scene_exports(self):
+        self.declare({})
+        nested = self.project / "parts/chapter"
+        nested.mkdir(parents=True)
+        for marker in (self.project / ".caesura-studio-transaction",
+                       nested / ".caesura-studio-tx-0123456789abcdef-01.pending",
+                       nested / ".caesura-studio-tx-0123456789abcdef-01.previous",
+                       self.project / ".caesura-identity-0123456789abcdef.bak"):
+            if marker.name == ".caesura-studio-transaction":
+                marker.mkdir()
+            data = marker / "journal.json" if marker.is_dir() else marker
+            data.write_bytes(b"unfinished")
+            try:
+                for source in (self.project, self.project / "story.ks"):
+                    with self.subTest(marker=marker.name, source=source.name):
+                        self.unchanged(self.cli(source), "Unfinished Studio")
+                        self.assertEqual(data.read_bytes(), b"unfinished")
+            finally:
+                data.unlink()
+                if data != marker:
+                    marker.rmdir()
+
     def test_explicit_entry_outside_selected_files_is_checked(self):
         opening = self.project / "opening.ks"
         opening.write_text('[video file="opening.mpg"]\n[end]\n', encoding="utf-8")
@@ -601,6 +638,8 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         self.assertTrue(report["passed"])
         self.assertIn('"decision": "skip"', json.dumps(report))
         self.assertIn("self.__CAESURA_PROJECT_CAPABILITIES__", (self.out / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn("caesura-game-id", (self.out / "index.html").read_text(encoding="utf-8"))
+        self.assertNotIn('"gameId"', (self.out / "offline-assets.js").read_text(encoding="utf-8"))
         self.assertIn("story.ks", report["checked_inputs"])
         profile = json.loads((self.out / "capabilities-build.json").read_text(encoding="utf-8"))
         self.assertEqual(report["profile"], profile)
@@ -608,9 +647,54 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         for file, digest in profile["bundle_files"].items():
             self.assertEqual(hashlib.sha256((self.out / file).read_bytes()).hexdigest(), digest, file)
 
+    def test_game_zip_contains_only_runtime_modules_and_a_matching_index(self):
+        self.out = self.fixture / "runtime-only"
+        archive = self.fixture / "runtime-only.zip"
+        result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(archive) as package:
+            files = {name[8:] for name in package.namelist() if name.startswith("scripts/")}
+            for name in ("ks_bake.lua", "ks_check.lua", "kag3_import.lua", "studio_semantics.lua",
+                         "studio_route_trace.lua", "demo/main.lua", "dev/hotreload.lua",
+                         "validation/inspect_web_bundle.lua", "test_demo/main.lua"):
+                self.assertNotIn(name, files)
+                self.assertNotIn(("scripts/" + name).encode(), package.read("offline-assets.js"))
+            self.assertTrue({"index.json", "kag/init.lua", "kag/commands/text.lua", "scheduler.lua"} <= files)
+            self.assertEqual(json.loads(package.read("scripts/index.json")),
+                             {name[:-4].replace("/", "."): True for name in files if name.endswith(".lua")})
+            policy = json.loads((self.fixture / "scripts/player_payload.json").read_bytes())
+            self.assertEqual(files, set(policy["runtimeScripts"]) | {"index.json"})
+            profile = json.loads(package.read("capabilities-build.json"))
+            self.assertIn("scripts/player_payload.json", profile["source_files"])
+            self.assertEqual(files, {name[8:] for name in profile["bundle_files"] if name.startswith("scripts/")})
+
+    def test_web_media_directories_and_reserved_asset_names_have_distinct_outcomes(self):
+        self.out = self.fixture / "media"
+        public = self.project / "assets/music.ogg/intro.OGG"
+        public.parent.mkdir(parents=True)
+        public.write_bytes(b"public audio")
+        hidden = ("secret.png", "secret.ogg/scene.png", "sky.key.frame.png")
+        for relative in hidden:
+            media = self.project / "assets" / relative
+            media.parent.mkdir(exist_ok=True)
+            media.write_bytes(b"restricted content")
+        result = self.cli("--offline", self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("MEDIA_NAME_EXCLUDED", result.stdout + result.stderr)
+        self.assertNotIn("restricted content", result.stdout + result.stderr)
+        self.assertEqual((self.out / "assets/music.ogg/intro.OGG").read_bytes(), public.read_bytes())
+        self.assertFalse(any((self.out / "assets" / name).exists() for name in hidden))
+        previous = (self.out / "MANIFEST.txt").read_bytes()
+        (self.project / "story.ks").write_text('[bg storage="assets/secret.png"]\n[end]\n', encoding="utf-8")
+        result = self.cli("--offline", self.project)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MEDIA_NAME_REQUIRED", result.stdout + result.stderr)
+        self.assertNotIn("restricted content", result.stdout + result.stderr)
+        self.assertEqual((self.out / "MANIFEST.txt").read_bytes(), previous)
+
     def test_unprofiled_tool_or_bytecode_cannot_be_forwarded_by_offline_export(self):
         scripts = self.fixture / "web/dist/scripts"
-        for name in ("private-helper.py", "eas/__pycache__/local.cpython-312.pyc"):
+        for name in ("private-helper.py", "eas/__pycache__/local.cpython-312.pyc", "kag/editor-only.lua"):
             with self.subTest(name=name):
                 stray = scripts / name
                 stray.parent.mkdir(parents=True, exist_ok=True)
@@ -618,6 +702,26 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
                 self.unchanged(self.cli(self.project), "Unexpected Web runtime script: scripts/" + name)
                 self.assertEqual(stray.read_bytes(), b"machine-local tool")
                 stray.unlink()
+
+    def test_private_material_in_prebuilt_web_player_is_rejected_before_publish(self):
+        player = self.fixture / "web/dist"
+        for name, data in (("assets/release.keystore", b"private key bytes"),
+                           ("local.p12", b"private signing data"),
+                           ("cache/legacy.json", b"private notes"),
+                           ("web-assets/developer.py", b"author helper"),
+                           ("demo/stolen.exe", b"private app"),
+                           ("cache/story/old.lua", b"private notes"),
+                           ("assets/disguised.png", b"-----BEGIN PRIVATE KEY-----\nprivate data")):
+            with self.subTest(name=name):
+                path = player / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                self.assertFalse(path.exists())
+                path.write_bytes(data)
+                result = self.cli("--offline", self.project)
+                self.unchanged(result, "Unexpected Web runtime input")
+                self.assertNotIn("private data", result.stdout + result.stderr)
+                self.assertEqual(path.read_bytes(), data)
+                path.unlink()
 
     def test_modified_built_runtime_rejects_before_replacing_output(self):
         with (self.fixture / "web/dist/scripts/capability_runtime.lua").open("a", encoding="utf-8") as stream:
@@ -692,6 +796,131 @@ class PackageEntryAssetsCliTest(unittest.TestCase):
 
     cli = PackageWebCapabilitiesCliTest.cli
     declare = PackageWebCapabilitiesCliTest.declare
+
+    def test_private_source_material_is_absent_from_archive_manifest_and_offline_cache(self):
+        marker = b"PRIVATE_MARKER_FOR_TESTS"
+        for assets in (self.fixture / "assets", self.project / "assets"):
+            for relative in (".env", "bg/key.properties", "bg/leaked.p8", "bg/hidden.jks",
+                             "voice/owner.keystore", "credentials.json", "packer.exe", "lib.so.1",
+                             "release.mobileprovision", "archive.p12", "session.local.json"):
+                file = assets / relative
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_bytes(marker)
+        for extension in ("psd", "pnm", "hdr", "pic", "bin", "mov"):
+            (self.project / "assets" / ("scene." + extension)).write_bytes(b"ordinary public bytes")
+        (self.project / "settings").mkdir()
+        (self.project / "settings/debug.ks").write_bytes(marker)
+        archive = self.fixture / "delivered.zip"
+        result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(archive) as package:
+            for name in package.namelist():
+                self.assertNotIn(marker, package.read(name), name)
+            for extension in ("psd", "pnm", "hdr", "pic", "bin", "mov"):
+                self.assertEqual(package.read("assets/scene." + extension), b"ordinary public bytes")
+            for report in ("MANIFEST.txt", "offline-assets.js", "CAPABILITIES.json"):
+                data = package.read(report)
+                self.assertNotIn(b"hidden.jks", data)
+                self.assertNotIn(b"settings/debug.ks", data)
+        previous = archive.read_bytes()
+        unknown = self.project / "assets/bg/unfinished.unknownart"
+        unknown.write_bytes(b"not for release")
+        denied = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertIn("Unsupported player asset", denied.stdout + denied.stderr)
+        self.assertEqual(archive.read_bytes(), previous)
+        self.assertEqual(unknown.read_bytes(), b"not for release")
+        self.assertEqual((self.project / "assets/.env").read_bytes(), marker)
+
+    def test_delivered_html_and_offline_inventory_bind_the_same_escaped_game_identity(self):
+        class Tags(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.meta = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "meta" and dict(attrs).get("name", "").startswith("caesura-game-"):
+                    self.meta.append((dict(attrs)["name"], dict(attrs)["content"]))
+
+        name = '雨 & "雪" </title><script>alert(7)</script> $& 🎵'
+        game_id = "9e82fab3-f8e8-4cce-8ac7-74272f52290a"
+        identity = {"name": name, "gameId": game_id, "version": "1.2.3-beta.4+2"}
+        (self.project / "caesura.project.json").write_text(json.dumps(identity), encoding="utf-8")
+        backup = ".caesura-project-" + "a" * 64 + ".bak"
+        (self.project / backup).write_bytes(b"private history")
+        archive = self.fixture / "identified.zip"
+        result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(archive) as package:
+            html = package.read("index.html").decode("utf-8")
+            parser = Tags()
+            parser.feed(html)
+            self.assertCountEqual(parser.meta, [("caesura-game-id", game_id), ("caesura-game-name", name),
+                                                ("caesura-game-version", identity["version"])])
+            self.assertNotIn("<script>alert(7)</script>", html)
+            self.assertNotIn(backup, package.namelist())
+            self.assertNotIn("caesura.project.json", package.namelist())
+            script = package.read("offline-assets.js").decode("utf-8")
+            manifest = json.loads(script.split(" = ", 1)[1].strip().removesuffix(";"))
+            self.assertEqual(manifest["gameId"], game_id)
+            page = next(row for row in manifest["resources"] if row["url"] == "./index.html")
+            self.assertEqual(page["sha256"], hashlib.sha256(html.encode()).hexdigest())
+
+    def test_incomplete_asset_replacement_preserves_the_previous_web_package(self):
+        def snapshot(root):
+            return {file.relative_to(root): hashlib.sha256(file.read_bytes()).digest()
+                    for file in root.rglob("*") if file.is_file()}
+
+        own = self.project / "assets/bg/雨"
+        own.mkdir(parents=True)
+        (own / "author.tmp").write_bytes(b"ordinary file")
+        (own / "notes.bak").write_bytes(b"ordinary backup file")
+        with tempfile.TemporaryDirectory(prefix="studio-held-web-") as temp:
+            output = Path(temp).resolve()
+            self.out = output / (self.project.name + "-web")
+            archive = output / (self.out.name + ".zip")
+            flags = ("--offline", "--output-root", output, "--zip", archive, "--python", sys.executable)
+            valid = self.cli(*flags, self.project)
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            with zipfile.ZipFile(archive) as package:
+                self.assertEqual(package.read("assets/bg/雨/author.tmp"), b"ordinary file")
+                self.assertEqual(package.read("assets/bg/雨/notes.bak"), b"ordinary backup file")
+            previous = snapshot(output)
+            explicit = self.fixture / "素材"
+            explicit.mkdir()
+            for base in (own, self.fixture / "assets", explicit):
+                for suffix in ("tmp", "bak"):
+                    item = base / (".caesura-studio-" + "0123456789abcdef" * 2 + "." + suffix)
+                    if suffix == "bak":
+                        item.mkdir()
+                    original = item / "original" if suffix == "bak" else item
+                    original.write_bytes(b"unpublished")
+                    try:
+                        with self.subTest(base=base.name, marker=suffix):
+                            source = snapshot(base)
+                            options = ("--assets", explicit) if base == explicit else ()
+                            result = self.cli(*flags, *options, self.project)
+                            self.assertNotEqual(result.returncode, 0, result.stdout)
+                            self.assertIn("Unfinished Studio asset transaction", result.stderr)
+                            self.assertEqual(snapshot(base), source)
+                            self.assertEqual(snapshot(output), previous)
+                        if base == own:
+                            with self.subTest(studio=suffix):
+                                result = subprocess.run(
+                                    [sys.executable, "-I", "-B", str(self.fixture / "scripts/studio_export.py"),
+                                     "--project", str(self.project), "--target", "web", "--entry", "story.ks",
+                                     "--output", str(output)], cwd=self.fixture,
+                                    input=b"continue\n" * 3, capture_output=True, timeout=120,
+                                    env=dict(os.environ, CAESURA_LUA=str(self.lua), CAESURA_NODE=str(NODE)))
+                                self.assertNotEqual(result.returncode, 0, result.stdout)
+                                self.assertEqual(json.loads(result.stdout.splitlines()[-1])["event"], "error")
+                                self.assertIn(b"Unfinished Studio asset transaction", result.stdout + result.stderr)
+                                self.assertEqual(snapshot(base), source)
+                                self.assertEqual(snapshot(output), previous)
+                    finally:
+                        original.unlink()
+                        if suffix == "bak":
+                            item.rmdir()
 
     def packaged_entry(self):
         code = """package.path='scripts/?.lua;scripts/?/init.lua;'..package.path

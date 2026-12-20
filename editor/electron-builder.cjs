@@ -21,10 +21,14 @@ if (process.env.CAESURA_STUDIO_WORKBENCH_ROOT) {
   extraResources.push({ from: process.env.CAESURA_STUDIO_WORKBENCH_ROOT, to: 'workbench' })
 }
 
+if (process.env.CAESURA_STUDIO_PLAYER_ROOT) {
+  extraResources.push({ from: process.env.CAESURA_STUDIO_PLAYER_ROOT, to: 'toolchain/player' })
+}
+
 module.exports = {
   appId: 'dev.caesura.studio',
   productName: 'Caesura Studio',
-  icon: '../assets/icon-512.png',
+  icon: 'public/studio-icon.png',
   asar: true,
   npmRebuild: false,
   directories: { output: 'release' },
@@ -52,6 +56,7 @@ module.exports = {
   nsis: {
     oneClick: true,
     perMachine: false,
+    deleteAppDataOnUninstall: false,
     artifactName: 'Caesura-Studio-${version}-Windows-${arch}.${ext}',
   },
 }

@@ -83,3 +83,19 @@ test('a failed build releases the run before the next start', async () => {
   assert.equal(host.logs.filter(e => e.kind === 'ended').length, 2)
   await host.services.retire('demo')
 })
+
+test('a pending integrity check can be stopped without launching stale debug code', async () => {
+  const host = fixture()
+  let allow
+  host.services.checkDebug = () => new Promise(resolve => { allow = resolve })
+  const attempt = host.services.start('demo', runId, options)
+  assert.equal(host.started, 0)
+  assert.equal(typeof allow, 'function')
+  await host.services.command('demo', runId, { command: 'stop' })
+  allow()
+  await assert.rejects(attempt)
+  assert.equal(host.started, 0)
+  host.services.checkDebug = async () => { throw new Error('invalid tools') }
+  await assert.rejects(host.services.start('demo', runId, options), /invalid tools/)
+  assert.equal(host.started, 0)
+})

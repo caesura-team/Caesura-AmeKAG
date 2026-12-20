@@ -36,7 +36,7 @@ inline const char* renderBackendKindName(RpcRenderBackendKind value) {
 // Serialize copied DTOs only. Keep bool and uint64 types intact; neither
 // transport performs backend reads or infers support/global idle from zeroes.
 inline nlohmann::json statsJson(const RpcStatsResult& s) {
-    return {
+    nlohmann::json result = {
         {"texture_budget_mb", s.textureBudgetMB},
         {"texture_tier", s.textureTier},
         {"texture_tier_name", s.textureTierName},
@@ -125,6 +125,16 @@ inline nlohmann::json statsJson(const RpcStatsResult& s) {
             {"screenshot_readbacks_outstanding", s.render.screenshotReadbacksOutstanding},
         }},
     };
+    const auto& t = s.host.timings;
+    if (s.host.supported && t.samples > 0) {
+        result["host"]["timings"] = {
+            {"samples",t.samples}, {"frame_ms",t.frameMs}, {"script_ms",t.scriptMs},
+            {"gc_ms",t.gcMs}, {"resources_ms",t.resourcesMs}, {"audio_ms",t.audioMs},
+            {"render_ms",t.renderMs}, {"slowest_frame_ms",t.slowestFrameMs},
+            {"slowest_script_ms",t.slowestScriptMs},
+        };
+    }
+    return result;
 }
 
 } // namespace Caesura::rpc_detail

@@ -117,6 +117,11 @@ describe('web player resource layout', () => {
       // Round 44: vite build must produce a self-contained static site.
       expect(existsSync(join(DIST, 'index.html'))).toBe(true)
       expect(existsSync(join(DIST, 'scripts', 'scheduler.lua'))).toBe(true)
+      const playerScripts = JSON.parse(readFileSync(join(root, 'scripts', 'player_payload.json'), 'utf8')).runtimeScripts
+      const runtime = JSON.parse(readFileSync(join(DIST, 'scripts', 'index.json'), 'utf8'))
+      expect(Object.keys(runtime).sort()).toEqual(playerScripts.map(file => file.slice(0, -4).replaceAll('/', '.')).sort())
+      expect(existsSync(join(DIST, 'scripts', 'ks_bake.lua'))).toBe(false)
+      expect(existsSync(join(DIST, 'scripts', 'studio_semantics.lua'))).toBe(false)
       expect(existsSync(join(DIST, 'demo', 'tutorial', 'tutorial_01_hello.ks'))).toBe(true)
       // vite.config.js RUNTIME_DIRS copies 'cache/story' unconditionally, so a
       // dist that exists without the story bundle IS a broken build — assert it

@@ -1,11 +1,11 @@
 .studio-terminal {
   display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
-  color: var(--fg); background: #151c20; font-size: 12px;
+  color: var(--fg); background: var(--bg-input); font-size: 12px;
 }
 .studio-terminal[hidden], .studio-terminal [hidden] { display: none !important }
 .studio-terminal .terminal-toolbar, .studio-terminal .terminal-paste > div {
   display: flex; flex: none; align-items: center; gap: 4px; padding: 2px 7px; min-height: 26px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border); background: var(--bg-panel);
 }
 .studio-terminal .terminal-toolbar > span, .studio-terminal .terminal-paste span {
   flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
@@ -17,11 +17,13 @@
 }
 .studio-app .studio-bottom .studio-terminal button:hover:enabled { background: var(--bg-hover) }
 .studio-app .studio-bottom .studio-terminal button:only-of-type { color: var(--accent) }
+.studio-app .studio-terminal .terminal-toolbar button:last-of-type:not(:only-of-type) { color: var(--danger) }
 .studio-terminal .terminal-hint { margin: 12px; color: var(--fg-dim); overflow: auto }
-.studio-terminal .terminal-error { color: #ff9d97; padding: 2px 10px; max-height: 36px; overflow: auto; overflow-wrap: anywhere }
+.studio-terminal .terminal-error { color: var(--danger); padding: 2px 10px; max-height: 36px; overflow: auto; overflow-wrap: anywhere }
 .studio-terminal .terminal-screen { flex: 1; margin: 3px 0 0 9px; min-width: 0; min-height: 0; overflow: hidden }
 .studio-terminal .terminal-screen .xterm { height: 100% }
 .studio-terminal .terminal-screen .xterm-helper-textarea { padding: 0; border: 0; outline: none; background: transparent }
 .studio-terminal .terminal-paste { display: flex; flex-direction: column; flex: 1; min-height: 0 }
-.studio-terminal .terminal-paste span { color: #f3c47d }
+.studio-terminal .terminal-paste span { color: var(--warning) }
+.studio-app .studio-terminal .terminal-paste button:last-of-type { color: var(--accent-strong) }
 .studio-terminal pre { margin: 4px 10px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; font: 13px/1.35 var(--code) }

@@ -53,11 +53,12 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { luaLiteralValue } from '../web/lua-value.js'
 import { copyDirectorySync } from './copy_tree.mjs'
-import { writeOfflineManifest } from './offline_manifest.mjs'
+import { validateGameId, writeOfflineManifest } from './offline_manifest.mjs'
 import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { webCatalogSha256, verifyWebCapabilityProfile, createPackagedWebCapabilityProfile } from './web_capability_profile.mjs'
+import { webCatalogSha256, verifyWebCapabilityProfile, createPackagedWebCapabilityProfile,
+  checkPayloadFile, checkStudioEntry, checkMediaEntry, privateInput, privateScene, webPlayerInput } from './web_capability_profile.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '..')
@@ -220,11 +221,24 @@ if (POSITIONAL.length === 0) POSITIONAL.push(DEFAULT_INPUT)
 const KAGS = []          // absolute paths (for spawn/fs)
 const KAGS_DISPLAY = []  // args as the .sh would echo them (relative, forward slash)
 const excluded = new Set(['node_modules', '.git', '.svn', '__pycache__'])
+let excludedMedia = false
+function deliverMedia(file, entry) {
+  return webPlayerInput(file, entry, 'assets', () => { excludedMedia = true })
+}
+function checkStudioTree(directory) {
+  checkStudioEntry(basename(directory))
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (excluded.has(entry.name)) continue
+    if (entry.isDirectory()) checkStudioTree(join(directory, entry.name))
+    else checkStudioEntry(entry.name)
+  }
+}
 function sceneFiles(directory, prefix = '') {
   const files = []
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (excluded.has(entry.name)) continue
     const name = prefix + entry.name
+    if (privateScene(name)) continue
     if (entry.isDirectory()) files.push(...sceneFiles(join(directory, entry.name), name + '/'))
     else if (entry.isFile() && entry.name.endsWith('.ks')) files.push(name)
   }
@@ -319,6 +333,22 @@ function noOutputLinks(path) {
     if (dirname(current) === current) break
   }
 }
+function checkMediaSource(directory) {
+  const source = lstatSync(directory)
+  if (!source.isDirectory()) throw new Error('Copy source is not a directory: ' + directory)
+  checkMediaEntry(basename(directory), source)
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const file = join(directory, entry.name)
+    if (deliverMedia(file, entry) && entry.isDirectory()) checkMediaSource(file)
+  }
+}
+function checkDeliveredMedia(directory) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const file = join(directory, entry.name)
+    if (!deliverMedia(file, entry)) throw new Error('Unexpected private file in the staged Web player.')
+    if (entry.isDirectory()) checkDeliveredMedia(file)
+  }
+}
 function outputTree(directory, omitLedger = false) {
   // Every filesystem name is data, including Object.prototype property names.
   const files = Object.create(null), directories = []
@@ -326,6 +356,8 @@ function outputTree(directory, omitLedger = false) {
     for (const name of readdirSync(current).sort()) {
       const path = join(current, name), value = lstatSync(path), key = toPosix(relative(directory, path))
       if (value.isSymbolicLink()) throw new Error('refusing linked output entry: ' + path)
+      checkStudioEntry(name)
+      if (key.startsWith('assets/')) checkMediaEntry(name, value)
       if (value.isDirectory()) { directories.push(key); walk(path) }
       else if (value.isFile()) { if (!(omitLedger && key === OUTPUT_LEDGER)) files[key] = sha256(path) }
       else throw new Error('refusing non-regular output entry: ' + path)
@@ -427,7 +459,11 @@ function metadataFor(scene) {
   let directory = dirname(scene)
   for (;;) {
     const metadata = join(directory, 'caesura.project.json')
-    if (existsSync(metadata)) return metadata
+    const info = lstatSync(metadata, {throwIfNoEntry:false})
+    if (info) {
+      if (!info.isFile() || info.nlink !== 1) fail('Project metadata must be an ordinary unlinked file')
+      return metadata
+    }
     const parent = dirname(directory)
     if (parent === directory) return null
     directory = parent
@@ -435,8 +471,27 @@ function metadataFor(scene) {
 }
 const declarations = new Set(KAGS.map(metadataFor))
 if (declarations.size > 1) fail('input scenes use different project declarations; package each project separately')
-let PROJECT_METADATA = [...declarations][0]
+const declaration = [...declarations][0]
+let PROJECT_METADATA = declaration
 const projectRoot = PROJECT_METADATA ? dirname(PROJECT_METADATA) : INPUT_ROOT
+// A single-file export still belongs to its whole declared project. A
+// transaction can be editing a referenced scene outside the selected list.
+const projectRoots = new Set(declaration ? [projectRoot] : POSITIONAL.map(value => {
+  const path = p2r(value)
+  return statSync(path).isDirectory() ? path : dirname(path)
+}))
+function checkStudioInputs() {
+  try {
+    for (const directory of projectRoots) checkStudioTree(directory)
+    for (const scene of KAGS) {
+      const root = [...projectRoots].find(directory => isBelow(directory, scene))
+      if (privateScene(root ? relative(root, scene) : basename(scene))) throw new Error('Private project file is not a scene')
+      checkPayloadFile(scene)
+    }
+  }
+  catch (error) { fail(error.message) }
+}
+checkStudioInputs()
 const authorAssets = ASSET_SRC ? p2r(ASSET_SRC) : join(projectRoot, 'assets')
 if (ASSET_SRC && (!existsSync(authorAssets) || !statSync(authorAssets).isDirectory())) {
   fail('--assets source is not a directory: ' + ASSET_SRC)
@@ -447,6 +502,11 @@ for (const source of [join(ROOT, 'assets'), authorAssets]) {
   if (!statSync(source).isDirectory()) fail('asset source is not a directory: ' + source)
   if (!ASSET_ROOTS.some(previous => pathIdentity(previous) === pathIdentity(source))) ASSET_ROOTS.push(source)
 }
+// The shared and project trees are overlaid. Check both before an overlay
+// can hide a transaction, and check the staged inventory again before ZIP.
+try {
+  for (const source of ASSET_ROOTS) checkMediaSource(source)
+} catch (error) { fail(error.message) }
 if (!PROJECT_METADATA) {
   PROJECT_METADATA = join(STAGE, 'legacy-project.json')
   writeFileSync(PROJECT_METADATA, '{}\n')
@@ -459,7 +519,9 @@ const SOURCE_PROFILE = { schema: 1, target: 'web', platform: 'browser', scope: '
   catalog_sha256: webCatalogSha256(), compiled: {} }
 writeFileSync(PROFILE_PATH, JSON.stringify(SOURCE_PROFILE))
 function inputsUnchanged() {
-  if (sha256(PROJECT_METADATA) !== CHECKED_METADATA || KAGS.some((file, index) => sha256(file) !== CHECKED_SCENES[index])) {
+  checkStudioInputs()
+  if (KAGS.some(file => metadataFor(file) !== declaration) || sha256(PROJECT_METADATA) !== CHECKED_METADATA
+      || KAGS.some((file, index) => sha256(file) !== CHECKED_SCENES[index])) {
     fail('project inputs changed after capability checking')
   }
   for (const input of POSITIONAL) {
@@ -539,6 +601,17 @@ assert(file:close())
     fail('invalid media dependency report')
   }
   if (ASSET_DEPENDENCIES.invalid.length) fail('invalid static media paths: ' + ASSET_DEPENDENCIES.invalid.map(item => item.path).join(', '))
+  for (const reference of ASSET_DEPENDENCIES.static) {
+    const parts = toPosix(reference).split('/')
+    const leaf = parts.pop()
+    if (parts.some(privateInput) ||
+        (!/^\.caesura-studio-[0-9a-f]{1,31}\.tmp$/i.test(leaf) && privateInput(leaf))) {
+      fail('[MEDIA_NAME_REQUIRED] Referenced media has a reserved file or folder name. ' +
+        'Rename the public asset and update its script reference before exporting.')
+    }
+  }
+  if (excludedMedia) pkg('[MEDIA_NAME_EXCLUDED] Reserved names in assets/ were excluded. ' +
+    'Rename public media or its folder and update references. Check dynamic references too.')
   BUNDLE_SHA256 = sha256(BUNDLE)
 } catch (e) {
   rmSync(STAGE, { recursive: true, force: true })
@@ -605,11 +678,28 @@ try {
 inputsUnchanged()
 // Complete every declaration/HTML check while the previous delivery still exists.
 const projectDocument = JSON.parse(readFileSync(PROJECT_METADATA, 'utf8'))
+const htmlEscape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;')
+let identityTags = ''
+if (Object.hasOwn(projectDocument, 'gameId')) {
+  const { gameId, name, version } = projectDocument
+  try { validateGameId(gameId) } catch (error) { fail(error.message) }
+  if (typeof name !== 'string' || !name || [...name].length > 128 || name !== name.trim()
+      || /[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(name)) fail('Invalid game name')
+  if (typeof version !== 'string' || !/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/.test(version)) fail('Invalid game version')
+  identityTags = [['id', gameId], ['name', name], ['version', version]]
+    .map(([key, value]) => '<meta name="caesura-game-' + key + '" content="' + htmlEscape(value) + '">\n').join('')
+  if (['en','zh','zh-TW','ja'].includes(projectDocument.language)) {
+    identityTags += '<meta name="caesura-game-language" content="' + projectDocument.language + '">\n'
+  }
+}
 const declarationJson = JSON.stringify(projectDocument.capabilities || {}).replace(/</g, '\\u003c')
 const declarationScript = '<script>self.__CAESURA_PROJECT_CAPABILITIES__=' + declarationJson + ';</' + 'script>'
 const playerHtml = readFileSync(join(WEB_DIST, 'index.html'), 'utf8')
 if (!playerHtml.includes('</head>')) fail('built player has no metadata insertion point')
-const configuredHtml = playerHtml.replace('</head>', declarationScript + '\n</head>')
+const titledHtml = identityTags ? playerHtml.replace(/<title>[^<]*<\/title>/i,
+  () => '<title>' + htmlEscape(projectDocument.name) + '</title>') : playerHtml
+const configuredHtml = titledHtml.replace('</head>', () => identityTags + declarationScript + '\n</head>')
 let previousOutput, previousZip, previousReceipt
 try {
   previousOutput = prepareOutput(FINAL_OUT)
@@ -650,7 +740,7 @@ copyDirectorySync(join(WEB_DIST, 'scripts'), join(OUT_PATH, 'scripts'), stageCop
 // Shared template resources remain available. Author files are copied last,
 // including same-name overrides, and always land under the package's assets/.
 for (const source of ASSET_ROOTS) {
-  copyDirectorySync(source, join(OUT_PATH, 'assets'), stageCopyOptions)
+  copyDirectorySync(source, join(OUT_PATH, 'assets'), { ...stageCopyOptions, include: deliverMedia })
   pkg('asset source: ' + toPosix(source) + ' -> assets/')
 }
 if (!ASSET_ROOTS.length) pkg('WARN: no shared or project assets found')
@@ -737,7 +827,9 @@ function packageLocations(value) {
   Object.values(value).forEach(packageLocations)
 }
 packageLocations(CAPABILITY_REPORT)
-writeOfflineManifest(OUT_PATH, { requiredAssets: ASSET_DEPENDENCIES.static })
+checkDeliveredMedia(join(OUT_PATH, 'assets'))
+const offlineManifest = writeOfflineManifest(OUT_PATH, { requiredAssets: ASSET_DEPENDENCIES.static })
+if (offlineManifest.gameId !== projectDocument.gameId) fail('Offline gameId differs from the project')
 CAPABILITY_REPORT.profile = createPackagedWebCapabilityProfile(OUT_PATH, BUILT_PROFILE, { indexHtml: configuredHtml })
 CAPABILITY_REPORT.checked_inputs = Object.fromEntries(BAKED_SCENE_PATHS.map((file, index) =>
   [sceneKeys[index], CHECKED_SCENES[KAGS_DISPLAY.indexOf(file)]]))
@@ -764,6 +856,9 @@ allFiles.sort((a, b) => {
 let totalBytes = 0
 const manifestLines = []
 manifestLines.push('Caesura (AmeKAG) web package: ' + GAME_NAME)
+if (identityTags) {
+  manifestLines.push('gameId: ' + projectDocument.gameId, 'name: ' + projectDocument.name, 'version: ' + projectDocument.version)
+}
 manifestLines.push('built: ' + new Date().toISOString()
   .replace('T', 'T').slice(0, 19) + 'Z')
 manifestLines.push('scenes: ' + KAGS.length)
@@ -781,10 +876,12 @@ for (const f of allFiles) {
 manifestLines.push('---')
 manifestLines.push('total KB: ' + Math.floor(totalBytes / 1024))
 writeFileSync(join(OUT_PATH, 'MANIFEST.txt'), manifestLines.join('\n') + '\n', 'utf8')
-writeFileSync(join(OUT_PATH, OUTPUT_LEDGER), JSON.stringify({
-  kind: 'caesura-web-output', schema: 1, ...outputTree(OUT_PATH, true),
-}, null, 2) + '\n')
-prepareOutput(OUT_PATH)
+try {
+  writeFileSync(join(OUT_PATH, OUTPUT_LEDGER), JSON.stringify({
+    kind: 'caesura-web-output', schema: 1, ...outputTree(OUT_PATH, true),
+  }, null, 2) + '\n')
+  prepareOutput(OUT_PATH)
+} catch (error) { fail(error.message) }
 
 // ---------------------------------------------------- 6. zip archive ---------
 const ZIP_CODE = [
@@ -839,6 +936,8 @@ if (ZIP_ARCHIVE) {
   promotions.push([stagedZip, FINAL_ZIP, previousZip], [zipReceipt(stagedZip), zipReceipt(FINAL_ZIP), previousReceipt])
 }
 try {
+  inputsUnchanged()
+  checkDeliveredMedia(join(OUT_PATH, 'assets'))
   prepareOutput(OUT_PATH)
   promotions.push([OUT_PATH, FINAL_OUT, previousOutput])
   publishOutputs(promotions)

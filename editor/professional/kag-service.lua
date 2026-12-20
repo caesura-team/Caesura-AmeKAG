@@ -1,6 +1,7 @@
 -- Read only the text buffer supplied by the editor. The working directory
 -- is Studio's engine installation, never the opened project.
 package.path = "scripts/?.lua;scripts/?/init.lua"
+if arg[1] == "semantics" then return require("studio_semantics").serve() end
 local lsp = require("kag.lsp")
 local json = require("capability_json")
 local method = arg[1]
@@ -172,7 +173,33 @@ elseif method == "index" then
     -- Do not publish a partial index if the bounded codec rejects it.
     io.write(json.encode(entries) or "[]")
 elseif method == "diagnostics" then
-    io.write((assert(json.encode(json.array(lsp.diagnostics(text))))))
+    text = text:gsub("^\239\187\191", ""):gsub("\r\n?", "\n")
+    local issues = json.array(lsp.diagnostics(text))
+    -- Use the same unmatched blocks as project navigation. The cheap test
+    -- only avoids an extra parse on chapters without conditionals.
+    if text:find("%[%s*if[%s%]]") then
+        local occupied = {}
+        for _, item in ipairs(issues) do occupied[item.line .. ":" .. item.col] = true end
+        local starts = {}
+        for _, item in ipairs(require("studio_semantics").analyze(text).issues) do
+            if item.kind == "syntax" and item.cmd == "if" then starts[#starts+1] = item.start end
+        end
+        table.sort(starts)
+        -- Semantic offsets are zero-based UTF-8 bytes. The language client
+        -- consumes one-based byte columns and maps them to UTF-16 once.
+        local line, base, newline = 1, 0, text:find("\n",1,true)
+        for _, offset in ipairs(starts) do
+            while newline and newline <= offset do
+                line, base = line + 1, newline
+                newline = text:find("\n",base+1,true)
+            end
+            local col = offset - base + 1
+            if not occupied[line .. ":" .. col] then
+                issues[#issues+1] = {line=line, col=col, severity=1, message="[if] is missing a matching [endif]"}
+            end
+        end
+    end
+    io.write((assert(json.encode(issues))))
 else
     error("Unknown KAG language operation")
 end

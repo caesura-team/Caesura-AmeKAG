@@ -120,9 +120,36 @@ function M.collect(tokens, scene)
                     local path,field=first(params,{"storage","file"})
                     add(path,field,true)
                 else add(sprite,"sprite",true) end
-                add(params.voice,"voice",true)
+                if params.voice ~= nil then add(params.voice,"voice",true)
+                else add(params.voicefile,"voicefile",true) end
+                for _,field in ipairs({"voice_zh","voice_en","voice_ja"}) do
+                    add(params[field],field,true)
+                end
             elseif command=="sprite_swap" and specs then
                 add(params.sprite,"sprite")
+            elseif command=="ui_theme" and specs then
+                -- Images are nested in the versioned descriptor. A caption
+                -- containing a filename is never itself a media reference.
+                local theme=require("kag.ui_theme").read(params.data)
+                if theme then add(theme.components.image.asset,"data",true)
+                elseif type(params.data)=="string" and dynamic(params.data) then
+                    result.dynamic[#result.dynamic+1]={scene=scene,token=index,command=command,
+                        field="data",path="<theme>",reason="dynamic_theme_unproven"}
+                end
+            elseif command=="unlock" and specs then
+                -- Preserve symbolic unlock IDs. The player opens only exact
+                -- paths of the correct type, never guessed extensions.
+                local id,field=first(params,{"id","name",1})
+                local kind=params.type or "cg"
+                if type(id)=="string" and type(kind)=="string" then
+                    if dynamic(kind) then
+                        result.dynamic[#result.dynamic+1]={scene=scene,token=index,command=command,
+                            field=tostring(field),path=id,reason="dynamic_gallery_kind_unproven"}
+                    elseif (kind=="cg" or kind=="music") and
+                        (dynamic(id) or #require("kag.ui_theme").media({[id]=true},kind)>0) then
+                        add(id,field)
+                    end
+                end
             elseif command=="csp" and specs then
                 local path,field=first(params,{"storage","path","file"})
                 if path==nil or path=="" then

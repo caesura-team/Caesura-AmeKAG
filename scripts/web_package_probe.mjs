@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { get as httpGet } from 'node:http'
 import { appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createCdpWebSocket } from './cdp_websocket.mjs'
 
 const SCHEMA = 'caesura.web-package-probe.v1'
@@ -218,13 +219,19 @@ class Cdp {
 const STATE = `(()=>{
  const rect=e=>{if(!e)return null;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return{x:r.x,y:r.y,width:r.width,height:r.height,display:s.display,visibility:s.visibility,opacity:s.opacity}};
  const stage=document.getElementById('stage');
+ const titles=[...document.querySelectorAll('dialog[data-theme-page=title][open]')];
+ const tags=document.head?.querySelectorAll('meta[name="caesura-game-id"]')||[];
+ const gameId=tags.length?tags[0].getAttribute('content'):null;
+ if(tags.length>1||tags.length&&!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(gameId))throw new Error('Invalid package gameId');
+ const slotKey=gameId?'caesura.game.'+gameId+'.save.1':'caesura.save.1';
  return {url:location.href,ready:document.readyState,status:document.getElementById('status')?.textContent||'',
   errors:window.__caesuraErrors??null,coreErrors:window.__caesuraCore?.events?.filter(e=>/error|failed/i.test(e.kind))||[],
   log:document.getElementById('log')?.textContent||'',scene:document.getElementById('scene')?.value,
+  titles:titles.length,startButtons:titles[0]?.querySelectorAll('button[data-theme-action=start]:enabled').length||0,
   stage:rect(stage),stageText:stage?.textContent||'',viewport:{width:innerWidth,height:innerHeight},
   presentation:[...document.querySelectorAll('#stage canvas,#stage .caesura-message,#stage img')].map(e=>({tag:e.tagName,rect:rect(e),text:(e.textContent||'').slice(0,500),naturalWidth:e.naturalWidth||0,width:e.width||0,height:e.height||0})),
   audio:{hook:!!window.__caesuraAudio,state:window.__caesuraAudio?.state,clock:window.__caesuraAudio?.currentTime},
-  slotInput:document.getElementById('save-slot')?.value,slot:localStorage.getItem('caesura.save.1'),
+  slotInput:document.getElementById('save-slot')?.value,gameId,slot:document.readyState==='loading'?null:localStorage.getItem(slotKey),
   online:navigator.onLine,serviceWorker:navigator.serviceWorker?.controller?.scriptURL||null,
   wasmPin:self.__CAESURA_WASM_FILE__||null};
 })()`
@@ -232,6 +239,18 @@ const STATE = `(()=>{
 function samePackage(url, opt) {
   try { const value = new URL(url); return value.origin === opt.url.origin && value.pathname.startsWith(opt.mount) }
   catch { return false }
+}
+
+// A visible title is an intermediate state. The same post-click gate must
+// observe an actual game surface even when the title has an image behind it.
+export function startupSurface(value, visibleScene, clicked = false) {
+  requireThat(Array.isArray(value?.errors) || !value?.status, 'Player error diagnostic hook is unavailable')
+  requireThat(!value?.errors?.length && !value?.coreErrors?.length && !/^FAILED|ERR:/i.test(value?.status || ''),
+    'Player reported boot/runtime errors: ' + JSON.stringify(value).slice(0, 4000))
+  if (value?.ready !== 'complete' || !/^parked:/.test(value.status) || !value.scene) return
+  if (value.status === 'parked: TITLE') {
+    if (!clicked && value.titles === 1 && value.startButtons === 1) return 'title'
+  } else if (!value.titles && visibleScene) return 'scene'
 }
 async function probe(opt) {
   mkdirSync(opt.output)
@@ -324,11 +343,24 @@ async function probe(opt) {
     } catch (error) { report.actions.status = 'ACTIONS_FAIL'; throw error }
   }
   async function booted() {
-    return until('Real packaged player startup', () => client.read(session, STATE), value => {
-      requireThat(Array.isArray(value?.errors) || !value?.status, 'Player error diagnostic hook is unavailable')
-      requireThat(!value?.errors?.length && !value?.coreErrors?.length && !/^FAILED|ERR:/i.test(value?.status || ''), 'Player reported boot/runtime errors: ' + JSON.stringify(value).slice(0, 4000))
-      return value?.ready === 'complete' && /^parked:/.test(value.status) && value.scene && visible(value)
-    }, Math.min(60000, opt.timeout))
+    const first = await until('Real packaged player startup', () => client.read(session, STATE),
+      value => startupSurface(value, value && visible(value)), Math.min(60000, opt.timeout))
+    if (first.status !== 'parked: TITLE') return first
+    check('title has not run the first story page', !first.stageText.trim(), first.status)
+    const title = await client.send('Page.captureScreenshot', { format: 'png' }, session)
+    const bytes = Buffer.from(title.data,'base64')
+    requireThat(bytes.length > 8, 'Empty title screenshot')
+    writeFileSync(join(opt.output,'title.png'),bytes,{flag:'wx'})
+    const selector = 'dialog[data-theme-page=title][open] button[data-theme-action=start]'
+    report.title = { file:'title.png', sha256:sha(bytes), selector, gesture:'Input.dispatchMouseEvent', status:'TITLE_VISIBLE' }
+    await trustedClick(selector, true)
+    const scene = await until('New game from visible title', () => client.read(session, STATE),
+      value => startupSurface(value, value && visible(value), true) === 'scene')
+    check('title starts the selected packaged entry without changing the saved slot',
+      scene.url === first.url && scene.scene === first.scene && scene.gameId === first.gameId &&
+      scene.slot === first.slot, { scene:scene.scene, status:scene.status })
+    report.title.status = 'TITLE_STARTED'
+    return scene
   }
   try {
     const versionText = await readCdpVersion(opt.cdp, deadline)
@@ -445,18 +477,20 @@ async function probe(opt) {
       requireThat(saved.slot.length <= 1024 * 1024, 'Saved slot exceeds diagnostic limit')
       const payload = JSON.parse(saved.slot)
       check('real saved slot identifies a scene and token', typeof payload.scene === 'string' && Number.isFinite(payload.token), { scene: payload.scene, token: payload.token })
-      report.slot = { slot: 1, bytes: Buffer.byteLength(saved.slot), sha256: sha(Buffer.from(saved.slot)), scene: payload.scene, token: payload.token }
-      const loadSelector = await client.read(session, `(()=>{const rows=[...document.querySelectorAll('#saves .save-entry')],i=rows.findIndex(r=>r.querySelector('.slot-num')?.textContent==='01');if(i<0)return null;const buttons=[...rows[i].querySelectorAll('button')],b=buttons.findIndex(x=>x.textContent==='Load');return b<0?null:'#saves .save-entry:nth-child('+(i+1)+') button:nth-of-type('+(b+1)+')'})()`)
+      check('game identity matches the initial player at save time', initial.gameId === saved.gameId, saved.gameId)
+      report.slot = { slot: 1, gameId: saved.gameId, bytes: Buffer.byteLength(saved.slot), sha256: sha(Buffer.from(saved.slot)), scene: payload.scene, token: payload.token }
+      const loadSelector = await client.read(session, `(()=>{const rows=[...document.querySelectorAll('#saves .save-entry')],i=rows.findIndex(r=>r.querySelector('.slot-num')?.textContent==='01');if(i<0)return null;const buttons=[...rows[i].querySelectorAll('button')],b=buttons.findIndex(x=>x.dataset.loadSlot==='1'||(!x.hasAttribute('data-load-slot')&&x.textContent==='Load'));return b<0?null:'#saves .save-entry:nth-child('+(i+1)+') button:nth-of-type('+(b+1)+')'})()`)
       requireThat(loadSelector, 'Saved slot has no exact Load UI button')
       await trustedClick(loadSelector)
       const loaded = await until('Real UI Load completion', () => client.read(session, STATE), value => {
         requireThat(!/^load: ERR|^FAILED/.test(value.status), 'Player UI load failed: ' + value.status)
         return /^load:/.test(value.status) && value.log.includes('load result:')
       })
-      check('UI Load keeps original stored slot bytes', sha(Buffer.from(loaded.slot || '')) === report.slot.sha256, loaded.status)
+      check('UI Load keeps original stored slot bytes', loaded.gameId === report.slot.gameId && sha(Buffer.from(loaded.slot || '')) === report.slot.sha256, loaded.status)
       report.ui_save_load = { status: 'OBSERVED', restored_status: loaded.status, cross_process_restore: 'NOT_RUN' }
     } else {
-      check('offline reload retained the original saved bytes', sha(Buffer.from(initial.slot || '')) === opt.previous.slot.sha256, { slot: 1 })
+      check('offline reload retained the original saved bytes', initial.gameId === (opt.previous.slot.gameId ?? null)
+        && sha(Buffer.from(initial.slot || '')) === opt.previous.slot.sha256, { slot: 1, gameId: initial.gameId })
       report.slot = opt.previous.slot
       check('offline document reports network disabled', initial.online === false, initial.online)
     }
@@ -533,11 +567,13 @@ async function probe(opt) {
   return report
 }
 
-try {
+async function main() {
   const opt = options(process.argv.slice(2)), result = await probe(opt)
   console.log(JSON.stringify({ status: result.status, package_acceptance: 'NOT_EVALUATED', report: join(opt.output, 'report.json'), target_id: result.target_id }))
   process.exitCode = result.status === 'PROBE_PASS' ? 0 : 1
-} catch (error) {
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch(error => {
   console.error(JSON.stringify({ status: 'PROBE_FAIL', package_acceptance: 'NOT_EVALUATED', error: errorText(error) }))
   process.exitCode = 2
-}
+})

@@ -107,6 +107,68 @@ function worker(files, { scope = 'https://offline.invalid/', manifest = manifest
 }
 
 describe('final package offline resources', () => {
+  const gameA = '9e82fab3-f8e8-4cce-8ac7-74272f52290a'
+  const gameB = '4a763df4-c5f7-4498-a9c1-0b50d38c668e'
+  const gamePage = (gameId, name = 'Twin') =>
+    '<head><meta name="caesura-game-id" content="' + gameId + '">' +
+    '<meta name="caesura-game-name" content="' + name + '"></head>'
+
+  it('binds the published game identity to the worker inventory and rejects malformed declarations', async () => {
+    const { root } = fixture(), { writeOfflineManifest } = await generator()
+    const generate = page => {
+      writeFileSync(join(root, 'index.html'), page)
+      return writeOfflineManifest(root)
+    }
+    expect(writeOfflineManifest(root)).not.toHaveProperty('gameId')
+    const first = generate(gamePage(gameA))
+    expect(first.gameId).toBe(gameA)
+    const renamed = generate(gamePage(gameA, '新版'))
+    expect(renamed.gameId).toBe(gameA)
+    expect(renamed.revision).not.toBe(first.revision)
+    expect(generate('<meta content="' + gameB + '" name="caesura-game-id" />').gameId).toBe(gameB)
+    for (const invalid of [gamePage(gameA) + gamePage(gameB), gamePage(''), gamePage(gameA.toUpperCase()),
+      gamePage('../'), '<meta name="caesura-game-id">', '<meta name="caesura-game-id" content="' + gameA + '" content="' + gameB + '">']) {
+      expect(() => generate(invalid)).toThrow(/gameId/)
+    }
+  })
+
+  it('preserves each identity when a mount is reused, including optional assets and old unassigned installs', async () => {
+    const { files } = fixture(), caches = new Map(), databases = new Map()
+    const scope = 'https://offline.invalid/a/'
+    const install = async (gameId, sound, page) => {
+      const contents = { ...files, 'index.html':page }
+      const manifest = { ...manifestFor(contents), ...(gameId ? {gameId} : {}) }
+      const sw = worker({...contents, 'assets/extra.ogg':sound}, {manifest, caches, databases, scope})
+      await sw.install(); await sw.activate()
+      expect((await sw.message({ type:'CACHE_ASSET', url:'./assets/extra.ogg' }))[0].success).toBe(true)
+      sw.offline()
+      return sw
+    }
+    const old = await install(undefined, 'original', files['index.html'])
+    const first = await install(gameA, 'song A', gamePage(gameA))
+    const second = await install(gameB, 'song B', gamePage(gameB))
+    expect(caches.size).toBe(3)
+    expect(databases.size).toBe(3)
+    for (const [sw, sound, page] of [[old, 'original', files['index.html']], [first, 'song A', gamePage(gameA)],
+      [second, 'song B', gamePage(gameB)]]) {
+      expect(await (await sw.fetch('index.html')).text()).toBe(page)
+      expect(await (await sw.fetch('assets/extra.ogg')).text()).toBe(sound)
+    }
+    await second.message({type:'CLEAR_ASSET_CACHE'})
+    expect(await (await first.fetch('assets/extra.ogg')).text()).toBe('song A')
+    const next = {...files, 'index.html':gamePage(gameA, 'Renamed')}
+    const options = {scope, caches, databases, manifest:{...manifestFor(next), gameId:gameA}}
+    const broken = worker(next, {...options, fail:'web-assets/glue.wasm'})
+    await expect(broken.install()).rejects.toThrow()
+    expect(await (await first.fetch('index.html')).text()).toBe(gamePage(gameA))
+    const update = worker(next, options)
+    await update.install(); await update.activate(); update.offline()
+    expect(await (await update.fetch('index.html')).text()).toBe(next['index.html'])
+    expect(await (await second.fetch('index.html')).text()).toBe(gamePage(gameB))
+    expect(caches.size).toBe(3)
+    expect(() => worker(next, {...options, manifest:{...options.manifest, gameId:'bad'}})).toThrow(/gameId/)
+  })
+
   it.each(['/', '/games/作品/'])('first install alone serves hashed chunks, full Lua and binary assets offline at %s', async path => {
     const { files } = fixture(), sw = worker(files, { scope: 'https://offline.invalid' + encodeURI(path) })
     await sw.install(); await sw.activate(); sw.offline()

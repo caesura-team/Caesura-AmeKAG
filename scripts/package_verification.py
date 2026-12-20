@@ -363,7 +363,10 @@ def _materialize(plan: dict[str, _Entry], destination: Path, opener):
     for name, entry in sorted(plan.items(), key=lambda item: (item[0].count("/"), item[0])):
         if name and entry.kind == "directory":
             (destination / name).mkdir()
-    for name, entry in sorted(plan.items()):
+    # The validated plan preserves archive order. Sorting regular files by
+    # name here forces tarfile to inflate the gzip prefix on every backwards
+    # seek. Parents exist already and links are still materialized last.
+    for name, entry in plan.items():
         if entry.kind == "file":
             with opener(entry.source) as stream:
                 _copy_stream(stream, destination / name, entry.size)

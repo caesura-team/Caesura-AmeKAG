@@ -24,6 +24,24 @@ function fixture() {
   return { service, calls, query: request => service.query(workspace, request) }
 }
 
+test('semantic service accepts normalized UTF-8 offsets only if they match the supplied source', async () => {
+  const { query, calls } = fixture()
+  const text = '🙂\n*start'
+  const entry = { token: 2, cmd: 'label', start: 6, end: 11, expected: 'start', name: 'start' }
+  const data = { schema: 1, bytes: Buffer.byteLength(text), complete: true, tokens: [],
+    definitions: [entry], edges: [], assets: [], exits: [], issues: [] }
+  const pending = query(input('semantics', '\ufeff🙂\r\n*start'))
+  assert.equal(calls[0]?.text, text)
+  calls[0].reply(data)
+  assert.deepEqual(await pending, { method: 'semantics', data })
+  for (const change of [{ bytes: 9 }, { schema: 2 }, { definitions: [{ ...entry, start: 2 }] },
+    { definitions: [{ ...entry, expected: 'old' }] }, { issues: [{}] }]) {
+    const rejected = query(input('semantics', text))
+    calls.at(-1).reply({ ...data, ...change })
+    await assert.rejects(rejected, { code: 'LANGUAGE_UNAVAILABLE' })
+  }
+})
+
 test('only KAG documents in the current project may call fixed language operations', async () => {
   const { query, calls } = fixture()
   const request = input('diagnostics', 'text')
@@ -65,6 +83,19 @@ test('label and file offsets stay precise through BOM, CRLF and UTF-8 text', asy
 // Exercise the same tokenizer and UTF-16 mapping that feed both rename
 // providers. The engine distribution is optional in source-only jobs.
 if (process.env.CAESURA_TEST_ENGINE) {
+  test('a missing endif shares the semantic start and points past the emoji in both editor hosts', async t => {
+    const service = new StudioLanguage(path.resolve(process.env.CAESURA_TEST_ENGINE))
+    t.after(() => service.dispose())
+    const source = '\ufeff; 破损\r\n*surviving\r\n[ch text="雨 🚆"] [if exp="true"]\r\n'
+    const { data } = await service.query(workspace, input('semantics', source))
+    const { issues } = await service.query(workspace, input('diagnostics', source))
+    assert.equal(data.issues[0].start, 41)
+    assert.deepEqual(issues.map(item => [item.line,item.column,item.endColumn,item.severity]), [[3,18,21,'error']])
+    assert.match(issues[0].message, /endif/)
+    const resolved = await service.query(workspace, input('diagnostics', source + '[endif]'))
+    assert.deepEqual(resolved.issues, [])
+  })
+
   test('a macro contributes its static targets once in source order, without editing dialogue or its calls', async t => {
     const service = new StudioLanguage(path.resolve(process.env.CAESURA_TEST_ENGINE))
     t.after(() => service.dispose())

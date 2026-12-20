@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
+# Only tests need a fixture anchor in all configurations. Keep the UTF-8
+# literal so CJK checkout paths survive the Windows active code page.
+add_compile_definitions(CAESURA_SOURCE_DIR=u8"${CMAKE_SOURCE_DIR}")
 if(CAESURA_REQUIRE_TEST_PREREQUISITES)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
 else()
@@ -129,12 +132,6 @@ add_executable(CaesuraTests ${TEST_SOURCES})
 
 target_include_directories(CaesuraTests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-)
-
-target_compile_definitions(CaesuraTests PRIVATE
-    # CAESURA_SOURCE_DIR provided by CaesuraBuildOptions (interface) since
-    # round 133 -- do NOT redefine: duplicate defs with different encodings
-    # broke Chinese repo paths on Windows (ACP conversion throws).
 )
 
 target_link_libraries(CaesuraTests PRIVATE
@@ -272,6 +269,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 endif()
 
 if(Python3_EXECUTABLE)
+    add_test(NAME CaesuraDistributionPaths
+        COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_distribution_paths.py
+            --engine "$<TARGET_FILE:CaesuraAmeKAG>" --config "$<CONFIG>")
+    set_tests_properties(CaesuraDistributionPaths PROPERTIES
+        LABELS "qa;package" TIMEOUT 60 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     # Native host process contract; cross/device/Web work is explicitly separate.
     if(NOT CMAKE_CROSSCOMPILING AND NOT EMSCRIPTEN)
         add_test(
@@ -469,6 +471,17 @@ if(Python3_EXECUTABLE)
                 $<TARGET_FILE:CaesuraAmeKAG>
     )
     set_tests_properties(CaesuraStudioWorkspace PROPERTIES LABELS "entry;cli;rpc;studio" TIMEOUT 120)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND CMAKE_GENERATOR MATCHES "^Ninja" AND NOT CMAKE_CROSSCOMPILING)
+        add_test(NAME CaesuraMsvcHeaderDependencies
+            COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_msvc_incremental.py
+                    --cmake "${CMAKE_COMMAND}" --compiler "${CMAKE_CXX_COMPILER}"
+                    --generator "${CMAKE_GENERATOR}" --ninja "${CMAKE_MAKE_PROGRAM}")
+        set_tests_properties(CaesuraMsvcHeaderDependencies PROPERTIES LABELS "qa;build" TIMEOUT 120)
+    endif()
+    add_test(NAME CaesuraPlayerProfile
+        COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_player_profile.py
+                --engine $<TARGET_FILE:CaesuraAmeKAG>)
+    set_tests_properties(CaesuraPlayerProfile PROPERTIES LABELS "entry;cli;storage;studio" TIMEOUT 240)
     add_test(
         NAME CaesuraHeadlessErrorSmoke
         COMMAND ${Python3_EXECUTABLE}
@@ -678,6 +691,28 @@ if(Python3_EXECUTABLE)
         RESOURCE_LOCK "global-singletons"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(
+            NAME CaesuraPackagedStartupCli
+            COMMAND ${Python3_EXECUTABLE}
+                    ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_packaged_startup_cli.py
+                    --engine $<TARGET_FILE:CaesuraAmeKAG>
+        )
+        set_tests_properties(CaesuraPackagedStartupCli PROPERTIES
+            LABELS "qa;cli;paths;package"
+            TIMEOUT 120
+            RUN_SERIAL TRUE
+            RESOURCE_LOCK "global-singletons"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        )
+        add_test(NAME CaesuraStudioFocusedCheck
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_check.py")
+        set_tests_properties(CaesuraStudioFocusedCheck PROPERTIES
+            LABELS "qa;cli;studio;package"
+            TIMEOUT 120
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        )
+    endif()
     add_test(
         NAME CaesuraTargetCapabilities
         COMMAND ${CMAKE_COMMAND} -E env
@@ -715,6 +750,63 @@ if(Python3_EXECUTABLE)
     )
     set_tests_properties(CaesuraStudioAssets PROPERTIES
         LABELS "qa;cli;studio"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(
+        NAME CaesuraStudioSamples
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_samples.py
+    )
+    set_tests_properties(CaesuraStudioSamples PROPERTIES
+        LABELS "qa;cli;studio"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    foreach(studio_script IN ITEMS text_transaction game_identity player_distribution mobile_project android_unsigned upgrade)
+        add_test(NAME CaesuraStudio_${studio_script}
+            COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_${studio_script}.py)
+        set_tests_properties(CaesuraStudio_${studio_script} PROPERTIES
+            LABELS "qa;cli;studio" TIMEOUT 300 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    endforeach()
+    add_test(NAME CaesuraStudioSemantics
+        COMMAND ${CMAKE_COMMAND} -E env "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_semantics.py)
+    set_tests_properties(CaesuraStudioSemantics PROPERTIES
+        LABELS "qa;cli;studio" TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME CaesuraStudioUiTheme
+        COMMAND ${CMAKE_COMMAND} -E env "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_ui_theme.py)
+    set_tests_properties(CaesuraStudioUiTheme PROPERTIES
+        LABELS "qa;cli;studio" TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME CaesuraStudioRouteExplorer
+        COMMAND ${CMAKE_COMMAND} -E env "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_route_explorer.py)
+    set_tests_properties(CaesuraStudioRouteExplorer PROPERTIES
+        LABELS "qa;cli;studio" TIMEOUT 180 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+    add_test(NAME CaesuraStudioStress
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_stress.py
+    )
+    set_tests_properties(CaesuraStudioStress PROPERTIES
+        LABELS "qa;cli;studio"
+        TIMEOUT 180
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(NAME CaesuraStudioProjectCreate
+        COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_project_create.py")
+    set_tests_properties(CaesuraStudioProjectCreate PROPERTIES
+        LABELS "qa;cli;studio;package"
+        TIMEOUT 120
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    )
+    add_test(NAME CaesuraStudioExportStage
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_export_stage.py")
+    set_tests_properties(CaesuraStudioExportStage PROPERTIES
+        LABELS "qa;cli;studio;package"
         TIMEOUT 120
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
@@ -804,6 +896,11 @@ if(Python3_EXECUTABLE)
         message(FATAL_ERROR "Complete validation requires Node 22+ for package probe contracts")
     endif()
     if(CAESURA_NODE_PROGRAM)
+        add_test(NAME CaesuraStudioPlayerUpdate
+            COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_player_update.py
+                    --node "${CAESURA_NODE_PROGRAM}")
+        set_tests_properties(CaesuraStudioPlayerUpdate PROPERTIES
+            LABELS "qa;package;studio" TIMEOUT 240 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
         add_test(NAME CaesuraPackage_web_probe
             COMMAND ${CAESURA_NODE_PROGRAM} --test
                     ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_web_package_probe.mjs)
@@ -847,9 +944,31 @@ endif()
 # contracts plus headless route / cross-scene flag assertions via
 # scripts/verify_golden_vn.sh. Fixture and driver are fully tracked; the
 # interpreter is this build's lua_cli target. A missing product is a failure.
-find_program(CAESURA_BASH_PROGRAM bash)
+if(WIN32)
+    # System32/bash.exe starts WSL. It cannot open a native drive path
+    # passed by CTest and may silently launch an unrelated distribution.
+    find_package(Git QUIET)
+    set(_bash_locations "$ENV{ProgramFiles}/Git/bin" "$ENV{LOCALAPPDATA}/Programs/Git/bin")
+    if(Git_FOUND)
+        get_filename_component(_git_bin "${GIT_EXECUTABLE}" DIRECTORY)
+        list(PREPEND _bash_locations "${_git_bin}/../bin")
+    endif()
+    file(TO_CMAKE_PATH "$ENV{SystemRoot}" _windows)
+    string(TOLOWER "${_windows}/system32/bash.exe" _wsl_launcher)
+    string(TOLOWER "${CAESURA_BASH_PROGRAM}" _cached_bash)
+    if(_cached_bash STREQUAL _wsl_launcher)
+        unset(CAESURA_BASH_PROGRAM CACHE)
+    endif()
+    find_program(CAESURA_BASH_PROGRAM NAMES bash HINTS ${_bash_locations})
+    string(TOLOWER "${CAESURA_BASH_PROGRAM}" _selected_bash)
+    if(_selected_bash STREQUAL _wsl_launcher)
+        set(CAESURA_BASH_PROGRAM CAESURA_BASH_PROGRAM-NOTFOUND)
+    endif()
+else()
+    find_program(CAESURA_BASH_PROGRAM bash)
+endif()
 if(CAESURA_REQUIRE_TEST_PREREQUISITES AND NOT CAESURA_BASH_PROGRAM)
-    message(FATAL_ERROR "Complete validation requires Bash for the Golden VN regression")
+    message(FATAL_ERROR "Golden VN validation requires Bash. On Windows, set CAESURA_BASH_PROGRAM to Git for Windows bin/bash.exe.")
 endif()
 if(CAESURA_BASH_PROGRAM)
     add_test(

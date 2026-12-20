@@ -218,6 +218,31 @@ case("warm memory and persisted disk hits avoid parsing and compilation", functi
         parsed, compiled, io_proof.cache_reads, io_proof.cache_writes))
 end)
 
+case("a disk hit validates each command once and isolates both later loads", function()
+    reset('[ch text="one"]\n[ch text="two"]\n[end]\n')
+    local original = assert(flow.load_scene(SCENE))
+    flow.clear_cache()
+    local schema = require("kag.schema")
+    local specs, calls = schema.specs, 0
+    schema.specs = function(command)
+        if command == "ch" then calls = calls + 1 end
+        return specs(command)
+    end
+    local ok, scene = pcall(flow.load_scene, SCENE)
+    schema.specs = specs
+    assert(ok and scene and scene.tokens[1][2].text == "one")
+    assert(calls == 1, "repeated command contract reads on a disk hit: " .. calls)
+    scene.tokens[1][2].text = "changed"
+    scene.tokens._compiled.compatibility.commands.ch = "changed"
+    local reads = io_proof.cache_reads
+    local warm = assert(flow.load_scene(SCENE))
+    assert(io_proof.cache_reads == reads and warm.tokens[1][2].text == "one")
+    assert(original.tokens[1][2].text == "one" and compiler.isCompatible(warm.tokens))
+    flow.clear_cache()
+    local fresh = assert(flow.load_scene(SCENE))
+    assert(io_proof.cache_reads > reads and fresh.tokens[1][2].text == "one")
+end)
+
 case("runtime macro rewrites cannot contaminate later scene loads", function()
     reset('[eval exp="f.count = 0"]\n'
         .. '[macro name="bump"]\n[eval exp="f.count = f.count + 1"]\n[endmacro]\n[bump]\n'

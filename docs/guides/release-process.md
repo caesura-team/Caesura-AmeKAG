@@ -432,8 +432,11 @@ unzip "$OLDPWD/build/CaesuraAmeKAG-*.zip"
 ls -la && ./CaesuraAmeKAG.exe --frames 60   # --frames = deterministic GPU smoke run
 ```
 
-> The engine resolves `assets/` etc. relative to its **working directory**,
-> so always launch the exe from the extracted folder, not from elsewhere.
+> Also launch the Windows or Linux executable from an unrelated working directory.
+> With no explicit resource override, it should select its own distribution files.
+> Verify the scene name in the log. On a disposable copy, remove
+> `scripts/kag/init.lua` and require exit 1 with the missing path. The
+> [focused checks](studio-focused-checks.md) cover the startup rules separately.
 >
 > **Expected notes during the smoke run:**
 > - A clean boot logs Lua/Render/DevCore/Debug/VFX/MiniGame/AI registration lines and

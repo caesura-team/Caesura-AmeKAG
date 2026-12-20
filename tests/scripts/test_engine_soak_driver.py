@@ -36,7 +36,11 @@ class OwnerTests(unittest.TestCase):
             dict(os.environ,PYTHONDONTWRITEBYTECODE='1'),self.root/'evidence',
             self.root/'ready.json',self.root/'events.jsonl',**options)
 
-    ready="(r/'ready.json').write_text('{}',encoding='utf-8')\n(r/'events.jsonl').write_text('{}\\n',encoding='utf-8')\n"
+    # Publish the single progress record before signalling readiness. Otherwise
+    # the observer can advance its clock between the writes and the late first
+    # record resets the deadline after the only controlled clock tick.
+    ready = ("(r/'events.jsonl').write_text('{}\\n',encoding='utf-8')\n"
+             "(r/'ready.json').write_text('{}',encoding='utf-8')\n")
     hold="while not (r/'release').exists():time.sleep(.01)\n"
 
     def observe_released_child(self, exit_code):
@@ -153,6 +157,7 @@ class OwnerTests(unittest.TestCase):
 
         def inspect(identity):
             self.assertEqual(process_identity(identity.pid), identity)
+            self.assertEqual((self.root/'events.jsonl').read_text(encoding='utf-8'), '{}\n')
             captured['inspected_owner'] = identity
             if forge_done:
                 (self.root/'done').write_text('done', encoding='utf-8')

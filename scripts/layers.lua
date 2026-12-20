@@ -552,6 +552,8 @@ function Layers.capture_snapshot()
                 z          = node.z,
                 scaleX     = node.scaleX,
                 scaleY     = node.scaleY,
+                originX    = node.originX,
+                originY    = node.originY,
                 rotation   = node.rotation,
                 clipX      = node.clipX,
                 clipY      = node.clipY,
@@ -689,14 +691,25 @@ function Layers.render()
             cmds[base + 1]  = node.view_id
             cmds[base + 2]  = nodeTex
             cmds[base + 3]  = node.rt or 0
+            local sx, sy = node.scale or node.scaleX or 1, node.scale or node.scaleY or 1
+            local rotation = node.rotation or 0
+            local ox, oy = node.originX or 0, node.originY or 0
+            if (ox ~= 0 or oy ~= 0) and (sx ~= 1 or sy ~= 1 or rotation ~= 0) then
+                -- R*S about local pivot O is equivalent to translating the
+                -- top-left by O - R*S*O. The wire stays sixteen numbers.
+                local angle = math.rad(rotation)
+                local c, s = math.cos(angle), math.sin(angle)
+                wx = wx + ox - c * sx * ox + s * sy * oy
+                wy = wy + oy - s * sx * ox - c * sy * oy
+            end
             cmds[base + 4]  = wx
             cmds[base + 5]  = wy
             cmds[base + 6], cmds[base + 7] = draw_size(node)
             cmds[base + 8]  = node.opacity or 255
             cmds[base + 9]  = blend_lib.resolve(node.blend_mode or "alpha")
-            cmds[base + 10] = node.scale or node.scaleX or 1.0
-            cmds[base + 11] = node.scale or node.scaleY or 1.0
-            cmds[base + 12] = node.rotation or 0
+            cmds[base + 10] = sx
+            cmds[base + 11] = sy
+            cmds[base + 12] = rotation
             cmds[base + 13] = node.clipX or 0
             cmds[base + 14] = node.clipY or 0
             cmds[base + 15] = node.clipW or 0

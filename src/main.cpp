@@ -12,6 +12,7 @@ extern "C" {
 #include "resource/api/IAsyncLoader.h"
 #include "audio/api/IAudioBackend.h"
 #include "entry/api/IEngineHostSnapshot.h"
+#include "entry/PlayerProfile.h"
 #include "job/api/IJobSystem.h"
 #include "render/api/IMeshRenderer.h"
 #include "audio/SoLoudAudioEngine.h"
@@ -583,6 +584,9 @@ private:
                     && host.asyncOwnershipComplete
                     && stats.host.delivery == Caesura::RpcAsyncDelivery::DirectDrain;
                 stats.host.completedOwnerFrames = host.completedOwnerFrames;
+                const auto& timing = host.frameTimings;
+                stats.host.timings = { timing.samples, timing.frameMs, timing.scriptMs, timing.gcMs,
+                    timing.resourcesMs, timing.audioMs, timing.renderMs, timing.slowestFrameMs, timing.slowestScriptMs };
                 stats.host.deferredAsyncPayloads = host.deferredAsyncPayloads;
                 stats.host.drainingAsyncPayloads = host.drainingAsyncPayloads;
                 stats.host.dispatchingAsyncPayloads = host.dispatchingAsyncPayloads;
@@ -1187,9 +1191,8 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
     if (insecureNoAuth) editor.setInsecureNoAuth(true);
 
     // Composition-root injection (N1): the editor's ProjectContext resolves
-    // projects/templates from the EXECUTABLE's own directory first, so a
-    // release package resolves to itself even when it was built on a machine
-    // whose CAESURA_SOURCE_DIR macro still points at a live source tree.
+    // projects/templates from the executable's own directory first, ahead
+    // of any local checkout fallback used by a Debug build.
     // SDL_GetBasePath returns UTF-8 -- convert via std::u8string so non-ASCII
     // paths survive the ANSI code page on Windows (same route the removed
     // executableDirectory() used).
@@ -1294,6 +1297,11 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
 #define CAESURA_LOGE(...) ((void)0)
 #endif
 extern "C" int main(int argc, char* argv[]) {
+    if (argc == 2 && argv[1] && std::strcmp(argv[1], "--version") == 0) {
+        // Studio verifies this complete marker without executing the file.
+        std::puts("Caesura (AmeKAG) v" CAESURA_VERSION);
+        return 0;
+    }
     setbuf(stdout, NULL);
     setbuf(stderr, NULL);
     CAESURA_LOGI("[main] Starting Caesura (AmeKAG)...");
@@ -1307,7 +1315,11 @@ extern "C" int main(int argc, char* argv[]) {
     bool editorMode = false;
     bool editorStdio = false;
     bool studioPreviewStdio = false;
-    std::string resourceRoot;
+    std::filesystem::path resourceRoot;
+    std::filesystem::path playerDataRoot, legacySlot;
+    std::shared_ptr<const Caesura::PlayerProfile> playerProfile;
+    enum class ScriptRoot { Discover, Required, MinimalRpc };
+    ScriptRoot scriptRoot = ScriptRoot::Discover;
     std::filesystem::path desktopContent;
 #if defined(__APPLE__)
     std::string bundledAssets;
@@ -1371,10 +1383,14 @@ extern "C" int main(int argc, char* argv[]) {
             printf("Usage: %s [options]\n", prog.c_str());
             printf("\n");
             printf("Caesura (AmeKAG) -- cross-platform visual novel engine.\n");
+            puts("  Studio workspace protocol: Caesura.Studio.Workspace/1");
             printf("\n");
             printf("Options:\n");
+            printf("  --version             print the compiled engine version and exit\n");
             printf("  --capabilities-json   print effective build capability facts and exit\n");
             printf("  --resource-root <dir> resource directory containing assets/\n");
+            printf("  --player-data-root <dir> existing absolute data root for an identified game\n");
+            printf("  --import-legacy-save <file> back up and import one old slot into this game, then exit\n");
             printf("  --carc-trust <mode>   CARC policy: compatible (default) or pinned\n");
             printf("  --carc-public-key <f> 32 raw public-key bytes; requires --carc-trust pinned\n");
             printf("  --headless            run without a GPU window (headless/stdio mode)\n");
@@ -1402,7 +1418,8 @@ extern "C" int main(int argc, char* argv[]) {
         const bool takesValue = arg == "--resource-root" || arg == "--carc-trust" ||
             arg == "--carc-public-key" || arg == "--backend" || arg == "--frames" ||
             arg == "--export-replay" || arg == "--export-dir" || arg == "--resolution" ||
-            arg == "--audio-output" || arg == "--fixed-step-ms";
+            arg == "--audio-output" || arg == "--fixed-step-ms" ||
+            arg == "--player-data-root" || arg == "--import-legacy-save";
         if (takesValue && (i + 1 >= argc || argv[i + 1][0] == '\0' ||
                            std::string(argv[i + 1]).rfind("--", 0) == 0)) {
             fprintf(stderr, "[main] ERROR: %s requires a value.\n", arg.c_str());
@@ -1421,9 +1438,17 @@ extern "C" int main(int argc, char* argv[]) {
             editorMode = true;
             studioPreviewStdio = true;
         } else if (arg == "--resource-root") {
-            const std::string value = argv[++i];
-            if (!rootExplicit) resourceRoot = value;
+            if (!rootExplicit && !commandLinePath(argc, argv, i, "--resource-root", resourceRoot)) return 1;
+            ++i;
             rootExplicit = true;
+        } else if (arg == "--player-data-root" || arg == "--import-legacy-save") {
+            auto& selected = arg == "--player-data-root" ? playerDataRoot : legacySlot;
+            if (!selected.empty() || !commandLinePath(argc, argv, i, arg.c_str(), selected) ||
+                !selected.is_absolute()) {
+                fprintf(stderr, "[main] ERROR: %s requires one absolute path.\n", arg.c_str());
+                return 1;
+            }
+            ++i;
         } else if (arg == "--carc-trust") {
             const std::string value = argv[++i];
             if (value != "compatible" && value != "pinned") {
@@ -1506,6 +1531,11 @@ extern "C" int main(int argc, char* argv[]) {
         }
     }
 
+    if ((!playerDataRoot.empty() || !legacySlot.empty()) &&
+        (editorMode || !exportReplayFile.empty())) {
+        fprintf(stderr, "[PlayerProfile] PLAYER_ONLY\n");
+        return 1;
+    }
     if (archiveTrustMode == Caesura::ArchiveTrustMode::PinnedPublisher &&
         publisherKeyPath.empty()) {
         fprintf(stderr, "[main] ERROR: --carc-public-key is required for --carc-trust pinned.\n");
@@ -1528,20 +1558,66 @@ extern "C" int main(int argc, char* argv[]) {
     // the launcher's working directory for scripts.
     {
         namespace fs = std::filesystem;
+#if defined(_WIN32)
+        const wchar_t* envRoot = _wgetenv(L"CAESURA_RESOURCE_ROOT");
+#else
         const char* envRoot = std::getenv("CAESURA_RESOURCE_ROOT");
+#endif
         if (resourceRoot.empty() && envRoot && *envRoot) {
             resourceRoot = envRoot;
             rootExplicit = true;
         }
 
-        fs::path target;
-        if (rootExplicit) {
-            target = fs::path(resourceRoot);
-            if (!fs::is_directory(target) || !fs::is_directory(target / "assets")) {
-                fprintf(stderr, "[main] ERROR: --resource-root has no assets/ directory: %s\n",
-                        resourceRoot.c_str());
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+        // Post-build development trees also contain assets and scripts. Only
+        // installation/authoring markers distinguish a portable kit or game.
+        // Never decide this by testing the very script that could be missing.
+        const auto isDistribution = [](const fs::path& root) {
+            std::error_code ec;
+            return fs::exists(root / "BUILD-INFO.json", ec) ||
+                   fs::exists(root / "caesura.game.json", ec) ||
+                   fs::exists(root / ".caesura-output.json", ec) ||
+                   (fs::is_regular_file(root / "HOW-TO-PLAY.txt", ec) &&
+                    fs::is_directory(root / "projects", ec)) ||
+                   fs::is_directory(root / "tools/project_templates", ec) ||
+                   fs::is_regular_file(root / "web-editor/dist/index.html", ec);
+        };
+        if (!rootExplicit) {
+            const char* base = SDL_GetBasePath();
+            if (!base) {
+                fprintf(stderr, "[main] ERROR: Cannot locate executable directory: %s\n", SDL_GetError());
                 return 1;
             }
+            // SDL returns UTF-8 and a trailing separator, independent of argv[0].
+            const auto installed = fs::path(std::u8string(reinterpret_cast<const char8_t*>(base))).parent_path();
+            if (isDistribution(installed)) resourceRoot = installed;
+        }
+#endif
+        fs::path target;
+        if (!resourceRoot.empty()) {
+            target = resourceRoot;
+            std::error_code ec;
+            if (legacySlot.empty() && !fs::is_directory(target / "assets", ec)) {
+                fprintf(stderr, "[main] ERROR: --resource-root has no assets/ directory: %s\n",
+                        nativePathLabel(target).c_str());
+                return 1;
+            }
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+            // An explicitly selected assets-only RPC fixture needs no game
+            // bootstrap. It must not borrow a parent project's scripts either.
+            const bool minimal = rootExplicit && (headless || editorMode) && !studioPreviewStdio &&
+                                 !isDistribution(target) && !fs::exists(target / "scripts", ec) && !ec;
+            scriptRoot = minimal ? ScriptRoot::MinimalRpc : ScriptRoot::Required;
+            if (!minimal && legacySlot.empty()) {
+                for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua"}) {
+                    if (!fs::is_regular_file(target / relative, ec)) {
+                        fprintf(stderr, "[main] ERROR: Missing required startup script: %s\n",
+                                nativePathLabel(target / relative).c_str());
+                        return 1;
+                    }
+                }
+            }
+#endif
 #if defined(__APPLE__)
         } else {
             try {
@@ -1553,7 +1629,13 @@ extern "C" int main(int argc, char* argv[]) {
                 }
                 constexpr auto playerId = CAESURA_APPLE_PLAYER_ID;
                 constexpr bool desktopEditor = false;
+#if defined(CAESURA_APPLE_AUTHORED_GAME)
+                desktopContent = fs::path(resources) / "CaesuraGame";
+                const auto& content = desktopContent;
+                scriptRoot = ScriptRoot::Required;
+#else
                 const auto content = fs::path(resources) / "CaesuraContent";
+#endif
 #else
                 constexpr auto playerId = "com.caesura.amekag";
                 const bool desktopEditor = editorMode && !editorStdio && !studioPreviewStdio;
@@ -1565,17 +1647,34 @@ extern "C" int main(int argc, char* argv[]) {
                 }
 #endif
                 if (!content.empty()) {
-                    std::unique_ptr<char, decltype(&SDL_free)> prefs(
-                        SDL_GetPrefPath("Caesura", playerId), SDL_free);
-                    if (!prefs) {
-                        fprintf(stderr, "[main] Cannot locate Apple player profile: %s\n", SDL_GetError());
-                        return 1;
+#if !defined(CAESURA_APPLE_PLAYER_ID) || defined(CAESURA_APPLE_AUTHORED_GAME)
+                    if (content.filename() == "CaesuraGame") {
+                        if (editorMode || !exportReplayFile.empty()) {
+                            fprintf(stderr, "[PlayerProfile] PLAYER_ONLY\n");
+                            return 1;
+                        }
+                        playerProfile = Caesura::PlayerProfile::open(content, playerDataRoot);
+                        if (!playerProfile) {
+                            fprintf(stderr, "[PlayerProfile] IDENTITY_REQUIRED\n");
+                            return 1;
+                        }
+                        target = Caesura::prepareAppleGameRoot(
+                            content, fs::u8path(playerProfile->saveDirectory()).parent_path());
+                    } else
+#endif
+                    {
+                        std::unique_ptr<char, decltype(&SDL_free)> prefs(
+                            SDL_GetPrefPath("Caesura", playerId), SDL_free);
+                        if (!prefs) {
+                            fprintf(stderr, "[main] Cannot locate Apple player profile: %s\n", SDL_GetError());
+                            return 1;
+                        }
+                        target = prefs.get();
+                        Caesura::prepareApplePlayerRoot(content, target, desktopEditor);
                     }
-                    target = prefs.get();
-                    Caesura::prepareApplePlayerRoot(content, target, desktopEditor);
                     bundledAssets = fs::canonical(content).string();
                 }
-            } catch (const fs::filesystem_error& e) {
+            } catch (const std::exception& e) {
                 fprintf(stderr, "[main] Cannot prepare Apple player: %s\n", e.what());
                 return 1;
             }
@@ -1594,6 +1693,11 @@ extern "C" int main(int argc, char* argv[]) {
         }
 
         std::error_code ec;
+#if (defined(__APPLE__) && !defined(CAESURA_APPLE_PLAYER_ID)) || defined(__ANDROID__)
+        if (fs::exists(fs::symlink_status(target / "caesura.game.json", ec))) {
+            scriptRoot = ScriptRoot::Required;
+        }
+#endif
         fs::current_path(target, ec);
         if (ec) {
             fprintf(stderr, "[main] Cannot use resource root: %s\n", ec.message().c_str());
@@ -1612,6 +1716,27 @@ extern "C" int main(int argc, char* argv[]) {
             // path.string() uses the Windows ANSI code page and can throw for
             // a valid native directory. Logging must not abort game startup.
             fprintf(stderr, "[main] Working directory: %s\n", nativePathLabel(target).c_str());
+        }
+    }
+
+    // No player storage is selected for an editor, preview or recording.
+    // An explicit import is data-only and exits before engine or Lua startup.
+    if (!editorMode && exportReplayFile.empty()) {
+        try {
+            if (!playerProfile) {
+                playerProfile = Caesura::PlayerProfile::open(std::filesystem::current_path(), playerDataRoot);
+            }
+            if (!playerProfile && (!legacySlot.empty() || !playerDataRoot.empty())) {
+                fprintf(stderr, "[PlayerProfile] IDENTITY_REQUIRED\n");
+                return 1;
+            }
+            if (!legacySlot.empty()) {
+                auto crypto = Caesura::createCryptoEngine();
+                return crypto && playerProfile->importLegacy(legacySlot, *crypto) ? 0 : 1;
+            }
+        } catch (const std::exception& error) {
+            fprintf(stderr, "[PlayerProfile] %s\n", error.what());
+            return 1;
         }
     }
 
@@ -1637,6 +1762,7 @@ extern "C" int main(int argc, char* argv[]) {
     }
 
     Caesura::EngineConfig config;
+    config.playerProfile = std::move(playerProfile);
     config.title      = "Caesura (AmeKAG)";
 #if defined(__APPLE__)
     config.assetRoot = std::move(bundledAssets);
@@ -1651,6 +1777,8 @@ extern "C" int main(int argc, char* argv[]) {
     config.headless   = headless;
     config.editorMode = editorMode;
     config.enableDebugger = headless || editorMode;
+    const char* measure = std::getenv("CAESURA_STUDIO_PROFILE");
+    config.recordFrameTimings = studioPreviewStdio && measure && std::strcmp(measure, "1") == 0;
     config.renderBackend  = renderBackend.empty() ? nullptr : renderBackend.c_str();
     config.frameLimit     = frameLimit;
     config.fixedStepMs    = fixedStepMs;
@@ -1681,18 +1809,18 @@ extern "C" int main(int argc, char* argv[]) {
     }
     CAESURA_LOGI("[main] Engine init OK");
 
-    // The desktop application has already verified its own script directory.
-    // Never search parents of Application Support if an update breaks a link.
-    const std::string scriptDir = desktopContent.empty()
+    // Parent lookup is for development trees only. A selected desktop root
+    // must keep its own bootstrap even if a file disappears after preflight.
+    const bool requireBootstrap = !desktopContent.empty() || scriptRoot == ScriptRoot::Required;
+    const std::string scriptDir = desktopContent.empty() && scriptRoot == ScriptRoot::Discover
         ? Caesura::discoverStartupScriptDir() : "scripts/";
     const auto bootstrapRpc = [&]() {
         Caesura::configureStartupLuaPath(engine.lua().state(), scriptDir);
-        const bool configLoaded = engine.lua().loadScript((scriptDir + "config.lua").c_str());
-        const bool kagLoaded = engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
+        const bool minimal = scriptRoot == ScriptRoot::MinimalRpc;
+        const bool configLoaded = minimal || engine.lua().loadScript((scriptDir + "config.lua").c_str());
+        const bool kagLoaded = minimal || engine.lua().loadScript((scriptDir + "kag/init.lua").c_str());
         engine.lua().lockdownScriptEnv();
-        // Minimal CLI fixtures may deliberately omit these files. The
-        // Finder application must not claim a healthy RPC session without them.
-        return desktopContent.empty() || (configLoaded && kagLoaded);
+        return !requireBootstrap || (configLoaded && kagLoaded);
     };
 
     // -- Editor mode: hidden window + owner-thread RPC dispatcher ----------
@@ -1732,7 +1860,7 @@ extern "C" int main(int argc, char* argv[]) {
     }
 
     // Load config first (backend selection happens here)
-    if (!engine.lua().loadScript((scriptDir + "config.lua").c_str()) && !desktopContent.empty()) {
+    if (!engine.lua().loadScript((scriptDir + "config.lua").c_str()) && requireBootstrap) {
         return 1;
     }
 
@@ -1741,7 +1869,7 @@ extern "C" int main(int argc, char* argv[]) {
 
     // Load KAG init (loads all Lua libraries)
     if (!engine.lua().loadScript((scriptDir + "kag/init.lua").c_str())) {
-        if (!desktopContent.empty()) return 1;
+        if (requireBootstrap) return 1;
         fprintf(stderr, "Warning: Failed to load KAG init.\n");
     }
 

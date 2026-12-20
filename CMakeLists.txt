@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
-project(CaesuraAmeKAG VERSION 1.2.1 LANGUAGES C CXX)
+project(CaesuraAmeKAG VERSION 1.3.0 LANGUAGES C CXX)
+include(cmake/CaesuraMsvcDependencies.cmake)
+include(cmake/CaesuraDistributionPaths.cmake)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,24 +33,30 @@ set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/external/zstd/build/cmake ${CMAKE_BINARY_DIR}/zstd)
 
 # Dependencies
-# The repository ships a Windows SDL3 package. Prefer it when callers have not
-# selected another package so a fresh configure does not depend on user caches.
+# A clean Windows checkout has the SDL headers and package metadata, but
+# not the DLL/import library. Don't shadow an installed SDK with those files.
 if(WIN32 AND NOT SDL3_DIR AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
-    set(_CAESURA_BUNDLED_SDL3_DIR
-        "${CMAKE_SOURCE_DIR}/external/SDL3/SDL3-3.2.0/cmake")
-    if(EXISTS "${_CAESURA_BUNDLED_SDL3_DIR}/SDL3Config.cmake")
-        set(SDL3_DIR "${_CAESURA_BUNDLED_SDL3_DIR}" CACHE PATH
-            "Directory containing SDL3Config.cmake" FORCE)
-        message(STATUS "SDL3: bundled (external/SDL3/SDL3-3.2.0)")
+    set(_sdl_root "${CMAKE_SOURCE_DIR}/external/SDL3/SDL3-3.2.0")
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(_sdl_arch x86)
+    elseif(CMAKE_VS_PLATFORM_NAME STREQUAL "ARM64" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+        set(_sdl_arch arm64)
+    else()
+        set(_sdl_arch x64)
     endif()
-    unset(_CAESURA_BUNDLED_SDL3_DIR)
+    if(EXISTS "${_sdl_root}/cmake/SDL3Config.cmake" AND EXISTS "${_sdl_root}/include/SDL3/SDL.h"
+       AND EXISTS "${_sdl_root}/lib/${_sdl_arch}/SDL3.lib" AND EXISTS "${_sdl_root}/lib/${_sdl_arch}/SDL3.dll")
+        set(_caesura_sdl_hint "${_sdl_root}/cmake")
+    endif()
+    unset(_sdl_arch)
+    unset(_sdl_root)
 endif()
-find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED HINTS ${_caesura_sdl_hint})
+unset(_caesura_sdl_hint)
 
 # Normalize the SDL3 target name: package managers (vcpkg) may expose
 # SDL3::SDL3, SDL3::SDL3-shared, SDL3::SDL3-static, or a bare SDL3 target.
-# When none is defined, fall back to an interface shim so the rest of the
-# build can always reference SDL3::SDL3.
+# Never synthesize a usable link target from an incomplete headers-only kit.
 if(NOT TARGET SDL3::SDL3)
     if(TARGET SDL3::SDL3-shared)
         add_library(SDL3::SDL3 ALIAS SDL3::SDL3-shared)
@@ -57,14 +65,8 @@ if(NOT TARGET SDL3::SDL3)
     elseif(TARGET SDL3)
         add_library(SDL3::SDL3 ALIAS SDL3)
     else()
-        add_library(SDL3::SDL3 INTERFACE IMPORTED)
-        find_path(SDL3_INCLUDE_DIR SDL3/SDL.h)
-        if(SDL3_INCLUDE_DIR)
-            set_target_properties(SDL3::SDL3 PROPERTIES
-                INTERFACE_INCLUDE_DIRECTORIES "${SDL3_INCLUDE_DIR}")
-        endif()
-        set_target_properties(SDL3::SDL3 PROPERTIES
-            INTERFACE_LINK_LIBRARIES "SDL3")
+        message(FATAL_ERROR "SDL3 at ${SDL3_DIR} has no linkable target for this architecture. "
+                "Select a complete SDK with -DSDL3_DIR=<SDK>/cmake or configure using the vcpkg toolchain.")
     endif()
 endif()
 
@@ -279,13 +281,16 @@ endif()
 # Android assets are selected and staged by the packaging driver. Desktop
 # output copies must not consume ignored web builds or local projects.
 if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    # An edit to a script or a Web chunk does not cause a C++ relink.
+    # Refresh these inputs for targeted builds as well as the full test build.
+    add_custom_target(CaesuraDesktopScripts
         COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/scripts"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/scripts"
         COMMENT "Copying scripts to output directory..."
         VERBATIM
     )
+    add_dependencies(${PROJECT_NAME} CaesuraDesktopScripts)
 
     # Copy demo assets to output directory (separated from engine source)
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -305,25 +310,45 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         VERBATIM
     )
 
-    # Copy the prebuilt web player so the editor package/web endpoint and the
-    # HTTP smoke can assemble a site from the output dir (same pattern as demo).
-    if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
-        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    # A detached Release executable has no embedded checkout path. Give it
+    # its own templates and the same offline Web inputs as the Studio host.
+    cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${CMAKE_BINARY_DIR}" NORMALIZE _in_checkout)
+    if(NOT _in_checkout AND EXISTS "${CMAKE_SOURCE_DIR}/tools/project_templates/manifest.json")
+        add_custom_target(CaesuraEditorTemplates
             COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_SOURCE_DIR}/web/dist"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/web/dist"
-            COMMENT "Copying web player to output directory..."
+            "${CMAKE_SOURCE_DIR}/tools/project_templates"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/tools/editor_templates"
+            COMMENT "Staging desktop project templates"
             VERBATIM
         )
+        add_dependencies(${PROJECT_NAME} CaesuraEditorTemplates)
     endif()
-
-    # Copy PM-created projects to output (may be empty at first)
-    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/projects")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
+        if(_in_checkout OR NOT EXISTS "${CMAKE_SOURCE_DIR}/web/dist/capabilities-build.json")
+            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/web/dist"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/web/dist"
+                COMMENT "Copying web player to output directory..."
+                VERBATIM)
+        else()
+            find_program(CAESURA_NODE_PROGRAM NAMES node nodejs REQUIRED)
+            add_custom_target(CaesuraEditorWeb
+                COMMAND "${CAESURA_NODE_PROGRAM}" "${CMAKE_SOURCE_DIR}/cmake/StageEditorWeb.mjs"
+                        "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+                COMMENT "Verifying and staging the offline Web player"
+                VERBATIM)
+            add_dependencies(CaesuraEditorWeb CaesuraDesktopScripts)
+            add_dependencies(${PROJECT_NAME} CaesuraEditorWeb)
+        endif()
+    endif()
+    # Seed previously absent projects. Never overwrite a working copy
+    # that was edited in the output directory.
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/projects"
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/projects"
-        COMMENT "Copying projects to output directory..."
+        COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE=${CMAKE_SOURCE_DIR}/projects"
+        "-DDESTINATION=$<TARGET_FILE_DIR:${PROJECT_NAME}>/projects"
+        -P "${CMAKE_SOURCE_DIR}/cmake/SeedDesktopProjects.cmake"
         VERBATIM
     )
 
@@ -616,6 +641,8 @@ endif()
 # (docs/guides/release-process.md §5). Ship ONLY project_templates/ here --
 # the tools/ directory also contains carc_pack sources/build junk.
 install(DIRECTORY tools/project_templates/ DESTINATION tools/project_templates)
+install(DIRECTORY android/app/src/main/java/org/libsdl/app/
+    DESTINATION android/app/src/main/java/org/libsdl/app FILES_MATCHING PATTERN "*.java")
 # "Unzip -> caesura.py build" must not require a system Lua: caesura_build.py's
 # find_lua() probes <package>/external/lua/lua.exe then .../lua before falling
 # back to PATH. Install the lua_cli TARGET (built at build/lua/<cfg>/lua[.exe])

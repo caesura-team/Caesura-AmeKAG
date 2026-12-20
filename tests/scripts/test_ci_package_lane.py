@@ -181,7 +181,9 @@ class PackageLaneTests(unittest.TestCase):
                   'GITHUB_RUN_ID': '456', 'GITHUB_RUN_ATTEMPT': '2', 'GITHUB_JOB': 'release',
                   'GITHUB_WORKFLOW_REF': 'owner/repo/.github/workflows/ci.yml@refs/heads/master',
                   'GITHUB_WORKFLOW_SHA': SHA}
-        with mock.patch.dict(os.environ, values):
+        # Clearing and rewriting the process environment on Windows drops
+        # inherited empty Git config values needed by the next fixture.
+        with mock.patch.object(os, 'environ', {**os.environ, **values}):
             report = self.native()
         self.assertEqual(report['status'], 'PASS', report['errors'])
         context = json.loads((self.work / 'outputs/upload-manifest.json').read_text())['provenance']
@@ -191,7 +193,7 @@ class PackageLaneTests(unittest.TestCase):
 
     def test_incomplete_hosted_producer_context_cannot_be_labeled_as_local(self):
         self.metadata()
-        with mock.patch.dict(os.environ, {'GITHUB_ACTIONS': 'true'}, clear=True):
+        with mock.patch.object(os, 'environ', {'GITHUB_ACTIONS': 'true'}):
             report = self.native()
         self.assertEqual(report['status'], 'FAIL')
         self.assertFalse(self.commands)
@@ -865,7 +867,9 @@ class RealWebPackerBoundaryTests(unittest.TestCase):
             (player / 'sw.js').write_text('const REQUIRE_OFFLINE_MANIFEST = true;', encoding='utf-8')
             (player / 'web-assets/player.js').write_text('// synthetic player boundary', encoding='utf-8')
             (player / 'web-assets/glue.wasm').write_bytes(b'\0asm\1\0\0\0')
-            for source in (repo / 'scripts').rglob('*.lua'):
+            policy = json.loads((repo / 'scripts/player_payload.json').read_bytes())
+            for name in policy['runtimeScripts']:
+                source = repo / 'scripts' / name
                 target = player / 'scripts' / source.relative_to(repo / 'scripts')
                 target.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(source, target)
             generated = subprocess.run([str(node), str(repo / 'web/gen-index.mjs'),
@@ -880,8 +884,10 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
                 capture_output=True, text=True, encoding='utf-8', timeout=30)
             self.assertEqual(profiled.returncode, 0, profiled.stdout + profiled.stderr)
         (repo / 'assets').mkdir()
-        for name in ('icon-192.png', 'icon-512.png'):
-            shutil.copy2(ROOT / 'assets' / name, repo / 'assets' / name)
+        for name in ('icon-192.png', 'icon-512.png', 'fonts/NotoSansCJKsc-Regular.otf'):
+            target = repo / 'assets' / name
+            target.parent.mkdir(exist_ok=True)
+            shutil.copy2(ROOT / 'assets' / name, target)
         game = repo / 'chosen'; game.mkdir()
         (game / 'story.ks').write_text('[end]\n', encoding='utf-8')
         (game / 'caesura.project.json').write_text('{"capabilities":{}}\n', encoding='utf-8')
@@ -895,8 +901,10 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
                 return REAL_EXECUTE(report, name, argv, cwd, **kwargs)
             return PackageLaneTests.command(self, report, name, argv, cwd, **kwargs)
         work = base / 'outside-lane'
-        with mock.patch.object(lane, 'ROOT', repo), mock.patch.object(lane, '_source_identity', return_value=SOURCE), \
-             mock.patch.object(lane, '_execute', side_effect=boundary), mock.patch.dict(os.environ, {'NODE_OPTIONS':''}):
+        # Only the command selected by the lane may reach the real Node packer.
+        with lane._environment({'CAESURA_LUA': str(base / 'unselected.lua'), 'NODE_OPTIONS': '--invalid-host-option'}), \
+             mock.patch.object(lane, 'ROOT', repo), mock.patch.object(lane, '_source_identity', return_value=SOURCE), \
+             mock.patch.object(lane, '_execute', side_effect=boundary), lane._environment({'NODE_OPTIONS': ''}):
             report = lane.run_web_lane(game=game, source_sha=SHA, work_dir=work,
                 node_executable=node, lua_executable=lua, browser_executable=Path(sys.executable).resolve())
         error_path = work / 'commands/web-package.stderr.log'

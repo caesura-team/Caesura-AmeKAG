@@ -12,8 +12,6 @@
 #include "CloudCoordinatorState.h"
 #include "api/ISaveProvider.h"
 #include "api/ICloudSaveTransport.h"
-#include "CloudSaveProvider.h"
-#include "HttpCloudSaveProvider.h"
 #include "LocalFileSaveProvider.h"
 #include "AtomicSaveFile.h"
 #include "../di/BackendRegistry.h"
@@ -27,6 +25,7 @@
 #include <ctime>
 #include <fstream>
 #include <algorithm>
+#include <limits>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -71,6 +70,8 @@ SaveManager::~SaveManager() {
 void SaveManager::setSaveProvider(std::unique_ptr<ISaveProvider> provider) {
     if (!m_coordinator->allowMutation()) return;
     m_coordinator->invalidate();
+    const auto* local = dynamic_cast<const LocalFileSaveProvider*>(provider.get());
+    m_player = local ? local->player() : nullptr;
     m_saveProvider = std::move(provider);
     printf("[SaveManager] Custom save provider installed.\n");
 }
@@ -84,7 +85,9 @@ void SaveManager::init(const std::string& saveDir) {
         m_saveDir += '/';
     }
 
-    mkdir_impl(m_saveDir.c_str());
+    // Identified desktop games open their directory in the composition
+    // root. Do not reinterpret a UTF-8 absolute profile as an ANSI path.
+    if (!m_player) mkdir_impl(m_saveDir.c_str());
 
     registerBuiltinMigrations();
     printf("[SaveManager] Initialized. Save dir: %s (schema v%d)\n",
@@ -119,7 +122,7 @@ void SaveManager::init(const std::string& saveDir) {
 bool SaveManager::configureCloudSync(const std::string& endpoint) {
     if (!m_coordinator->allowMutation()) return false;
     if (endpoint.empty()) {
-        auto replacement = std::make_unique<LocalFileSaveProvider>();
+        auto replacement = composeProvider(endpoint);
         m_coordinator->invalidate();
         m_saveProvider = std::move(replacement);
         return true;
@@ -141,16 +144,16 @@ bool SaveManager::configureCloudSync(const std::string& endpoint) {
             printf("[SaveManager] Cloud sync NOT configured: Steam backend unavailable\n");
             return false;
         }
-        auto replacement = std::make_unique<CloudSaveProvider>(steam);
+        auto replacement = composeProvider(endpoint, steam);
         m_coordinator->invalidate();
         m_saveProvider = std::move(replacement);
         printf("[SaveManager] Cloud sync configured: Steam Remote Storage "
                "(cloud is the save store; local files are not read)\n");
         return true;
     }
-    auto replacement = std::make_unique<HttpCloudSaveProvider>(endpoint);
-        m_coordinator->invalidate();
-        m_saveProvider = std::move(replacement);
+    auto replacement = composeProvider(endpoint);
+    m_coordinator->invalidate();
+    m_saveProvider = std::move(replacement);
     printf("[SaveManager] Cloud sync configured: %s (local disk stays the store; "
            "push/pull are explicit)\n", endpoint.c_str());
     return true;
@@ -474,6 +477,30 @@ json SaveManager::loadLegacyPlaintext(int slot, SaveMeta* outMeta) {
     }
     // This explicit read never writes the original or changes encryption policy.
     return loadContents(slot, contents, outMeta);
+}
+
+bool SaveManager::canImportPlayerSlot(int slot, const std::string& contents) {
+    if (!validSlot(slot) || contents.empty() || contents.size() > MAX_SAVE_SIZE ||
+        hasEncryptedMagic(contents)) return false;
+    SaveMeta meta;
+    const auto data = loadContents(slot, contents, &meta);
+    // Apply the player table limits after the legacy schema migrations.
+    // JSON object null members are old empty tables. Null array entries
+    // would create holes and an imported slot could never be loaded in Lua.
+    constexpr auto maxInteger = static_cast<uint64_t>((std::numeric_limits<int64_t>::max)());
+    size_t remaining = 100000;
+    const auto representable = [&](auto&& self, const json& value, int depth) -> bool {
+        if (remaining == 0) return false;
+        --remaining;
+        if (value.is_number_unsigned()) return value.get<uint64_t>() <= maxInteger;
+        if (!value.is_structured()) return true;
+        if (depth > 64) return false;
+        for (const auto& item : value) {
+            if ((value.is_array() && item.is_null()) || !self(self, item, depth + 1)) return false;
+        }
+        return true;
+    };
+    return data.is_structured() && meta.timestamp <= maxInteger && representable(representable, data, 0);
 }
 
 json SaveManager::loadContents(int slot, const std::string& contents, SaveMeta* outMeta) {

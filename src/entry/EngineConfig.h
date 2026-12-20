@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>  // uint32_t (GCC strict; MSVC used to get it transitively)
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -25,6 +26,7 @@ class IGpuMonitor;
 class VideoPlayer;
 class ILayerManager;
 class ISandboxQuota;
+class PlayerProfile;
 
 // Selected by the host before Engine::init(); Lua and package metadata cannot
 // choose the expected publisher. This authenticates CARC archives only.
@@ -61,10 +63,12 @@ struct EngineConfig {
         , width(other.width)
         , height(other.height)
         , assetRoot(std::move(other.assetRoot))
+        , playerProfile(std::move(other.playerProfile))
         , fixedCanvas(other.fixedCanvas)
         , headless(other.headless)
         , editorMode(other.editorMode)
         , enableDebugger(other.enableDebugger)
+        , recordFrameTimings(other.recordFrameTimings)
         , renderBackend(other.renderBackend)
         , frameLimit(other.frameLimit)
         , fixedStepMs(other.fixedStepMs)
@@ -113,12 +117,16 @@ struct EngineConfig {
     int               height          = 720;
     // Optional UTF-8 root for read-only content when CWD holds player data.
     std::string       assetRoot;
+    // Set only for an identified native player. Editors and previews never
+    // receive a reference to the player's private storage.
+    std::shared_ptr<const PlayerProfile> playerProfile;
     // Mobile window sizes are measured in points. Keep the authored scene
     // dimensions independent of the drawable and the input surface.
     bool              fixedCanvas     = false;
     bool              headless        = false;
     bool              editorMode      = false;
     bool              enableDebugger  = false;
+    bool              recordFrameTimings = false;
 
     // Optional GPU backend override for the render device, e.g. "opengl",
     // "vulkan", "dx11", "dx12", "metal", "webgpu". nullptr = driver default.

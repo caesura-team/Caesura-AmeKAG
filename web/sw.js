@@ -33,7 +33,15 @@ if (typeof importScripts === 'function') {
 if (REQUIRE_OFFLINE_MANIFEST && !OFFLINE_MANIFEST) throw new Error('Missing production offline manifest');
 const WORKER_SCOPE = typeof self !== 'undefined' && self.registration
   ? self.registration.scope : 'http://localhost/';
-const CACHE_PREFIX = 'caesura-offline-v2:' + encodeURIComponent(WORKER_SCOPE) + ':';
+const GAME_ID = OFFLINE_MANIFEST?.gameId;
+if (GAME_ID !== undefined && (typeof GAME_ID !== 'string'
+    || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(GAME_ID))) {
+  throw new Error('Invalid offline gameId');
+}
+// A replacement installed at the same URL must not read or prune the prior
+// game's cache. Keep the original keys for packages without an identity.
+const CACHE_SCOPE = encodeURIComponent(WORKER_SCOPE);
+const CACHE_PREFIX = (GAME_ID ? 'caesura-offline-v3:' + GAME_ID : 'caesura-offline-v2') + ':' + CACHE_SCOPE + ':';
 const CACHE_NAME = CACHE_PREFIX + (OFFLINE_MANIFEST ? OFFLINE_MANIFEST.revision : 'development');
 
 const STATIC_ASSETS = [
@@ -124,7 +132,7 @@ async function installOfflineCache() {
   }
 }
 
-const IDB_DB_NAME = 'caesura-asset-cache:' + encodeURIComponent(WORKER_SCOPE);
+const IDB_DB_NAME = 'caesura-asset-cache:' + CACHE_SCOPE + (GAME_ID ? ':' + GAME_ID : '');
 const IDB_DB_VERSION = 1;
 const IDB_STORE_NAME = 'assets';
 

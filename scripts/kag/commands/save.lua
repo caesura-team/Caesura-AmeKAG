@@ -91,6 +91,9 @@ local function capture_state(ctx)
     -- Scene path: scheduler writes current_scene (snake_case) on
     -- jump/call/link; currentScene is the legacy camelCase alias.
     state.scene_path = ctx.current_scene or ctx.currentScene or ""
+    -- Store only the bounded declarative payload. Geometry, textures and
+    -- per-choice input closures belong to the live presentation.
+    state.ui_theme_data = ctx.ui_theme_data
 
     -- Backlog (recent N entries)
     state.backlog = {}
@@ -108,6 +111,7 @@ local function capture_state(ctx)
                 -- redraw re-localize a restored backlog too. Absent in
                 -- older saves -- those entries keep their stored text.
                 src         = entry.src,
+                line_id     = entry.line_id,
             }
         end
     end
@@ -294,6 +298,7 @@ function SaveCommands.save(ctx, params)
         ctx.tf.save_result, ctx.tf.save_error = "error", reason
         return false, reason
     end
+    if ctx._opening_title then return rejected("title-open") end
     if not owner_active() then return rejected("save-owner-expired") end
     ctx._pending_save_slots = ctx._pending_save_slots or {}
     if ctx._pending_save_slots[slot] then return rejected("save-busy") end
@@ -395,7 +400,10 @@ function SaveCommands.prepare_load(params)
     local provider = require("flow")
     local safe_scene = type(provider.is_restore_scene) == "function"
         and provider.is_restore_scene or SaveCommands._safeScenePath
-    local prepared, candidate = pcall(SaveState.prepare, state, safe_scene, provider.prepare_scene)
+    local runner = package.loaded["kag_runner"]
+    local owner = runner and type(runner.get_ctx)=="function" and runner.get_ctx()
+    local entry = owner and owner._theme_entry or rawget(_G,"CAESURA_STORY_PATH")
+    local prepared, candidate = pcall(SaveState.prepare, state, safe_scene, provider.prepare_scene, entry)
     if not prepared then return nil, candidate end
     candidate.tf.load_result, candidate.tf.load_slot = "ok", slot
     candidate.tf.load_meta = meta
@@ -441,6 +449,7 @@ function SaveCommands.load(ctx, params)
         ctx.settingsValues.language = candidate.language
         require("i18n").commit(candidate._locale)
     end
+    if ctx._page_skin_change then require("kag.commands.text").refresh_skin(ctx) end
     ctx._pendingLoadScene = candidate.current_scene
     ctx._pendingLoadToken = candidate._resume_index
     ctx._preparedRestore = candidate

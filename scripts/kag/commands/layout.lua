@@ -31,6 +31,7 @@
 
 local layers = require("layers")
 local math2  = require("kag.layout_math")
+local Theme = require("kag.ui_theme")
 
 local schema = require("kag.schema")
 
@@ -85,6 +86,18 @@ schema.define("layout_place", {
 })
 
 local LayoutCommands = {}
+
+schema.define("ui_theme", {
+    _meta = {category="ui", blocking=false, desc="Apply a versioned declarative game UI theme with fixed actions"},
+    data = {type="string", required=true},
+})
+
+function LayoutCommands.ui_theme(ctx, params)
+    if ctx.ui_theme_data == params.data then return true end
+    local theme,issue=Theme.attach(ctx,params.data)
+    if issue then print("[ui_theme] Invalid theme at "..issue..". Using classic UI.") end
+    return theme~=nil
+end
 
 -- Parse a "WxH" basis-size string into { w, h }. Returns nil when invalid.
 local function parse_size(s)

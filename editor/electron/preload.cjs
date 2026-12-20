@@ -2,6 +2,20 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('caesuraStudio', {
   authorPlatform: process.platform,
+  readIdentity: id => ipcRenderer.invoke('studio:read-identity',id),
+  planIdentity: (id,input) => ipcRenderer.invoke('studio:plan-identity',id,input),
+  applyIdentity: (id,token) => ipcRenderer.invoke('studio:apply-identity',id,token),
+  distributionOptions: id => ipcRenderer.invoke('studio:distribution-options',id),
+  chooseInstallerTools: id => ipcRenderer.invoke('studio:choose-installer-tools',id),
+  chooseInstallerIcon: (id,reset) => ipcRenderer.invoke('studio:choose-installer-icon',id,reset),
+  chooseAndroidRuntime: (id,reset) => ipcRenderer.invoke('studio:choose-android-runtime',id,reset),
+  buildInstaller: (id,jobId) => ipcRenderer.invoke('studio:build-installer',id,jobId),
+  buildMobileProject: (id,jobId,platform,number,reviewedSha256) =>
+    ipcRenderer.invoke('studio:build-mobile-project',id,jobId,platform,number,reviewedSha256),
+  showInstaller: (id,jobId,platform) => ipcRenderer.invoke('studio:show-installer',id,jobId,platform),
+  chooseUpdateInput: (id,role) => ipcRenderer.invoke('studio:choose-update-input',id,role),
+  runPlayerUpdate: (id,input) => ipcRenderer.invoke('studio:run-player-update',id,input),
+  showPlayerUpdate: (id,token) => ipcRenderer.invoke('studio:show-player-update',id,token),
   ...(process.argv.includes('--studio-terminal') && {
     terminal: (id, input) => ipcRenderer.invoke('studio:terminal', id, input),
     onTerminalEvent: callback => {
@@ -11,7 +25,12 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
     },
   }),
   sourceControl: (id, input) => ipcRenderer.invoke('studio:source-control', id, input),
+  saveHandoff: (id,report) => ipcRenderer.invoke('studio:save-handoff',id,report),
   languageQuery: (id, input) => ipcRenderer.invoke('studio:language-query', id, input),
+  cancelIndex: id => ipcRenderer.invoke('studio:cancel-index', id),
+  exploreRoutes: (id,input) => ipcRenderer.invoke('studio:explore-routes',id,input),
+  cancelRoutes: id => ipcRenderer.invoke('studio:cancel-routes',id),
+  inspections: (id,command) => ipcRenderer.invoke('studio:inspections',id,command),
   debugStart: (id, runId, options) => ipcRenderer.invoke('studio:debug-start', id, runId, options),
   debugCommand: (id, runId, input) => ipcRenderer.invoke('studio:debug-command', id, runId, input),
   onDebugEvent: callback => {
@@ -26,6 +45,13 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
     openWorkbench: sessionId => ipcRenderer.invoke('studio:open-workbench', sessionId),
   }),
   initialProject: () => ipcRenderer.invoke('studio:initial-project'),
+  ...(process.argv.includes('--studio-packaged') && {
+    toolReport: refresh => ipcRenderer.invoke('studio:tool-report', refresh === true),
+    exportDiagnostics: () => ipcRenderer.invoke('studio:export-diagnostics'),
+  }),
+  revealRecent: projectId => ipcRenderer.invoke('studio:reveal-recent', projectId),
+  duplicateRecent: projectId => ipcRenderer.invoke('studio:duplicate-recent', projectId),
+  relocateRecent: projectId => ipcRenderer.invoke('studio:relocate-recent', projectId),
   openProject: () => ipcRenderer.invoke('studio:open-project'),
   refreshProject: sessionId => ipcRenderer.invoke('studio:refresh-project', sessionId),
   onCloseRequested: callback => {
@@ -40,14 +66,20 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   listAssets: sessionId => ipcRenderer.invoke('studio:list-assets', sessionId),
   assetPreviewUrl: (sessionId, path) => ipcRenderer.invoke('studio:asset-preview-url', sessionId, path),
   importAsset: (sessionId, kind) => ipcRenderer.invoke('studio:import-asset', sessionId, kind),
+  resolveImport: (sessionId, token, action, leaf) => ipcRenderer.invoke('studio:resolve-import', sessionId, token, action, leaf),
+  showAssetBackup: (sessionId, relative) => ipcRenderer.invoke('studio:show-asset-backup', sessionId, relative),
   readDocument: (sessionId, path) => ipcRenderer.invoke('studio:read-document', sessionId, path),
-  createDocument: (sessionId, path, text) => ipcRenderer.invoke('studio:create-document', sessionId, path, text),
+  createDocument: (sessionId, path, text, preserveEntry) =>
+    ipcRenderer.invoke('studio:create-document', sessionId, path, text, preserveEntry),
+  saveBatch: (id,changes) => ipcRenderer.invoke('studio:save-batch',id,changes),
   saveDocument: (sessionId, path, text, revision) =>
     ipcRenderer.invoke('studio:save-document', sessionId, path, text, revision),
   loadDraft: (sessionId, path) => ipcRenderer.invoke('studio:load-draft', sessionId, path),
   storeDraft: (sessionId, draft) => ipcRenderer.invoke('studio:store-draft', sessionId, draft),
   clearDraft: (sessionId, path, text) => ipcRenderer.invoke('studio:clear-draft', sessionId, path, text),
-  createProject: template => ipcRenderer.invoke('studio:create-project', template),
+  chooseProjectFolder: () => ipcRenderer.invoke('studio:choose-project-folder'),
+  forgetProjectFolder: token => ipcRenderer.invoke('studio:forget-project-folder', token),
+  createProject: (template, input) => ipcRenderer.invoke('studio:create-project', template, input),
   duplicateProject: sessionId => ipcRenderer.invoke('studio:duplicate-project', sessionId),
   previewStart: sessionId => ipcRenderer.invoke('studio:preview-start', sessionId),
   previewFrame: (sessionId, input) => ipcRenderer.invoke('studio:preview-frame', sessionId, input),

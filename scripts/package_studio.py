@@ -20,6 +20,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__" and sys.flags.isolated:
     sys.path.insert(0, str(ROOT / "scripts"))
 
+TOOLCHAIN_SCHEMA = 1
+STUDIO_PROTOCOL = 1
+TOOLCHAIN_FILE = "STUDIO-TOOLCHAIN.json"
+SCRIPT_TYPES = (".py", ".lua", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt", ".java")
+TEMPLATE_TYPES = (".json", ".lua", ".ks", ".png")
+
 
 @dataclass(frozen=True)
 class Target:
@@ -207,6 +213,234 @@ def tool_info(executable):
     }
 
 
+def studio_versions():
+    studio = json.loads((ROOT / "editor/package.json").read_text(encoding="utf-8"))["version"]
+    project = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    match = re.search(r"project\(\s*CaesuraAmeKAG\s+VERSION\s+(\d+\.\d+\.\d+)\s", project)
+    if not match or not re.fullmatch(r"\d+\.\d+\.\d+", studio):
+        raise ValueError("Unable to determine Studio or engine version.")
+    return studio, match[1]
+
+
+def validate_versions(manifest, target):
+    studio, engine = studio_versions()
+    for field, value in (("schema", TOOLCHAIN_SCHEMA), ("protocolVersion", STUDIO_PROTOCOL),
+                         ("platform", target.name), ("studioVersion", studio), ("engineVersion", engine)):
+        if type(manifest.get(field)) is not type(value) or manifest[field] != value:
+            raise ValueError(f"Incompatible Studio toolchain {field}.")
+    if not re.fullmatch(r"5\.4\.\d+", manifest["luaVersion"]):
+        raise ValueError("Studio requires Lua 5.4.")
+    if not re.fullmatch(r"Python 3\.12\.\d+", manifest["python"]["version"]):
+        raise ValueError("Studio requires Python 3.12.")
+    if "node" in manifest:
+        version = re.fullmatch(r"v(22|24)\.(\d+)\.(\d+)", manifest["node"]["version"])
+        if not version or tuple(map(int, version.groups())) < ((22, 22, 2) if version[1] == "22" else (24, 15, 0)):
+            raise ValueError("Studio requires Node 22.22.2+ on 22.x or 24.15+ on 24.x.")
+
+
+def inventory(root, files):
+    result = {}
+    base = root.resolve(strict=True)
+    for path in sorted(files):
+        if not path.is_file():
+            continue
+        name = path.relative_to(root).as_posix()
+        if not path.resolve(strict=True).is_relative_to(base):
+            raise ValueError(f"Packaged toolchain file escapes its component: {name}")
+        result[name] = sha256(path)
+    return result
+
+
+def deployment_files(engine, python, web):
+    scripts = engine / "scripts"
+    templates = engine / "tools/project_templates"
+    runtime = [engine / "assets/fonts/NotoSansCJKsc-Regular.otf", engine / "assets/icon-512.png",
+               engine / "cmake/macos/CaesuraFinder.dsstore"]
+    runtime.extend((engine / "android/app/src/main/java/org/libsdl/app").glob("*.java"))
+    for directory in (engine, engine / "external/lua"):
+        runtime.extend(file for file in directory.iterdir()
+                       if file.suffix.lower() in (".dll", ".dylib", ".so") or ".so." in file.name)
+    files = {
+        "scripts": inventory(scripts, (p for p in scripts.rglob("*") if p.suffix in SCRIPT_TYPES)),
+        "templates": inventory(templates, (p for p in templates.rglob("*") if p.suffix in TEMPLATE_TYPES)),
+        "runtime": inventory(engine, runtime),
+        "pythonFiles": inventory(python, (p for p in python.rglob("*")
+                                          if p.suffix.lower() in (".py", ".pyd", ".dll", ".pth", ".dylib",
+                                                                 ".pyc", ".so", ".zip") or ".so." in p.name)),
+    }
+    if web:
+        files["web"] = inventory(engine, [*(engine / "web").rglob("*"), engine / "config/runtime-capabilities.json",
+                                          engine / "package.json", engine / "package-lock.json",
+                                          engine / "npm-shrinkwrap.json"])
+    return files
+
+
+def verify_author_sources(engine, manifest):
+    """Compare the selected installation to the checkout before pinning it.
+
+    Only this comparison tolerates Git's CRLF conversion. The manifest and
+    runtime always use SHA-256 of the exact staged bytes.
+    """
+    def comparable(path):
+        content = path.read_bytes()
+        return content if path.suffix == ".png" else content.replace(b"\r\n", b"\n")
+
+    for group, folder, suffixes in (("scripts", "scripts", SCRIPT_TYPES),
+                                    ("templates", "tools/project_templates", TEMPLATE_TYPES)):
+        source = ROOT / folder
+        names = {p.relative_to(source).as_posix() for p in source.rglob("*")
+                 if p.suffix in suffixes and p.is_file()}
+        for name in sorted(names | set(manifest[group])):
+            # The build driver itself is never used by the authoring tools.
+            # A previous engine install can legitimately carry an older copy.
+            if group == "scripts" and name == "package_studio.py":
+                continue
+            staged = engine / folder / name
+            reference = source / name
+            if (name not in names or name not in manifest[group] or reference.is_symlink()
+                    or staged.is_symlink() or comparable(reference) != comparable(staged)):
+                raise ValueError(f"Installed Studio input does not match this checkout: {folder}/{name}")
+
+
+def mac_code_identity(path):
+    """Fingerprint the arm64 image outside its replaceable Mach-O signature.
+
+    Re-signing ad-hoc arm64 code can resize __LINKEDIT and LC_CODE_SIGNATURE.
+    All other bytes up to the signature, including loader commands, stay pinned.
+    Unrecognized layouts never receive a relaxed digest.
+    """
+    data = path.read_bytes()
+    fat = {b"\xca\xfe\xba\xbe": ">IIIII", b"\xbe\xba\xfe\xca": "<IIIII",
+           b"\xca\xfe\xba\xbf": ">IIQQII", b"\xbf\xba\xfe\xca": "<IIQQII"}.get(data[:4])
+    if fat:
+        if len(data) < 8:
+            return None
+        count = struct.unpack_from(fat[0] + "I", data, 4)[0]
+        end = 8 + count * struct.calcsize(fat)
+        if not 1 <= count <= 32 or end > len(data):
+            return None
+        slices = [(row[2], row[3]) for row in struct.iter_unpack(fat, data[8:end]) if row[0] == 0x0100000c]
+        if len(slices) != 1:
+            return None
+        start, size = slices[0]
+        if start < end or start + size > len(data):
+            return None
+        data = data[start:start + size]
+    if len(data) < 32 or struct.unpack_from("<2I", data) != (0xfeedfacf, 0x0100000c):
+        return None
+    count, commands = struct.unpack_from("<2I", data, 16)
+    cursor, end = 32, 32 + commands
+    if end > len(data) or count > 4096:
+        return None
+    link = signature = None
+    for _ in range(count):
+        if cursor + 8 > end:
+            return None
+        command, size = struct.unpack_from("<2I", data, cursor)
+        if size < 8 or size % 8 or cursor + size > end:
+            return None
+        if command == 0x19 and size >= 72 and data[cursor+8:cursor+24].rstrip(b"\0") == b"__LINKEDIT":
+            link = cursor
+        if command == 0x1d and size == 16:
+            signature = cursor
+        cursor += size
+    if cursor != end or link is None or signature is None:
+        return None
+    length, signature_size = struct.unpack_from("<2I", data, signature + 8)
+    if (length < end or length + signature_size != len(data)
+            or data[length:length+4] != b"\xfa\xde\x0c\xc0"):
+        return None
+    body = bytearray(data[:length])
+    for offset in (link + 32, link + 48):
+        body[offset:offset+8] = bytes(8)
+    body[signature+12:signature+16] = bytes(4)
+    return {"length": length, "linkEdit": link, "signature": signature,
+            "sha256": hashlib.sha256(body).hexdigest()}
+
+
+def binary_inputs(engine, python, target, manifest):
+    tools = {engine / target.engine: manifest["engineSha256"], engine / target.lua: manifest["luaSha256"],
+             python / target.python: manifest["python"]["sha256"]}
+    if "node" in manifest:
+        tools[python.parent / "node" / target.node] = manifest["node"]["sha256"]
+        tools.update({engine.parent / "studio-pty" / name: digest for name, digest in manifest["terminal"].items()
+                      if name.startswith("build/")})
+    return tools
+
+
+def matches_installed(path, observed, digest, manifest, signed_mac):
+    if digest and observed == digest:
+        return True
+    anchor = manifest.get("macCode", {}).get(digest) if signed_mac else None
+    return anchor is not None and observed is not None and mac_code_identity(path) == anchor
+
+
+def write_toolchain(engine, python, target, manifest, *, signed_mac=False):
+    """Record installed bytes, not paths to a developer's build or tools."""
+    studio, version = studio_versions()
+    # The native version marker is the overlay's compiled CAESURA_VERSION.
+    # Check it without starting the engine or running the project's scripts.
+    image = (engine / target.engine).read_bytes()
+    if b"Caesura (AmeKAG) v" + version.encode("ascii") + b"\0" not in image:
+        raise ValueError("Studio engine version does not match the selected source.")
+    # An explicit, incompatible marker can never take the legacy fallback.
+    prefix = b"Caesura.Studio.Workspace/"
+    marker = prefix + str(STUDIO_PROTOCOL).encode("ascii") + b"\0"
+    if prefix in image:
+        supported = all(image.startswith(marker, offset.start()) for offset in re.finditer(re.escape(prefix), image))
+    else:
+        # S02-rc1 predates the marker. Earlier builds share the two codes
+        # but permit installing a new root entry.lua during recovery.
+        supported = all(text in image for text in (b"INVALID_ENTRY\0", b"ENTRY_WOULD_CHANGE\0",
+                                                   b"A copy cannot install a game bootstrap script.\0"))
+    if not supported:
+        raise ValueError("Studio workspace protocol requires protected entry handling.")
+    lua = re.search(rb"\bLua (\d+\.\d+\.\d+)  Copyright", (engine / target.lua).read_bytes())
+    if not lua:
+        raise ValueError("Studio cannot determine the Lua version.")
+    manifest.update(schema=TOOLCHAIN_SCHEMA, protocolVersion=STUDIO_PROTOCOL, studioVersion=studio,
+                    engineVersion=version, luaVersion=lua[1].decode("ascii"), platform=target.name)
+    validate_versions(manifest, target)
+    manifest.update(deployment_files(engine, python, "node" in manifest))
+    verify_author_sources(engine, manifest)
+    if signed_mac:
+        images = binary_inputs(engine, python, target, manifest)
+        for root, group in ((engine, "runtime"), (python, "pythonFiles")):
+            images.update({root / name: digest for name, digest in manifest[group].items()
+                           if name.endswith((".so", ".dylib"))})
+        manifest["macCode"] = {digest: anchor for file, digest in images.items()
+                               if (anchor := mac_code_identity(file)) is not None}
+    path = engine / TOOLCHAIN_FILE
+    path.write_bytes((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    # Electron-builder embeds extraMetadata into package.json inside app.asar.
+    # The inspected loose file cannot grant trust to itself or its siblings.
+    return ["--config.extraMetadata.caesuraToolchainSha256=" + sha256(path),
+            "--config.extraMetadata.caesuraEngineVersion=" + version]
+
+
+def verify_app_pin(archive, manifest_path, expected):
+    """Read only Electron's framed ASAR header and the embedded package.json."""
+    try:
+        with archive.open("rb") as stream:
+            framing, size, payload, length = struct.unpack("<4I", stream.read(16))
+            if framing != 4 or size != payload + 4 or not 0 < length <= size - 8 <= 16 * 1024 * 1024:
+                raise ValueError
+            package = json.loads(stream.read(length))["files"]["package.json"]
+            if not isinstance(package, dict) or package.get("unpacked") or not 0 < package["size"] <= 1024 * 1024:
+                raise ValueError
+            offset = int(package["offset"])
+            if offset < 0:
+                raise ValueError
+            stream.seek(8 + size + offset)
+            metadata = json.loads(stream.read(package["size"]))
+            if (metadata["caesuraToolchainSha256"] != sha256(manifest_path)
+                    or metadata["caesuraEngineVersion"] != expected["engineVersion"]
+                    or metadata["version"] != expected["studioVersion"]):
+                raise ValueError
+    except (ValueError, KeyError, TypeError, OSError, OverflowError, struct.error) as error:
+        raise ValueError("Missing or invalid Studio toolchain pin in app.asar.") from error
+
+
 def pe_imports(path):
     """Read the normal and delay-load DLL names from a PE32+ image."""
     data = path.read_bytes()
@@ -281,22 +515,51 @@ def check_windows_crt(executable, target):
 
 
 def check_inputs(engine, python, node, target):
-    for reading in ("scripts/caesura.py", "scripts/studio_export.py", "scripts/studio_preview_build.py",
+    for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                    "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
+                    "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
+                    "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
+                    "scripts/player_payload.json",
+                    "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py",
+                    "scripts/mobile_templates/ios/CMakeLists.txt", "scripts/mobile_templates/android/MainActivity.java",
+                    "scripts/studio_route_explorer.lua", "scripts/studio_route_guard.lua",
+                    "scripts/studio_route_trace.lua", "scripts/studio_route_random.lua",
+                    "scripts/studio_preview_build.py", "scripts/config.lua", "scripts/kag/init.lua",
+                    "scripts/kag_runner.lua", "scripts/studio_preview_layers.lua",
+                    "scripts/kag.lua", "scripts/sandbox.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua",
+                    "scripts/studio_asset_references.py", "scripts/studio_asset_references.lua",
+                    "scripts/studio_localization.py", "scripts/studio_localization.lua", "scripts/studio_diagnostics.py",
                     "scripts/validation_process.py", "tools/project_templates/manifest.json",
-                    "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt"):
+                    "tools/project_templates/basic/assets/bg/station.png",
+                    "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/fonts/LICENSE-NotoSansCJK.txt", "assets/icon-512.png"):
         require_file(engine / reading)
+    # Match the three templates offered by GameTasks.createProject, even in native-only packages.
+    for template in ("blank", "basic", "showcase"):
+        for name in ("caesura.project.json", "entry.lua", "story.ks"):
+            require_file(engine / "tools/project_templates" / template / name)
     license_file(engine, "LICENSE", "LICENSE.txt")
     if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):
         raise ValueError(f"Missing native runtime library {target.sdl_pattern}.")
     executables = [engine / target.engine, engine / target.lua, python / target.python]
     license_file(python, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
     if node:
+        require_file(engine / "scripts/package_game.mjs")
+        require_file(engine / "scripts/web_capability_profile.mjs")
         executables.append(node / target.node)
         license_file(node, "LICENSE")
     for executable in executables:
         require_executable(executable, target)
         if target.name == "windows-x64":
             check_windows_crt(executable, target)
+
+
+def builder_environment(target):
+    env = os.environ.copy()
+    if target.name == "windows-x64":
+        # Automatic 7-Zip filtering uses ARM64 blocks for pip's distlib
+        # launchers. Bundled Nsis7z silently skips those blocks on install.
+        env["ELECTRON_BUILDER_7Z_FILTER"] = "BCJ"
+    return env
 
 
 def builder_command(args, target, editor):
@@ -311,9 +574,10 @@ def builder_command(args, target, editor):
 
 
 STUDIO_SERVICES = (
+    "inspection-worker.cjs",
     "language.cjs", "kag-service.lua", "session.cjs", "debug-expression.cjs",
-    "debug-model.cjs", "debug-visual.cjs", "debug-session.lua", "debug-stage.lua",
-    "debug-history.lua", "debug-breakpoints.lua", "placement.cjs", "placement.lua",
+    "debug-model.cjs", "debug-visual.cjs", "debug-session.lua", "debug-stage.lua", "debug-route.lua",
+    "debug-history.lua", "debug-breakpoints.lua", "placement.cjs", "placement.lua", "semantic-index.mjs",
 )
 
 
@@ -411,6 +675,56 @@ def verify_terminal(root, manifest, target, unsigned):
             raise ValueError(f"Packaged terminal component changed: {name}")
 
 
+def player_tool_pins(target):
+    # Keep the package and the runtime on the same tool allow-list. In
+    # particular, don't ship the whole developer NSIS plugin directory.
+    from studio_player_distribution import APPIMAGE, NSIS_FILES, STDUTILS
+    if target.name == "windows-x64":
+        return {"nsis/" + name: digest for name, digest in NSIS_FILES.items()} | {"StdUtils.dll": STDUTILS}
+    if target.name == "linux-x64":
+        builder, runtime = APPIMAGE["x64"]
+        return {"linux-x64/mksquashfs": builder, "runtime-x64": runtime}
+    raise ValueError(f"External player tools are not used on {target.name}.")
+
+
+def verify_player_tools(root, target, expected):
+    if expected is None:
+        if os.path.lexists(root):
+            raise ValueError("Unexpected bundled player tools.")
+        return
+    if (not root.is_dir() or root.resolve() != root.absolute()
+            or expected != player_tool_pins(target)):
+        raise ValueError("Incorrect bundled player tools for this platform.")
+    observed = {}
+    for item in root.rglob("*"):
+        info = item.lstat()
+        if item.is_symlink() or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("Unexpected link in the bundled player tools.")
+        if item.is_dir():
+            continue
+        if not item.is_file() or info.st_nlink != 1:
+            raise ValueError("Invalid file in the bundled player tools.")
+        observed[item.relative_to(root).as_posix()] = sha256(item)
+    if observed != expected:
+        raise ValueError("Bundled player tools have changed.")
+
+
+def stage_player_tools(target, source, plugin, destination):
+    from studio_player_distribution import DistributionError, _tool
+    pins = player_tool_pins(target)
+    if not source or (target.name == "windows-x64") != bool(plugin):
+        raise ValueError("Windows player tools need both NSIS and StdUtils. Linux needs only AppImage tools.")
+    destination.mkdir()
+    try:
+        for name, digest in pins.items():
+            origin = plugin if name == "StdUtils.dll" else source / name.removeprefix("nsis/")
+            _tool(origin.absolute(), destination / name, digest)
+    except DistributionError as error:
+        raise ValueError(f"Invalid player tools input {name}: {error}") from error
+    verify_player_tools(destination, target, pins)
+    return pins
+
+
 def verify_payload(output, target, expected, unsigned):
     resources = next((output / item for item in target.resources if (output / item / "app.asar").is_file()), None)
     if resources is None:
@@ -421,32 +735,36 @@ def verify_payload(output, target, expected, unsigned):
     check_inputs(engine, python, node, target)
     if any(python.rglob("__pycache__")) or any(python.rglob("*.pdb")):
         raise ValueError("Packaged Python contains machine-local cache or debug symbols.")
-    embedded = json.loads(require_file(engine / "STUDIO-TOOLCHAIN.json").read_text(encoding="utf-8"))
+    manifest = require_file(engine / TOOLCHAIN_FILE)
+    embedded = json.loads(manifest.read_text(encoding="utf-8"))
     if embedded != expected:
         raise ValueError("Packaged Studio toolchain manifest changed.")
+    validate_versions(embedded, target)
+    verify_app_pin(resources / "app.asar", manifest, expected)
     verify_professional(resources / "professional", expected["professional"])
-    measured = {
-        "engineSha256": sha256(engine / target.engine),
-        "pythonSha256": sha256(python / target.python),
-    }
-    pinned = {"engineSha256": expected["engineSha256"], "pythonSha256": expected["python"]["sha256"]}
+    verify_player_tools(resources / "toolchain/player", target, expected.get("playerTools"))
     if node:
         verify_terminal(resources / "studio-pty", expected["terminal"], target, unsigned)
-        measured["nodeSha256"] = sha256(node / target.node)
-        pinned["nodeSha256"] = expected["node"]["sha256"]
         if sha256(engine / "web/dist/capabilities-build.json") != expected["webProfileSha256"]:
             raise ValueError("Packaged Studio Web capability profile changed.")
-        verify_web_player(engine, node / target.node)
     if "workbench" in expected:
         from stage_studio_workbench import verify_workbench
         verify_workbench(resources / "workbench", target.name, expected=expected["workbench"])
     # macOS signing can rewrite nested Mach-O executables. Accept changed
     # bytes only after verifying the enclosing bundle and its nested code.
-    if measured != pinned:
-        if target.name != "macos-arm64" or unsigned:
-            raise ValueError("A packaged Studio tool differs from its verified input.")
-    if target.name == "macos-arm64" and not unsigned:
+    signed_mac = target.name == "macos-arm64" and not unsigned
+    for binary, digest in binary_inputs(engine, python, target, expected).items():
+        if not matches_installed(binary, sha256(binary), digest, expected, signed_mac):
+            raise ValueError(f"Packaged Studio tool differs from its verified input: {binary.relative_to(resources)}")
+    if signed_mac:
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(resources.parent.parent)], check=True)
+    for group, observed in deployment_files(engine, python, node is not None).items():
+        for relative in sorted(set(expected[group]) | set(observed)):
+            file = (python if group == "pythonFiles" else engine) / relative
+            if not matches_installed(file, observed.get(relative), expected[group].get(relative), expected, signed_mac):
+                raise ValueError(f"Packaged Studio {group} changed: {relative}")
+    if node:
+        verify_web_player(engine, node / target.node)
 
 
 def verify_archive(output, target, editor):
@@ -472,6 +790,12 @@ def package(args, target):
         staged = payload / "engine"
         python_stage = payload / "python"
         copy_distribution(args.engine, staged)
+        if target.name == "macos-arm64":
+            layout = staged / "cmake/macos/CaesuraFinder.dsstore"
+            layout.parent.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(layout):
+                raise ValueError("Unexpected pre-existing Studio Finder layout in the engine payload.")
+            shutil.copy2(ROOT / "cmake/macos/CaesuraFinder.dsstore", layout)
         stage_python(args.python, python_stage)
         python_license = license_file(python_stage, "LICENSE.txt", "LICENSE", "lib/python3.12/LICENSE.txt")
         if python_license.parent != python_stage:
@@ -481,13 +805,19 @@ def package(args, target):
             "professional": stage_professional(editor, payload / "professional"),
             "python": tool_info(python_stage / target.python),
             "engineSha256": sha256(staged / target.engine),
+            "luaSha256": sha256(staged / target.lua),
             "platform": target.name,
         }
-        env = os.environ.copy()
+        env = builder_environment(target)
         env["CAESURA_STUDIO_PROFESSIONAL_ROOT"] = os.path.relpath(payload / "professional", editor)
         env.pop("CAESURA_STUDIO_NODE_ROOT", None)
         env.pop("CAESURA_STUDIO_PTY_ROOT", None)
         env.pop("CAESURA_STUDIO_WORKBENCH_ROOT", None)
+        env.pop("CAESURA_STUDIO_PLAYER_ROOT", None)
+        if args.player_tools or args.nsis_plugin:
+            player = payload / "player"
+            toolchain["playerTools"] = stage_player_tools(target, args.player_tools, args.nsis_plugin, player)
+            env["CAESURA_STUDIO_PLAYER_ROOT"] = os.path.relpath(player, editor)
         if getattr(args, "workbench_dist", None):
             from stage_studio_workbench import stage_workbench
             workbench = payload / "workbench"
@@ -502,11 +832,11 @@ def package(args, target):
             shutil.copy2(args.node / "LICENSE", node_stage / "LICENSE")
             toolchain["node"] = tool_info(node_stage / target.node)
             toolchain["webProfileSha256"] = add_web_player(args.web_dist, staged)
-            verify_web_player(staged, node_stage / target.node)
             env["CAESURA_STUDIO_NODE_ROOT"] = os.path.relpath(node_stage, editor)
-        (staged / "STUDIO-TOOLCHAIN.json").write_text(
-            json.dumps(toolchain, indent=2) + "\n", encoding="utf-8",
-        )
+        command.extend(write_toolchain(staged, python_stage, target, toolchain,
+                                       signed_mac=target.name == "macos-arm64" and not args.unsigned))
+        if args.node:
+            verify_web_player(staged, node_stage / target.node)
         env["CAESURA_STUDIO_ENGINE_ROOT"] = os.path.relpath(staged, editor)
         env["CAESURA_STUDIO_PYTHON_ROOT"] = os.path.relpath(python_stage, editor)
         env["CAESURA_STUDIO_UNSIGNED"] = "1" if args.unsigned else "0"
@@ -529,6 +859,9 @@ def main():
                         help="Optional pinned VSCodium 1.143.17232 archive for Advanced Studio")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--electron-dist", type=Path)
+    parser.add_argument("--player-tools", type=Path,
+                        help="Bundle the pinned local NSIS or AppImage tools for offline player installers")
+    parser.add_argument("--nsis-plugin", type=Path, help="Windows x86-unicode StdUtils.dll for --player-tools")
     parser.add_argument("--unpacked", action="store_true", help="Package the launchable folder")
     parser.add_argument("--unsigned", action="store_true", help="Disable code signing for a test package")
     args = parser.parse_args()

@@ -40,6 +40,10 @@ The [author guide](../docs/guides/studio-getting-started.md) includes two runnab
 
 | Action | Desktop behavior |
 |---|---|
+| **新建工程 / 打开工程** | The compact launcher accepts Control+N and Control+O. It remembers window bounds separately from the editing workspace for the current session. The desktop interface follows the OS appearance, including Monaco and active terminals. |
+| **最近工程** | Search by folder or name. Reopen uses the original root. Duplicate uses saved files. Relocate checks the entry, directory identity and draft base revisions before changing the recent record. |
+| **工作区布局** | Writing, staging and debugging presets leave documents and breakpoints intact. Reset returns to a single editor group. Narrow screens switch between panels without losing an unfinished form. |
+| **工具体检** | In packaged Studio, inspect writing, native preview and export, Web export, debugging, terminal and optional host Git. Export a new JSON file containing only platform, versions and enumerated issues. |
 | **剧本** | `Ctrl+N` creates a chapter, blank script or Lua module. `Ctrl+P` opens files, `Ctrl+G` goes to a line and column, and `Ctrl+Shift+P` opens commands. |
 | Editor groups | Use `Ctrl+\` to split or merge the view and `Ctrl+1` or `Ctrl+2` to focus a group. Open another file from the second group to compare two chapters. Views of the same file share undo and drafts. The command palette accepts built-in editor actions by their English label or command ID. |
 | **搜索** | `Ctrl+Shift+F` searches opened buffers and other saved scripts. `Ctrl+Shift+H` previews literal replacements. Selected edits go to Monaco for review and undo. Use `Ctrl+Shift+S` to save all. |
@@ -66,6 +70,18 @@ python3 -I scripts/package_studio.py --engine "$STUDIO_ENGINE_ROOT" \
 
 The packaging driver builds the renderer, checks the Web player's source inventory, stages the KAG services and platform-specific PTY binaries, and checks the installed resources against `engine/STUDIO-TOOLCHAIN.json`. Keep the installed scripts and the Web player on the same source revision. Supply `--node` and `--web-dist` together for the Web player and local terminal. Use `--unpacked` to build just the launchable directory or `--electron-dist` to use an existing Electron distribution.
 
+To make the Build Center usable offline through installer creation, include the installer tools when packaging Studio. The files come from the corresponding electron-builder archives. Supply extracted directories on the target host.
+
+| Host | Additional arguments |
+|---|---|
+| Windows x64 | `--player-tools "<nsis-3.0.4.1>" --nsis-plugin "<nsis-resources-3.4.1>/plugins/x86-unicode/StdUtils.dll"` |
+| Linux x64 | `--player-tools "<appimage-12.0.1>"` with `linux-x64/mksquashfs` and `runtime-x64` |
+| macOS arm64 | Use the system DMG tools on macOS. |
+
+The driver stages only the files pinned by `studio_player_distribution.py`, then verifies the packaged inventory under `resources/toolchain/player`. Without these optional arguments, ZIP export remains available. The author can select compatible tools later in the Build Center.
+
+The package pins the inventory digest and expected engine version inside `app.asar`. First-party templates and scripts are compared with the source before sealing. The current engine identifies `Caesura.Studio.Workspace/1` in `--help`. Unknown versions are rejected. An older S02 development binary needs the complete legacy feature markers. Recheck before invoking bundled tools. These checks help diagnose incomplete or incompatible installations. Platform signing and notarization are separate release steps.
+
 | Host | Artifact | Studio resources relative to the unpacked app |
 |---|---|---|
 | Windows x64 | NSIS installer | `resources` next to `Caesura Studio.exe` |
@@ -86,13 +102,18 @@ node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/inline" --inline
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/debug-ui" --language --integrated
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/visual" --visual --canvas --assets --timeline --graph
 node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/recovery" --recovery
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/composition" --composition
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/launch-center" --launcher
+node scripts/studio_desktop_smoke.mjs "$STUDIO_EXE" "$QA/upgrade" --upgrade-from "$OLDER_STUDIO_EXE" --recovery
 node scripts/studio_debug_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/debug-service" "$R/professional"
 node scripts/studio_terminal_smoke.mjs "$R" "$QA/terminal"
 node scripts/studio_game_tasks_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$QA/preview" --frame
 node scripts/studio_translation_smoke.mjs "$R/engine" "$PACKAGED_PYTHON" "$PACKAGED_NODE" "$QA/translation"
 ```
 
-The desktop tests drive the actual Electron window. `--workbench` checks navigation and layout. `--tasks` checks native and Web diagnostics and the preview controls. `--split` verifies that two editor groups share undo for a single file and keep different files independent. `--authoring` creates a chapter, reviews replacements and makes a local commit in a temporary Git repository. `--inline` binds two breakpoints on a single line. `--language` exercises Monaco providers. `--integrated` exercises native stops, nested calls, watches, the stage and reviewed source edits.
+For upgrade testing use two retained application payloads and an empty evidence directory name. The old executable saves the fixture. The test backs up its generated settings with SHA-256 digests, interrupts the new process, restores settings into a separate directory and verifies that both applications can reopen the unchanged work. Use the extracted Linux executable for forced-exit tests because the AppImage wrapper has a separate process lifetime. Also start the original AppImage in a separate normal run. Track operating system installation, uninstall and signing tests independently.
+
+The desktop tests drive the actual Electron window. `--workbench` checks navigation and layout. `--tasks` checks native and Web diagnostics and the preview controls. `--split` verifies that two editor groups share undo for a single file and keep different files independent. `--composition` sends Chromium IME composition events into a split editor, checks the saved bytes and replaces the restored selection after restarting Studio. `--authoring` creates a chapter, reviews replacements and makes a local commit in a temporary Git repository. `--inline` binds two breakpoints on a single line. `--language` exercises Monaco providers. `--integrated` exercises native stops, nested calls, watches, the stage and reviewed source edits.
 
 The separate service tests load the JavaScript drivers from the checkout and use the supplied package resources. The terminal service test supplies a fixture-only authorization callback and launches the real packaged worker and system shell. On Windows, run the desktop test with `--win-terminal` to exercise both choices of the native permission dialog for the newly created fixture. None of these commands runs the application's installer.
 

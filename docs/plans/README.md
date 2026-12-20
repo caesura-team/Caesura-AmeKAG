@@ -1,5 +1,19 @@
 # 当前迭代计划
 
+## Studio 产品化 · 2026-12-15 开始实施
+
+基于已发布的 Engine v1.2.1，围绕“自己的首句 → 双结局短篇 → 独立玩家 → 第二位作者接手”推进下一阶段。先读[迭代总计划](2026-12-14-001-studio-production-roadmap.md)，按[任务表](2026-12-14-002-studio-delivery-backlog.md)选卡，使用[工程与验收手册](2026-12-14-003-studio-engineering-acceptance.md)核对证据。首段估算为 10 轮。任务由 Agent 实施，人日估算仅作范围参考，进度以实测证据为准。
+
+[S03–S04 启动、升级与首次创作](2026-12-15-003-studio-launch-center-execution.md) · [S01–S02 执行记录](2026-12-15-001-studio-production-execution.md) · [Windows 联接超时复核](2026-12-15-002-studio-windows-fixture.md) · [本地单项检查](../guides/studio-focused-checks.md)
+
+[2026-12-20 本机交付复核](2026-12-20-001-studio-delivery-verification.md) 记录 Studio 0.2.0 与 Engine 1.3.0 的桌面候选版本、两个示例、四组构建和测试结果。独立设备、首次作者试用、素材授权、签名与公证仍待外部验收。
+
+用 [AI 开发监控器](../../tools/iteration_console/README.md) 自动观察本仓库的 Codex 主线程、子 Agent、工具调用、补丁和验证。Windows 可双击 [start.cmd](../../tools/iteration_console/start.cmd)。无需手工填报。点击 Agent 或执行轮次查看实际操作，按调用失败筛选重试记录。路线与验收按下方计划核对，轮次结束和工具成功不代表产品验收通过。
+
+本计划承接 11 月作者流程与 12 月桌面工作台。下方按日期保存各轮事实，历史排期和状态以其记录时点为限。运行时可靠性、原生构建与发布约束继续适用。任何开发和发布均以当次授权为准。
+
+## 已有实现与历史记录
+
 2026-12-12 桌面 Studio 已将 KAG 语言服务、源码调试、演出检查与工程操作接入同一窗口。详见[实现与复验范围](2026-12-12-001-studio-native-workbench.md)、[作者指南](../guides/studio-getting-started.md)和[构建与验收命令](../../editor/README.md)。
 
 2026-11-20 开始实施桌面 Studio。以 v1.1.0 为基线，按工程读写、常用剧情可视化、离线导出和真实作者验收推进。[迭代目标](2026-11-20-001-authoring-workflow.md) · [执行手册](2026-11-20-002-studio-development-playbook.md)

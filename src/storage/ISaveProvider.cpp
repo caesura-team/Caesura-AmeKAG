@@ -11,6 +11,8 @@
 #include <atomic>
 #include <cerrno>
 #include <exception>
+#include <iterator>
+#include <stdexcept>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -24,6 +26,12 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#elif defined(__APPLE__)
+#include <stdio.h>
+#include <TargetConditionals.h>
+#endif
 #endif
 #include <fstream>
 #include <cstdio>
@@ -31,7 +39,41 @@
 
 namespace Caesura {
 
+namespace {
+namespace fs = std::filesystem;
+constexpr size_t PlayerFileLimit = 10u * 1024u * 1024u;
+
+std::string utf8(const fs::path& path) {
+    const auto value = path.u8string();
+    return {reinterpret_cast<const char*>(value.data()), value.size()};
+}
+
+std::string playerLeaf(const PlayerDirectory& directory, const std::string& path) {
+    const auto input = fs::u8path(path);
+    return input.parent_path() == directory.path() ? utf8(input.filename()) : std::string{};
+}
+} // namespace
+
+std::string PlayerSaveLocation::cloudKey(const std::string& slotPath) const {
+    const auto pos = slotPath.find_last_of("/\\");
+    const auto leaf = pos == std::string::npos ? slotPath : slotPath.substr(pos + 1);
+    if (gameId.size() != 36 || gameId.find_first_not_of("0123456789abcdef-") != std::string::npos ||
+        !leaf.starts_with("save_") || !leaf.ends_with(".json")) return {};
+    const auto slot = leaf.substr(5, leaf.size() - 10);
+    if (slot != "quick" && slot != "auto" && (slot.empty() || slot.size() > 2 ||
+        (slot.size() == 2 && slot.front() == '0') || slot.find_first_not_of("0123456789") != std::string::npos)) {
+        return {};
+    }
+    return "caesura.game." + gameId + "." + leaf;
+}
+
 std::string LocalFileSaveProvider::readFile(const std::string& path) {
+    if (m_player) {
+        try {
+            const auto& directory = m_player->directory;
+            return directory.read(playerLeaf(directory, path), PlayerFileLimit).value_or("");
+        } catch (const std::exception&) { return {}; }
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) return "";
     in.seekg(0, std::ios::end);
@@ -72,12 +114,18 @@ public:
     ~TemporarySaveFile() {
         close();
         if (m_owned) {
+#ifndef _WIN32
+            if (m_directory >= 0) {
+                ::unlinkat(m_directory, m_relative.c_str(), 0);
+                return;
+            }
+#endif
             std::error_code ignored;
             std::filesystem::remove(m_path, ignored);
         }
     }
 
-    bool create(const std::filesystem::path& target) {
+    bool create(const std::filesystem::path& target, [[maybe_unused]] int directory = -1) {
         // Exclusive creation, not the name alone, establishes ownership.
         constexpr int maxAttempts = 128;
         for (int attempt = 0; attempt < maxAttempts; ++attempt) {
@@ -102,7 +150,11 @@ public:
             }
             if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return false;
 #else
-            m_handle = ::open(m_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+            m_directory = directory;
+            m_relative = m_path.filename();
+            m_handle = directory >= 0
+                ? ::openat(directory, m_relative.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600)
+                : ::open(m_path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
             if (m_handle >= 0) {
                 m_owned = true;
                 return true;
@@ -150,15 +202,35 @@ public:
         return proceedWith(SaveWriteStage::Close, m_path) && close();
     }
 
-    bool commit(const std::filesystem::path& target) {
+    bool commit(const std::filesystem::path& target, bool exclusive = false) {
         if (!proceedWith(SaveWriteStage::Replace, m_path)) return false;
 #ifdef _WIN32
         // Do not use COPY_ALLOWED or a remove-then-rename fallback. Both paths
         // would discard the single filesystem publication point.
-        const bool published = MoveFileExW(m_path.c_str(), target.c_str(),
-                                            MOVEFILE_REPLACE_EXISTING |
-                                            MOVEFILE_WRITE_THROUGH) != 0;
+        const auto flags = MOVEFILE_WRITE_THROUGH | (exclusive ? 0u : MOVEFILE_REPLACE_EXISTING);
+        const bool published = MoveFileExW(m_path.c_str(), target.c_str(), flags) != 0;
 #else
+        if (m_directory >= 0) {
+            const auto leaf = target.filename();
+            if (exclusive) {
+                // Never check-then-rename onto another process's save.
+#if defined(__linux__) && defined(SYS_renameat2)
+                if (::syscall(SYS_renameat2, m_directory, m_relative.c_str(), m_directory,
+                              leaf.c_str(), 1u /* RENAME_NOREPLACE */) != 0) return false;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+                if (::renameatx_np(m_directory, m_relative.c_str(), m_directory, leaf.c_str(),
+                                   RENAME_EXCL) != 0) return false;
+#else
+                if (::linkat(m_directory, m_relative.c_str(), m_directory, leaf.c_str(), 0) != 0) return false;
+                if (::unlinkat(m_directory, m_relative.c_str(), 0) != 0) return false;
+#endif
+            } else if (::renameat(m_directory, m_relative.c_str(), m_directory, leaf.c_str()) != 0) {
+                return false;
+            }
+            m_owned = false;
+            return ::fsync(m_directory) == 0;
+        }
+        if (exclusive) return false;
         const bool published = ::rename(m_path.c_str(), target.c_str()) == 0;
 #endif
         if (published) m_owned = false;
@@ -187,6 +259,8 @@ private:
     HANDLE m_handle = INVALID_HANDLE_VALUE;
 #else
     int m_handle = -1;
+    int m_directory = -1;
+    std::filesystem::path m_relative;
 #endif
 };
 
@@ -217,7 +291,7 @@ bool writeSaveFileAtomically(const std::string& path, const std::string& bytes) 
     }
 }
 
-CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
+static CloudSnapshot readSnapshotAt(const std::string& rawPath, [[maybe_unused]] int directory) {
     constexpr size_t limit = 10u * 1024u * 1024u;
     CloudSnapshot snapshot;
     auto fail = [&](CloudReadState state, CloudReadError error) {
@@ -332,7 +406,12 @@ CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
                 return fail(CloudReadState::Invalid, CloudReadError::InvalidPath);
             return fail(CloudReadState::Failed, CloudReadError::Io);
         };
-        const int root = ::open(path.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        // A player already owns a checked directory descriptor. In
+        // particular, an app sandbox may allow traversal of /data but
+        // forbid opening it for enumeration.
+        if (directory >= 0) parts = {path.filename()};
+        const int root = directory >= 0 ? ::fcntl(directory, F_DUPFD_CLOEXEC, 0)
+            : ::open(path.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
         if (root < 0) return openError(errno, false);
         handles.values.push_back(root);
         for (size_t i = 0; i + 1 < parts.size(); ++i) {
@@ -407,13 +486,178 @@ CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
     }
 }
 
+CloudSnapshot readLocalCloudSnapshot(const std::string& rawPath) {
+    return readSnapshotAt(rawPath, -1);
+}
+
 } // namespace detail
 
+struct PlayerDirectory::State {
+    fs::path folder;
+    int descriptor = -1;
+#ifdef _WIN32
+    std::vector<HANDLE> handles;
+#endif
+
+    ~State() {
+#ifdef _WIN32
+        for (auto handle : handles) CloseHandle(handle);
+#else
+        if (descriptor >= 0) ::close(descriptor);
+#endif
+    }
+
+    void open(const fs::path& path, bool create) {
+        if (!path.is_absolute() || path == path.root_path() || !path.has_filename()) {
+            throw std::runtime_error("Invalid player directory");
+        }
+        folder = path;
+#ifdef _WIN32
+        if (path.root_name().native().starts_with(L"\\\\")) throw std::runtime_error("Invalid player drive");
+        handles.reserve(static_cast<size_t>(std::distance(path.begin(), path.end())) + 1);
+        auto bind = [&](const fs::path& dir) {
+            const auto handle = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (handle == INVALID_HANDLE_VALUE) throw std::runtime_error("Cannot open player directory");
+            handles.push_back(handle);
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (!GetFileInformationByHandle(handle, &info) ||
+                (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+                !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                throw std::runtime_error("Invalid player directory");
+            }
+        };
+        fs::path current = path.root_path();
+        bind(current);
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+        // The host supplies the app's own resource directory or private
+        // data root. Retain it directly, then open/create only one plain
+        // child at a time without needing access to other apps' parents.
+        const auto anchor = create ? path.parent_path() : path;
+        descriptor = ::open(anchor.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (descriptor < 0) throw std::runtime_error("Cannot open app-private directory");
+        if (!create) return;
+        const auto parts = path.filename();
+#else
+#ifndef _WIN32
+        descriptor = ::open(path.root_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (descriptor < 0) throw std::runtime_error("Cannot open player root");
+#endif
+        const auto parts = path.relative_path();
+#endif
+        for (auto it = parts.begin(); it != parts.end(); ++it) {
+            if (it->empty() || *it == "." || *it == "..") throw std::runtime_error("Invalid player path");
+            const bool make = create && std::next(it) == parts.end();
+#ifdef _WIN32
+            if (it->native().find(L':') != std::wstring::npos) throw std::runtime_error("Invalid player path");
+            current /= *it;
+            if (make && !CreateDirectoryW(current.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) {
+                throw std::runtime_error("Cannot create player directory");
+            }
+            bind(current);
+#else
+            if (make && ::mkdirat(descriptor, it->c_str(), 0700) && errno != EEXIST) {
+                throw std::runtime_error("Cannot create player directory");
+            }
+            const int child = ::openat(descriptor, it->c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+            if (child < 0) throw std::runtime_error("Cannot open player directory");
+            ::close(descriptor);
+            descriptor = child;
+#endif
+        }
+    }
+
+    fs::path checked(const std::string& leaf, bool& present) const {
+        if (leaf.empty() || leaf.size() > 255 || leaf == "." || leaf == ".." ||
+            leaf.find_first_of("/\\:") != std::string::npos || leaf.find('\0') != std::string::npos) {
+            throw std::runtime_error("Invalid player filename");
+        }
+        const auto target = folder / fs::u8path(leaf);
+#ifdef _WIN32
+        const auto attrs = GetFileAttributesW(target.c_str());
+        present = attrs != INVALID_FILE_ATTRIBUTES;
+        if ((!present && GetLastError() != ERROR_FILE_NOT_FOUND) ||
+            (present && ((attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                         fs::hard_link_count(target) != 1))) {
+            throw std::runtime_error("Unsafe player file");
+        }
+#else
+        struct stat held{}, named{}, item{};
+        if (::fstat(descriptor, &held) || ::lstat(folder.c_str(), &named) || !S_ISDIR(named.st_mode) ||
+            held.st_dev != named.st_dev || held.st_ino != named.st_ino) {
+            throw std::runtime_error("Player directory changed");
+        }
+        present = ::fstatat(descriptor, leaf.c_str(), &item, AT_SYMLINK_NOFOLLOW) == 0;
+        if ((!present && errno != ENOENT) || (present && (!S_ISREG(item.st_mode) || item.st_nlink != 1))) {
+            throw std::runtime_error("Unsafe player file");
+        }
+#endif
+        return target;
+    }
+};
+
+PlayerDirectory::PlayerDirectory(fs::path path, bool createLast) : m_state(std::make_shared<State>()) {
+    if (!path.has_filename()) path = path.parent_path();
+    m_state->open(path, createLast);
+}
+
+const fs::path& PlayerDirectory::path() const { return m_state->folder; }
+
+std::optional<std::string> PlayerDirectory::read(const std::string& leaf, size_t limit) const {
+    bool present;
+    const auto target = m_state->checked(leaf, present);
+    if (!present) return std::nullopt;
+    if (fs::file_size(target) > limit) throw std::runtime_error("Player file exceeds size limit");
+    auto result = detail::readSnapshotAt(utf8(target), m_state->descriptor);
+    m_state->checked(leaf, present);
+    if (!present || result.state != CloudReadState::Present || result.bytes.size() > limit) {
+        throw std::runtime_error("Player file could not be read consistently");
+    }
+    return std::move(result.bytes);
+}
+
+bool PlayerDirectory::put(const std::string& leaf, const std::string& bytes, bool exclusive) const {
+    if (bytes.empty() || bytes.size() > PlayerFileLimit) return false;
+    try {
+        bool present;
+        const auto target = m_state->checked(leaf, present);
+        if (exclusive && present) return false;
+        detail::TemporarySaveFile temporary;
+        if (!temporary.create(target, m_state->descriptor) || !temporary.write(bytes) ||
+            !temporary.flush() || !temporary.closeForCommit()) return false;
+        m_state->checked(leaf, present);
+        return temporary.commit(target, exclusive);
+    } catch (const std::exception&) { return false; }
+}
+
+bool PlayerDirectory::erase(const std::string& leaf) const {
+    try {
+        bool present;
+        const auto target = m_state->checked(leaf, present);
+        if (!present) return false;
+#ifdef _WIN32
+        return DeleteFileW(target.c_str()) != 0;
+#else
+        return ::unlinkat(m_state->descriptor, target.filename().c_str(), 0) == 0;
+#endif
+    } catch (const std::exception&) { return false; }
+}
+
 bool LocalFileSaveProvider::writeFile(const std::string& path, const std::string& content) {
+    if (m_player) {
+        const auto& directory = m_player->directory;
+        return directory.put(playerLeaf(directory, path), content);
+    }
     return detail::writeSaveFileAtomically(path, content);
 }
 
 bool LocalFileSaveProvider::deleteFile(const std::string& path) {
+    if (m_player) {
+        const auto& directory = m_player->directory;
+        return directory.erase(playerLeaf(directory, path));
+    }
     return std::remove(path.c_str()) == 0;
 }
 
@@ -426,11 +670,14 @@ std::vector<std::string> LocalFileSaveProvider::listFiles(const std::string& pat
     bool matchAll = (glob == "*" || glob == "*.*");
 
     try {
-        for (const auto& entry : std::filesystem::directory_iterator(dirPath)) {
+        const auto directory = m_player ? fs::u8path(dirPath) : fs::path(dirPath);
+        if (m_player && directory != m_player->directory.path()) return result;
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
             if (!entry.is_regular_file()) continue;
-            std::string fn = entry.path().filename().string();
+            std::string fn = m_player ? utf8(entry.path().filename()) : entry.path().filename().string();
             if (matchAll || fn == glob) {
-                result.push_back(entry.path().string());
+                if (m_player && !m_player->directory.read(fn, PlayerFileLimit)) continue;
+                result.push_back(m_player ? utf8(entry.path()) : entry.path().string());
             }
         }
     } catch (const std::exception&) {

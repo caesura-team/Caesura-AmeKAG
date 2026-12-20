@@ -41,6 +41,7 @@ extern "C" {
 #include "../script/bindings/VFXBinding.h"
 #include "../storage/api/ISaveManager.h"
 #include "../storage/LocalFileSaveProvider.h"
+#include "PlayerProfile.h"
 #include "../archive/api/ICryptoEngine.h"
 #include <SDL3/SDL.h>
 #include <thread>
@@ -259,6 +260,7 @@ EngineHostSnapshot Engine::getHostSnapshot() const {
     // SDL-published events and external consumers are outside these counters.
     snapshot.asyncOwnershipComplete = direct;
     snapshot.completedOwnerFrames = m_completedOwnerFrames;
+    snapshot.frameTimings = m_frameTimings;
     for (const auto& completed : m_deferredAsyncLoads)
         if (completed) ++snapshot.deferredAsyncPayloads;
     snapshot.drainingAsyncPayloads = m_drainingAsyncPayloads;
@@ -325,7 +327,8 @@ bool Engine::init() {
     // root (SaveManager itself stays platform-agnostic — Android/iOS swap
     // this line for their AppStorage provider later).
     if (!m_saveManager->getSaveProvider()) {
-        m_saveManager->setSaveProvider(std::make_unique<LocalFileSaveProvider>());
+        if (m_config.playerProfile) m_saveManager->setSaveProvider(m_config.playerProfile->createSaveProvider());
+        else m_saveManager->setSaveProvider(std::make_unique<LocalFileSaveProvider>());
     }
     if (!m_cryptoEngine) m_cryptoEngine = createCryptoEngine();
 
@@ -371,7 +374,7 @@ bool Engine::init() {
 bool Engine::initPlatformPhase() {
     int width  = m_config.width;
     int height = m_config.height;
-    const char* title = m_config.title;
+    const char* title = m_config.playerProfile ? m_config.playerProfile->name().c_str() : m_config.title;
     const bool gpuMode = !m_config.headless || m_config.editorMode;
 
     if (!m_platformBackend || !m_renderDevice || !m_audioBackend) {
@@ -540,7 +543,11 @@ bool Engine::initPlatformPhase() {
     BackendRegistry::instance().setTextureManager(m_textureManager.get());
     BackendRegistry::instance().setDebugManager(&DebugManager::instance());
     BackendRegistry::instance().setAsyncLoader(m_asyncLoader.get());
-    m_saveManager->init("saves/");
+    if (m_config.playerProfile) {
+        m_saveManager->init(m_config.playerProfile->saveDirectory());
+    } else {
+        m_saveManager->init("saves/");
+    }
     m_saveManager->setEncryptionPolicy(m_config.saveEncryptionPolicy);
     BackendRegistry::instance().setSaveManager(m_saveManager.get());
     if (!m_particleSystem) {
@@ -614,6 +621,7 @@ bool Engine::initScriptingPhase() {
         lua_pushlightuserdata(engineL, this);
         lua_pushcclosure(engineL, lua_engine_setAutoSaveInterval, 1);
         lua_setfield(engineL, -2, "setAutoSaveInterval");
+        if (m_config.playerProfile) m_config.playerProfile->installPreferences(engineL);
         lua_setglobal(engineL, "_CAESURA_ENGINE");
     }
 
@@ -737,6 +745,22 @@ void Engine::run(const OwnerPump& ownerPump) {
         return;
     }
     m_running = true;
+    m_platformCloseRequested = false;
+    // Studio captures use the editor transport but load the same game
+    // configuration as a player. A bare editor has no game config.
+    m_showDebugOverlay = true;
+    if (auto* L = m_lua->state(); L && !m_config.headless) {
+        lua_pushglobaltable(L);
+        lua_pushliteral(L, "_CAESURA_CONFIG");
+        lua_rawget(L, -2);
+        if (lua_istable(L, -1)) {
+            lua_pushliteral(L, "dev_mode");
+            lua_rawget(L, -2);
+            if (lua_isboolean(L, -1)) m_showDebugOverlay = lua_toboolean(L, -1) != 0;
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 2);
+    }
     if (m_config.headless) {
         m_lastTick = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -744,9 +768,16 @@ void Engine::run(const OwnerPump& ownerPump) {
         m_lastTick = m_platformBackend->getTicksMs();
     }
     DEBUG_INFO(SubSys::Engine, ErrCode::Ok, "Entering main loop.");
+    using Clock = std::chrono::steady_clock;
+    const bool measure = m_config.recordFrameTimings;
+    const auto mark = [measure] { return measure ? Clock::now() : Clock::time_point{}; };
+    const auto ms = [](Clock::duration elapsed) {
+        return std::chrono::duration<double, std::milli>(elapsed).count();
+    };
 
     while (m_running) {
         PROFILE_SCOPE("frame");
+        const auto frameStart = mark();
         m_skipLuaCallbacksThisFrame = false;
 #if defined(__ANDROID__)
         Caesura::mobileNativeDrainAudioFocus();
@@ -756,7 +787,9 @@ void Engine::run(const OwnerPump& ownerPump) {
         m_skipLuaCallbacksThisFrame = pumpDebugger();
         publishDebugPauseState();
         processEvents();
-        if (m_shutdownComplete) break;
+        // OwnerPump::quit() finishes the current frame (including audio).
+        // A player window close must instead stop before running game code.
+        if (m_shutdownComplete || m_platformCloseRequested) break;
 
 #if defined(SDL_PLATFORM_IOS)
         // UIKit forbids submitting Metal commands while backgrounded. SDL's
@@ -797,6 +830,7 @@ void Engine::run(const OwnerPump& ownerPump) {
         }
 
         // JobSystem main-thread callbacks + async load SDL events
+        const auto resourcesStart = mark();
         m_jobSystem->pollMainThreadJobs();
         if (m_shutdownComplete) break;
         if (!(m_config.headless || m_config.editorMode)) {
@@ -804,6 +838,7 @@ void Engine::run(const OwnerPump& ownerPump) {
         }
 
         // -- Phase G8-U1: Lua memory budget check \(every frame\) ---------------
+        const auto gcStart = mark();
         lua_State* Lgc = m_lua->state();
         if (Lgc && !isLuaExecutionPaused()) {
             int memKB = lua_gc(Lgc, LUA_GCCOUNT, 0);
@@ -838,6 +873,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             }
         }
 
+        const auto gcEnd = mark();
         GpuQuality gpuQ = m_gpuMonitor->update(static_cast<double>(dt));
 
         if (!isLuaExecutionPaused()) pumpGestures(static_cast<double>(SDL_GetTicks()));
@@ -853,6 +889,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             m_autoSaveAccum = 0.0;
         }
 
+        const auto scriptStart = mark();
         lua_State* L = m_lua->state();
         if (L) {
             // Dispatch at most one coalesced click per frame, before the
@@ -913,6 +950,7 @@ void Engine::run(const OwnerPump& ownerPump) {
 
         // D4.6: Consume backend-owned voice completion events. A counter keeps
         // multiple natural completions lossless while Lua is debugger-paused.
+        const auto audioStart = mark();
         if (m_audioBackend) {
             m_audioBackend->update(static_cast<float>(dt));
             if (m_audioVoiceCompletionsPending > 0 && !pendingVoiceOwnerMatches(L)) {
@@ -978,6 +1016,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             }
         }
 
+        const auto renderStart = mark();
         render(static_cast<float>(dt));
 
         {
@@ -1018,6 +1057,7 @@ void Engine::run(const OwnerPump& ownerPump) {
             }
         }
         if (m_renderFailed) break;
+        const auto renderEnd = mark();
 
         // -- Reserved: 3D mini-game update hook (CPU work, future JobSystem target) --
         if (m_miniGameBackend && m_miniGameBackend->isActive() &&
@@ -1041,8 +1081,22 @@ void Engine::run(const OwnerPump& ownerPump) {
         // Only completed owner-loop iterations count. Standalone captures and
         // shutdown renderer drains never reach this boundary; recovery and
         // failed iterations exit earlier. Keep --frames/export numbering intact.
-        if (!m_shutdownComplete && !m_renderFailed && !m_deviceRecoveryPaused)
+        if (!m_shutdownComplete && !m_renderFailed && !m_deviceRecoveryPaused) {
             ++m_completedOwnerFrames;
+            if (measure) {
+                const auto frame = ms(mark() - frameStart);
+                const auto script = ms(audioStart - scriptStart);
+                ++m_frameTimings.samples;
+                m_frameTimings.frameMs += frame;
+                m_frameTimings.scriptMs += script;
+                m_frameTimings.resourcesMs += ms(gcStart - resourcesStart);
+                m_frameTimings.gcMs += ms(gcEnd - gcStart);
+                m_frameTimings.audioMs += ms(renderStart - audioStart);
+                m_frameTimings.renderMs += ms(renderEnd - renderStart);
+                m_frameTimings.slowestFrameMs = (std::max)(m_frameTimings.slowestFrameMs, frame);
+                m_frameTimings.slowestScriptMs = (std::max)(m_frameTimings.slowestScriptMs, script);
+            }
+        }
 
         // -- Deterministic frame limit (--frames N): lets CI drive a real
         // GPU window for N frames, then exits cleanly with code 0. --
@@ -1410,7 +1464,7 @@ void Engine::processEvents() {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         dispatchPlatformEvent(event);
-        if (m_shutdownComplete) return;
+        if (m_shutdownComplete || m_platformCloseRequested) return;
     }
 }
 
@@ -1430,11 +1484,29 @@ void Engine::dispatchPlatformEvent(const SDL_Event& event, bool internalTouch) {
         eventWindow = event.key.windowID;
     else if (event.type == SDL_EVENT_MOUSE_WHEEL) eventWindow = event.wheel.windowID;
     else if (event.type == SDL_EVENT_MOUSE_MOTION) eventWindow = event.motion.windowID;
+    else if (event.type == SDL_EVENT_DROP_FILE) eventWindow = event.drop.windowID;
     else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         eventWindow = event.button.windowID;
     if (eventWindow) {
         auto* window = getSDLWindow(m_platformBackend.get());
         if (!window || SDL_GetWindowID(window) != eventWindow) return;
+    }
+    if (event.type == SDL_EVENT_QUIT || (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && eventWindow)) {
+        // Stop on the owner thread. In particular, do not advance a story
+        // or consume another click queued behind the closing window.
+        m_platformCloseRequested = true;
+        m_running = false;
+        return;
+    }
+    if (event.type == SDL_EVENT_DROP_FILE) {
+        auto* window = getSDLWindow(m_platformBackend.get());
+        if (window && m_config.playerProfile && event.drop.data && *event.drop.data &&
+            !m_config.editorMode && !m_config.headless) {
+            if (auto* crypto = BackendRegistry::instance().getCryptoEngine()) {
+                m_config.playerProfile->importLegacy(std::filesystem::u8path(event.drop.data), *crypto, window);
+            }
+        }
+        return;
     }
     if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
         const bool wasPaused = isLifecyclePaused();
@@ -1775,7 +1847,7 @@ void Engine::render(float dt) {
         DebugManager::instance().endFrameProfile();
     }
 
-    if (m_renderDevice) {
+    if (m_renderDevice && m_showDebugOverlay) {
         m_renderDevice->drawDebugOverlay("Caesura (AmeKAG) v" CAESURA_VERSION);
     }
 

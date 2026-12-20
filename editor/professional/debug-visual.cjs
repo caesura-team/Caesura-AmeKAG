@@ -79,6 +79,7 @@ class VisualSession {
 
   clear() {
     this.state = undefined
+    this.sample = undefined
     this.nextSample = Date.now() + 250
     this.targets.clear()
     this.adapter.preview.running()
@@ -127,10 +128,17 @@ class VisualSession {
     }
     this.targets = targets
     this.file = file
+    this.sample = raw
     this.state = { ...model, actors, waiting: !!waiting, running, revision: ++this.revision, width: stage.width, height: stage.height,
       selected: actors.find(a => a.layer === focusLayer)?.key, reason: this.adapter.stopReason }
     this.refreshPoints()
     return this.state
+  }
+
+  async matches(state) {
+    if (!state || state !== this.state || !this.sample || state.waiting || state.running) return false
+    const current = await this.adapter.evaluateLua("return require('kag_debug').studio.stage()")
+    return this.state === state && current === this.sample
   }
 
   pointsByToken() {
@@ -173,6 +181,7 @@ class VisualSession {
     this.host.ensure()
     if (action === 'adjust') {
       this.adapter.paused()
+      if (!await this.matches(state)) throw new Error('立绘位置已变化，请重新采集调试画面。')
       const actor = state.actors.find(item => item.key === key)
       const payload = adjustment(actor, changes)
       await this.adapter.sendData('adjust', payload)

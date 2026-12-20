@@ -43,6 +43,8 @@ export interface WritebackPlan {
   edits: PositionedEdit[]
 }
 export interface DebugOptions {
+  trace?: {seed:number;maxBytes:number;profile:boolean}
+  replay?: true
   stopOnEntry: boolean
   breakOnError: boolean
   breakpoints: SourcePoint[]
@@ -51,6 +53,8 @@ export interface DebugOptions {
 
 export type Move = 'next' | 'stepIn' | 'stepOut' | 'stepBack' | 'reverseContinue' | 'continue'
 export type DebugCommand =
+  | { command:'route'|'failureRoute'|'exportRoute';pauseId:number }
+  | { command:'rewindChoice';pauseId:number;choiceId:number }
   | { command: 'stop' | 'pause' }
   | ({ command: 'select' } & Location)
   | { command: 'points'; path: string; points: SourcePoint[] }

@@ -43,8 +43,11 @@ local Ease = {
   end,
 }
 
-local function ease_by_name(name)
-  return Ease[name] or Ease.linear
+local function easing(params)
+  if params.ease ~= "cubic_bezier" then return Ease[params.ease] or Ease.linear end
+  local solve = require("kag.commands.transition").Bezier.solve_y
+  local x1, y1, x2, y2 = params.x1 or 0.25, params.y1 or 0.1, params.x2 or 0.25, params.y2 or 1
+  return function(t) return solve(x1, y1, x2, y2, t) end
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -62,12 +65,20 @@ local function resolve_layer(target)
   return layers.get("_char_" .. target) or layers.find("_char_" .. target)
 end
 
+local fields = {
+  rotation="rotation", anchor_x="originX", anchor_y="originY",
+  clip_x="clipX", clip_y="clipY", clip_w="clipW", clip_h="clipH",
+  scale_x="scaleX", scale_y="scaleY",
+}
 -- Apply the interpolated value for one tween to its layer node.
 --   attr x/y   : layers.move_layer (marks dirty)
 --   attr alpha : layers.set_layer_opacity (keeps node.opacity + node.alpha in sync)
 --   attr scale : uniform scaleX/scaleY
 local function apply_step(node, attr, value)
   if not node then return end
+  -- The Web presenter must never start a second CSS transition on top of
+  -- a sampled engine value. This transient mark is not part of game state.
+  node._tweened = true
   if attr == "x" or attr == "y" then
     if attr == "x" then
       layers.move_layer(node, value, nil)
@@ -75,13 +86,19 @@ local function apply_step(node, attr, value)
       layers.move_layer(node, nil, value)
     end
   elseif attr == "alpha" then
-    layers.set_layer_opacity(node, value)
-  elseif attr == "scale" then
-    if node.scaleX ~= nil and node.scaleY ~= nil then
-      node.scaleX = value
-      node.scaleY = value
-      layers.mark_dirty(node)
+    layers.set_layer_opacity(node, math.max(0, math.min(255, value)))
+  else
+    if attr == "scale" or attr == "scale_x" or attr == "scale_y" then
+      value = math.max(-16, math.min(16, value))
+      if node.scale ~= nil then
+        node.scaleX, node.scaleY, node.scale = node.scale, node.scale, nil
+      end
+    elseif attr == "clip_w" or attr == "clip_h" then
+      value = math.max(0, math.min(16384, math.floor(value + 0.5)))
     end
+    if attr == "scale" then node.scaleX, node.scaleY = value, value
+    else node[fields[attr]] = value end
+    layers.mark_dirty(node)
   end
 end
 
@@ -92,8 +109,9 @@ local function read_attr(node, attr)
   if attr == "x" then return tonumber(node.x) or 0 end
   if attr == "y" then return tonumber(node.y) or 0 end
   if attr == "alpha" then return tonumber(node.opacity or (node.alpha and node.alpha * 255) or 255) or 255 end
-  if attr == "scale" then return tonumber(node.scaleX or node.scale or 1.0) or 1.0 end
-  return 0
+  if attr == "scale" or attr == "scale_x" then return tonumber(node.scale or node.scaleX) or 1 end
+  if attr == "scale_y" then return tonumber(node.scale or node.scaleY) or 1 end
+  return tonumber(node[fields[attr]]) or 0
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -106,20 +124,17 @@ local function step_tween(tw, dt_ms)
   if tw.done then return "done" end
   -- Single timeline: delay and duration are sequential phases of one
   -- clock. Movement begins only once total elapsed exceeds the delay.
-  tw.t = (tw.t or 0) + dt_ms
-  if tw.t <= tw.delay then
+  tw.t = (tw.t or 0) + math.max(0, dt_ms)
+  if tw.t < tw.delay then
     return "running"  -- still in the delay phase
   end
-  local motion_t = (tw.t - tw.delay) / tw.dur
-  local raw_t = math.min(1.0, motion_t)
-  local t = tw.ease_fn(raw_t)
-  local value = tw.from + (tw.to - tw.from) * t
-  apply_step(tw.node, tw.attr, value)
-  if motion_t >= 1.0 then
+  if tw.t >= tw.delay + tw.dur then
     apply_step(tw.node, tw.attr, tw.to)  -- exact endpoint
     tw.done = true
     return "done"
   end
+  local t = tw.ease_fn((tw.t - tw.delay) / tw.dur)
+  apply_step(tw.node, tw.attr, tw.from + (tw.to - tw.from) * t)
   return "running"
 end
 
@@ -140,17 +155,22 @@ schema.define("tween", {
   attr = {
     type = "enum",
     required = true,
-    values = { "x", "y", "alpha", "scale" },
+    values = { "x", "y", "alpha", "scale", "scale_x", "scale_y", "rotation",
+               "anchor_x", "anchor_y", "clip_x", "clip_y", "clip_w", "clip_h" },
   },
   from = { type = "string", interpolate = true },   -- tonumber'd; omit → current value
   to = { type = "string", interpolate = true, required = true },
-  dur = { type = "number", required = true, min = 100, max = 30000 },
-  delay = { type = "number", default = 0, min = 0, max = 30000 },
+  dur = { type = "number", required = true, min = 100, max = 30000, allow_zero = true, milliseconds = true },
+  delay = { type = "number", default = 0, min = 0, max = 30000, milliseconds = true },
   ease = {
     type = "enum",
     default = "linear",
-    values = { "linear", "ease_in", "ease_out", "ease_in_out", "back_out" },
+    values = { "linear", "ease_in", "ease_out", "ease_in_out", "back_out", "cubic_bezier" },
   },
+  x1 = { type = "number", default = 0.25, min = 0, max = 1, strict_range = true },
+  y1 = { type = "number", default = 0.1, min = -4, max = 4, strict_range = true },
+  x2 = { type = "number", default = 0.25, min = 0, max = 1, strict_range = true },
+  y2 = { type = "number", default = 1, min = -4, max = 4, strict_range = true },
   wait = { type = "boolean", default = true },
 })
 
@@ -192,7 +212,7 @@ end
 --    attr    (req) x | y | alpha | scale
 --    from    (opt) start value; default = current value. ${expr} allowed.
 --    to      (req) target value. ${expr} allowed.
---    dur     (req) duration in ms (100–30000)
+--    dur     (req) 0 for an exact cut, otherwise 100–30000 ms
 --    delay   (opt) delay before motion starts (0–30000)
 --    ease    (opt) linear|ease_in|ease_out|ease_in_out|back_out (default linear)
 --    wait    (opt) true=block until done (default); false=fire-and-forget
@@ -217,10 +237,18 @@ function TweenCommands.tween(ctx, params)
   if from == nil then from = read_attr(node, attr) end
 
   local dur = tonumber(params.dur) or 1000
-  if dur < 100 then dur = 100 end
-  if dur > 30000 then dur = 30000 end
   local delay = tonumber(params.delay) or 0
-  local ease_fn = ease_by_name(params.ease)
+  if dur < 0 or delay < 0 or dur % 1 ~= 0 or delay % 1 ~= 0 then
+    error("Tween times must be non-negative integer milliseconds", 0)
+  end
+  if from * 0 ~= 0 or to * 0 ~= 0 then error("Tween positions must be finite", 0) end
+  if dur > 0 and dur < 100 then dur = 100 end
+  if dur > 30000 then dur = 30000 end
+  local ease_fn = easing(params)
+  if delay == 0 then
+    apply_step(node, attr, dur == 0 and to or from)
+    if dur == 0 then return end
+  end
 
   local tw = {
     node = node, attr = attr,
@@ -244,9 +272,6 @@ function TweenCommands.tween(ctx, params)
     local dt = coroutine.yield() or 16
     if ct.cancelled then break end
     step_tween(tw, dt)
-  end
-  if tw.done then
-    apply_step(node, attr, to)  -- snap exact endpoint
   end
   if not ct.cancelled then
     operation:complete()

@@ -649,8 +649,9 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
             end
         end
 
-        -- unreachable: first command/text token after a top-level [jump]
-        if unreachable and flow_depth == 0 and not unreachable_report then
+        -- The player reads theme metadata when opening the entry scene,
+        -- before a terminal jump. Keep checking later executable tokens.
+        if unreachable and cmd ~= "ui_theme" and flow_depth == 0 and not unreachable_report then
             warn_scene(path, lineOf(tok.offset or 1),
                 "token(s) unreachable after [jump] (line " .. unreachable
                     .. ") until the next *label")

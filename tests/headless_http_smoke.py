@@ -69,6 +69,12 @@ def _open(request, timeout):
 
 
 def _repo_root_for_import():
+    # A detached build, like an installation, owns its projects next to
+    # the executable. Match ProjectContext's precedence for import and cleanup.
+    host = Path(cwd)
+    catalog = (host / "tools/project_templates").is_dir() or (host / "tools/editor_templates/manifest.json").is_file()
+    if catalog and (host / "scripts").is_dir() and (host / "demo").is_dir():
+        return os.path.abspath(cwd)
     # The test's source anchor also covers presets and out-of-tree builds,
     # whose executable may be more than two parents below (or outside) src/.
     source = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -473,8 +479,7 @@ def main():
           "%s %s" % (st, resp))
 
     # POST /api/project/create with default template -> ok + path under projects/.
-    import time as _t
-    pname = "smoke_%d" % int(_t.time())
+    pname = "smoke_" + uuid.uuid4().hex
     st, resp = request("/api/project/create",
                        data=json.dumps({"template": "basic", "name": pname}).encode())
     check("project-create-ok",
@@ -518,7 +523,7 @@ def main():
     with open(os.path.join(src_tmp, "story.ks"), "w", encoding="utf-8") as f:
         f.write("; imported by headless_http_smoke\n[p]")
     empty_tmp = tempfile.mkdtemp(prefix="caesura_empty_", dir=_import_root)
-    iname = "smoke_import_%d" % int(_t.time())
+    iname = "smoke_import_" + uuid.uuid4().hex
     st, resp = request("/api/project/import",
                        data=json.dumps({"srcPath": src_tmp, "name": iname}).encode())
     check("project-import-ok",
@@ -622,7 +627,7 @@ def main():
     for d in (pname, pname + "_copy", iname):
         try:
             import shutil
-            shutil.rmtree(os.path.join(cwd, "projects", d), ignore_errors=True)
+            shutil.rmtree(os.path.join(_repo_root_for_import(), "projects", d), ignore_errors=True)
         except Exception:
             pass
     shutil.rmtree(src_tmp, ignore_errors=True)

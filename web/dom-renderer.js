@@ -93,6 +93,10 @@ export class DomRenderer {
       nextFrame:()=>this._nextSceneFrame(),
       clearOverlay:()=>this._clearTransition(),
       get supportsSceneBlur() { return !this.renderer._destroyed && supportsSceneBlur(this.renderer.root) },
+      get supportsLayerTransform() {
+        const style = this.renderer.root?.style
+        return !this.renderer._destroyed && !!style && 'transform' in style && 'transformOrigin' in style && 'clipPath' in style
+      },
       prepareSceneBlur:()=>this._prepareSceneBlur(),
       refreshSceneFilter:()=>{
         this._refreshSceneFilter()
@@ -321,6 +325,8 @@ export class DomRenderer {
   _renderWithList(list) {
     const presentedUrls=[]
     const alive = new Set()
+    const offset = this.core.screenOffset
+    const camera = offset?.x || offset?.y ? 'translate(' + offset.x + 'px, ' + offset.y + 'px)' : ''
     let messageZ = '0'
     // Web-side color grading: the active LUT (backend.set_palette ->
     // core.palette) tints the whole render output via a CSS filter, the
@@ -354,7 +360,20 @@ export class DomRenderer {
       // costs ZERO style writes per frame instead of 7 per layer, and the
       // renderer still repairs any value changed behind its back (the
       // comparison reads the DOM, not a cache).
-      setStyle(el, 'transition', 'left 300ms linear, top 300ms linear, opacity 300ms linear')
+      // Rotation in CSS and the native batch is clockwise. Both clip in
+      // local image pixels *before* applying the anchored scale/rotation.
+      const sx = n.scale ?? n.scaleX ?? 1, sy = n.scale ?? n.scaleY ?? 1
+      const transform = [camera]
+      if (n.rotation) transform.push('rotate(' + n.rotation + 'deg)')
+      if (sx !== 1 || sy !== 1) transform.push('scale(' + sx + ', ' + sy + ')')
+      setStyle(el, 'transform', transform.filter(Boolean).join(' '))
+      setStyle(el, 'transformOrigin', (n.originX ?? 0) + 'px ' + (n.originY ?? 0) + 'px')
+      const clipX = n.clipX ?? 0, clipY = n.clipY ?? 0
+      const mask = n.clipW > 0 && n.clipH > 0
+        ? 'inset(' + clipY + 'px calc(100% - ' + (clipX + n.clipW) + 'px) calc(100% - ' + (clipY + n.clipH) + 'px) ' + clipX + 'px)'
+        : ''
+      setStyle(el, 'clipPath', mask)
+      setStyle(el, 'transition', n._tweened ? 'none' : 'left 300ms linear, top 300ms linear, opacity 300ms linear')
       setStyle(el, 'left', n.x + 'px')
       setStyle(el, 'top', n.y + 'px')
       // [csp] can target any layer name. Let the browser use its intrinsic
@@ -407,6 +426,7 @@ export class DomRenderer {
     const hasText = this.core.font?.active !== false && (draws.length > 0 || this.core.textBuffer.length > 0)
     if (hasText && !this._textEl) {
       this._textEl = document.createElement('div')
+      this._choiceKey = null
       this._textEl.className = 'caesura-message'
       this._textEl.style.position = 'absolute'
       this._textEl.style.left = '0'
@@ -417,13 +437,19 @@ export class DomRenderer {
       this.root.appendChild(this._textEl)
     }
     if (this._textEl) {
+      setStyle(this._textEl, 'transform', camera)
       // Text is drawn after ordinary graphics, even when restoring a texture
       // replaces an existing IMG with a newly appended CANVAS. Equal highest
       // z plus last sibling also avoids overflowing the CSS integer limit.
       setStyle(this._textEl, 'zIndex', messageZ)
       if (this.root.lastElementChild !== this._textEl) this.root.appendChild(this._textEl)
-      this._textEl.textContent = ''
-      if (draws.length > 0) {
+      // Menus are hit targets. Keep the same spans (and keyboard highlight)
+      // when the bridge hands back equivalent rows on a subsequent frame.
+      const choiceKey = draws.some(d => d.choice)
+        ? JSON.stringify([this.core.font?.size, this.core.font?.family, draws]) : null
+      const retained = choiceKey !== null && choiceKey === this._choiceKey
+      if (!retained) this._textEl.textContent = ''
+      if (!retained && draws.length > 0) {
         for (const d of draws) {
           const span = document.createElement('span')
           span.textContent = d.t
@@ -447,7 +473,7 @@ export class DomRenderer {
           }
           this._textEl.appendChild(span)
         }
-      } else {
+      } else if (!retained) {
         // flat fallback: bottom text box
         const box = document.createElement('div')
         box.textContent = this.core.textBuffer
@@ -465,6 +491,7 @@ export class DomRenderer {
         box.style.whiteSpace = 'pre-wrap'
         this._textEl.appendChild(box)
       }
+      this._choiceKey = choiceKey
     }
     if (!hasText && this._textEl) { this._textEl.remove(); this._textEl = null }
     this._renderTransition()

@@ -10,13 +10,13 @@
 |--------|-------|
 | Module libraries (src/) | 16 |
 | API interface headers (src/*/api/I*.h) | 41 |
-| Pure-virtual interface methods | 470 |
+| Pure-virtual interface methods | 471 |
 | Lua binding functions (luaL_Reg entries) | 200 |
 | KAG command handler files | 13 |
-| KAG contract commands (command-contracts.md) | 145 |
+| KAG contract commands (command-contracts.md) | 146 |
 | RPC HTTP endpoints (EditorServer) | 36 |
 | RPC stdin JSON-RPC methods | 29 |
-| Lua runtime scripts (scripts/, excl. demo/check) | 98 |
+| Lua runtime scripts (scripts/, excl. demo/check) | 106 |
 
 ## 2. C++ interfaces by module
 
@@ -45,7 +45,7 @@
 | render | ILayerManager.h | 21 |
 | render | IMeshRenderer.h | 8 |
 | render | IParticleSystem.h | 10 |
-| render | IRenderDevice.h | 67 |
+| render | IRenderDevice.h | 68 |
 | render | ITextureManager.h | 18 |
 | render | IVideoPlayer.h | 20 |
 | resource | IAssetProvider.h | 6 |

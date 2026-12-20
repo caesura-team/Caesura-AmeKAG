@@ -8,12 +8,14 @@ import { DomRenderer } from './dom-renderer.js'
 import { AudioEngine } from './audio-engine.js'
 import { installLayerBridge } from './layer-bridge.js'
 import { installRunnerBridge } from './runner-bridge.js'
+import { installUiTheme } from './ui-theme.js'
 import { createBacklogReader } from './backlog-transfer.js'
 import { createAssetRestore } from './restore-assets.js'
 import { installSaveValueBridge } from './save-value-bridge.js'
 import { createFontRestore } from './restore-font.js'
 import { createAudioRestore } from './restore-audio.js'
 import { catalogSha256 } from './capability-catalog.js'
+import { gameStoragePrefix } from './game-identity.js'
 
 // modules whose Lua source lives in scripts/ (NOT bindings)
 // layers/audio/etc are C++-binding modules stubbed in JS below (the real
@@ -75,6 +77,41 @@ const defaultAudioAssetUrl = (p) => {
   return pageBase() + 'assets/' + s
 }
 
+// Display history spans multiple runScene calls. Retain its FIFO order and
+// re-localize only entries with a proven identity. Reuse the same dictionary,
+// source guards and markup handling as the running Lua player.
+async function refreshTranslatedHistory(lua, core) {
+  const rows = core.backlog.filter(row => typeof row.src === 'string' && typeof row.line_id === 'string')
+  if (!rows.length) return
+  const localized = new Map()
+  for (let i = 0; i < rows.length; i += 32) {
+    const batch = rows.slice(i,i+32)
+    lua.global.set('__WEB_HISTORY_REQUEST', JSON.stringify(batch.map(({src,scene,line_id}) => ({src,scene,line_id}))))
+    const output = await lua.doString([
+      "local json=require('capability_json')",
+      "local rows=json.decode(__WEB_HISTORY_REQUEST)",
+      "__WEB_HISTORY_REQUEST=nil",
+      "if not rows then return end",
+      "local i18n,layout=require('i18n'),require('kag.text_layout')",
+      "local out=json.array()",
+      "for i,row in ipairs(rows) do",
+      "  local text=i18n.localize(row.src,row.scene,row.line_id)",
+      "  if text:find('{',1,true) then text=layout.parse_markup(text).plain end",
+      "  out[i]=text",
+      "end",
+      "return (json.encode(out))",
+    ].join('\n'))
+    if (!output) continue
+    const values = JSON.parse(output)
+    batch.forEach((row,index) => {
+      const text = (row.name ? '[' + row.name + ']' : '') + values[index]
+      localized.set(row,{...row,text,draws:[{t:text}]})
+    })
+  }
+  core.backlog = core.backlog.map(row => localized.get(row) ?? row)
+  core._lastBacklog = core.backlog.at(-1)?.text ?? ''
+}
+
 function syncRestoredHistory(lua, core) {
   const saved = lua.global.get('__RESTORED_WEB_BACKLOG')
   if (saved == null) return
@@ -89,7 +126,8 @@ function syncRestoredHistory(lua, core) {
   lua.global.set('__RESTORED_WEB_BACKLOG', null)
 }
 
-export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch, wasmFile, audioContext, audioAssetUrl = defaultAudioAssetUrl, assetUrl = defaultAudioAssetUrl, decodeImage, storageBackend, capabilities, langBase = langBaseFromScripts(scriptsBase), langs = ['en', 'zh', 'ja'] }) {
+export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch, wasmFile, audioContext, audioAssetUrl = defaultAudioAssetUrl, assetUrl = defaultAudioAssetUrl, decodeImage, storageBackend, gameId, capabilities, langBase = langBaseFromScripts(scriptsBase), langs = ['en', 'zh', 'ja'] }) {
+  const savePrefix = gameStoragePrefix(gameId) + 'save.'
   if (capabilities !== undefined && (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities))) {
     throw new TypeError('Project capabilities must be a JSON object')
   }
@@ -101,7 +139,8 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   const audio = new AudioEngine({ctx:audioContext,fetchImpl})
   lua.global.set('__CAESURA_CAPABILITY_PROFILE_JSON', () => JSON.stringify({
     schema: 1, target: 'web', platform: 'browser', scope: 'runtime', catalog_sha256: catalogSha256,
-    compiled: {}, available: { audio: audio.isPlaybackAvailable(), scene_blur: core._scenePresenter?.supportsSceneBlur === true },
+    compiled: {}, available: { audio: audio.isPlaybackAvailable(), scene_blur: core._scenePresenter?.supportsSceneBlur === true,
+      layer_quad: core._scenePresenter?.supportsLayerTransform === true },
   }))
   const audioRestore = createAudioRestore({audio,fetchImpl,assetUrl:audioAssetUrl})
   const imageRestore = createAssetRestore({core, fetchImpl, assetUrl, decodeImage})
@@ -183,7 +222,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   // bridges [save]/[load] to a KV store. Default: browser localStorage;
   // tests inject an in-memory backend (jsdom lacks a shared origin).
   const storage = storageBackend ?? makeDefaultStorage()
-  const saveKey = (slot) => 'caesura.save.' + String(slot)
+  const saveKey = (slot) => savePrefix + String(slot)
 
   // ---- collect scripts/*.lua via HTTP ----
   const entries = await (await fetchImpl(scriptsBase + 'index.json')).json()
@@ -406,7 +445,16 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     // overlay (TextScene/add_wrapped_spans drive the real layout).
     render_text: (...args) => { const t = args[0]; if (typeof t === 'string') core.appendText(t); return 1 }, clear_text: () => core.clearText(),
     text_render_ruby: () => {}, text_set_font: () => {}, text_reset_state: () => {},
-    create_lut_texture: () => 0, render_frame: () => {}, set_screen_offset: () => {},
+    create_lut_texture: () => 0, render_frame: () => {},
+    set_screen_offset: (x, y) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return false
+      const width = sceneStage?.clientWidth || 1280, height = sceneStage?.clientHeight || 720
+      core.screenOffset = {
+        x:Math.max(0, Math.min(width - 1, Math.round(x))),
+        y:Math.max(0, Math.min(height - 1, Math.round(y))),
+      }
+      return true
+    },
     is_postfx_supported: (kind) => kind === 'lut3d',
     // The Lua boundary additionally requires the author to accept this
     // approximate grade, and returns its status alongside the legacy ACK.
@@ -651,6 +699,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       &&Number.isSafeInteger(epoch)&&epoch>0 ? {from,to,epoch} : null
     return core.presentScene(completedTransition)
   })
+  await installUiTheme(lua, core)
 
 
 
@@ -776,9 +825,21 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       lua.global.set('__WEB_NEW_SESSION', null)
       syncRestoredHistory(lua, core)
       const {pages,encoded} = readBacklog()
+      const identities = lua.global.get('__WEB_LINE_IDENTITIES')
       if (Array.isArray(pages)) {
-        for (const page of pages) if (Array.isArray(page) && page.length) core.pushBacklog(encoded ? page : JSON.parse(JSON.stringify(page)))
+        for (const [index,page] of pages.entries()) {
+          if (!Array.isArray(page) || !page.length) continue
+          const identity = identities?.['page' + (index+1)]
+          if (identity && identity.line_id !== core.backlog.at(-1)?.line_id) core._lastBacklog = ''
+          const length = core.backlog.length
+          core.pushBacklog(encoded ? page : JSON.parse(JSON.stringify(page)))
+          if (identity && core.backlog.length > length) {
+            const {src,scene,line_id,name} = identity
+            Object.assign(core.backlog.at(-1),{src,scene,line_id,name})
+          }
+        }
       }
+      lua.global.set('__WEB_LINE_IDENTITIES', null)
       const endings = lua.global.get('__SCENE_ENDINGS')
       if (Array.isArray(endings)) core.recordEndings(JSON.parse(JSON.stringify(endings)))
       lua.global.set('__SCENE_BACKLOG', null)
@@ -787,7 +848,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       audioWaiting = typeof out === 'string' && out.startsWith('WAIT_AUDIO:')
       if (mode !== 'audio-tick') {
         audioWaitOptions = {}
-        for (const key of ['autoClick', 'maxFrames', 'textSpeed', 'skip', 'choiceIndex', 'choiceX', 'choiceY']) {
+        for (const key of ['autoClick', 'maxFrames', 'textSpeed', 'skip', 'choiceIndex', 'choiceX', 'choiceY', 'realtime']) {
           if (opts[key] !== undefined) audioWaitOptions[key] = opts[key]
         }
       }
@@ -843,6 +904,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         ].join(String.fromCharCode(10)))
         const drawsTable = lua.global.get('__SCENE_DRAWS_TABLE')
         core.setDraws(drawsTable ? JSON.parse(JSON.stringify(drawsTable)) : [])
+        await refreshTranslatedHistory(lua,core)
         return cur
       } catch { return false }
     },
@@ -858,8 +920,11 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     async runFromBundle(bundle, sceneKey, opts = {}) {
       if (bundle?.version !== 1) return 'ERR:bundle-format-mismatch'
       if (!bundle?.scenes?.[sceneKey]) return 'ERR:scene-not-in-bundle:' + String(sceneKey)
-      return drive(this, 'bundle', sceneKey, opts, opts.sceneSources ?? {}, bundle.scenes)
+      const entry = typeof bundle.entry === 'string' && Object.hasOwn(bundle.scenes,bundle.entry)
+        ? bundle.entry : sceneKey
+      return drive(this, 'bundle', sceneKey, {...opts,projectEntry:entry}, opts.sceneSources ?? {}, bundle.scenes)
     },
+    get isDriving() { return driving },
     get isWaitingForAudio() { return audioWaiting && !disposed },
     /** Advance only an existing audio wait, without a click or a new session. */
     async tickAudio() {

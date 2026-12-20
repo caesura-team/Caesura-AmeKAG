@@ -389,7 +389,7 @@ std::string DebugManager::dumpFullReport() {
     std::lock_guard<std::mutex> lock(m_mutex);
     std::ostringstream oss;
     oss << "{" << "\n";
-    oss << "  \"engine\": \"Caesura (AmeKAG) v1.0.0\"," << "\n";
+    oss << "  \"engine\": \"Caesura (AmeKAG) v" CAESURA_VERSION "\"," << "\n";
     oss << "  \"timestamp\": \"" << formatTimestamp() << "\"," << "\n";
     oss << "  \"total_entries\": " << m_ringBuffer.size() << "," << "\n";
     oss << "  \"total_errors\": " << std::accumulate(

@@ -160,5 +160,54 @@ check("Studio timeline only groups adjacent literal events within a straight-lin
     and timeline[6].group == nil and timeline[7].group == nil
     and timeline_source:sub(timeline[1].start + 1, timeline[1]["end"]) == timeline[1].expected)
 
+local timed = [==[*start
+[bg storage="assets/bg/classroom.png"]
+[csp name=夏音 layer=front x="40" y=0 storage="assets/fg/girl.png"]
+[tween target=front attr=x from=40 to=640 dur=10000 wait=false]
+[tween target=front attr=alpha from=255 to=128 delay=500 dur=2000 wait=false]
+[playse storage="assets/se/bell.wav"]
+[playvoice storage="assets/voice/hello.wav" wait=false]
+[camera x=10 y=20 time=5000]
+[wait ms=25000]
+[p]
+[wait 500]
+[call target=*next]
+[wait time=200]
+[iscript]
+error("never execute this")
+[endscript]
+[wait ms=45]
+[unknown]
+[wait ms=23]
+[tween target=front attr=x to=$f.x dur=300]
+*next
+[playvoice storage="assets/voice/stop.wav"]
+[wait duration=123]
+[end]
+]==]
+local segments = outline(timed).performance or {}
+local first_segment = segments[1]
+check("performance compiles 30 seconds of simultaneous static tracks up to player input",
+    first_segment and first_segment.duration == 30000 and first_segment.label == "*start"
+    and #first_segment.clips == 8 and first_segment.barrier.kind == "input"
+    and first_segment.clips[4].delay == 500 and first_segment.clips[7].at == 0
+    and first_segment.clips[8].at == 5000 and first_segment.clips[6].track == "voice")
+check("performance preserves precise UTF-8 field offsets with a quoted literal",
+    first_segment and (function()
+        local span = first_segment.clips[2].fields.x
+        return span.value == "40" and timed:sub(span.start+1, span["end"]) == '"40"'
+    end)())
+check("performance barriers cover calls, Lua, unknown code, dynamic inputs and real audio completion",
+    #segments == 7 and segments[2].duration == 500 and segments[2].barrier.kind == "flow"
+    and segments[3].barrier.kind == "script" and segments[4].barrier.kind == "unknown"
+    and segments[5].barrier.kind == "dynamic" and segments[6].barrier.kind == "audio"
+    and segments[7].duration == 123 and segments[7].barrier.kind == "end")
+local branch = outline("[wait time=5][if exp=\"f.flag\"][wait ms=900][endif][wait ms=23][select][sel target=*x][endselect]").performance or {}
+check("conditional and choice bodies never become an unconditional sequence",
+    #branch == 2 and branch[1].duration == 5 and branch[2].duration == 23 and branch[2].barrier.kind == "input")
+local invalid = outline("[wait time=-1][wait time=3 time=2][wait time=1.5]").performance or {}
+check("invalid, duplicate and fractional timing fields are explicit barriers",
+    #invalid == 3 and invalid[1].issue and invalid[2].issue and invalid[3].issue)
+
 print(string.format("\nResults: %d passed, %d failed", passed, failed))
 if failed > 0 then os.exit(1) end

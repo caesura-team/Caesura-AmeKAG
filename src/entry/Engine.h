@@ -138,6 +138,8 @@ private:
     bool initOptionalPhase();
 
     bool         m_running  = false;
+    bool         m_platformCloseRequested = false;
+    bool         m_showDebugOverlay = true;
     uint64_t     m_lastTick = 0;
     bool         m_initAttempted = false;
     bool         m_initialized = false;
@@ -199,6 +201,7 @@ private:
     uint32_t m_frameCount = 0;
     // Owner-loop progress, independent of export numbering and retained at shutdown.
     uint64_t m_completedOwnerFrames = 0;
+    FrameTimingTotals m_frameTimings;
     bool         m_deviceRecoveryPaused = false;
     bool         m_skipLuaCallbacksThisFrame = false;
     static void* luaAllocHook(void* ud, void* ptr, size_t osize, size_t nsize);

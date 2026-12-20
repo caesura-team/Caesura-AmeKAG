@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { pointKey, type Evaluation, type Scope, type Variable } from './types'
 import type { Debugger } from './useKagDebugger'
+import { TraceHistory } from './TraceHistory'
 
 function Section({ name, count, children }: { name: string; count?: number; children: ReactNode }) {
   const [open, setOpen] = useState(true)
@@ -148,9 +149,25 @@ export function DebugSidebar({ debug, canStart }: { debug: Debugger; canStart: b
         <button type="button" className="studio-primary" disabled={!canStart} onClick={() => void debug.start()}>调试工程入口 <kbd>F5</kbd></button>
         <label className="debug-check"><input type="checkbox" checked={settings.stopOnEntry}
           onChange={e => debug.configure({ stopOnEntry: e.target.checked })} />入口处暂停</label>
+        <label className="debug-check"><input type="checkbox" checked={settings.record}
+          onChange={e => debug.configure({record:e.target.checked})}/>记录调试路线</label>
+        {settings.record && <div className="kag-recording">
+          <label>随机种子 <input type="number" aria-label="随机种子" value={settings.seed}
+            min={1} max={2147483646} onChange={e => debug.configure({
+              seed:Math.max(1,Math.min(2147483646,Math.trunc(Number(e.target.value)||1)))})}/></label>
+          <label className="debug-check"><input type="checkbox" checked={settings.profile}
+            onChange={e => debug.configure({profile:e.target.checked})}/>性能采样</label>
+          <button type="button" className="kag-replay" disabled={!canStart} title="选择已导出的 JSON，使用录制时的种子运行至原停点"
+            onClick={()=>void debug.start(false,false,true)}>
+            <svg width="16" height="16" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
+              <path d="M3 3v5h5M3.4 8a7 7 0 1 1 .3 5"/><path d="M9 7v6l4-3z"/>
+            </svg>回放调试路线
+          </button>
+        </div>}
         <p className="kag-hint">点击行号左侧或按 F9 设置断点。按住 Shift 点击可设置条件或日志。</p>
       </div>
     )}
+    <TraceHistory debug={debug}/>
     {view.description && <p className="kag-description" data-exception={view.reason === 'exception'}>{view.description}</p>}
     <Section name="调用堆栈" count={view.frames.length}>
       {view.frames.length ? view.frames.map(frame =>

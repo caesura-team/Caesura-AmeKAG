@@ -2,6 +2,10 @@
   "schema": 1,
   "description": "Implementation capability catalog. Build eligibility, runtime availability and executed evidence are distinct.",
   "features": {
+    "render.layer_transform": {
+      "native": {"status": "supported", "available": "layer_quad"},
+      "web": {"status": "supported", "available": "layer_quad"}
+    },
     "render.postfx.bloom": {
       "native": {"status": "supported", "available": "postfx.bloom"},
       "web": {"status": "unsupported", "reason": "backend_not_implemented"}

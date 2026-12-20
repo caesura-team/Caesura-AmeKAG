@@ -17,6 +17,8 @@ local activeRoom = nil
 
 -- [P1-2] Capture os.execute before potential sandboxing
 local _os_execute = os.execute
+local load_player = _CAESURA_ENGINE and _CAESURA_ENGINE.loadPreference
+local save_player = _CAESURA_ENGINE and _CAESURA_ENGINE.savePreference
 
 -- Helper: safe solid texture
 local function solid(r, g, b, a)
@@ -78,9 +80,9 @@ end
 -- ===========================================================================
 -- MusicRoom.play(id) — preview a track (W5: fixed opts table)
 -- ===========================================================================
-function MusicRoom.play(id)
+function MusicRoom.play(id, collection)
     MusicRoom.stop()
-    local tracks = MusicRoom.scan()
+    local tracks = collection or MusicRoom.scan()
     for _, t in ipairs(tracks) do
         if t.id == id then
             audio.play_bgm(t.path, { fadein = 0.5 })
@@ -117,6 +119,10 @@ end
 -- MusicRoom._loadFavorites()
 -- ===========================================================================
 function MusicRoom._loadFavorites()
+    if load_player then
+        favorites = load_player("music") or {}
+        return
+    end
     local ok, data = pcall(function()
         local f = io.open("config/music_room.lua", "r")
         if not f then return {} end
@@ -133,6 +139,7 @@ end
 -- MusicRoom._saveFavorites()
 -- ===========================================================================
 function MusicRoom._saveFavorites()
+    if save_player then return save_player("music", favorites) end
     pcall(function()
         -- Cross-platform mkdir (W4)
     local isWindows = (package.config:sub(1,1) == "\\")
@@ -174,6 +181,7 @@ local function cleanup(ctx, cancelled)
     activeRoom = nil
     if room.overlay then
         room.overlay.visible, room.overlay.texture = false, nil
+        if room.private then pcall(require("layers").remove_menu_layer,room.overlay) end
     end
     MusicRoom._cleanupTextures()
     if cancelled and currentPreview then
@@ -187,14 +195,21 @@ local function cleanup(ctx, cancelled)
         end
         pcall(backend.set_input_focus, room.previousBackendFocus)
     end
+    if room.preview then
+        local state=require("kag.audio_state")
+        if room.played and not cancelled then
+            currentPreview=nil
+            state.apply(room.preview)
+        else state.discard(room.preview) end
+    end
 end
 
 -- ===========================================================================
 -- MusicRoom.show(ctx)
 -- ===========================================================================
-function MusicRoom.show(ctx)
+function MusicRoom.show(ctx, explicit)
     if activeRoom then return end
-    local tracks = MusicRoom.list(ctx)
+    local tracks = explicit or MusicRoom.list(ctx)
     if #tracks == 0 then
         backend.render_text("[Music Room] No tracks found.", 32, 100)
         return
@@ -213,6 +228,10 @@ function MusicRoom.show(ctx)
     scope.token:register(function()
         if activeRoom == room then cleanup(ctx, true) end
     end)
+    if explicit then
+        local state=require("kag.audio_state")
+        room.preview=state.prepare(state.capture())
+    end
     ctx.input_focus = "music_room"
     backend.set_input_focus("GAME")
 
@@ -222,11 +241,17 @@ function MusicRoom.show(ctx)
     h = h or vh
 
     -- Dark overlay background layer (semi-transparent full-screen)
-    local overlayTex = solid(0, 0, 0, 180)
+    local page=ctx.ui_theme and require("kag.ui_theme").menu(ctx,math.min(10,#tracks))
+    local draw=page and require("layers").queue_overlay_text or backend.render_text
+    local overlayTex
+    if page then overlayTex=page.paint(solid,"panel")
+    else overlayTex=solid(0,0,0,180) end
     ownedTextures["_music_overlay"] = overlayTex
     pcall(function()
         local layers = require("layers")
-        local overlay = layers.ensure(ctx, "_music_overlay", 95)
+        local create=page and layers.create_menu_layer or layers.ensure
+        local overlay = create(ctx, "_music_overlay", 95)
+        room.private=page and layers.create_menu_layer~=nil
         room.overlay = overlay
         overlay.visible = true
         overlay.x, overlay.y = 0, 0
@@ -243,6 +268,10 @@ function MusicRoom.show(ctx)
     while true do
     -- Title header bar background
     -- Title: "Music Room / 音楽室"
+    if page then
+        local label=require("kag.ui_theme").caption("音乐鉴赏","Music","音楽鑑賞")
+        page.draw(draw,label..(currentPreview and " · "..currentPreview or ""))
+    else
     backend.render_text("Music Room / 音楽室", 32, 18, 255, 200, 60, 255)
 
     -- Currently playing info
@@ -255,11 +284,12 @@ function MusicRoom.show(ctx)
 
     -- Separator line
     backend.render_text(string.rep("-", 80), 32, 58, 80, 80, 120, 220)
+    end
 
     -- Track list with alternating backgrounds
     local startY = 70
     local lineH = 26
-    local maxVisible = math.min(#tracks, 22)  -- Fit ~22 tracks on screen
+    local maxVisible = math.min(#tracks, page and ITEMS or 22)
     for i = 1, maxVisible do
         -- scroll is APPLIED here (review warn: the cursor moved past
         -- the visible window with >22 tracks -- marker vanished)
@@ -287,10 +317,12 @@ function MusicRoom.show(ctx)
         elseif i % 2 == 0 then
             r, g2, bVal = 160, 160, 200  -- alternating row: slightly dimmer
         end
-        backend.render_text(line, 40, y, r, g2, bVal, 255)
+        if page then page.draw(draw,line,i,scroll+i==cursor,not t.unlocked)
+        else backend.render_text(line, 40, y, r, g2, bVal, 255) end
     end
 
     -- Footer: navigation hints
+    if not page then
     local footerY = startY + maxVisible * lineH + 20
     backend.render_text(string.rep("-", 80), 32, footerY, 80, 80, 120, 220)
     backend.render_text("Up/Down: Navigate | Enter: Play/Stop | F: Favorite | ESC: Close", 32, footerY + 14, 160, 160, 200, 255)
@@ -300,6 +332,7 @@ function MusicRoom.show(ctx)
     local favCount = 0
     for _, t in ipairs(tracks) do if t.favorited then favCount = favCount + 1 end end
     backend.render_text("★ " .. favCount .. " favorites", 40, footerY + 14, 255, 220, 80, 255)
+    end
 
     if not _printed then
         print("[MusicRoom] Displayed " .. #tracks .. " tracks.")
@@ -308,7 +341,11 @@ function MusicRoom.show(ctx)
         coroutine.yield()
         if scope.token.cancelled or activeRoom ~= room then return end
 
-        if _G._GAME_KEY_UP == true then
+        local hit=page and page.pressed()
+        if hit and tracks[hit+scroll] then
+            cursor=hit+scroll
+            if tracks[cursor].unlocked then room.played=MusicRoom.play(tracks[cursor].id,explicit) or room.played end
+        elseif _G._GAME_KEY_UP == true then
             _G._GAME_KEY_UP = false
             cursor = math.max(1, cursor - 1)
         elseif _G._GAME_KEY_DOWN == true then
@@ -320,12 +357,12 @@ function MusicRoom.show(ctx)
             if t and not t.unlocked then
                 print("[MusicRoom] Track locked: " .. t.name)
             elseif t then
-                MusicRoom.play(t.id)
+                room.played=MusicRoom.play(t.id,explicit) or room.played
             end
         elseif _G._GAME_KEY_F == true then
             _G._GAME_KEY_F = false
             local t = tracks[cursor]
-            if t then MusicRoom.favorite(t.id) end
+            if t and not explicit and (not page or t.unlocked) then MusicRoom.favorite(t.id) end
         elseif _G._GAME_KEY_ESC == true then
             _G._GAME_KEY_ESC = false
             break

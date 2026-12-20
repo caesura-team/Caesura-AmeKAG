@@ -71,12 +71,11 @@ function flow.load_scene(path, prepare_only)
 
     -- 1) Try persisted bytecode when no compatible memory template remains.
     if not tokens and not prepare_only and srcHash then
-        local read, cached = pcall(compiler.readCache, kscPath)
-        if read and cached and #cached > 0 and cached._compiled then
-            local checked, compatible = pcall(compiler.isCompatible, cached)
-            if checked and compatible and cached._compiled._srcHash == srcHash then
-                tokens = cached
-            end
+        local read, cached, pristine = pcall(compiler.readCache, kscPath, true)
+        if read and cached and #cached > 0 and cached._compiled and cached._compiled._srcHash == srcHash then
+            -- readCache already validated the serialized stream. Keep the
+            -- detached payload instead of serializing the live graph again.
+            tokens, template_data = cached, pristine
         end
     end
 

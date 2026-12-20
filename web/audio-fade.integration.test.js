@@ -154,6 +154,21 @@ async function boot() {
   return host
 }
 function clipGain(source) { return source.connect.mock.calls[0][0].gain }
+it('rolls back through the real runner without replaying a concurrent voice or retaining a camera offset', async () => {
+  const h = await boot()
+  h.add(asset('back'))
+  const ks = ['[ch text="First"]','[camera x=70 y=35 time=0]',
+    '[playvoice storage="'+asset('back')+'" wait=false]','[ch text="Second"]','[end]'].join('\n')
+  expect(await player.runScene(ks,'back.ks')).toMatch(/^WAIT:/)
+  expect(await player.runScene('','back.ks',{advance:true,advanceScene:'back.ks'})).toMatch(/^WAIT:/)
+  expect(player.core.screenOffset).toEqual({x:70,y:35})
+  expect(h.sources).toHaveLength(1)
+  expect(player.audio.isPlaying('voice')).toBe(true)
+  expect(await player.lua.doString("return (require('kag_runner').rollback())")).toBe(true)
+  expect(player.core.screenOffset).toEqual({x:0,y:0})
+  expect(h.sources).toHaveLength(1)
+  expect(player.audio.isPlaying('voice')).toBe(false)
+})
 function ramps(param) { return param.calls.filter(call => call.method === 'linearRampToValueAtTime') }
 function unchangedBuses() {
   expect(player.audio._busVolumes.get('bgm')).toBe(0.6)

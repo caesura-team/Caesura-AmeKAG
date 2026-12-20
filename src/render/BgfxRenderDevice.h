@@ -50,6 +50,8 @@ public:
     void destroyRenderTarget(ViewportHandle handle) override;
     void blitTexture(uint16_t targetView, uint32_t textureId,
                       float x, float y, float w, float h, uint8_t opacity) override;
+    bool queueLayerQuad(uint16_t targetView, RenderTextureHandle texture,
+                        const RenderLayerQuad& quad) override;
     void blitTexture(uint16_t targetView, bgfx::TextureHandle tex,
                       float x, float y, float w, float h, uint8_t opacity);
     void blitViewport(ViewportHandle handle, uint16_t targetView,

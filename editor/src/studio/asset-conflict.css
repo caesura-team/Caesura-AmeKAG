@@ -1,0 +1,22 @@
+.asset-conflict {
+  width: min(580px, 92vw); max-height: 90vh; overflow: auto; border: 1px solid var(--border);
+  background: var(--bg-panel); color: var(--fg); padding: 24px; border-radius: 12px; font-size: 14px;
+  line-height: 1.55; overflow-wrap: anywhere; box-shadow: 0 18px 60px var(--shadow);
+}
+.asset-conflict::backdrop { background: var(--overlay); }
+.asset-conflict header, .asset-conflict footer {
+  display: flex; align-items: center; gap: 12px;
+}
+.asset-conflict h2 { flex: 1; font-size: 22px; margin: 0; }
+.asset-conflict header svg { color: var(--accent); display: block; }
+.asset-conflict code { display: block; margin-top: 18px; color: var(--accent); }
+.asset-conflict ul { margin: 0; padding: 10px 14px; list-style: none; overflow: auto;
+  max-height: 24vh; white-space: pre-wrap; background: var(--bg-input); border-radius: 5px; }
+.asset-conflict .asset-warning, .asset-conflict form span { color: var(--warning); }
+.studio-composer .asset-conflict form { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; margin: 20px 0; }
+.asset-conflict form span { grid-column: 1 / -1; }
+.asset-conflict footer { flex-wrap: wrap; justify-content: flex-end; border-top: 1px solid var(--border); margin-top: 20px; padding-top: 18px; }
+.asset-conflict footer button:first-child { margin-right: auto; }
+.studio-app .asset-conflict .asset-confirm { color: var(--on-action); background: #be352e; }
+.studio-app .asset-conflict .asset-confirm:hover:enabled { background: #a52c27; }
+.studio-asset-saved { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; color: var(--accent); }

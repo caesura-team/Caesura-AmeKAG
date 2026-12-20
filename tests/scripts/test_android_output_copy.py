@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class AndroidOutputCopyTests(unittest.TestCase):
-    def run_copy(self, *, android, projects):
+    def run_copy(self, *, android, projects, template=False):
         cmake = shutil.which('cmake')
         self.assertIsNotNone(cmake, 'Actual CMake is required')
         generator = []
@@ -39,9 +39,26 @@ class AndroidOutputCopyTests(unittest.TestCase):
             temporary = tempfile.TemporaryDirectory(prefix='caesura output copy ')
             self.addCleanup(temporary.cleanup)
             attempt = Path(temporary.name)
+        # Runners can spell their temp root via /var or an 8.3 Windows alias.
+        # Resolve only the fixture's own parent, before creating source and
+        # build trees. Project redirects must still reach the CMake guard.
+        attempt = attempt.resolve(strict=True)
         source = attempt / 'source'
         source.mkdir()
+        (source / 'cmake').mkdir()
+        shutil.copy2(ROOT / 'cmake/SeedDesktopProjects.cmake', source / 'cmake')
         expected = {}
+        if template:
+            catalog = source / 'tools/project_templates/manifest.json'
+            catalog.parent.mkdir(parents=True)
+            catalog.write_bytes(b'{"templates":[]}')
+            expected['tools/editor_templates/manifest.json'] = catalog.read_bytes()
+            (source / 'projects/story').mkdir(parents=True)
+            (source / 'projects/story/first.ks').write_bytes(b'original')
+            edited = attempt / 'build/output/projects/story/first.ks'
+            edited.parent.mkdir(parents=True)
+            edited.write_bytes(b'author edit')
+            expected['projects/story/first.ks'] = b'author edit'
         for name in ('scripts', 'demo', 'assets', 'web/dist', *(['projects'] if projects else [])):
             relative = name + ('/index.html' if name == 'web/dist' else '/content.txt')
             p = source / relative
@@ -79,6 +96,9 @@ class AndroidOutputCopyTests(unittest.TestCase):
 
     def test_desktop_build_keeps_complete_runtime_output(self):
         self.run_copy(android=False, projects=True)
+
+    def test_detached_editor_templates_do_not_overwrite_existing_projects(self):
+        self.run_copy(android=False, projects=True, template=True)
 
 
 if __name__ == '__main__':

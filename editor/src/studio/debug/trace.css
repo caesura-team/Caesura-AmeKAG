@@ -1,0 +1,20 @@
+.kag-trace { border-block: 1px solid var(--border); padding: 10px; font-size: 12px; }
+.kag-trace h3 { margin: 0 0 6px; font-size: 13px; }
+.kag-trace p { color: var(--fg-dim); margin: 5px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.kag-trace summary { padding-block: 5px; cursor: pointer; }
+.kag-trace-actions { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.studio-app .kag-trace button { font-size: 12px; padding: 5px 6px; }
+.kag-trace-rows { max-height: 24vh; overflow: auto; }
+.studio-app .kag-trace-rows button { display: grid; text-align: left; width: 100%; gap: 2px; white-space: normal; overflow-wrap: anywhere; background: transparent; border-color: transparent; }
+.studio-app .kag-trace-rows button:hover:not(:disabled) { border-color: var(--border); }
+.kag-trace-rows small { color: var(--fg-dim); }
+.kag-trace table { width: 100%; font-size: 11px; margin-top: 7px; }
+.kag-trace th { font-weight: 500; text-align: left; }
+.kag-trace td { text-align: right; font-variant-numeric: tabular-nums; }
+.kag-trace del { display: block; color: var(--fg-dim); }
+.kag-recording { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.kag-recording input[type="number"] { width: 104px; max-width: 100%; color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 4px; }
+.studio-app .kag-sidebar .kag-recording button.kag-replay {
+  display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+  padding: 6px; border-color: var(--control-border); color: var(--accent); background: var(--bg-input);
+}

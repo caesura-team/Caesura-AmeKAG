@@ -1,4 +1,5 @@
 import { exportFinished, type StudioExportJob } from './bridge'
+import { RecoveryNotice } from './RecoveryNotice'
 
 const exportSteps: Record<StudioExportJob['phase'], string> = {
   checking: '正在检查工程…',
@@ -11,13 +12,16 @@ const exportSteps: Record<StudioExportJob['phase'], string> = {
   cancelled: '导出已取消',
 }
 
-export function ExportProgress({ job, statusError, actionError, cancelling, onCancel, onShow }: {
+export function ExportProgress({ job, statusError, actionError, cancelling, onCancel, onShow, onRetry, onDismiss, canRetry }: {
   job: StudioExportJob
   statusError?: string
   actionError?: string
   cancelling: boolean
   onCancel?: () => void
   onShow?: () => void
+  onRetry: () => void
+  onDismiss: () => void
+  canRetry: boolean
 }) {
   const complete = exportFinished(job)
   return (
@@ -35,7 +39,9 @@ export function ExportProgress({ job, statusError, actionError, cancelling, onCa
           {onShow && <button type="button" onClick={onShow}>显示输出文件</button>}
         </div>
       )}
-      {job.error && <p role="alert" className="studio-error">{job.error.message}</p>}
+      {job.phase === 'failed' && <RecoveryNotice disabled={!canRetry} onRetry={onRetry} onDismiss={onDismiss}
+        issue={{ ...(job.error ?? { code: 'EXPORT_FAILED', message: '未收到导出结果。' }),
+          action: job.target === 'web' ? 'export-web' : 'export-windows', location: job.output }} />}
       {actionError && <p role="alert" className="studio-error">{actionError}</p>}
       {statusError && <p role="status" className="studio-warning">暂时无法获取导出进度，正在重试。{statusError}</p>}
       {!!job.artifacts?.length && (

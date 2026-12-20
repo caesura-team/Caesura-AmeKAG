@@ -5,8 +5,8 @@ import { buildIndex, serialize } from './gen-index.mjs'
 import { readFileSync, existsSync } from 'node:fs'
 import { copyDirectorySync } from '../scripts/copy_tree.mjs'
 import { writeOfflineManifest } from '../scripts/offline_manifest.mjs'
-import { collectWebSourceFiles, createWebCapabilityProfile, verifyWebSourceFiles,
-  verifyWebSourceModules } from '../scripts/web_capability_profile.mjs'
+import { collectWebSourceFiles, createWebCapabilityProfile, playerRuntimeScripts, verifyWebSourceFiles,
+  verifyWebSourceModules, webPlayerInput, playerResourceTrees } from '../scripts/web_capability_profile.mjs'
 
 // The web player serves the whole repo root as static content so
 // /scripts/, /demo/, /assets/ and /cache/story/story.lua resolve
@@ -15,7 +15,6 @@ import { collectWebSourceFiles, createWebCapabilityProfile, verifyWebSourceFiles
 // instead copyPublicDir is off and a plugin copies exactly the runtime
 // directories the player needs.
 const REPO_ROOT = resolve(process.cwd(), '..')
-const RUNTIME_DIRS = ['demo', 'assets', 'cache/story']
 
 function copyRuntimeDirs() {
   let sourceFiles
@@ -39,17 +38,16 @@ function copyRuntimeDirs() {
       // Use the verified Lua inventory. The same source directory also
       // contains host tooling, validation fixtures and local Python caches.
       const dist = resolve(process.cwd(), 'dist')
-      for (const file of Object.keys(sourceFiles)) {
-        if (!file.startsWith('scripts/') || !file.endsWith('.lua')) continue
+      for (const file of playerRuntimeScripts) {
         const target = resolve(dist, file)
         mkdirSync(dirname(target), { recursive: true })
         copyFileSync(resolve(REPO_ROOT, file), target)
       }
-      for (const dir of RUNTIME_DIRS) {
+      for (const dir of playerResourceTrees) {
         const from = resolve(REPO_ROOT, dir)
         const to = resolve(process.cwd(), 'dist', dir)
         mkdirSync(to, { recursive: true })
-        copyDirectorySync(from, to)
+        copyDirectorySync(from, to, { include: (file, entry) => webPlayerInput(file, entry, dir) })
       }
       // W7: vendor the Lua VM wasm into web-assets so the packaged player is
       // offline-capable (wasmoon defaults to fetching glue.wasm from unpkg).
@@ -77,7 +75,7 @@ function copyRuntimeDirs() {
       // bridge.js hard-depends on scriptsBase + 'index.json'; generate it for
       // the copied scripts tree so web/dist is self-contained (W0: the bare
       // dist used to boot-fail on /scripts/index.json 404).
-      writeFileSync(resolve(dist, 'scripts', 'index.json'), serialize(buildIndex(resolve(REPO_ROOT, 'scripts'))))
+      writeFileSync(resolve(dist, 'scripts', 'index.json'), serialize(buildIndex(resolve(dist, 'scripts'))))
       writeOfflineManifest(dist)
       writeFileSync(resolve(dist, 'capabilities-build.json'),
         JSON.stringify(createWebCapabilityProfile(dist, { sourceFiles, sourceRoot: REPO_ROOT }), null, 2) + '\n')

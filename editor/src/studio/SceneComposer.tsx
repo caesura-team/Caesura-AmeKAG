@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { request, type StudioAsset, type StudioAssetKind, type StudioAssetReferenceReport, type StudioBridge, type StudioResult, type StudioSceneOutline } from './bridge'
 import { AuthorTimeline } from './AuthorTimeline'
+import { PerformanceLauncher } from './performance/PerformanceEditor'
+import type { Propose } from './navigation/proposal'
+import { AssetConflict } from './AssetConflict'
+import type { ImportResolution, StudioImportConflict } from './bridge'
 import { AssetReferencesView } from './AssetReferencesView'
 import type { PositionedEdit } from './positionedEdits'
 import { actionNames, assetActions, composeAction, type SceneAction } from './sceneActions'
@@ -17,6 +21,8 @@ interface Props {
   renameAsset?: (asset: string, leaf: string, revision: string) => Promise<StudioResult<StudioAssetReferenceReport>>
   onNavigate?: (path: string, source: string, offset: number) => void
   onChangeSource?: (path: string, source: string, edits: readonly PositionedEdit[]) => void
+  onPropose?: Propose
+  performanceBlocked?: string
   onInsert: (path: string, source: string, byteOffset: number, statement: string) => void
 }
 
@@ -24,7 +30,7 @@ function isAssetAction(action: SceneAction): action is StudioAssetKind {
   return Object.hasOwn(assetActions, action)
 }
 
-export function SceneComposer({ bridge, sessionId, path, source, disabled, onInsert, onChangeSource, onNavigate, projectDocuments, savedForAssetChange, onNavigateReference, renameAsset }: Props) {
+export function SceneComposer({ bridge, sessionId, path, source, disabled, onInsert, onChangeSource, onNavigate, onPropose, performanceBlocked, projectDocuments, savedForAssetChange, onNavigateReference, renameAsset }: Props) {
   const [choice, setChoice] = useState<SceneAction>('dialogue')
   const [scene, setScene] = useState<string>()
   const [assetPath, setAssetPath] = useState('')
@@ -33,6 +39,10 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
   const [assetError, setAssetError] = useState<string>()
   const [assetMedia, setAssetMedia] = useState<{ asset: StudioAsset; result: Awaited<ReturnType<NonNullable<StudioBridge['assetPreviewUrl']>>> }>()
   const [importing, setImporting] = useState(false)
+  const [conflict, setConflict] = useState<StudioImportConflict>()
+  const [backup, setBackup] = useState<string>()
+  const pendingImport = useRef<string>()
+  const importEpoch = useRef(0)
   const [analysis, setAnalysis] = useState<{ path: string; source: string; data?: StudioSceneOutline; error?: string }>()
   const [editError, setEditError] = useState<string>()
   const assetEpoch = useRef(0)
@@ -91,22 +101,75 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
     return () => { superseded = true }
   }, [bridge, sessionId, selectedAsset])
 
+  useEffect(() => () => {
+    ++importEpoch.current
+    const token = pendingImport.current
+    pendingImport.current = undefined
+    if (token) void request(() => bridge.resolveImport!(sessionId, token, 'cancel'))
+  }, [bridge, sessionId])
+
+  function selectImportedAsset(imported: StudioAsset) {
+    assetEpoch.current++
+    setReferenceAsset(undefined)
+    setAssetMedia(undefined)
+    setAssets(currentAssets => [
+      ...currentAssets.filter(item => item.path !== imported.path), imported,
+    ].sort((a, b) => a.path.localeCompare(b.path)))
+    setAssetPath(imported.path)
+    if (imported.recoveryPending) setAssetError('素材已替换，恢复文件仍待处理。请先检查原件备份，移出恢复文件后再导出。')
+  }
+
+  function failure(error: { code: string; message: string }) {
+    const labels: Record<string, string> = {
+      INVALID_ASSET: '素材格式和文件内容不匹配，请另选文件。',
+      UNKNOWN_METHOD: '当前引擎无法核对同名素材，请更新完整 Studio 安装。',
+      ASSET_EXISTS: '已有同名素材，请重新导入并选择其他名称。',
+      ASSET_CHANGED: '原件或待导入文件发生变化，请重新核对。',
+      WRITE_FAILED: '写入失败。请保留恢复文件，核对素材和目录权限后重试。',
+      READ_ONLY: '原素材是只读文件，可以选择改名导入。',
+    }
+    setAssetError(labels[error.code] ?? error.message)
+  }
+
   async function importAsset() {
-    if (!bridge.importAsset || !kind) return
+    if (!bridge.importAsset || !kind || importing) return
+    const epoch = ++importEpoch.current
     assetEpoch.current++
     setImporting(true)
     setAssetError(undefined)
     const result = await request(() => bridge.importAsset!(sessionId, kind))
+    if (importEpoch.current !== epoch) {
+      if (result.ok && result.value && 'conflict' in result.value) {
+        const { token } = result.value
+        void request(() => bridge.resolveImport!(sessionId, token, 'cancel'))
+      }
+      return
+    }
     setImporting(false)
-    if (!result.ok) {
-      setAssetError(result.error.message)
-    } else if (result.value) {
-      assetEpoch.current++
-      const imported = result.value
-      setAssets((currentAssets) => [
-        ...currentAssets.filter((item) => item.path !== imported.path), imported,
-      ].sort((a, b) => a.path.localeCompare(b.path)))
-      setAssetPath(imported.path)
+    if (!result.ok) return failure(result.error)
+    if (!result.value) return
+    if ('conflict' in result.value) {
+      if (!bridge.resolveImport) return setAssetError('请更新完整 Studio 安装以处理同名素材。')
+      pendingImport.current = result.value.token
+      setConflict(result.value)
+    } else selectImportedAsset(result.value)
+  }
+
+  async function decide(action: ImportResolution, name?: string) {
+    const token = pendingImport.current
+    if (!token || !bridge.resolveImport || importing) return
+    if (action === 'replace' && (disabled || !savedForAssetChange || conflict?.blocked)) return
+    pendingImport.current = undefined
+    const epoch = ++importEpoch.current
+    setImporting(true)
+    const result = await request(() => bridge.resolveImport!(sessionId, token, action, name))
+    if (importEpoch.current !== epoch) return
+    setImporting(false)
+    setConflict(undefined)
+    if (!result.ok) return failure(result.error)
+    if (result.value) {
+      selectImportedAsset(result.value)
+      if (action === 'replace') setBackup(result.value.path)
     }
   }
 
@@ -129,11 +192,12 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
   const mediaResult = selectedAsset && assetMedia?.asset === selectedAsset ? assetMedia.result : undefined
   const preview = mediaResult?.ok ? mediaResult.value : undefined
   const timeline = displayOutline?.timeline?.filter((cue) => (cue.label ?? '') === sceneKey) ?? []
+  const performance = outline?.performance?.filter(segment => (segment.label ?? '') === sceneKey)
   return (
     <aside className="studio-composer" aria-label="剧情制作">
       <h2>剧情制作</h2>
       <label>动作
-        <select value={choice} onChange={(event) => {
+        <select value={choice} disabled={importing} onChange={(event) => {
           setChoice(event.target.value as SceneAction)
           setEditError(undefined)
         }}>
@@ -177,6 +241,13 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
                 onClick={() => setReferenceAsset(selectedAsset)}>素材引用</button>
             )}
             {assetError && <p className="studio-error" role="alert">{assetError}</p>}
+            {backup && backup === selected && bridge.showAssetBackup && <div className="studio-asset-saved" role="status">
+              已替换并备份
+              <button type="button" onClick={async () => {
+                const result = await request(() => bridge.showAssetBackup!(sessionId, backup))
+                if (!result.ok) failure(result.error)
+              }}>查看原件备份</button>
+            </div>}
             {mediaResult && !mediaResult.ok && <p className="studio-error" role="status">{mediaResult.error.message}</p>}
             {preview && (kind === 'bg' || kind === 'fg'
               ? <img src={preview} alt="素材预览" className="studio-asset-preview" />
@@ -221,15 +292,23 @@ export function SceneComposer({ bridge, sessionId, path, source, disabled, onIns
           {choice === 'label' ? '添加场景' : '插入动作'}
         </button>
       </form>
+      {performance && onChangeSource && onNavigate && <PerformanceLauncher key={path+'|'+sceneKey}
+        bridge={bridge} sessionId={sessionId} path={path} source={source} assets={assets} sequences={performance}
+        insertAt={outline!.scenes.find(item => (item.label ?? '') === sceneKey)?.offset ?? outline!.appendOffset}
+        disabled={disabled || importing} blocked={performanceBlocked} propose={onPropose} apply={edits=>onChangeSource(path,source,edits)}
+        navigate={offset=>onNavigate(path,source,offset)}/>}
+      {outline?.performanceUnavailable && <p role="status">本章演出数据过多。可以继续编辑剧本，拆分章节后再打开多轨演出。</p>}
       {onChangeSource && outline?.properties?.filter((item) => (item.label ?? '') === sceneKey).map((item) => (
         <PositionFields key={item.offset + ':' + item.x?.expected + ':' + item.y?.expected + ':' + item.z?.expected}
-          item={item} disabled={disabled} onChange={(edits) => onChangeSource(path, source, edits)} />
+          item={item} disabled={disabled || !!item.placementBlocked} onChange={(edits) => onChangeSource(path, source, edits)} />
       ))}
       {onChangeSource && onNavigate && timeline.length > 0 && (
         <AuthorTimeline cues={timeline} disabled={disabled || !outline}
           apply={(edits) => onChangeSource(path, source, edits)}
           navigate={(offset) => onNavigate(path, source, offset)} />
       )}
+      {conflict && <AssetConflict item={conflict} busy={importing} saved={!!savedForAssetChange && !disabled}
+        decide={(action, name) => void decide(action, name)} />}
       {referenceAsset && bridge.assetReferences && (
         <AssetReferencesView bridge={bridge} sessionId={sessionId} asset={referenceAsset}
           documents={projectDocuments ?? []} disabled={!savedForAssetChange || disabled}

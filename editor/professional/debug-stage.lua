@@ -134,11 +134,15 @@ function stage.read()
     local token = ctx.tokens[position]
     local width, height = viewport.wh()
     local actors = json.array()
+    local order = {}
+    for index, node in ipairs(layers.get_root().children or {}) do order[node] = index end
     for layer in next, ctx.characters or {} do
         if type(layer) == "string" then
             local node, character, origin = actor(ctx, layer)
             if node then
                 local x, y = world(node)
+                local blocked, mirrored
+                if preview.transform then blocked, mirrored = preview.transform(node) end
                 local changed = json.array()
                 if origin.x ~= origin.baseX then changed[#changed+1] = "x" end
                 if origin.y ~= origin.baseY then changed[#changed+1] = "y" end
@@ -146,12 +150,13 @@ function stage.read()
                 actors[#actors+1] = {
                     name=character.chara, file=character.file, layer=layer,
                     x=x, y=y, z=node.z or 0, opacity=node.opacity or 255,
-                    visible=node.visible == true, editable=editable(ctx, node),
+                    visible=node.visible == true, editable=not blocked and editable(ctx, node),
+                    mirrored=mirrored, drawOrder=order[node],
                     scene=origin.scene, index=origin.index,
                     placementScene=origin.placementScene, placementIndex=origin.placementIndex,
                     placementX=origin.baseX, placementY=origin.baseY, placementZ=origin.baseZ,
                     placementCommand=origin.placementCommand, changed=changed,
-                    placementBlocked=drifted(node, origin) or x ~= node.x or y ~= node.y
+                    placementBlocked=blocked ~= nil or drifted(node, origin) or x ~= node.x or y ~= node.y
                         or not origin.index or not origin.placementIndex,
                     w=node.w and node.w > 0 and node.w or node.natural_w,
                     h=node.h and node.h > 0 and node.h or node.natural_h,
@@ -160,6 +165,7 @@ function stage.read()
         end
     end
     table.sort(actors, function(a, b)
+        if a.drawOrder and b.drawOrder then return a.drawOrder < b.drawOrder end
         if a.z == b.z then return a.layer < b.layer end
         return a.z < b.z
     end)

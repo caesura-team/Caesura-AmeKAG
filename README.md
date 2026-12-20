@@ -58,7 +58,7 @@ Caesura 是面向程序员与独立团队的开源视觉小说引擎。剧本语
 
 **Apple 芯片 Mac** 从 v1.2.1 起，打开 `Darwin-arm64.dmg`，把左侧的 `Caesura.app` 拖入右侧“应用程序”，再打开应用运行示例。要创建工程或使用命令行工具，请下载同版本的 `Darwin-arm64.tar.gz`。[安装、存档位置与旧版处理](docs/guides/getting-started.md#mac-finder)
 
-**路径 B —— 源码构建**（下例用 vcpkg 提供 SDL3；Windows 未指定工具链或 SDL3_DIR 时可选用仓库内 SDL3，Linux / macOS 见指南）：
+**路径 B · 源码构建**　Windows 新检出需要完整的 SDL3 开发包。下例使用 vcpkg。也可用 `-DSDL3_DIR=<SDK>/cmake` 指定已解压的 SDK。仓库中的头文件和配置不含 Windows 二进制库。Linux 和 macOS 的步骤见[入门指南](docs/guides/getting-started.md)。
 
 ```bash
 git clone --filter=blob:none https://github.com/caesura-team/Caesura-AmeKAG.git   # 部分克隆 ~25MB

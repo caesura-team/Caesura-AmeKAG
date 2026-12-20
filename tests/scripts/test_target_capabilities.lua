@@ -79,6 +79,22 @@ check("declaration error is redacted",not bad_declaration_reason:find("PRIVATE_B
 
 local native=profile("native")
 local web=profile("web")
+for _,target in ipairs({"native","web"}) do
+    local available=profile(target,"runtime")
+    check(target.." transformed layers can be built",caps.query("render.layer_transform",profile(target)).status=="supported")
+    available.available.layer_quad=false
+    check(target.." rejects transforms on an unavailable renderer",
+        caps.query("render.layer_transform",available).reason=="backend_unavailable")
+    available.available.layer_quad=true
+    check(target.." supports transforms with a real renderer",
+        caps.query("render.layer_transform",available).status=="supported")
+end
+for _,attr in ipairs({"scale","scale_x","scale_y","rotation","anchor_x","anchor_y","clip_x","clip_y","clip_w","clip_h"}) do
+    local features=caps.command_features("tween",{attr=attr},true)
+    check("transform dependency "..attr,#features==1 and features[1]=="render.layer_transform")
+end
+check("plain movement does not require a transform presenter",#caps.command_features("tween",{attr="x"},true)==0)
+check("unrecognized tween properties fail closed",caps.command_features("tween",{attr="future"},true)[1]=="unknown_feature")
 check("native build profile accepted",caps.validate_profile(native)==true)
 check("web build profile accepted",caps.validate_profile(web)==true)
 local decoded_profile=document(assert(json.encode({schema=1,target="native",scope="build",platform="linux",catalog_sha256=caps.catalog_sha256,compiled={ffmpeg=false,live2d=false,steam=false}})))

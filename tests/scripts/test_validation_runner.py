@@ -64,6 +64,29 @@ class ValidationRunnerTests(unittest.TestCase):
             run_dir=self.repo / directory, purpose="test-fixture",
         )
 
+    def test_clock_step_is_recorded_and_caught_up_before_closing_a_check(self):
+        # The host clock stepped back 425 ms during a fast validation command.
+        at = "2026-12-20T03:31:52.004594+00:00"
+        back = "2026-12-20T03:31:51.579380+00:00"
+        recovered = "2026-12-20T03:31:52.011000+00:00"
+        finish = "2026-12-20T03:31:52.030100+00:00"
+        with patch("run_validation._utc_now", side_effect=[at, at, back, recovered, finish]):
+            result = self.execute([self.check(code="print('executed once')")])
+        row, = result["checks"]
+        self.assertEqual(row["finished_at"], recovered)
+        self.assertEqual(row["clock_regressions"], [{"field": "finished_at", "observed": back, "previous": at}])
+        self.assertEqual(result["finished_at"], finish)
+        self.assertEqual((self.repo / "raw/one/sample.stdout.log").read_text(), "executed once\n")
+
+    def test_unrecovered_clock_is_never_clamped_to_the_start_time(self):
+        at = "2026-12-20T03:31:52.004594+00:00"
+        back = "2026-12-20T03:00:00.000000+00:00"
+        with patch("run_validation._utc_now", side_effect=[at, at, back, at]):
+            result = self.execute([self.check()])
+        row, = result["checks"]
+        self.assertEqual(row["finished_at"], back)
+        self.assertEqual(row["clock_regressions"][0]["observed"], back)
+
     def test_captures_real_exit_streams_digest_and_identity(self):
         result = self.execute([self.check(code="import sys; print('PASS'); print('error', file=sys.stderr); sys.exit(7)")])
         check = result["checks"][0]
@@ -142,7 +165,10 @@ class ValidationRunnerTests(unittest.TestCase):
         pollution["CAESURA_VALIDATION_SANITIZER_CAPTURE"] = "invalid outer scope must be replaced"
         code = ("import json,os; print(json.dumps({key:os.environ.get(key) for key in "
                 + repr((*names, "CAESURA_VALIDATION_SANITIZER_CAPTURE")) + "}))")
-        with patch.dict(os.environ, pollution):
+        # Exercise the runner's explicit child environment without clearing
+        # the real process environment on teardown. On Windows, reassigning
+        # inherited empty values drops them (including Git config entries).
+        with patch.object(os, "environ", {**os.environ, **pollution}):
             before = dict(os.environ)
             result = self.execute([self.check(code=code)])
             self.assertEqual(os.environ, before)
@@ -211,6 +237,29 @@ class ValidationRunnerTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         output = self.repo / "raw/one" / result["checks"][0]["stdout"]["path"]
         self.assertIn(payload, output.read_text(encoding="utf-8"))
+
+    def test_failed_build_preserves_all_checks_but_never_runs_a_leftover_engine(self):
+        probe = "from pathlib import Path; Path('stale-ran').write_text('unsafe')"
+        result = self.execute([
+            self.check("build", "raise SystemExit(9)"),
+            self.check("cpp", probe), self.check("lua-main", probe), self.check("lua-orphan", probe),
+            self.check("coupling", "print('independent')"), self.check("ctest", probe),
+        ])
+        self.assertFalse((self.repo / "stale-ran").exists())
+        self.assertEqual(len(result["checks"]), 6)
+        self.assertEqual(result["checks"][0]["exit_code"], 9)
+        for item in result["checks"][1:]:
+            if item["id"] == "coupling":
+                self.assertEqual(item["exit_code"], 0)
+                continue
+            self.assertEqual(item["error"], "blocked_by_build")
+            self.assertNotEqual(item["exit_code"], 0)
+            self.assertNotIn("executed_program", item)
+            self.assertFalse((self.repo / "raw/one" / item["stdout"]["path"]).read_bytes())
+
+    def test_successful_build_keeps_dependent_programs_and_their_failures(self):
+        result = self.execute([self.check("build"), self.check("cpp", "raise SystemExit(8)"), self.check("ctest")])
+        self.assertEqual([check["exit_code"] for check in result["checks"]], [0, 8, 0])
 
     def test_missing_required_binary_is_recorded_and_not_run(self):
         result = self.execute([self.check(binary="{repo}/missing-program.exe")])

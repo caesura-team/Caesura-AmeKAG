@@ -7,7 +7,7 @@
 // engine roots. Everything resolves through ProjectContext:
 //
 //   ProjectContext
-//   ├── sourceRoot   (injected exe anchor > CAESURA_SOURCE_DIR macro > CWD walk)
+//   ├── sourceRoot   (injected exe anchor > Debug-only checkout > CWD walk)
 //   ├── projectRoot  (sourceRoot/projects)
 //   ├── templatesRoot (sourceRoot/tools/project_templates)
 //   ├── assetRoot    (sourceRoot/assets)
@@ -32,13 +32,8 @@ public:
     //   exeDir: optional executable-directory anchor injected by the
     //   composition root (src/main.cpp -> EditorServer::setSourceAnchor),
     //   mirroring the webRoot SDL_GetBasePath anchoring. When non-empty it is
-    //   probed FIRST and wins over the compile-time CAESURA_SOURCE_DIR macro:
-    //   a release package must resolve to itself even when it was built on a
-    //   machine whose macro still points at a live source tree (Sprint 4 --
-    //   the anchor always precedes the macro, never the other way round).
-    //   When empty the anchor step is skipped and the macro (in-tree /
-    //   out-of-tree dev builds) then the CWD walk-up are used -- the
-    //   pre-injection dev and test behavior.
+    //   probed first. Only Debug binaries have a checkout fallback.
+    //   An empty anchor skips the executable probe.
     static ProjectContext fromEnvironment(const fs::path& exeDir = {}) {
         ProjectContext c;
         c.m_sourceRoot = discoverSourceRoot(exeDir);
@@ -49,7 +44,7 @@ public:
 
     fs::path sourceRoot() const { return m_sourceRoot; }
     fs::path projectRoot() const { return m_sourceRoot / "projects"; }
-    fs::path templatesRoot() const { return m_sourceRoot / "tools" / "project_templates"; }
+    fs::path templatesRoot() const { return templateDirectory(m_sourceRoot); }
     fs::path assetRoot() const { return m_sourceRoot / "assets"; }
     fs::path buildRoot() const { return m_buildRoot; }
     fs::path outputRoot() const { return m_buildRoot / "dist"; }
@@ -62,13 +57,25 @@ public:
     }
 
 private:
+    // tools/project_templates marks an installed kit during game startup.
+    // A detached build supplies the editor catalog separately, so launching
+    // its engine in another game's working directory still loads that game.
+    static fs::path templateDirectory(const fs::path& root) {
+        const auto standard = root / "tools" / "project_templates";
+        const auto development = root / "tools" / "editor_templates";
+        std::error_code ec;
+        if (!fs::exists(standard, ec) && !ec && fs::is_regular_file(development / "manifest.json", ec))
+            return development;
+        return standard;
+    }
+
     // A candidate root is either a source checkout (tools/project_templates +
     // src) or a release package layout (tools/project_templates + scripts +
     // demo, NO src/ -- source never ships). Both map to the SAME sourceRoot so
     // Project Manager templates resolve identically in-tree and in a package.
     static bool looksLikeEngineRoot(const fs::path& p) {
         std::error_code ec;
-        if (!fs::exists(p / "tools" / "project_templates", ec)) return false;
+        if (!fs::is_directory(templateDirectory(p), ec)) return false;
         if (fs::exists(p / "src", ec)) return true;                          // checkout
         return fs::exists(p / "scripts", ec) && fs::exists(p / "demo", ec);  // package
     }
@@ -78,11 +85,7 @@ private:
         //    src/main.cpp -> EditorServer::setSourceAnchor, mirroring the
         //    webRoot SDL_GetBasePath anchoring). Three levels up covers the
         //    macOS .app/Contents/MacOS/ bundle layout that BUNDLE DESTINATION
-        //    . already produces. MUST win over CAESURA_SOURCE_DIR: on the
-        //    machine that BUILT the package the macro still points at a live
-        //    source tree, and an honest stranger-path run of that package
-        //    would silently create projects inside the checkout instead of
-        //    next to the executable.
+        //    . already produces. This wins even in a developer build.
         if (!exeDir.empty()) {
             fs::path probe = exeDir;
             // Four probes = the executable's own directory plus three ascents:
@@ -95,12 +98,10 @@ private:
                 probe = parent;
             }
         }
-        // 2. Compile-time source root: in-tree / out-of-tree dev builds
-        //    (WSL/CI build dirs are NOT on the exe walk chain); the macro
-        //    never exists on a stranger's machine.
-#ifdef CAESURA_SOURCE_DIR
+        // 2. Out-of-tree development builds, including WSL and CI.
+#ifdef CAESURA_DEV_SOURCE_DIR
         {
-            const fs::path fromMacro(CAESURA_SOURCE_DIR);
+            const fs::path fromMacro(CAESURA_DEV_SOURCE_DIR);
             if (looksLikeEngineRoot(fromMacro)) return fromMacro;
         }
 #endif

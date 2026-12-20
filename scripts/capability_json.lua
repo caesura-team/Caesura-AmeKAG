@@ -101,7 +101,7 @@ local function finite(number)
     return number == number and number ~= math.huge and number ~= -math.huge
 end
 
-local function decode(text)
+local function decode(text, string_spans)
     if type(text) ~= "string" then fail("input must be a string") end
     if #text > MAX_BYTES then fail("input size limit exceeded") end
     local invalid = invalid_utf8(text)
@@ -236,7 +236,15 @@ local function decode(text)
             skip_space()
             if text:sub(position, position) ~= ":" then fail("expected object colon", position) end
             position = position + 1
+            local start
+            if string_spans then skip_space(); start = position end
             result[key] = parse_value(depth)
+            if string_spans and type(result[key]) == "string" then
+                local fields = string_spans[result] or {}
+                -- Zero-based, half-open byte range inside the JSON quotes.
+                fields[key] = {start=start, ["end"]=position-2}
+                string_spans[result] = fields
+            end
             skip_space()
             local separator = text:sub(position, position)
             if separator == "}" then position = position + 1; return result end
@@ -366,5 +374,13 @@ local function encode(value)
 end
 
 function M.decode(text) return protected(decode, text) end
+-- Authoring tools need exact string locations, including JSON escapes. Keep
+-- this opt-in: normal player decoding never constructs a source map.
+function M.decode_with_spans(text)
+    local spans = {}
+    local result, reason = protected(function(raw) return decode(raw, spans) end, text)
+    if reason then return nil, nil, reason end
+    return result, spans
+end
 function M.encode(value) return protected(encode, value) end
 return M

@@ -496,7 +496,10 @@ function SystemCommands.random(ctx, params)
         return
     end
     if min > max then min, max = max, min end
-    t[key] = math.random(min, max)
+    -- Only the isolated Studio recorder supplies a reproducible integer
+    -- stream. Normal players retain their existing Lua random sequence.
+    local random = rawget(ctx, "_studioRandom")
+    t[key] = (type(random) == "function" and random or math.random)(min, max)
 end
 
 

@@ -1,4 +1,5 @@
-const { randomUUID } = require('node:crypto')
+const { randomUUID, createHash } = require('node:crypto')
+const fs = require('node:fs/promises')
 const path = require('node:path')
 const { createInterface } = require('node:readline')
 const { studioError } = require('./workspace.cjs')
@@ -18,9 +19,35 @@ function summary(job) {
 }
 
 function validArtifact(item) {
-  return item && typeof item.name === 'string' && /^[^/\\:]+\.zip$/iu.test(item.name) &&
+  return item && typeof item.name === 'string' && /^[^/\\:\x00-\x1f\x7f]+\.zip$/iu.test(item.name) &&
     typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/u.test(item.sha256) &&
     Number.isSafeInteger(item.size) && item.size > 0
+}
+
+async function verifyArtifact(job,expectedName) {
+  if (job?.phase !== 'succeeded') throw studioError('EXPORT_PENDING','请等待本次导出完成。')
+  const invalid = () => studioError('ARTIFACT_CHANGED','导出文件已移动或内容已变化，请重新导出并核对摘要。')
+  const item = job.artifacts?.[0]
+  const verifiedName = expectedName && typeof item?.name === 'string' && item.name === expectedName &&
+    /^[^/\\:\x00-\x1f\x7f]+\.(?:exe|dmg|AppImage)$/.test(expectedName) &&
+    /^[a-f0-9]{64}$/.test(item.sha256) && Number.isSafeInteger(item.size) && item.size > 0
+  if (job.artifacts?.length !== 1 || !(expectedName ? verifiedName : validArtifact(item)) || !path.isAbsolute(job.output)) throw invalid()
+  const filename = path.join(job.output,item.name)
+  try {
+    if (path.relative(filename,await fs.realpath(filename))) throw invalid()
+    const before = await fs.lstat(filename,{bigint:true})
+    if (!before.isFile() || before.nlink !== 1n || before.size !== BigInt(item.size)) throw invalid()
+    const same = other => other.ino === before.ino && other.dev === before.dev && other.size === before.size &&
+      other.mtimeNs === before.mtimeNs && other.nlink === 1n && other.isFile()
+    const handle = await fs.open(filename,'r')
+    try {
+      if (!same(await handle.stat({bigint:true}))) throw invalid()
+      const hash = createHash('sha256')
+      for await (const bytes of handle.createReadStream({autoClose:false})) hash.update(bytes)
+      if (hash.digest('hex') !== item.sha256 || !same(await fs.lstat(filename,{bigint:true}))) throw invalid()
+      return filename
+    } finally { await handle.close() }
+  } catch { throw invalid() }
 }
 
 class StudioExportJobs {
@@ -127,7 +154,8 @@ class StudioExportJobs {
           reply = { error: { code: message.code, message: message.message } }
         } else if (!reply && message?.event === 'complete' && job.phase === 'publishing' &&
             typeof message.output === 'string' && path.isAbsolute(message.output) &&
-            Array.isArray(message.artifacts) && message.artifacts.length > 0 &&
+            !path.relative(job.output,message.output) &&
+            Array.isArray(message.artifacts) && message.artifacts.length === 1 &&
             message.artifacts.every(validArtifact)) {
           reply = { output: message.output, artifacts: message.artifacts }
         } else invalidate()
@@ -151,4 +179,4 @@ class StudioExportJobs {
   }
 }
 
-module.exports = { StudioExportJobs }
+module.exports = { StudioExportJobs, verifyArtifact }

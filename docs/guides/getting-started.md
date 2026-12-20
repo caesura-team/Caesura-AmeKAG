@@ -69,16 +69,11 @@ Lua工具脚本由真正的Lua解释器运行：源码构建使用`build/lua/Deb
 
 **路径 B 五步（克隆源码 + 构建；10–30+ 分钟，不占 30 分钟 KPI 预算）**
 
-1. **构建引擎**（一次性，§1–§2）：先备好 vcpkg SDL3（§1.1 第 4 步，Windows **必备**——
-   新鲜克隆的 `external/SDL3` 只含头与 CMake 配置，预编译 `.lib/.dll` 被 `.gitignore`
-   的 `SDL3-*/` 排除、不入库；**不传 toolchain 直接 configure 会报
-   `SDL3::SDL3 is not an executable or library`**——CI 的 build-windows 自己就用
-   vcpkg，见 `.github/workflows/ci.yml` `Install SDL3 (vcpkg)` 步），然后：
+1. **构建引擎**（一次性，§1–§2）。Windows 源码检出包含 SDL3 头文件和配置，链接库和 DLL 需另外提供。可按 §1.1 第 4 步安装 vcpkg SDL3，然后运行
    `cmake -B build -S . -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="C:/vcpkg/scripts/buildsystems/vcpkg.cmake"`
    → `cmake --build build --config Debug --parallel`（示例命令与 §2.1 相同；
    三平台差异速查表里 `SDL3 来源` 行的 Windows 单元格已同步为 vcpkg 口径）。
-   例外：本地工作树若带**完整** vendored 拷贝（`external/SDL3/SDL3-3.2.0` 含
-   `lib/` `bin/` 的历史手工产物）才能不传 toolchain 自动使用——**新鲜克隆没有这个例外**。
+   也可以通过 `-DSDL3_DIR=<SDK>/cmake` 指定完整 SDK。使用本地 `external/SDL3/SDL3-3.2.0` 时，x64 构建需同时具备 `lib/x64/SDL3.lib` 和 `lib/x64/SDL3.dll`。配置阶段会拒绝只有头文件的 SDK。
    **注意**：git bash 下不带 `-G` 的 `cmake -B build` 会选错生成器
    （首跑报 `CMAKE_C_COMPILER not set`）——git bash 与 PowerShell 都建议带
    `-G "Visual Studio 17 2022" -A x64`。
@@ -339,9 +334,9 @@ cmake --build build --parallel
 
 ## 3. 运行
 
-> **最重要的一条规则：从项目根目录启动。** 引擎把所有资源路径
-> （`assets/`、`demo/`、`scripts/`）相对**当前工作目录 (CWD)** 解析。
-> 从 build 目录启动会找不到资源，导致背景/音频缺失、画面异常。
+从源码运行时，先进入项目根目录，让引擎使用这份工程中的 `assets/`、`demo/` 和 `scripts/`。
+
+Windows 和 Linux 当前源码构建的便携引擎与导出游戏会优先使用程序旁的安装内容。解压时保留整套文件。若报告缺少 `scripts/config.lua` 或 `scripts/kag/init.lua`，请重新解压完整包。不要把其他版本的脚本混进来。旧版 v1.2.1 仍建议从解压根目录启动。
 
 ```bash
 # Windows（在仓库根目录执行）
@@ -352,7 +347,7 @@ cmake --build build --parallel
 ```
 
 你会看到一个窗口渲染 KAG 默认 demo（`demo/galgame_demo.ks`），日志打印
-`[Engine]` 各子系统注册行。按 **Esc** 或关闭窗口退出。
+`[Engine]` 各子系统注册行。关闭窗口即可退出。**Esc** 的作用由剧情脚本决定。
 
 要让原生游戏从标题页开始，在游戏的 `scripts/config.lua` 中设置入口和开场场景。
 
@@ -368,7 +363,7 @@ config.title_story = "demo/galgame_demo.ks"
 
 | 参数 | 作用 |
 |------|------|
-| `--resource-root <dir>` | 指定资源根（须含 `assets/`；优先级：该参数 > 环境变量 `CAESURA_RESOURCE_ROOT` > CWD 上探） |
+| `--resource-root <dir>` | 指定含 `assets/` 的资源根。命令行参数优先于环境变量 `CAESURA_RESOURCE_ROOT`。都未设置时，Windows／Linux 先识别程序所在的发行目录，再对开发树从工作目录上探。macOS 应用使用自身资源与用户数据目录。 |
 | `--editor` | HTTP 编辑器（:9876）。未设 `CAESURA_EDITOR_TOKEN` 时引擎自动生成令牌，打到 stderr 并写入启动目录的 `.caesura-editor-token` |
 | `--editor-insecure` | 关闭编辑器鉴权（仅本机调试；会大声告警） |
 | `--editor-stdio` | stdio JSON-RPC 编辑器 |

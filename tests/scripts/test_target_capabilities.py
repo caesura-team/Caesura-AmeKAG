@@ -290,8 +290,8 @@ class AuthorCapabilityEntrypoints(unittest.TestCase):
                 # by cmd_build/cmd_package (macOS temp roots may use /var).
                 output = caesura_build._canonical_output_path(self.directory / ("new-copy-" + mutation))
                 changed = []
-                def corrupt_owned_copy(source, destination):
-                    original_copy(source, destination)
+                def corrupt_owned_copy(source, destination, **selection):
+                    original_copy(source, destination, **selection)
                     if mutation == "runtime" and source.resolve() == (ROOT / "scripts").resolve():
                         with (destination / "backend.lua").open("a", encoding="utf-8") as file:
                             file.write("\n-- changed after preflight\n")
@@ -321,7 +321,7 @@ class AuthorCapabilityEntrypoints(unittest.TestCase):
         self.assertIn("entry.lua", report["inputs"]["project_files"])
         self.assertFalse(any("node_modules" in key for key in report["inputs"]["project_files"]))
         copy = self.directory / "actual-copy"
-        caesura_build._copy_tree(self.project, copy)
+        caesura_build._copy_tree(self.project, copy, player_project=True)
         self.assertEqual(caesura_build._project_capability_files(copy), report["inputs"]["project_files"])
         self.assertEqual(caesura_build._runtime_capability_files(copy), {"entry.lua": report["inputs"]["project_files"]["entry.lua"]})
 

@@ -3,6 +3,7 @@
 #include "doctest.h"
 #include "TestPaths.h"
 #include "storage/SaveManager.h"
+#include "entry/PlayerProfile.h"
 #include "storage/api/ICloudSaveCoordinator.h"
 #include "storage/AtomicSaveFile.h"
 #include "storage/CloudConflictStore.h"
@@ -690,6 +691,51 @@ TEST_CASE("U26: unavailable registered Steam keeps the local save provider") {
     CHECK(cloudFileBytes(slot) == originalBytes);
 }
 
+TEST_CASE("Storage player profile: switching cloud providers preserves local and per-game keys") {
+    CloudMockSteam steam;
+    auto& registry = BackendRegistry::instance();
+    struct Restore {
+        ISteamBackend* previous;
+        ~Restore() { BackendRegistry::instance().setSteamBackend(previous); }
+    } restore{registry.getSteamBackend()};
+    registry.setSteamBackend(&steam);
+    TestPaths::ScopedTempDir directory("cloud_games");
+    const auto root = std::filesystem::canonical(directory.path());
+    const std::array<std::string, 2> ids = {
+        "342c00d5-f91a-4c3f-b668-c0ef5aaf94d0",
+        "339b31aa-3e4d-4cbd-af28-461263fee8d3"
+    };
+    steam.files["save_3.json"] = R"({"data":{"route":"unscoped"}})";
+    for (const auto& id : ids) {
+        std::ofstream(root / "caesura.game.json", std::ios::binary)
+            << R"({"schema":1,"gameId":")" << id << R"(","name":"Same","version":"1.0"})";
+        auto profile = PlayerProfile::open(root, root);
+        REQUIRE(profile != nullptr);
+        SaveManager manager;
+        manager.setSaveProvider(profile->createSaveProvider());
+        manager.init(profile->saveDirectory());
+        REQUIRE(manager.save(3, {{"route", id}}, "start.ks", 1));
+        // Configuring HTTP alone performs no transport operations.
+        REQUIRE(manager.configureCloudSync("https://mock.invalid"));
+        CHECK(manager.load(3)["route"] == id);
+        REQUIRE(manager.configureCloudSync("steam"));
+        CHECK_FALSE(manager.slotExists(3)); // no fallback to flat legacy or another game's data
+        REQUIRE(manager.pushSlotToCloud(3));
+        CHECK(manager.load(3)["route"] == id);
+        REQUIRE(manager.save(3, {{"route", id + "-remote"}}, "chapter2.ks", 2));
+        REQUIRE(manager.pullSlotFromCloud(3));
+        REQUIRE(manager.configureCloudSync(""));
+        CHECK(manager.load(3)["route"] == id + "-remote");
+    }
+    CHECK(steam.files.size() == 3);
+    CHECK(steam.files["save_3.json"] == R"({"data":{"route":"unscoped"}})");
+    for (const auto& id : ids) {
+        const auto key = "caesura.game." + id + ".save_3.json";
+        REQUIRE(steam.files.count(key) == 1);
+        CHECK(nlohmann::json::parse(steam.files.at(key))["data"]["route"] == id + "-remote");
+    }
+}
+
 // End-to-end save -> load round trip under the steam endpoint. This is the
 // case t14 asks about: once CloudSaveProvider is installed, Steam Remote
 // Storage IS the store, so the round trip must work without any local file.
@@ -1087,6 +1133,16 @@ public:
         ShortFixed, ShortChunked, DeclaredTooLarge, StreamTooLarge, Timeout
     };
     explicit U26SnapshotHttpServer(Mode mode) : gate(release.get_future().share()) {
+        // Avoid making the fixed read deadline depend on the loopback
+        // socket's default send window. Keep the real chunk decoder, body
+        // size, final extra byte and timeout unchanged.
+        if (mode == Mode::StreamTooLarge) {
+            server.set_tcp_nodelay(true);
+            server.set_socket_options([](socket_t socket) {
+                httplib::default_socket_options(socket);
+                httplib::set_socket_opt(socket, SOL_SOCKET, SO_SNDBUF, 2 * 1024 * 1024);
+            });
+        }
         server.Get("/saves/save_0.json", [this, mode](const httplib::Request&, httplib::Response& res) {
             ++gets;
             entered = true;
@@ -1353,6 +1409,7 @@ TEST_CASE("U26 cloud snapshot: actual incomplete and oversized HTTP bodies are u
     U26SnapshotHttpServer server(mode);
     HttpCloudSaveProvider provider(server.endpoint(), 500);
     const auto snapshot = provider.readSnapshot(CloudSide::Cloud, "save_0.json");
+    CAPTURE(snapshot.observedBytes);
     u26CheckReadFailure(snapshot, expected, error);
     CHECK(snapshot.httpStatus == 200);
     CHECK(snapshot.observedBytes <= u26SnapshotLocalLimit);

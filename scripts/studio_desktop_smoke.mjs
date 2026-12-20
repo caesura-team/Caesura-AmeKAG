@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, chmod, copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -16,7 +16,7 @@ if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an 
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
   '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch', '--integrated',
-  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks',
+  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks', '--composition', '--launcher',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -39,6 +39,35 @@ const original = '\uFEFF*start\r\n[ch name="旁白" text="纸上有一封信。"
 const inserted = '[ch name="旁白" text="从 Studio 保存后的台词 🌙"]\r\n'
 const filename = path.join(project, 'story.ks')
 await writeFile(filename, original)
+const profile = path.join(evidenceDirectory, 'profile')
+
+// Copy only files generated in this smoke test. Do not copy a real author's
+// profile, follow profile links, back up browser caches or overwrite a backup.
+async function snapshotSettings(source, destination) {
+  await mkdir(destination, { mode: 0o700 })
+  const inventory = {}
+  async function copy(relative) {
+    const file = path.join(source, relative)
+    const target = path.join(destination, relative)
+    const info = await lstat(file)
+    if (info.isDirectory()) {
+      await mkdir(target, { mode: 0o700 })
+      for (const entry of (await readdir(file)).sort()) await copy(path.join(relative, entry))
+      return
+    }
+    assert.ok(info.isFile() && info.nlink === 1, 'Unexpected fixture profile entry: ' + relative)
+    const content = await readFile(file)
+    await writeFile(target, content, { flag: 'wx', mode: 0o600 })
+    assert.deepEqual(await readFile(target), content)
+    inventory[relative] = createHash('sha256').update(content).digest('hex')
+  }
+  const names = await readdir(source)
+  assert.ok(names.includes('recent-projects.json'))
+  for (const name of ['recent-projects.json', 'drafts', 'Local Storage', 'Preferences']) {
+    if (names.includes(name)) await copy(name)
+  }
+  return inventory
+}
 
 async function until(operation, description) {
   const deadline = Date.now() + 20000
@@ -64,23 +93,23 @@ function atEditorLine(evaluate, expected) {
   })()`)
 }
 
-async function withStudio(name, action, binary = executable, forceExit = false) {
+async function withStudio(name, action, binary = executable, forceExit = false, settings = profile) {
   try {
-    await runStudio(name, action, binary, forceExit)
+    await runStudio(name, action, binary, forceExit, settings)
   } catch (error) {
     if (error.code !== 'STUDIO_CDP_BLOCKED_PORT') throw error
     // Chromium and fetch apply different rules to ephemeral ports. Retry
     // only when fetch explicitly refused the port, before any UI action.
     await copyFile(path.join(evidenceDirectory, name + '.log'),
       path.join(evidenceDirectory, name + '-blocked-cdp-port.log'))
-    await runStudio(name, action, binary, forceExit)
+    await runStudio(name, action, binary, forceExit, settings)
   }
 }
 
-async function runStudio(name, action, binary, forceExit) {
+async function runStudio(name, action, binary, forceExit, settings) {
   const studio = spawn(binary, [
     '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
-    '--user-data-dir=' + path.join(evidenceDirectory, 'profile'), '--project', project,
+    '--user-data-dir=' + settings, '--project', project,
   ], { stdio: ['ignore', 'pipe', 'pipe'] })
   let logs = ''
   let socket
@@ -293,12 +322,43 @@ if (!checkRecovery || upgradeFrom) {
     }, 'the saved dialogue in the reopened editor')
     assert.equal(await readFile(filename, 'utf8'), original + inserted)
   }
+  if (upgradeFrom) {
+    const backup = path.join(evidenceDirectory, 'prior-profile')
+    const inventory = await snapshotSettings(profile, backup)
+    await writeFile(path.join(evidenceDirectory, 'prior-profile.sha256.json'), JSON.stringify(inventory, null, 2))
+    if (checkRecovery) {
+      const restored = path.join(evidenceDirectory, 'restored-profile')
+      await withStudio('upgrade-abrupt-exit', verifySavedDialogue, executable, true)
+      assert.equal(await readFile(filename, 'utf8'), original + inserted)
+      assert.deepEqual(await snapshotSettings(backup, restored), inventory)
+      await withStudio('restore-prior-profile', verifySavedDialogue, path.resolve(upgradeFrom), false, restored)
+      console.log('Restored the verified pre-upgrade profile to a fresh directory after interrupting the new application.')
+    }
+  }
   await withStudio('reopen', verifySavedDialogue)
   if (upgradeFrom) {
     await withStudio('rollback', verifySavedDialogue, path.resolve(upgradeFrom))
     console.log('The prior and new installed payloads both reopened the same unchanged project and profile.')
   }
   console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
+}
+
+if (modes.includes('--launcher')) {
+  const { verifyLauncher } = await import('../editor/electron/launcher.smoke.mjs')
+  const saved = checkRecovery && !upgradeFrom ? original : original + inserted
+  const expectedLines = saved.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/)
+  await withStudio('launch-center', async context => {
+    // Monaco can briefly paint only the last line while restoring the cursor.
+    // Take the appearance baseline only after the whole short fixture is visible.
+    await until(async () => {
+      const lines = await context.evaluate(
+        'Array.from(document.querySelectorAll(".monaco-editor .view-line"), row => row.textContent)',
+      )
+      return expectedLines.every((line, i) => lines[i]?.replaceAll('\u00a0', ' ') === line)
+    }, 'all reopened fixture lines before switching appearance')
+    await verifyLauncher(context, evidenceDirectory, until)
+  })
+  assert.equal(await readFile(filename, 'utf8'), saved)
 }
 
 if (checkRecovery) {
@@ -417,6 +477,11 @@ if (modes.includes('--workbench-launch')) {
   })
 }
 
+if (modes.includes('--composition')) {
+  const { verifyComposition } = await import('../editor/electron/authoring.smoke.mjs')
+  await verifyComposition({ filename, evidenceDirectory, withStudio, until })
+}
+
 if (modes.includes('--tasks')) {
   const { verifyTasks } = await import('../editor/electron/authoring.smoke.mjs')
   await verifyTasks({ project, filename, evidenceDirectory, withStudio, until })
@@ -454,6 +519,9 @@ if (modes.includes('--integrated')) {
 }
 
 if (modes.includes('--workbench')) {
+  // Other modes can leave a debug fixture with comments above *start.
+  // This test explicitly opens story:1 and checks that exact line.
+  await writeFile(filename, original + inserted)
   const chapter = '篇章/chapter02.ks'
   const unopened = '篇章/chapter03.ks'
   const chapterText = '*turn\r\n[ch text="展开旧地图"]\r\n[end]\r\n'
@@ -529,6 +597,11 @@ if (modes.includes('--workbench')) {
     navigatorWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuenow'))`)
     await call('Emulation.setDeviceMetricsOverride', { width: 960, height: 600, deviceScaleFactor: 1, mobile: false })
     await until(() => evaluate('document.querySelector(".studio-editor").clientWidth >= 300 && document.documentElement.scrollWidth === innerWidth'), 'compact workbench layout')
+    assert.ok(await evaluate(`(() => {
+      const bar = document.querySelector('nav.studio-toolbar')
+      return bar && bar.scrollWidth <= bar.clientWidth + 1 && bar.clientHeight <= 44 &&
+        Array.from(bar.querySelectorAll('button')).every(b => b.title && b.ariaLabel)
+    })()`), 'compact workbench actions must fit one row and retain keyboard and hover labels')
     await evaluate(`${divider}.focus()`)
     await press(call, 'End', 'End', 35)
     const compactWidth = await evaluate(`Number(${divider}.getAttribute('aria-valuemax'))`)
@@ -624,9 +697,10 @@ if (modes.includes('--canvas')) {
     await call('Page.bringToFront')
     await call('Emulation.setFocusEmulationEnabled', { enabled: true })
     const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
+    await until(() => evaluate(`(${button('查看引擎画面')})?.disabled === false`), 'the engine frame command to become available')
     await evaluate(`(${button('查看引擎画面')}).click()`)
     const point = await until(() => evaluate(`(() => {
-      const marker = document.querySelector('[aria-label="移动 Aina"]')
+      const marker = document.querySelector('.studio-frame-anchor[data-editable=true][aria-label="移动 Aina · 图层 0"]')
       if (!marker) return null
       const rect = marker.getBoundingClientRect()
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -635,7 +709,15 @@ if (modes.includes('--canvas')) {
     const destination = { x: point.x + 72, y: point.y + 36 }
     await call('Input.dispatchMouseEvent', { ...destination, type: 'mouseMoved', button: 'left', buttons: 1 })
     await call('Input.dispatchMouseEvent', { ...destination, type: 'mouseReleased', button: 'left', clickCount: 1 })
+    await until(() => evaluate(`(() => {
+      const review = document.querySelector('.studio-edit-review')
+      return review?.innerText.includes('1 份文稿 · 2 处更改')
+        && !!review.querySelector('button.studio-primary:enabled')
+    })()`), 'review of both coordinates in one script')
+    assert.equal(await readFile(filename, 'utf8'), source)
+    await evaluate('document.querySelector(".studio-edit-review button.studio-primary").click()')
     await until(() => evaluate(`!(${button('保存')}).disabled`), 'two unsaved coordinate edits')
+    assert.equal(await readFile(filename, 'utf8'), source)
     await evaluate(`(${button('保存')}).click()`)
     const changed = await until(async () => {
       const content = await readFile(filename, 'utf8')

@@ -2,7 +2,7 @@
 // targets the corresponding canonical JS object. No snapshots replace live nodes.
 import {luaLiteralValue} from './lua-value.js'
 const SNAPSHOT_FIELDS=['id','x','y','w','h','visible','opacity','alpha','blend_mode',
-  'z','scaleX','scaleY','rotation','clipX','clipY','clipW','clipH','layer_type','tag']
+  'z','scaleX','scaleY','rotation','originX','originY','clipX','clipY','clipW','clipH','layer_type','tag']
 
 export async function installLayerBridge(lua, core) {
   let restoreFieldsArgument, restoreFields
@@ -203,7 +203,7 @@ export async function installLayerBridge(lua, core) {
       -- Existing rollback contract: value transforms of surviving nodes.
       -- Resource/graph replacement belongs to the save restoration API.
       local snapshot_fields={'id','x','y','w','h','visible','opacity','alpha',
-        'blend_mode','z','scaleX','scaleY','rotation','clipX','clipY','clipW','clipH','layer_type','tag'}
+        'blend_mode','z','scaleX','scaleY','rotation','originX','originY','clipX','clipY','clipW','clipH','layer_type','tag'}
       local snapshot_source,snapshot_constructor
       function L.capture_snapshot()
         -- Copy once inside JS and transfer one value string. Per-field proxy

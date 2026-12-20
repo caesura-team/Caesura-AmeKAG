@@ -10,6 +10,18 @@
 
 namespace Caesura {
 
+bool BgfxDraw::queueLayerQuad(uint16_t view, RenderTextureHandle texture, const RenderLayerQuad& quad) {
+    if (!m_state || !m_state->batching || !m_state->device || !texture.isValid()) return false;
+    LayerVertices vertices{};
+    const auto status = projectLayerQuad(quad, static_cast<float>(m_state->device->getWidth()),
+                                        static_cast<float>(m_state->device->getHeight()), vertices);
+    if (status != LayerQuadStatus::Ready) return status == LayerQuadStatus::Empty;
+    m_state->transformed.push_back(vertices);
+    m_state->batchQuads.push_back({view, {texture.idx}, quad.x, quad.y, quad.width, quad.height,
+                                  quad.opacity, static_cast<uint32_t>(m_state->transformed.size())});
+    return true;
+}
+
 void BgfxDraw::blitTexture(uint16_t targetView, uint32_t textureId,
                                     float x, float y, float w, float h, uint8_t opacity) {
     if (m_state->batching) {

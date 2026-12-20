@@ -8,19 +8,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Caesura Web Player</title>
+  <link rel="stylesheet" href="./player-shell.css" />
+  <!-- The same local fetch supplies the shell and the story's default
+       FontFace. Do not also create a CSS face backed by a second URL load. -->
+  <link rel="preload" as="fetch" href="assets/fonts/NotoSansCJKsc-Regular.otf" crossorigin="anonymous" />
   <style>
-    /* W3: ship the CJK font with the player. @font-face + a real family means
-       the packaged NotoSansCJKsc is used for stage text (font load verified by
-       document.fonts.check in the browser smoke); the stack falls back to
-       system CJK fonts (-apple-system / Segoe UI / PingFang / Noto Sans CJK)
-       when the asset is absent or another script is missing. */
-    @font-face {
-      font-family: 'CaesuraNoto';
-      src: url('assets/fonts/NotoSansCJKsc-Regular.otf') format('opentype');
-      font-weight: 400;
-      font-style: normal;
-      font-display: swap;
-    }
+    /* restore-font.js registers the verified local face as CaesuraNoto. */
     html, body { margin: 0; background: #111; color: #ddd; font-family: 'CaesuraNoto', 'Segoe UI', 'PingFang SC', 'Hiragino Sans', 'Noto Sans CJK SC', system-ui, sans-serif; }
     /* Reserve the scaled footprint. Transforms leave layout metrics unchanged
        so even fixed-size artwork and absolute authored positions scale together. */
@@ -77,8 +70,16 @@
     .ending-entry { padding: 4px 6px; font-size: 13px; color: #fc9; border-radius: 4px; }
     .ending-entry::before { content: "★ "; color: #fa3; }
     .saves-wrap { max-width: 1280px; margin: 8px auto; }
-    .saves-actions { margin: 4px 0; display: flex; gap: 6px; align-items: center; }
+    .saves-actions { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .saves-actions input { width: 64px; padding: 4px 6px; background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; }
+    #legacy-panel { margin: 8px 0; border: 1px solid #54677f; border-radius: 6px; background: #18202a;
+      padding: 12px 16px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    #legacy-panel p { margin: 0 0 10px; }
+    #legacy-panel label { display: block; margin: 8px 0; }
+    #legacy-panel button, #legacy-source { padding: 5px 10px; max-width: 100%; }
+    #legacy-target { color: #b4dcff; }
+    #legacy-status { margin: 4px 0; color: #b4dcff; font-size: 14px; }
+    #legacy-status[data-error] { color: #ffb7a9; }
     #saves { max-height: 160px; overflow-y: auto; background: #181818; border-radius: 6px; padding: 8px; }
     .save-entry { display: flex; gap: 8px; align-items: center; padding: 4px 6px; font-size: 13px; border-radius: 4px; }
     .save-entry:hover { background: #2a2a2a; }
@@ -183,11 +184,24 @@
   <div class="saves-wrap">
     <div class="backlog-title">Save Slots (<span id="saves-count">0</span>)</div>
     <div class="saves-actions">
-      <input id="save-slot" type="number" min="0" max="99" value="1" />
+      <input id="save-slot" type="number" min="0" max="99" value="1" aria-label="Save slot" />
       <button id="save-now">💾 Save Current</button>
       <button id="refresh-slots">⟳ Refresh</button>
+      <button id="legacy-review" type="button" aria-expanded="false" aria-controls="legacy-panel" hidden>Import old data…</button>
       <span id="saves-storage" class="slot-storage"></span>
     </div>
+    <div id="save-result" role="status" aria-live="polite"></div>
+    <section id="legacy-panel" aria-label="Import old saves and settings" hidden>
+      <p>These older saves and settings have no game ID. Check that the selected item belongs to
+        <strong id="legacy-target"></strong>.</p>
+      <p>We’ll make a backup in this browser and keep the original. Each item can be imported once.
+        Existing saves and settings stay unchanged.</p>
+      <label>Old data <select id="legacy-source"></select></label>
+      <label><input id="legacy-confirm" type="checkbox" /> I choose this game for the selected item.</label>
+      <button type="button" id="legacy-import" disabled>Back up and import</button>
+      <button type="button" id="legacy-cancel">Cancel</button>
+    </section>
+    <div id="legacy-status" role="status" aria-live="polite"></div>
     <div id="saves"></div>
   </div>
   <div class="backlog-wrap">

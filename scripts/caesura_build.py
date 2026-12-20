@@ -46,11 +46,14 @@ io.open — a game placed anywhere else cannot perform cross-scene [jump] at run
 """
 
 import datetime
+import errno
+from functools import cache
 import hashlib
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -80,6 +83,7 @@ ENGINE_REQUIRED_ASSETS = ("fonts", "lang")
 
 PRUNE_DIR_NAMES = {"__pycache__", ".git", ".svn", "node_modules"}
 PRUNE_SUFFIXES = {".pyc", ".pyo", ".bak"}
+STUDIO_MEDIA = re.compile(r"\.caesura-studio-[0-9a-f]{32}\.(tmp|bak)")
 
 # Where a bare project NAME is looked up (in order).
 PROJECT_SEARCH_DIRS = ("projects", "tools/project_templates", "tests/projects", "demo")
@@ -107,6 +111,28 @@ def _ignore_junk(_dir, names):
             if n in PRUNE_DIR_NAMES or os.path.splitext(n)[1] in PRUNE_SUFFIXES]
 
 
+def _check_media_transactions(root, directory, names):
+    """Inspect input names before the generic .bak filter can hide a recovery directory."""
+    for name in names:
+        folded = name.casefold()
+        if (folded == ".caesura-studio-transaction" or folded.startswith(".caesura-studio-tx-")
+                or (folded.startswith(".caesura-identity-") and folded.endswith(".bak"))):
+            raise BuildError(f"Unfinished Studio text or identity transaction: {name}. "
+                             "Reopen Studio with the original profile and check recovery before exporting.")
+        if not name.startswith(".caesura-studio-"):
+            continue
+        match = STUDIO_MEDIA.fullmatch(name)
+        if not match:
+            continue
+        parts = (root.name, *Path(directory).relative_to(root).parts)
+        if not any(os.path.normcase(part) == "assets" for part in parts):
+            continue
+        mode = (Path(directory) / name).lstat().st_mode
+        if (match[1] == "tmp" and stat.S_ISREG(mode)) or (match[1] == "bak" and stat.S_ISDIR(mode)):
+            raise BuildError(f"Unfinished Studio asset transaction: {name}. "
+                             "Keep the recovery files and restore the asset before exporting.")
+
+
 def _set_staged_owner_access(path: Path, access: int) -> None:
     observed = path.stat(follow_symlinks=False).st_mode
     mode = stat.S_IMODE(observed)
@@ -120,9 +146,120 @@ def _copy_staged_file(src, dst):
     return copied
 
 
-def _copy_tree(src: Path, dst: Path) -> None:
+@cache
+def player_payload_policy():
+    """The native packager, Web overlay and installer share this delivery contract."""
+    try:
+        spec = json.loads(Path(__file__).with_name("player_payload.json").read_bytes())
+        if spec.pop("schema") != 1:
+            raise ValueError("version")
+        return {key: frozenset(spec[key]) for key in ("runtimeScripts", "extensions", "publicNames", "profileRoots",
+                "privateDirectories", "privateNames", "privateSuffixes", "privateStems", "deniedMagic")}
+    except (OSError, TypeError, ValueError, KeyError) as error:
+        raise BuildError("Missing or invalid player_payload.json. Reinstall the authoring tools.") from error
+
+
+def _private_project_file(name):
+    policy = player_payload_policy()
+    lower = name.casefold()
+    stem = lower.rsplit(".", 1)[0]
+    return (lower.startswith(".") or lower in policy["privateDirectories"] or lower in policy["privateNames"] or
+            stem in policy["privateStems"] or stem.endswith((".local", ".private", ".secret", ".secrets")) or
+            any(lower.endswith(ext) or ext + "." in lower for ext in policy["privateSuffixes"]))
+
+
+def player_file_allowed(relative, *, asset_root=False, web=False, directory=False):
+    """A directory decision also applies to an explicitly referenced child."""
+    parts = Path(relative).parts
+    if not parts or Path(relative).is_absolute() or any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts):
+        return False
+    policy = player_payload_policy()
+    lower = tuple(part.casefold() for part in parts)
+    assets = asset_root or lower[0] == "assets"
+    if not assets and (lower[0] in policy["profileRoots"] or lower == ("config", "music_room.lua")):
+        return False
+    leaf = lower[-1]
+    # Ordinary author-owned temporary media with names close to the old
+    # recovery pattern are supported. Actual held transactions are checked
+    # independently, before any normal private-file exclusions.
+    old_media = assets and not directory and re.fullmatch(r"\.caesura-studio-[0-9a-f]{1,31}\.tmp", leaf)
+    if any(_private_project_file(name) for name in lower[:-1]) or (_private_project_file(leaf) and not old_media):
+        return False
+    if directory:
+        return True
+    suffix = Path(leaf).suffix
+    if suffix in policy["extensions"] or leaf in policy["publicNames"]:
+        return True
+    if suffix == ".bak":
+        # Web has historically allowed ordinary media backups. Never copy
+        # settings, keys, or programs hidden under a second extension.
+        return web and assets and not _private_project_file(leaf[:-4])
+    if assets and suffix == ".tmp":
+        return bool(old_media or not _private_project_file(leaf[:-4]))
+    if assets:
+        raise BuildError(f"Unsupported player asset: {relative}. Move source files outside assets/ "
+                         "or export the media in a supported format. No original file was changed.")
+    return False
+
+
+def _check_player_file(path, relative):
+    before = path.lstat()
+    if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or
+            getattr(before, "st_file_attributes", 0) & 0x400):
+        raise BuildError(f"Refusing linked or non-regular player input: {relative}")
+    with path.open("rb") as stream:
+        if not os.path.samestat(before, os.fstat(stream.fileno())):
+            raise BuildError(f"Player input changed: {relative}")
+        header = stream.read(1024)
+        # Two leading letters alone are valid credits and script text.
+        if header.startswith(b"MZ") and len(header) >= 64:
+            offset = int.from_bytes(header[60:64], "little")
+            if 64 <= offset <= before.st_size - 4:
+                stream.seek(offset)
+                if stream.read(4) == b"PE\0\0":
+                    raise BuildError(f"Executable or signing data in player input: {relative}")
+    if (any(header.startswith(bytes.fromhex(item)) for item in player_payload_policy()["deniedMagic"]) or
+            re.search(rb"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|CERTIFICATE)-----", header)):
+        raise BuildError(f"Executable or signing data in player input: {relative}")
+
+
+def _exclude_player(root, current, names, *, asset_root=False, web=False, warn_media=False):
+    current = Path(current)
+    ignored = []
+    for name in names:
+        path = current / name
+        relative = path.relative_to(root)
+        info = path.lstat()
+        folder = stat.S_ISDIR(info.st_mode)
+        if not player_file_allowed(relative, asset_root=asset_root, web=web, directory=folder):
+            ignored.append(name)
+        elif stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise BuildError(f"Refusing linked player input: {relative}")
+        elif not folder:
+            _check_player_file(path, relative)
+    # Studio snapshots exclude these names before invoking the child CLI.
+    # Report likely media collisions without echoing private names or bytes.
+    if warn_media and any(not name.startswith(".") and
+                          name.casefold() not in player_payload_policy()["privateNames"] and
+                          Path(name).suffix.casefold() in player_payload_policy()["extensions"]
+                          for name in ignored):
+        print("[MEDIA_NAME_EXCLUDED] Reserved names in assets/ were excluded. "
+              "Rename public media or its folder and update references. Check dynamic references too.",
+              file=sys.stderr)
+    return ignored
+
+
+def _copy_tree(src: Path, dst: Path, *, player_project=False, asset_root=False) -> None:
+    def exclude(directory, names):
+        _check_media_transactions(src, directory, names)
+        if player_project or asset_root:
+            return _exclude_player(src, directory, names, asset_root=asset_root, warn_media=asset_root)
+        return _ignore_junk(directory, names)
+
+    if player_project or asset_root:
+        _no_output_links(src)
     dst.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=_ignore_junk,
+    shutil.copytree(src, dst, dirs_exist_ok=True, ignore=exclude,
                     copy_function=_copy_staged_file)
     # copytree applies the source directory modes after visiting the children.
     # The owned copy still needs pruning, boot generation, and asset overlays.
@@ -132,10 +269,12 @@ def _copy_tree(src: Path, dst: Path) -> None:
             _set_staged_owner_access(Path(directory) / child, stat.S_IRWXU)
 
 
-def _copied_files(directory):
-    """Mirror copytree's existing development-file filter for input manifests."""
+def _copied_files(directory, *, player_project=False):
+    """Apply the same selection before capability checks as before copying."""
     for current, directories, files in os.walk(directory):
-        ignored = set(_ignore_junk(current, directories + files))
+        _check_media_transactions(directory, current, directories + files)
+        ignored = set(_exclude_player(directory, current, directories + files) if player_project
+                      else _ignore_junk(current, directories + files))
         directories[:] = [name for name in directories if name not in ignored]
         for name in files:
             path = Path(current) / name
@@ -189,11 +328,17 @@ def _no_output_links(path: Path) -> None:
                 raise BuildError("Refusing linked output path: %s" % part)
 
 
-def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False) -> dict:
+def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False, player=False, assets=False,
+                 web=False, require_approved=False, warn_media=False) -> dict:
     files, directories = {}, []
     for current, dirs, names in os.walk(out, followlinks=False):
-        if ignore_junk:
-            ignored = set(_ignore_junk(current, dirs + names))
+        # Studio snapshots and final delivery inventories share this path.
+        _check_media_transactions(out, current, dirs + names)
+        if player or assets or ignore_junk:
+            ignored = set(_exclude_player(out, current, dirs + names, asset_root=assets, web=web, warn_media=warn_media)
+                          if player or assets else _ignore_junk(current, dirs + names))
+            if require_approved and ignored:
+                raise BuildError("Unexpected private or developer file in the staged game. Rebuild the player.")
             dirs[:] = [name for name in dirs if name not in ignored]
             names = [name for name in names if name not in ignored]
         for name in sorted(dirs + names):
@@ -210,6 +355,15 @@ def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False) -> dict:
             else:
                 raise BuildError("Refusing non-regular output entry: %s" % path)
     return {"files": files, "directories": sorted(directories)}
+
+
+def _player_assets(path, web=False, *, warn_media=False):
+    _no_output_links(path)
+    if not path.exists():
+        return None
+    if not path.is_dir():
+        raise BuildError("The assets input must be an ordinary directory.")
+    return _output_tree(path, assets=True, web=web, warn_media=warn_media)
 
 
 def _output_state(path: Path):
@@ -282,6 +436,24 @@ def _prepare_zip(path: Path):
     return state, receipt_state
 
 
+def _reserve_output_directory(parent: Path, prefix: str) -> Path:
+    """Claim one private sibling. A writable flag does not prove Windows ACL access."""
+    for _ in range(8):
+        _no_output_links(parent)
+        candidate = parent / (prefix + secrets.token_urlsafe(6))
+        try:
+            candidate.mkdir(mode=0o700)
+        except (FileExistsError, PermissionError) as error:
+            # Windows can also report access denied for an existing name.
+            # Never retry based on os.access(parent, W_OK) alone.
+            if (isinstance(error, FileExistsError) or os.name == "nt") and os.path.lexists(candidate):
+                continue
+            raise
+        _no_output_links(candidate)
+        return candidate
+    raise FileExistsError(errno.EEXIST, "Could not reserve a unique output directory", str(parent))
+
+
 def _publish_outputs(items, *, no_clobber_files=False) -> None:
     """Promote only complete candidates; restore earlier names on ordinary I/O failure.
 
@@ -298,7 +470,7 @@ def _publish_outputs(items, *, no_clobber_files=False) -> None:
         for index, (source, destination, expected) in enumerate(items):
             destination.parent.mkdir(parents=True, exist_ok=True)
             if expected is not None:
-                container = Path(tempfile.mkdtemp(prefix="." + destination.name + ".previous-", dir=destination.parent))
+                container = _reserve_output_directory(destination.parent, "." + destination.name + ".previous-")
                 backup = container / "previous"
                 try:
                     destination.rename(backup)
@@ -356,7 +528,8 @@ def _publish_outputs(items, *, no_clobber_files=False) -> None:
 
 
 def _assemble_clean(project: Path, entry_scene: Path, engine: Path, out: Path,
-                    shared_assets: bool, dev_mode: bool, quiet: bool = False, capabilities=None) -> dict:
+                    shared_assets: bool, dev_mode: bool, quiet: bool = False, capabilities=None,
+                    studio_preview=False) -> dict:
     """Assemble privately; failures never expose or remove the old delivery."""
     if out.absolute().is_relative_to(project.resolve()):
         raise BuildError("Output must not be inside the source project: %s" % out)
@@ -369,7 +542,8 @@ def _assemble_clean(project: Path, entry_scene: Path, engine: Path, out: Path,
     with tempfile.TemporaryDirectory(prefix="." + out.name + ".staging-", dir=out.parent) as temporary:
         candidate = Path(temporary) / "game"
         info = assemble(project, entry_scene, engine, candidate,
-                        shared_assets=shared_assets, dev_mode=dev_mode, quiet=quiet, capabilities=capabilities)
+                        shared_assets=shared_assets, dev_mode=dev_mode, quiet=quiet, capabilities=capabilities,
+                        studio_preview=studio_preview)
         _seal_output(candidate)
         _publish_outputs([(candidate, out, previous)])
         return info
@@ -478,7 +652,7 @@ def resolve_project(spec: str) -> Path:
 
 
 def collect_scenes(project: Path):
-    scenes = sorted(path for path in _copied_files(project) if path.match("*.ks"))
+    scenes = sorted(path for path in _copied_files(project, player_project=True) if path.match("*.ks"))
     if not scenes:
         raise BuildError(
             "No .ks scenes in project: %s\n"
@@ -653,7 +827,7 @@ def native_capability_profile(engine: Path) -> dict:
 
 def _project_capability_files(project):
     files = {path.relative_to(project).as_posix(): _file_sha256(path)
-             for path in _copied_files(project) if path.match("*.ks") or path.match("*.lua")}
+             for path in _copied_files(project, player_project=True) if path.match("*.ks") or path.match("*.lua")}
     metadata = project / "caesura.project.json"
     if metadata.exists(): files["caesura.project.json"] = _file_sha256(metadata)
     return dict(sorted(files.items()))
@@ -738,7 +912,7 @@ def run_capability_check(project: Path, scenes, target: str, *, engine=None,
             raise BuildError("Project or runtime inputs changed during capability validation.")
         report["profile"] = profile
         report["inputs"] = inputs
-        for path in sorted(_copied_files(project)):
+        for path in sorted(_copied_files(project, player_project=True)):
             if path.match("*.lua"):
                 report["not_proven"].append({"reason": "unanalysed_lua_file",
                     "location": {"scene": str(path), "line": 0, "command": "lua"}})
@@ -949,13 +1123,19 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
     """
     copied, missing = [], []
     for ref in refs:
+        if not player_file_allowed(ref):
+            raise BuildError("[MEDIA_NAME_REQUIRED] Referenced media has a reserved file or folder name. "
+                             "Rename the public asset and update its script reference before exporting.")
         dst = out / ref
         if dst.is_file():
+            _check_player_file(dst, ref)
             continue
         if dst.exists():
             raise BuildError("Media dependency is not a regular file: %s" % ref)
         for src in (project / ref, ROOT / ref):
             if src.is_file():
+                _no_output_links(src)
+                _check_player_file(src, ref)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 _copy_staged_file(src, dst)
                 copied.append(ref)
@@ -965,16 +1145,14 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
     return copied, missing
 
 
-# Developer-only files that live in scripts/ but are never loaded by the engine
-# runtime (build/CI helpers). A player package has no use for them.
+# Kept for CLI consumers auditing final trees. The policy below is stricter.
 DEV_SCRIPT_SUFFIXES = {".py", ".sh", ".bat", ".mjs", ".vdf", ".bak", ".pyc", ".pyo"}
-# Match build-only inputs by engine-relative path. Other JSON and text
-# resources may be script data, including those shipped by a game.
-DEV_SCRIPT_PATHS = {
-    "release_input_policy.json", "validation_profiles.json",
-    "schemas/validation-evidence.schema.json", "eas/simulator_cwd_probe.c",
-    "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt",
-}
+
+
+# This allowlist applies to the engine's scripts/, never user files in
+# projects/. The player also supports explicit preview-stdio playback.
+def _player_module(path: Path) -> bool:
+    return path.as_posix() in player_payload_policy()["runtimeScripts"]
 
 
 def prune_dev_scripts(scripts_dir: Path) -> int:
@@ -982,7 +1160,7 @@ def prune_dev_scripts(scripts_dir: Path) -> int:
     for p in sorted(scripts_dir.rglob("*")):
         if p.is_dir():
             continue
-        if p.suffix.lower() in DEV_SCRIPT_SUFFIXES or p.relative_to(scripts_dir).as_posix() in DEV_SCRIPT_PATHS:
+        if not _player_module(p.relative_to(scripts_dir)):
             p.unlink()
             removed += 1
     for d in sorted(scripts_dir.rglob("*"), reverse=True):
@@ -1145,12 +1323,17 @@ def precompile_scenes(out: Path, scene_rels):
 
 
 def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
-             shared_assets: bool, dev_mode: bool, quiet=False, capabilities=None) -> dict:
+             shared_assets: bool, dev_mode: bool, quiet=False, capabilities=None, studio_preview=False) -> dict:
     def say(msg):
         if not quiet:
             print(msg)
 
     game_name = project.name
+    from studio_game_identity import read_identity, GameIdentityError
+    try:
+        identity = read_identity(project)
+    except GameIdentityError as error:
+        raise BuildError("Invalid project identity: " + error.code) from error
     _prepare_out(out)
     out.mkdir(parents=True)
 
@@ -1195,20 +1378,20 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
     for sub in ENGINE_REQUIRED_ASSETS:
         src = ROOT / "assets" / sub
         if src.is_dir():
-            _copy_tree(src, out / "assets" / sub)
+            _copy_tree(src, out / "assets" / sub, asset_root=True)
     if shared_assets:
-        _copy_tree(ROOT / "assets", out / "assets")
+        _copy_tree(ROOT / "assets", out / "assets", asset_root=True)
         say("[build] assets: engine-required + repo shared pool (--with-shared-assets)")
     else:
         say("[build] assets: engine-required (%s) + game assets"
             % ", ".join(ENGINE_REQUIRED_ASSETS))
     proj_assets = project / "assets"
     if proj_assets.is_dir():
-        _copy_tree(proj_assets, out / "assets")
+        _copy_tree(proj_assets, out / "assets", asset_root=True)
 
     # 4. the game itself, under the sandbox-allowlisted projects/ root
     game_root = "projects/%s" % game_name
-    _copy_tree(project, out / "projects" / game_name)
+    _copy_tree(project, out / "projects" / game_name, player_project=True)
     if capabilities is not None and _project_capability_files(out / "projects" / game_name) != capabilities["inputs"]["project_files"]:
         raise BuildError("Copied project differs from the capability-checked inputs.")
     story_rel = "%s/%s" % (game_root, entry_scene.relative_to(project).as_posix())
@@ -1319,14 +1502,27 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
     }
     if capabilities is not None:
         info["capabilities"] = _packaged_capability_report(capabilities, project)
+    _output_tree(out / "assets", assets=True, require_approved=True)
+    _output_tree(out / "projects" / game_name, player=True, require_approved=True)
+    storage = "Saves are written to saves/, settings to settings/, logs to logs/."
+    if identity and not studio_preview:
+        info["identity"] = identity
+        (out / "caesura.game.json").write_text(
+            json.dumps({"schema": 1, **identity}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+        game_name = identity["name"] + " " + identity["version"]
+        storage = ("Saves and settings are separate for each game ID, in the system preferences folder\n"
+                   "Caesura/Games/" + identity["gameId"] + "/\n"
+                   "Drop an old save_N.json, save_quick.json or save_auto.json on the player window.\n"
+                   "Confirm to back it up and import it. Occupied slots are never overwritten.\n"
+                   "Old Lua settings are not executed or migrated.\n\n"
+                   "请把旧存档文件拖入游戏窗口，核对作品与槽位后确认备份并导入。\n"
+                   "已有存档不会被覆盖，旧版 Lua 设置不会被执行或迁移。")
     (out / "BUILD-INFO.json").write_text(
         json.dumps(info, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     (out / "HOW-TO-PLAY.txt").write_text(
         "%s -- Caesura (AmeKAG)\n\n"
-        "Double-click %s to play. Everything needed is in this folder;\n"
-        "no installation, no separate runtime, no manual DLL copying.\n\n"
-        "Saves are written to saves/, settings to settings/, logs to logs/.\n"
-        "Build provenance: BUILD-INFO.json\n" % (game_name, engine.name),
+        "Open %s to play. Keep all files in this folder together.\n\n"
+        "%s\nBuild provenance in BUILD-INFO.json\n" % (game_name, engine.name, storage),
         encoding="utf-8", newline="\n")
     return info
 
@@ -1349,7 +1545,8 @@ def cmd_build(args) -> int:
             print("[build] ks_check: SKIPPED (--skip-check)")
         info = _assemble_clean(project, entry_scene, engine, out,
                                shared_assets=args.with_shared_assets,
-                               dev_mode=args.dev, capabilities=capabilities)
+                               dev_mode=args.dev, capabilities=capabilities,
+                               studio_preview=getattr(args, "studio_preview", False))
     except (BuildError, OSError) as e:
         # OSError: assembly I/O failure (disk full, source vanished, ...).
         # _assemble_clean already removed the partial output (t19/A2); report
@@ -1407,13 +1604,12 @@ def _package_both(args, project: Path, out_dir: Path, output_root: Path | None) 
     previous, produced = {}, []
     try:
         def copied_inputs():
-            # Native copies the filtered project tree. Web also copies the
-            # entire shared/author asset pools, including unreferenced files
-            # and files that the Native development-file filter would omit.
-            return {"project": _output_tree(project, ignore_junk=True),
+            # Both views use the player policy, including the Web-only
+            # compatibility handling for ordinary .bak asset files.
+            return {"project": _output_tree(project, player=True, web=True),
                     "runtime": _runtime_capability_files(ROOT / "scripts"),
-                    "project_assets": _output_state(project / "assets"),
-                    "shared_assets": _output_state(ROOT / "assets")}
+                    "project_assets": _player_assets(project / "assets", web=True),
+                    "shared_assets": _player_assets(ROOT / "assets", web=True)}
         checked_inputs = copied_inputs()
         def require_same_inputs():
             if copied_inputs() != checked_inputs:
@@ -1543,7 +1739,7 @@ def cmd_package(args) -> int:
                 print("caesura package: %s" % error, file=sys.stderr)
                 return 1
             produced.append((zip_path, size))
-            print("[package] windows game-only ZIP: %s (%d bytes)" % (zip_path, size))
+            print("[package] %s game-only ZIP: %s (%d bytes)" % (tag, zip_path, size))
         elif target == "web":
             # Carry the same selected project inputs into the Web pipeline.
             web_out = out_dir / ("%s-web" % project.name)

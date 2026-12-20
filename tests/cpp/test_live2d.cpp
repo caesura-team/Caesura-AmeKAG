@@ -138,6 +138,7 @@ public:
                      float width, float height, uint8_t opacity) override {
         blits.push_back({view, texture, x, y, width, height, opacity});
     }
+    bool queueLayerQuad(uint16_t, RenderTextureHandle, const RenderLayerQuad&) override { return false; }
     void stretchBlt(uint16_t, uint32_t, float, float, float, float,
                     uint32_t, float, float, float, float, int) override {}
     void affineBlt(uint16_t, uint32_t, float, float, float, float,

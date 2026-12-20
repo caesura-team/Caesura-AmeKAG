@@ -578,9 +578,7 @@ void EditorServer::serverLoop(int port) {
     // template/project/build/package resolution goes through ctx; business
     // handlers must not guess with fs::current_path(). The composition root
     // injects the EXECUTABLE's own directory (src/main.cpp ->
-    // setSourceAnchor, from SDL_GetBasePath); the anchor wins over the
-    // compile-time CAESURA_SOURCE_DIR macro so a release package resolves to
-    // itself even when built on a dev machine (Sprint 4 -- N1).
+    // setSourceAnchor, from SDL_GetBasePath) ahead of the Debug fallback.
     const ProjectContext ctx = ProjectContext::fromEnvironment(m_sourceAnchor);
     // Core Service layer (task book §14): handlers below are thin transport
     // wrappers; business logic lives in the services.
@@ -1453,21 +1451,15 @@ void EditorServer::serverLoop(int port) {
     // task-book principle that Editor-internal RPC may evolve freely.
     // ---------------------------------------------------------------------
 
-    // Templates root: tools/project_templates under the resolved engine root
-    // (ctx.sourceRoot() -- the injected exe anchor / macro / CWD walk, NEVER a
-    // separate resolution that could disagree with the services above). Paths
-    // are confined there (no ".." / absolute escapes).
-    const auto templatesRoot = [&ctx]() -> fs::path {
-        return ctx.sourceRoot() / "tools" / "project_templates";
-    };
-
+    // Resolve the same catalog as the project service for both kits and
+    // detached editor builds.
     const auto confineTemplatePath = [&](const std::string& p) -> fs::path {
         std::string norm = p;
         for (auto& ch : norm) if (ch == char(92)) ch = '/';
         if (norm.find("..") != std::string::npos) return {};
         if (!norm.empty() && norm[0] == '/') return {};
         if (norm.find(':') != std::string::npos) return {};   // drive/scheme
-        return templatesRoot() / norm;
+        return ctx.templatesRoot() / norm;
     };
 
     svr.Get("/api/project/templates", [&projects](const httplib::Request& req, httplib::Response& res) {

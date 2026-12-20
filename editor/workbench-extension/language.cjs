@@ -1,6 +1,7 @@
 const { existsSync } = require('node:fs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { ProjectIndex } = require('./project-index.cjs')
 const { StudioLanguage } = require(existsSync(path.join(__dirname, 'professional'))
   ? './professional/language.cjs' : '../professional/language.cjs')
 
@@ -20,6 +21,7 @@ function registerLanguage(vscode, context) {
   if (!root || !path.isAbsolute(root)) return
   const selector = { language: 'caesura-kag', scheme: 'file' }
   const services = new Map()
+  const projects = new Map()
   const indexes = new WeakMap()
   const timers = new Map()
   const diagnostics = vscode.languages.createDiagnosticCollection('caesura-kag')
@@ -66,6 +68,53 @@ function registerLanguage(vscode, context) {
     if (token.isCancellationRequested) return []
     const subject = entries.find(entry => contains(entry, position))
     return subject ? entries.filter(entry => entry.name === subject.name) : []
+  }
+
+  // Use precisely the same parser and resolver as Studio. Do not read files
+  // in a remote workspace or use a bare label as a folder-wide identifier.
+  async function projectTarget(document,position,token) {
+    const folder = available(document)
+    if (!folder || folder.uri.scheme !== 'file' || token?.isCancellationRequested ||
+        !workspace.findFiles || !vscode.RelativePattern) return
+    const key = folder.uri.toString()
+    if (!services.has(key)) services.set(key,new StudioLanguage(root))
+    if (!projects.has(key)) projects.set(key,new ProjectIndex(folder.uri.fsPath,services.get(key)))
+    const project = projects.get(key)
+    const relative = uri => path.relative(folder.uri.fsPath,uri.fsPath).split(path.sep).join('/')
+    const active = relative(document.uri)
+    const version = document.version
+    const abort = new AbortController()
+    const cancel = token?.onCancellationRequested(() => abort.abort())
+    const current = () => !abort.signal.aborted && document.version === version &&
+      available(document)?.uri.toString() === key && projects.get(key) === project
+    try {
+      const files = await workspace.findFiles(new vscode.RelativePattern(folder,'**/*.[kK][sS]'),
+        '**/{node_modules,.git,.caesura-studio-transaction,build,dist,saves}/**',4097,token)
+      if (!current() || files.length > 4096) return {incomplete:true}
+      const buffers = new Map()
+      for (const doc of workspace.textDocuments) {
+        if (available(doc)?.uri.toString() !== key) continue
+        buffers.set(relative(doc.uri),{text:doc.getText(),revision:String(doc.version),version:doc.version,dirty:doc.isDirty})
+      }
+      const paths = [...new Set([...files.map(relative),...buffers.keys()])]
+      const view = await project.sync({paths,buffers,active,signal:abort.signal})
+      if (!current()) return {incomplete:true}
+      const result = project.at(view,active,position.line,position.character)
+      if (!result) return {incomplete:true}
+      const uri = row => vscode.Uri.file(path.join(folder.uri.fsPath,row.file))
+      const location = row => new vscode.Location(uri(row),new vscode.Range(...row.range))
+      return {...result,location,view,project,current}
+    } catch { return {incomplete:true} }
+    finally { cancel?.dispose() }
+  }
+
+  function canChange(result) {
+    if (result.incomplete || !result.declaration?.name || result.target.state !== 'resolved') {
+      throw new Error('请选择唯一定义的静态标签，并确认工程索引已就绪。')
+    }
+    if (result.view.errors.size || [...result.view.files.values()].some(item => !item.data.complete)) {
+      throw new Error('工程中有动态引用、宏或未能分析的剧本，请在 Studio 的工程导航中逐项复核。')
+    }
   }
 
   function schedule(document) {
@@ -120,6 +169,8 @@ function registerLanguage(vscode, context) {
     }),
     languages.registerDefinitionProvider(selector, {
       async provideDefinition(document, position, token) {
+        const result = await projectTarget(document,position,token)
+        if (result) return result.declaration && result.location(result.declaration)
         const version = document.version
         const targets = await matches(document, position, token)
         const definitions = targets.filter(entry => entry.kind === 'definition')
@@ -137,6 +188,9 @@ function registerLanguage(vscode, context) {
     }),
     languages.registerReferenceProvider(selector, {
       async provideReferences(document, position, options, token) {
+        const result = await projectTarget(document,position,token)
+        if (result) return !result.declaration ? [] :
+          [...(options.includeDeclaration ? [result.declaration] : []),...result.callers].map(result.location)
         const entries = await matches(document, position, token)
         return entries.filter(item => options.includeDeclaration || item.kind !== 'definition')
           .map(item => new vscode.Location(document.uri, item.range))
@@ -144,6 +198,11 @@ function registerLanguage(vscode, context) {
     }),
     languages.registerRenameProvider(selector, {
       async prepareRename(document, position, token) {
+        const result = await projectTarget(document,position,token)
+        if (result) {
+          canChange(result)
+          return new vscode.Range(...result.subject.range)
+        }
         const entries = await matches(document, position, token)
         checkRename(entries)
         return entries.find(item => contains(item, position)).range
@@ -152,6 +211,26 @@ function registerLanguage(vscode, context) {
         const version = document.version
         const name = replacement.replace(/^\*/, '')
         if (!/^[A-Za-z_]\w*$/.test(name)) throw new Error('场景名需以字母或下划线开头，只能包含字母、数字和下划线。')
+        const result = await projectTarget(document,position,token)
+        if (token.isCancellationRequested || version !== document.version) return
+        if (result) {
+          canChange(result)
+          const {view,declaration,callers,location,project,current} = result
+          if (declaration.name !== name && view.files.get(declaration.file).labels.has(name)) throw new Error('剧本中已有同名场景。')
+          const rows = [declaration,...callers]
+          const files = new Set(rows.map(row => row.file))
+          const edit = new vscode.WorkspaceEdit()
+          for (const file of files) {
+            const item = view.files.get(file)
+            if (!item.open && (await project.read(file)).revision !== item.revision) throw new Error('章节已更新，请重试。')
+            if (token.isCancellationRequested || !current() || project.view !== view) return
+          }
+          for (const row of rows) {
+            const {uri,range} = location(row)
+            edit.replace(uri,range,name,{needsConfirmation:files.size > 1,label:'重命名 *' + declaration.name})
+          }
+          return edit
+        }
         const entries = await matches(document, position, token)
         if (token.isCancellationRequested || version !== document.version) return
         checkRename(entries)
@@ -169,22 +248,30 @@ function registerLanguage(vscode, context) {
       },
     }),
     workspace.onDidOpenTextDocument(schedule),
-    workspace.onDidChangeTextDocument(({ document }) => schedule(document)),
+    workspace.onDidChangeTextDocument(({ document }) => {
+      projects.get(available(document)?.uri.toString())?.invalidate()
+      schedule(document)
+    }),
     workspace.onDidGrantWorkspaceTrust(() => workspace.textDocuments.forEach(schedule)),
     workspace.onDidChangeWorkspaceFolders(({ removed }) => {
       for (const folder of removed) {
         const key = folder.uri.toString()
+        projects.get(key)?.dispose()
+        projects.delete(key)
         void services.get(key)?.dispose()
         services.delete(key)
       }
     }),
     workspace.onDidCloseTextDocument(document => {
+      projects.get(workspace.getWorkspaceFolder(document.uri)?.uri.toString())?.invalidate()
       clearTimeout(timers.get(document))
       timers.delete(document)
       diagnostics.delete(document.uri)
     }),
     { dispose() {
       disposed = true
+      for (const project of projects.values()) project.dispose()
+      projects.clear()
       for (const timer of timers.values()) clearTimeout(timer)
       for (const service of services.values()) void service.dispose()
       services.clear()

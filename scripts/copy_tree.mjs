@@ -29,7 +29,7 @@ function canonicalDestination(destination) {
 // the Windows ANSI code page. Use UTF-8-aware fs primitives for directory and
 // regular-file copies, including overwrites; an always-true cpSync filter alone
 // still enters the broken native overwrite path for existing regular files.
-export function copyDirectorySync(source, destination, { writable = false } = {}) {
+export function copyDirectorySync(source, destination, { writable = false, include } = {}) {
   const src = resolve(source), dest = resolve(destination)
   assertDestinationOutside(src, dest)
   const sourceInfo = lstatSync(src)
@@ -45,8 +45,9 @@ export function copyDirectorySync(source, destination, { writable = false } = {}
   mkdirSync(dest, { recursive: true })
   for (const entry of readdirSync(src, { withFileTypes: true })) {
     const from = join(src, entry.name), to = join(dest, entry.name)
+    if (include && !include(from, entry)) continue
     if (entry.isDirectory()) {
-      copyDirectorySync(from, to, { writable })
+      copyDirectorySync(from, to, { writable, include })
     } else if (entry.isSymbolicLink()) {
       // Preserve cpSync's existing symlink policy. Its filtered symlink branch
       // uses the JS/readlink/symlink implementation, not native directory copy.

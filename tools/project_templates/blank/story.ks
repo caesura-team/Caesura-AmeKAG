@@ -1,36 +1,15 @@
-; =============================================================================
-;  Caesura (AmeKAG) — Blank VN Template
-;
-;  The smallest possible starting point: ONE scene, a line or two of opening
-;  dialogue, one placeholder [ch] where your story drops in, then [end].
-;
-;  There is deliberately NO sample story text, NO branching, and NO save —
-;  this is a "start from zero" skeleton. Open the game, confirm it boots,
-;  then replace the lines below with your own story. Add
-;  [bg]/[fg]/[playbgm]/[playse]/[playvoice]/[select] as you go (full command
-;  reference: docs/api/command-contracts.md).
-;
-;  Run:   lua tools/project_templates/blank/entry.lua
-;  Check: lua scripts/ks_check.lua tools/project_templates/blank/story.ks
-; =============================================================================
-
-[font face="default" size=22]
-[pt speed=50]
-
-; =============================================================================
-;  Single scene
-; =============================================================================
 *start
+[font face="default" size=28]
+[pt speed=50]
 [cl]
 [bg storage="assets/bg/classroom.png"]
+[textbox dock_bottom=true h=210 color="20,24,32" opacity=220 visible=true]
 
-; --- 1-2 opening dialogue lines (replace with your own) -------------------
-[ch name="Narrator" text="Your story begins here."]
+; 修改引号中的名字和台词，保存后点击「运行预览」。
+[ch name="旁白" text="你的故事从这里开始。"]
 [p]
 
-; --- Placeholder: this is where your opening scene goes -------------------
-[ch name="Narrator" text="(Write your protagonist's first lines here, then make the story yours.)"]
+[ch name="旁白" text="下一句，交给你来写。"]
 [p]
-
 [wait time=500]
 [end]

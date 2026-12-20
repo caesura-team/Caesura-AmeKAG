@@ -101,8 +101,8 @@ end
 -- ===========================================================================
 -- Gallery.show(ctx) — interactive gallery viewer
 -- ===========================================================================
-function Gallery.show(ctx, startId)
-    local cgs = Gallery.scan(ctx)
+function Gallery.show(ctx, startId, explicit)
+    local cgs = explicit or Gallery.scan(ctx)
     if #cgs == 0 then
         print("[Gallery] No CGs found.")
         return
@@ -156,9 +156,14 @@ function Gallery.show(ctx, startId)
     h = h or vh
 
     -- Layer 1: Dark semi-transparent full-screen overlay background
-    local overlayTex = solid(0, 0, 0, 180)
+    local page=ctx.ui_theme and require("kag.ui_theme").menu(ctx,1)
+    local overlayTex
+    if page then overlayTex=page.paint(solid,"panel")
+    else overlayTex=solid(0,0,0,180) end
     ownedTextures["_gallery_overlay"] = overlayTex
-    local overlay = layers.ensure(ctx, "_gallery_overlay", 95)
+    local create = page and layers.create_menu_layer or layers.ensure
+    local overlay = create(ctx, "_gallery_overlay", 95)
+    galleryState.private=page and layers.create_menu_layer~=nil
     overlay.visible = true
     overlay.x, overlay.y = 0, 0
     overlay.w, overlay.h = w, h
@@ -166,7 +171,7 @@ function Gallery.show(ctx, startId)
     ctx.galleryState.overlayLayer = overlay
 
     -- Layer 2: CG image layer (drawn on top of overlay)
-    local layer = layers.ensure(ctx, "_gallery", 100)
+    local layer = create(ctx, "_gallery", 100)
     layer.visible = true
     layer.x, layer.y = 0, 0
     layer.w, layer.h = w, h
@@ -177,6 +182,11 @@ function Gallery.show(ctx, startId)
     -- Same per-frame pattern as MusicRoom/ChapterSelect.
     while true do
         Gallery._renderCurrent(ctx)
+        if page then
+            local state=ctx.galleryState
+            local label="CG  "..state.index.." / "..#state.cgs.."    "..state.cgs[state.index].name
+            page.draw(layers.queue_overlay_text or backend.render_text,label)
+        end
         coroutine.yield()
         if scope.token.cancelled or ctx.galleryState ~= galleryState then return end
 
@@ -213,6 +223,7 @@ function Gallery.hide(ctx)
         if layer then
             local texture = layer.texture
             layer.visible, layer.texture = false, nil
+            if gs.private then pcall(layers.remove_menu_layer,layer) end
             -- The overlay is already owned by ownedTextures.
             if texture and key == "bgLayer" then pcall(backend.destroy_texture, texture) end
         end
@@ -250,7 +261,9 @@ function Gallery._renderCurrent(ctx)
     h = h or vh
 
     -- Load CG texture (centered, with padding)
-    local tex = backend.load_texture(cg.path)
+    local tex
+    if ctx.ui_theme then tex=require("kag.ui_theme").picture(backend.load_texture,cg.path)
+    else tex=backend.load_texture(cg.path) end
     if tex and tex > 0 then
         if layer.texture then backend.destroy_texture(layer.texture) end
         layer.texture = tex
@@ -267,11 +280,17 @@ function Gallery._renderCurrent(ctx)
         for c in cg.id:gmatch(".") do hash = (hash * 31 + c:byte()) % 16777216 end
         local r, g, b = (hash >> 16) & 0xFF, (hash >> 8) & 0xFF, hash & 0xFF
         if layer.texture then backend.destroy_texture(layer.texture); layer.texture = nil end
-        layer.texture = solid(r, g, b, 255)
+        if ctx.ui_theme then layer.texture=require("kag.ui_theme").color(solid,r,g,b,255)
+        else layer.texture = solid(r, g, b, 255) end
         layer.x, layer.y = 60, 80
         layer.w, layer.h = w - 120, h - 160
     end
 
+    if ctx.ui_theme then
+        local box=require("kag.ui_theme").current(ctx).nodes.command
+        layer.x,layer.y,layer.w,layer.h=box.x,box.y,box.w,box.h
+        return
+    end
     -- Title bar: "CG Gallery" on top
     backend.render_text("CG Gallery", 32, 16, 255, 200, 60, 255)
 

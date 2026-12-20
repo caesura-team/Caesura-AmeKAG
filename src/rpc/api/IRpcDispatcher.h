@@ -232,6 +232,11 @@ struct RpcHostStats {
     std::uint64_t audioCompletionsPending = 0;
     std::uint64_t audioCompletionsActive = 0;
     std::uint64_t audioCompletionOwnerRefs = 0;
+    struct Timings {
+        std::uint64_t samples = 0;
+        double frameMs = 0, scriptMs = 0, gcMs = 0, resourcesMs = 0, audioMs = 0, renderMs = 0;
+        double slowestFrameMs = 0, slowestScriptMs = 0;
+    } timings;
 };
 
 struct RpcAudioStats {

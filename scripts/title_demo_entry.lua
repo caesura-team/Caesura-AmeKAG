@@ -15,6 +15,15 @@ if not okToast then toast = nil end
 local quit = type(DevCore) == "table" and DevCore.quit
 local story = type(config) == "table" and config.title_story or "demo/galgame_demo.ks"
 local menu = { input_focus = "kag", continue_slot = autosaveSlot, seen_endings = {} }
+-- Prepare only. Starting the story here would execute the author's first
+-- instruction before the player has chosen New/Continue.
+if type(flow.prepare_scene)=="function" and safe_replay_scene(story) then
+    local ok,scene = pcall(flow.prepare_scene,story)
+    if ok and scene then
+        local theme=require("kag.ui_theme")
+        theme.attach(menu,theme.declaration(scene.tokens))
+    end
+end
 local playing = false
 
 local function show_error(message, reason)

@@ -103,6 +103,31 @@ afterEach(() => {
 })
 
 describe('DomRenderer per-frame DOM cost (t12)', () => {
+  it('retains a stationary choice between pointer down and up, but refreshes changed rows', async () => {
+    const core = makeCore([])
+    const renderer = new DomRenderer(core, root)
+    core.draws = [{choice:true,t:'走左边',x:130,y:240,r:255,g:255,b:255,s:1}]
+    await renderer.render()
+    const row = root.querySelector('.caesura-choice')
+    expect(row.textContent).toBe('走左边')
+    core.draws = core.draws.map(draw => ({...draw}))
+    await renderer.render()
+    expect(root.querySelector('.caesura-choice')).toBe(row)
+    core.draws[0].t = '走右边'
+    core.draws[0].y = 320
+    await renderer.render()
+    expect(root.querySelector('.caesura-choice').textContent).toBe('走右边')
+    expect(root.querySelector('.caesura-choice').style.top).toBe('320px')
+    const latest = core.draws
+    core.draws = []
+    await renderer.render()
+    expect(root.querySelector('.caesura-choice')).toBeNull()
+    core.draws = latest
+    await renderer.render()
+    expect(root.querySelector('.caesura-choice').textContent).toBe('走右边')
+    renderer.destroy()
+  })
+
   it('a steady scene costs zero DOM writes after the first frame', async () => {
     const core = makeCore(STEADY_LAYERS)
     const renderer = new DomRenderer(core, root)

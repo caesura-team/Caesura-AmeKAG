@@ -33,6 +33,7 @@ called directly, so a broken argparse wiring or a broken import cannot pass.
 """
 
 import filecmp
+import hashlib
 import json
 import os
 import shutil
@@ -276,7 +277,7 @@ class TestCreateCommand(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             pkg = Path(td) / "pkg"
             (pkg / "scripts").mkdir(parents=True)
-            for name in ("caesura.py", "caesura_build.py", "cubism_assets.py",
+            for name in ("caesura.py", "caesura_build.py", "studio_game_identity.py", "cubism_assets.py", "player_payload.json",
                          "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt"):
                 shutil.copy2(ROOT / "scripts" / name, pkg / "scripts" / name)
             shutil.copytree(ROOT / "demo" / "example_game", pkg / "demo" / "example_game")
@@ -602,9 +603,17 @@ class TestGameOnlyBuild(unittest.TestCase):
         self.assertEqual(pc["scene_count"], len(info["precompiled_scenes"]), pc)
 
     def test_no_developer_tooling_shipped(self):
+        for tool in ("macos_launch_services.swift", "validation/inspect_web_bundle.lua", "test_demo/main.lua",
+                     "ks_bake.lua", "ks_check.lua", "studio_asset_references.lua", "studio_scene_outline.lua",
+                     "studio_semantics.lua", "schema_doc.lua", "dev/hotreload.lua", "demo_story.ks"):
+            self.assertFalse((self.out / "scripts" / tool).exists(), tool)
+        self.assertTrue((self.out / "scripts/studio_preview_layers.lua").is_file())
         stray = [p.name for p in (self.out / "scripts").rglob("*")
                  if p.is_file() and p.suffix.lower() in caesura_build.DEV_SCRIPT_SUFFIXES]
         self.assertEqual(stray, [], "dev-only files leaked into the player package")
+        self.assertEqual({p.relative_to(self.out / "scripts").as_posix()
+                          for p in (self.out / "scripts").rglob("*") if p.is_file()},
+                         caesura_build.player_payload_policy()["runtimeScripts"])
         for tool in ("eas/simulator_cwd_probe.c", "release_input_policy.json", "validation_profiles.json",
                      "schemas/validation-evidence.schema.json", "cubism_metal_shaders.txt", "cubism_opengl_shaders.txt"):
             self.assertFalse((self.out / "scripts" / tool).exists(), tool)
@@ -720,6 +729,177 @@ class TestGameOnlyBuild(unittest.TestCase):
 
 
 @unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
+class TestStudioMediaTransaction(unittest.TestCase):
+    def test_native_media_directories_and_reserved_asset_names_have_distinct_outcomes(self):
+        with tempfile.TemporaryDirectory(prefix="caesura-reserved-media-") as temp:
+            project, target = Path(temp) / "story", Path(temp) / "delivery"
+            public = project / "assets/music.ogg/intro.OGG"
+            public.parent.mkdir(parents=True)
+            public.write_bytes(b"public audio")
+            hidden = ("secret.png", "secret.ogg/scene.png", "sky.key.frame.png")
+            for relative in hidden:
+                media = project / "assets" / relative
+                media.parent.mkdir(exist_ok=True)
+                media.write_bytes(b"restricted content")
+            scene = project / "story.ks"
+            scene.write_text("[end]\n", encoding="utf-8")
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertEqual(rc, 0, log)
+            self.assertIn("MEDIA_NAME_EXCLUDED", log)
+            self.assertNotIn("restricted content", log)
+            self.assertEqual((target / "assets/music.ogg/intro.OGG").read_bytes(), public.read_bytes())
+            self.assertFalse(any((target / "assets" / name).exists() for name in hidden))
+            previous = (target / ".caesura-output.json").read_bytes()
+            scene.write_text('[bg storage="assets/secret.png"]\n[end]\n', encoding="utf-8")
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("MEDIA_NAME_REQUIRED", log)
+            self.assertNotIn("restricted content", log)
+            self.assertEqual((target / ".caesura-output.json").read_bytes(), previous)
+
+    def test_player_payload_excludes_private_inputs_in_every_copy_and_check(self):
+        with tempfile.TemporaryDirectory(prefix="studio-player-filter-") as temp:
+            project = Path(temp) / "legacy"
+            target = Path(temp) / "published"
+            project.mkdir()
+            (project / "story.ks").write_text("[end]\n", encoding="utf-8")
+            (project / "caesura.project.json").write_text("{}", encoding="utf-8")
+            marker = b"PRIVATE_MARKER_FOR_TESTS"
+            private = ("settings/config.lua", "logs/hidden.ks", "cache/author.lua", "saves/save_3.json",
+                       "config/music_room.lua", "Android/signing.keystore", "Android/release.JKS",
+                       "Android/key.properties", "iOS/Upload.P8", "iOS/team.mobileprovision",
+                       "nested/config.local.json", "notes/private.pem", "assets/private.jks",
+                       "assets/bg/publish.EXE", "assets/voice/apple.p8", "assets/bg/tool.so.1",
+                       "assets/production.p12", "assets/.env", "assets/credentials.json", ".idea/temp.lua")
+            for relative in private:
+                file = project / relative
+                file.parent.mkdir(exist_ok=True, parents=True)
+                file.write_bytes(marker)
+            for name in ("scene.psd", "sky.hdr", "image.pnm", "effects.pic", "bg.mp4", "game.bin"):
+                (project / "assets" / name).write_bytes(b"ordinary public bytes")
+            original = {p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}
+            rc, log = run_cli("package", project, "--target", "native", "--out", target)
+            self.assertEqual(rc, 0, log)
+            archive, = target.glob("*.zip")
+            with zipfile.ZipFile(archive) as package:
+                top = archive.stem + "/"
+                for name in package.namelist():
+                    self.assertNotIn(marker, package.read(name), name)
+                for name in ("scene.psd", "sky.hdr", "image.pnm", "effects.pic", "bg.mp4", "game.bin"):
+                    self.assertEqual(package.read(top + "assets/" + name), b"ordinary public bytes")
+                provenance = json.loads(package.read(top + "BUILD-INFO.json"))
+                self.assertEqual(set(provenance["capabilities"]["inputs"]["project_files"]),
+                                 {"story.ks", "caesura.project.json"})
+                self.assertEqual(provenance["scenes"], ["story.ks"])
+                self.assertFalse(any("settings/config.lua" in path for path in package.namelist()))
+            self.assertEqual({p.relative_to(project): p.read_bytes() for p in project.rglob("*") if p.is_file()}, original)
+
+            old = {p.relative_to(target): hashlib.sha256(p.read_bytes()).hexdigest()
+                   for p in target.rglob("*") if p.is_file()}
+            unknown = project / "assets/unfinished.unknownart"
+            unknown.write_bytes(b"user source art")
+            rc, log = run_cli("package", project, "--target", "native", "--out", target)
+            self.assertNotEqual(rc, 0, log)
+            self.assertIn("Unsupported player asset", log)
+            self.assertEqual(unknown.read_bytes(), b"user source art")
+            self.assertEqual(old, {p.relative_to(target): hashlib.sha256(p.read_bytes()).hexdigest()
+                                   for p in target.rglob("*") if p.is_file()})
+
+    def test_referenced_private_files_cannot_reenter_through_dependency_resolution(self):
+        with tempfile.TemporaryDirectory(prefix="studio-private-dependency-") as temp:
+            project, output = Path(temp) / "project", Path(temp) / "output"
+            (project / "assets/bg").mkdir(parents=True)
+            for name in ("signer.p8", "installer.exe", "scene.jks"):
+                ref = "assets/bg/" + name
+                (project / ref).write_bytes(b"synthetic marker")
+                with self.assertRaises(caesura_build.BuildError):
+                    caesura_build.resolve_referenced_assets([ref], project, output)
+                self.assertFalse((output / ref).exists())
+
+    def test_game_identity_is_in_the_player_not_in_legacy_or_preview(self):
+        with tempfile.TemporaryDirectory(prefix="studio-identity-") as temp:
+            project = Path(temp) / "late"
+            project.mkdir()
+            identity = {"gameId":"d910a456-02c8-4a91-bee9-891ac87f4560","name":"夜航","version":"1.2.3"}
+            (project / "side.ks").write_text("[end]\n", encoding="utf-8")
+            (project / "caesura.project.json").write_text(json.dumps({**identity,"entry":"side.ks"}),encoding="utf-8")
+            (project / ".env").write_text("LOCAL_ONLY=true",encoding="utf-8")
+            (project / "saves").mkdir()
+            (project / "saves/save_3.json").write_text("{}",encoding="utf-8")
+            target = Path(temp) / "game"
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertEqual(rc, 0, log)
+            self.assertEqual(json.loads((target / "caesura.game.json").read_bytes()), {"schema":1,**identity})
+            self.assertEqual(json.loads((target / "BUILD-INFO.json").read_bytes())["identity"], identity)
+            self.assertFalse((target / "projects/late/.env").exists())
+            self.assertFalse((target / "projects/late/saves/save_3.json").exists())
+            self.assertFalse((target / "scripts/studio_semantics.lua").exists())
+            self.assertIn(identity["gameId"], (target / "HOW-TO-PLAY.txt").read_text(encoding="utf-8"))
+            preview = Path(temp) / "preview"
+            rc, log = run_cli("build", project, "--out", preview, "--studio-preview")
+            self.assertEqual(rc, 0, log)
+            self.assertFalse((preview / "caesura.game.json").exists())
+            self.assertNotIn("identity", json.loads((preview / "BUILD-INFO.json").read_bytes()))
+            (project / "caesura.project.json").write_text(json.dumps({**identity,"gameId":"invalid"}),encoding="utf-8")
+            rc, log = run_cli("build", project, "--out", target)
+            self.assertNotEqual(rc, 0, log)
+            self.assertEqual(json.loads((target / "caesura.game.json").read_bytes()), {"schema":1,**identity})
+
+    def test_held_media_never_replaces_an_existing_native_delivery(self):
+        def snapshot(directory):
+            return {file.relative_to(directory): hashlib.sha256(file.read_bytes()).digest()
+                    for file in directory.rglob("*") if file.is_file()}
+
+        with tempfile.TemporaryDirectory(prefix="studio-held-") as temp:
+            project = Path(temp) / "月台"
+            media = project / "assets/bg/雨"
+            media.mkdir(parents=True)
+            (project / "story.ks").write_text("[end]\n", encoding="utf-8")
+            (project / "caesura.project.json").write_text("{}", encoding="utf-8")
+            ordinary = ".caesura-studio-" + "1" * 31 + ".tmp"
+            (media / ordinary).write_bytes(b"author content")
+            output = Path(temp) / "published"
+            package = ("package", project, "--target", "native", "--out", output)
+            rc, log = run_cli(*package)
+            self.assertEqual(rc, 0, log)
+            archive, = output.glob("*.zip")
+            with zipfile.ZipFile(archive) as bundle:
+                self.assertEqual(bundle.read(f"{archive.stem}/assets/bg/雨/{ordinary}"), b"author content")
+            previous = snapshot(output)
+            for suffix in ("tmp", "bak"):
+                item = media / (".caesura-studio-" + "0123456789abcdef" * 2 + "." + suffix)
+                if suffix == "bak":
+                    item.mkdir()
+                original = item / "original" if suffix == "bak" else item
+                original.write_bytes(b"pending media must not be published")
+                source = snapshot(project)
+                try:
+                    for command in (package, ("build", project, "--out", output / "月台-game")):
+                        with self.subTest(kind=suffix, command=command[0]):
+                            rc, log = run_cli(*command)
+                            self.assertNotEqual(rc, 0, log)
+                            self.assertIn("Unfinished Studio asset transaction", log)
+                            self.assertEqual(snapshot(project), source)
+                            self.assertEqual(snapshot(output), previous)
+                    with self.subTest(kind=suffix, command="studio"):
+                        result = subprocess.run(
+                            [sys.executable, "-I", "-B", str(ROOT / "scripts/studio_export.py"),
+                             "--project", str(project), "--target", "native", "--engine", str(ENGINE),
+                             "--entry", "story.ks", "--output", str(output)],
+                            env=dict(os.environ, CAESURA_LUA=str(caesura_build.find_lua())), cwd=temp,
+                            input=b"continue\n" * 3, capture_output=True, timeout=120)
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertEqual(json.loads(result.stdout.splitlines()[-1])["event"], "error")
+                        self.assertIn(b"Unfinished Studio asset transaction", result.stdout + result.stderr)
+                        self.assertEqual(snapshot(project), source)
+                        self.assertEqual(snapshot(output), previous)
+                finally:
+                    original.unlink()
+                    if suffix == "bak":
+                        item.rmdir()
+
+
+@unittest.skipIf(ENGINE is None, "no engine binary (build/ is gitignored)")
 class TestDesktopPackage(unittest.TestCase):
     """caesura package --target windows produces a self-contained archive."""
 
@@ -736,6 +916,8 @@ class TestDesktopPackage(unittest.TestCase):
         self.assertEqual(self.rc, 0, self.log)
         zips = list(Path(self.tmp).glob("*.zip"))
         self.assertEqual(len(zips), 1, [p.name for p in Path(self.tmp).iterdir()])
+        tag = zips[0].stem.rsplit("-", 1)[-1]
+        self.assertIn(f"[package] {tag} game-only ZIP", self.log)
 
     def test_archive_has_single_top_level_dir_with_engine_and_game(self):
         zips = list(Path(self.tmp).glob("*.zip"))

@@ -11,6 +11,7 @@ local Operation = require("kag.operation")
 local TextScene = require("kag.text_scene")
 local TextLayout = require("kag.text_layout")
 local FontState = require("kag.font_state")
+local TextCommands = {}
 
 -- NVL mode (Ren'Py parity): full-screen accumulated text block. Text
 -- lines append below the previous one instead of replacing the message
@@ -177,6 +178,19 @@ local function _drawMessage(ctx, entry, yOverride)
     local msgY = yOverride or opts.msgY or 0
     local color = opts.color
     local lineHeight = opts.lineHeight
+    local theme = not nvl and ctx.ui_theme and require("kag.ui_theme").current(ctx)
+    local size,width = opts.font_size or lineHeight,opts.maxWidth
+    if theme then
+        local body,dialog = theme.nodes.body,theme.nodes.dialog
+        msgX,msgY,color,lineHeight = body.x,body.y,theme.text,theme.line
+        size,width = theme.font,body.w
+        if ctx._theme_dialog ~= theme then
+            local rgb = theme.panel
+            TextCommands.textbox(ctx,{x=dialog.x,y=dialog.y,w=dialog.w,h=dialog.h,
+                color=table.concat({rgb.r,rgb.g,rgb.b},","),opacity=ctx.ui_theme.opacity,visible=true})
+            ctx._theme_dialog = theme
+        end
+    end
     -- Index of the first draw this call will append: every draw below is
     -- marked as a page-source draw so a language hot-switch redraw can
     -- drop exactly the old page and replay it (foreign draws like [ruby]
@@ -185,7 +199,7 @@ local function _drawMessage(ctx, entry, yOverride)
 
     -- Localization pipeline (same as the handlers): per-line translation
     -- then {key} token expansion, before markup parsing.
-    local message = require("i18n").localize(entry.src, entry.scene)
+    local message = require("i18n").localize(entry.src, entry.scene, entry.line_id)
     local spans, plain = nil, message
     if message:find("{", 1, true) then
         local parsed = TextLayout.parse_markup(message)
@@ -238,12 +252,18 @@ local function _drawMessage(ctx, entry, yOverride)
         else
             local style = ctx.textbox_style
             local nameY = 540
-            if style and style.dock_bottom and style.visible then
+            if not style or not style.visible then
+                -- Plain dialogue follows the viewport. Preserve the legacy
+                -- coordinates of custom fixed-position textboxes.
+                nameY = math.max(0, msgY - lineHeight - DOCKED_NAME_GAP)
+            elseif style.dock_bottom then
                 local box = require("layers").get("_textbox")
                 nameY = math.max(box and box.y or 0, msgY - lineHeight - DOCKED_NAME_GAP)
             end
+            local anchor = theme and theme.nodes.speaker
             TextScene.add_text(
-                ctx, "[" .. speaker .. "]", opts.nameX or 540, nameY, color,
+                ctx, "[" .. speaker .. "]", anchor and anchor.x or opts.nameX or 540,
+                anchor and anchor.y or nameY, theme and theme.accent or color,
                 nil, 1, false, false, true)
         end
     end
@@ -253,18 +273,18 @@ local function _drawMessage(ctx, entry, yOverride)
             msgY = TextScene.add_wrapped_spans(ctx, spans, {
                 x = msgX,
                 y = msgY,
-                max_width = opts.maxWidth,
+                max_width = width,
                 line_height = lineHeight,
-                font_size = opts.font_size or lineHeight,
+                font_size = size,
                 color = color,
             })
         else
             msgY = TextScene.add_wrapped(ctx, message, {
                 x = msgX,
                 y = msgY,
-                max_width = opts.maxWidth,
+                max_width = width,
                 line_height = lineHeight,
-                font_size = opts.font_size or lineHeight,
+                font_size = size,
                 color = color,
             })
         end
@@ -274,6 +294,13 @@ local function _drawMessage(ctx, entry, yOverride)
     local st = TextScene.get_state(ctx)
     for i = firstIdx, #st.draws do
         st.draws[i]._page_src = true
+        if theme then
+            st.draws[i].scale = (st.draws[i].scale or 1) * theme.font / math.max(1,opts.font_size or 24)
+        end
+    end
+    if theme then
+        local body=theme.nodes.body
+        ctx.ui_overflow = msgY>body.y+body.h and {id="body",token=ctx._executing_index} or nil
     end
     return msgY, plain
 end
@@ -287,13 +314,33 @@ local function _renderChoices(ctx, buttons)
     TextScene.remove_group(ctx, "choices")
     local startY = 450
     local lineHeight = resolve_line_height(ctx)
+    if ctx.ui_theme then
+        local ui = require("kag.ui_theme")
+        local layout = ui.current(ctx)
+        local rows = ui.choice_rows(layout,buttons)
+        ctx._choiceFocus = math.min(#buttons,ctx._choiceFocus or 1)
+        ctx.ui_overflow = nil
+        for idx,choice in ipairs(buttons) do
+            local row = rows[idx]
+            choice.x,choice.y,choice.w,choice.h,choice.index = row.x,row.y,row.w,row.h,idx
+            local top = row.y + math.floor((row.h-#row.lines*row.line)/2)
+            local selected = idx==ctx._choiceFocus
+            for line,text in ipairs(row.lines) do
+                TextScene.add_text(ctx,text.text,row.x+8,top+(line-1)*row.line,
+                    selected and layout.accent or layout.text,"choices",row.font/lineHeight,selected,false,true)
+            end
+            if row.overflow then ctx.ui_overflow={id="button",token=ctx._executing_index,index=idx} end
+        end
+        return
+    end
     for idx, choice in ipairs(buttons) do
         local y = startY + (idx - 1) * (lineHeight + 8)
+        local selected = ctx._choiceFocus == idx
         -- Choice hit regions go live together. The preceding line's
         -- typewriter counter must never hide a selectable row.
         TextScene.add_text(
             ctx, idx .. ". " .. choice.text, 32, y,
-            { r = 255, g = 255, b = 0, a = 255 }, "choices", 1, false, false, true)
+            { r = 255, g = 255, b = selected and 255 or 0, a = 255 }, "choices", 1, selected, false, true)
         -- Store button region for hit testing
         choice.y = y
         choice.h = lineHeight
@@ -301,7 +348,6 @@ local function _renderChoices(ctx, buttons)
     end
 end
 
-local TextCommands = {}
 local input_layer_serial = 0
 
 -- =============================================================================
@@ -313,15 +359,20 @@ local input_layer_serial = 0
 local schema = require("kag.schema")
 schema.define("ch", {
     _meta = { category = "text", blocking = true, desc = "KAG3-compatible ch command" },
+    line_id = { type = "string", desc = "Stable localization identifier for this line" },
     name   = { type = "string", default = "", aliases = {"character"} },
     text   = { type = "string", default = "", interpolate = true, aliases = {"message"} },
     voice  = { type = "string", default = "", aliases = {"voicefile"} },
+    voice_zh = {type="string", desc="Chinese voice override"},
+    voice_en = {type="string", desc="English voice override"},
+    voice_ja = {type="string", desc="Japanese voice override"},
     sprite = { type = "string" },  -- no default: "" is truthy and would shadow storage/file
     max_width = { type = "number", default = 0, min = 0, max = 4096 },
     chars_per_line = { type = "number", default = 0, min = 0, max = 512 },
 })
 schema.define("text", {
     _meta = { category = "text", blocking = false, desc = "KAG3-compatible text command" },
+    line_id = { type = "string", desc = "Stable localization identifier for this line" },
     text = { type = "string", default = "", interpolate = true, aliases = {"message","content"} },
     fade_time = { type = "number", default = 0, min = 0, max = 30000 },
     fade = { type = "number", default = 0, min = 0, max = 30000 },
@@ -367,7 +418,7 @@ schema.define("s", {
     ms = { type = "number", default = 250, min = 0, max = 60000 },
 })
 
-function TextCommands.push_backlog(ctx, speaker, text, voiceFile, src)
+function TextCommands.push_backlog(ctx, speaker, text, voiceFile, src, line_id)
     ctx.backlog = ctx.backlog or {}
     local entry = {
         name        = speaker or "",
@@ -380,6 +431,7 @@ function TextCommands.push_backlog(ctx, speaker, text, voiceFile, src)
         -- Pre-localize message: the language hot-switch redraw re-localizes
         -- the backlog from this source (entries without src keep their text).
         src         = src,
+        line_id     = line_id,
     }
     table.insert(ctx.backlog, entry)
 
@@ -430,8 +482,14 @@ function TextCommands.textbox(ctx, params)
         fit_docked_box(bg, width, height, params.h)
     else
         bg.x, bg.y = params.x, params.y
+        if bg.rt and (bg.w~=params.w or bg.h~=params.h) and layers.resize_layer then
+            layers.resize_layer(bg,params.w,params.h)
+        end
         bg.w, bg.h = params.w, params.h
     end
+    -- Restored nodes use tex on native hosts. Their previous image remains
+    -- owned by the restore handle set until session teardown.
+    bg.tex=nil
     -- color "r,g,b" -> solid texture (backend.create_solid_texture)
     local r, g, b = params.color:match("(%d+),%s*(%d+),%s*(%d+)")
     if r then
@@ -662,7 +720,7 @@ function TextCommands.ch(ctx, params)
     -- then {key} token expansion — applied BEFORE markup parsing so the
     -- translated string may itself carry {color}/{size}/{b}/{i} markup.
     if #message > 0 then
-        message = require("i18n").localize(message, ctx.current_scene)
+        message = require("i18n").localize(message, ctx.current_scene, params.line_id)
     end
 
     local nvl = ctx.nvl_mode == true
@@ -694,11 +752,14 @@ function TextCommands.ch(ctx, params)
     ctx.characters = ctx.characters or {}
     if #speaker > 0 then
         if not ctx.characters[speaker] then
-            ctx.characters[speaker] = { pos = pos }
+            -- The portrait defaults to center, but its unpositioned caption
+            -- follows the dialogue. A later explicit center must persist.
+            ctx.characters[speaker] = { pos = pos, auto_name = not params.pos or nil }
         else
             -- Inherit stored position unless explicitly overridden
             if params.pos then
                 ctx.characters[speaker].pos = pos
+                ctx.characters[speaker].auto_name = nil
             else
                 pos = ctx.characters[speaker].pos or "center"
             end
@@ -722,7 +783,9 @@ function TextCommands.ch(ctx, params)
     -- Accessibility: with cc_mode enabled the CURRENT line becomes the
     -- closed-caption text (drawn at a fixed bottom position by
     -- kag_runner.render) while a voice line is on screen.
-    local voiceFile = params.voice or params.voicefile or ""
+    local locale = require("i18n").current
+    local override = (locale=="zh" or locale=="en" or locale=="ja") and params["voice_"..locale]
+    local voiceFile = (type(override)=="string" and override~="" and override) or params.voice or params.voicefile or ""
     if #voiceFile > 0 then
         -- Closed captions: with cc_mode enabled the voiced line becomes
         -- the standing caption until the next voiced (or voiceless) line.
@@ -735,6 +798,7 @@ function TextCommands.ch(ctx, params)
                 speaker = speaker, text = plain,
                 -- Pre-localize source for the hot-switch redraw.
                 src = src_message,
+                line_id = params.line_id,
                 scene = ctx.current_scene or ctx.currentScene or "",
             }
         end
@@ -783,7 +847,7 @@ function TextCommands.ch(ctx, params)
     end
 
     -- Store in backlog (src = pre-localize message for hot-switch redraw)
-    TextCommands.push_backlog(ctx, speaker, plain, voiceFile, src_message)
+    TextCommands.push_backlog(ctx, speaker, plain, voiceFile, src_message, params.line_id)
 
     -- Set up message layer if needed
     local msgNode = layers.get("message")
@@ -831,8 +895,11 @@ function TextCommands.ch(ctx, params)
         nameX = vw - 248
         msgX  = vw - 496    -- right-side text starts earlier for readability
     else  -- center (default)
-        nameX = math.floor(vw / 2) - 100   -- speaker name centered
         msgX  = 48     -- dialogue text left-aligned (standard galgame convention)
+        local style = ctx.textbox_style
+        local automatic = ctx.characters[speaker] and ctx.characters[speaker].auto_name
+            and (not style or not style.visible or style.dock_bottom)
+        nameX = automatic and msgX or math.floor(vw / 2) - 100
     end
 
     local color = resolve_color(ctx, params)
@@ -856,6 +923,7 @@ function TextCommands.ch(ctx, params)
     local entry = {
         kind = "ch",
         src = src_message,
+        line_id = params.line_id,
         scene = ctx.current_scene or ctx.currentScene or "",
         speaker = speaker,
         opts = {
@@ -894,7 +962,7 @@ function TextCommands.text(ctx, params)
 
     -- Localization pipeline (same as [ch]): per-line translation first,
     -- then {key} token expansion, before markup parsing.
-    message = require("i18n").localize(message, ctx.current_scene)
+    message = require("i18n").localize(message, ctx.current_scene, params.line_id)
 
     -- Neo-Genesis inline markup (see [ch]): spans for drawing, plain for
     -- backlog / reveal.
@@ -904,7 +972,7 @@ function TextCommands.text(ctx, params)
         spans, plain = parsed.spans, parsed.plain
     end
 
-    TextCommands.push_backlog(ctx, "", plain, src_message)
+    TextCommands.push_backlog(ctx, "", plain, "", src_message, params.line_id)
 
     local nvl = ctx.nvl_mode == true
     if not nvl then
@@ -933,6 +1001,7 @@ function TextCommands.text(ctx, params)
     local entry = {
         kind = "text",
         src = src_message,
+        line_id = params.line_id,
         scene = ctx.current_scene or ctx.currentScene or "",
         speaker = "",
         opts = {
@@ -1414,6 +1483,7 @@ Future enhancement: extract to a standalone ChoiceController Lua class if comple
 -- lacked schema contracts).
 schema.define("button", {
     _meta = { category = "text", blocking = false, desc = "register a choice button label ([endbutton] draws it)" },
+    line_id = { type = "string", desc = "Stable localization identifier for this option" },
     text = { type = "string", default = "", interpolate = true, aliases = {"caption"} },
     caption = { type = "string" },
     target = { type = "string" },
@@ -1447,7 +1517,7 @@ function TextCommands.button(ctx, params)
     -- and hit-testing use the localized label. [sel] (KAG3 alias) shares
     -- this handler.
     if #text > 0 then
-        text = require("i18n").localize(text, ctx.current_scene)
+        text = require("i18n").localize(text, ctx.current_scene, params.line_id)
     end
     -- bare [button *route_a text="..."] -> params[1] as target
     -- (consistency with jump/call/link -- audit)
@@ -1466,6 +1536,7 @@ function TextCommands.button(ctx, params)
         text = text, target = target or "", cond = params.cond,
         -- Pre-localize label source for the hot-switch redraw.
         src = src_text,
+        line_id = params.line_id,
         scene = ctx.current_scene or ctx.currentScene or "",
         x = params.x,
     })
@@ -1521,6 +1592,7 @@ function TextCommands.endbutton(ctx, params)
             _G._KAG_onClick = oldClick
         end
         ctx._choiceMode = false
+        ctx._choiceFocus,ctx._themeChoiceInput = nil,nil
         ctx.waiting_input = false
         ctx._choiceButtons = nil
         ctx._choiceButtonsActive = nil
@@ -1531,6 +1603,8 @@ function TextCommands.endbutton(ctx, params)
 
     -- Store choice draws in the persistent text scene (shared render
     -- path with the language hot-switch redraw).
+    local keyboard = ctx.ui_theme or (rawget(_G,"CAESURA_STORY_PATH") and not package.loaded.studio_preview_layers)
+    if keyboard then ctx._choiceFocus = 1 end
     _renderChoices(ctx, ctx._choiceButtons)
 
     -- Install click handler for choice mode
@@ -1539,14 +1613,39 @@ function TextCommands.endbutton(ctx, params)
     ctx._choiceMode = true
     ctx.waiting_input = true
 
+    local function choose(choice)
+        ctx._selectedChoice = choice
+        ctx._choiceMode = false
+        ctx._choiceButtonsActive = nil
+        ctx.waiting_input = false
+        if _G._KAG_onClick == clickHandler then _G._KAG_onClick = oldClick end
+    end
+    if keyboard then
+        ctx._themeChoiceInput = function()
+            if cleaned or operation.token.cancelled or not ctx._choiceMode then return end
+            local active = ctx._choiceButtonsActive
+            if _G._GAME_KEY_DOWN or _G._GAME_KEY_UP then
+                local change = _G._GAME_KEY_DOWN and 1 or -1
+                _G._GAME_KEY_DOWN,_G._GAME_KEY_UP = false,false
+                ctx._choiceFocus = (ctx._choiceFocus - 1 + change) % #active + 1
+                _renderChoices(ctx,active)
+            elseif _G._GAME_KEY_ENTER then
+                _G._GAME_KEY_ENTER = false
+                choose(active[ctx._choiceFocus])
+            end
+        end
+    end
+
     -- Override the global click callback for choice detection. The engine
     -- dispatches clicks with no arguments (coalesced); read the mouse
     -- position from the per-frame globals instead.
     clickHandler = function()
-        if cleaned or operation.token.cancelled or ctx._session_active == false
+        if cleaned or operation.token.cancelled or ctx._session_active == false or ctx._system_co
             or not ctx._choiceMode then
             return
         end
+        if ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH")
+            and require("kag.player_menu").shortcut(ctx,true) then return end
         local x, y = _G._GAME_MOUSE_X, _G._GAME_MOUSE_Y
         -- Hit-test against button regions
         local buttons = ctx._choiceButtonsActive
@@ -1554,16 +1653,13 @@ function TextCommands.endbutton(ctx, params)
         local vw, _ = require("viewport").wh()
         for index, choice in ipairs(buttons) do
             local next_choice = buttons[index + 1]
-            if y >= (choice.y - 6) and y <= (choice.y + choice.h + 10)
+            if ctx.ui_theme then
+                if type(x)=="number" and type(y)=="number" and x>=choice.x and x<choice.x+choice.w
+                    and y>=choice.y and y<choice.y+choice.h then choose(choice); return end
+            elseif y >= (choice.y - 6) and y <= (choice.y + choice.h + 10)
                and (not next_choice or y < next_choice.y)
                and x >= 0 and x <= (vw or 1920) then
-                ctx._selectedChoice = choice
-                ctx._choiceMode = false
-                ctx._choiceButtonsActive = nil
-                ctx.waiting_input = false
-                if _G._KAG_onClick == clickHandler then
-                    _G._KAG_onClick = oldClick
-                end
+                choose(choice)
                 return
             end
         end
@@ -1646,7 +1742,7 @@ function TextCommands.relocalize_backlog(ctx)
     for _, entry in ipairs(bl) do
         if type(entry.src) == "string" and #entry.src > 0 then
             entry.text = i18nMod.localize(
-                entry.src, entry.scene or ctx.current_scene)
+                entry.src, entry.scene or ctx.current_scene, entry.line_id)
         end
     end
     return true
@@ -1662,7 +1758,7 @@ function TextCommands._relocalizeChoices(ctx)
         for _, choice in ipairs(staging) do
             if type(choice.src) == "string" and #choice.src > 0 then
                 choice.text = i18nMod.localize(
-                    choice.src, choice.scene or ctx.current_scene)
+                    choice.src, choice.scene or ctx.current_scene, choice.line_id)
             end
         end
     end
@@ -1671,7 +1767,7 @@ function TextCommands._relocalizeChoices(ctx)
         for _, choice in ipairs(active) do
             if type(choice.src) == "string" and #choice.src > 0 then
                 choice.text = i18nMod.localize(
-                    choice.src, choice.scene or ctx.current_scene)
+                    choice.src, choice.scene or ctx.current_scene, choice.line_id)
             end
         end
         _renderChoices(ctx, active)
@@ -1686,7 +1782,7 @@ function TextCommands._relocalizeCC(ctx)
         return
     end
     local localized = require("i18n").localize(
-        cc.src, cc.scene or ctx.current_scene)
+        cc.src, cc.scene or ctx.current_scene, cc.line_id)
     local plain = localized
     if localized:find("{", 1, true) then
         plain = TextLayout.parse_markup(localized).plain
@@ -1694,10 +1790,8 @@ function TextCommands._relocalizeCC(ctx)
     cc.text = plain
 end
 
---- TextCommands.relocalize_page(ctx) — full-page redraw after a
---  language hot-switch. Returns true when anything was re-rendered;
---  safe on bare/degraded contexts (callers wrap in pcall).
-function TextCommands.relocalize_page(ctx)
+-- Rebuild layout from saved page sources without issuing another voice.
+local function redraw_page(ctx)
     if type(ctx) ~= "table" then return false end
     local state = TextScene.get_state(ctx)
     local sources = state.page_src or {}
@@ -1745,7 +1839,29 @@ function TextCommands.relocalize_page(ctx)
             if lastMsgX then ctx.textCursorX = lastMsgX end
         end
     end
+end
 
+function TextCommands.refresh_skin(ctx)
+    local previous=ctx._page_skin_change
+    if not previous then return end
+    ctx._page_skin_change=nil
+    -- Only remove a box generated by the previous skin. An authored
+    -- classic [textbox] must keep its own layout and background.
+    if type(previous)=="string" and not ctx.ui_theme and ctx.textbox_style then
+        local rgb=require("kag.ui_theme").rgb(previous)
+        if ctx.textbox_style.color==table.concat({rgb.r,rgb.g,rgb.b},",") then
+            local layers=require("layers")
+            local box=layers.get("_textbox")
+            if box then layers.remove_layer(box) end
+            ctx.textbox_style=nil
+        end
+    end
+    redraw_page(ctx)
+end
+
+function TextCommands.relocalize_page(ctx)
+    if type(ctx) ~= "table" then return false end
+    redraw_page(ctx)
     TextCommands.relocalize_backlog(ctx)
     TextCommands._relocalizeChoices(ctx)
     TextCommands._relocalizeCC(ctx)

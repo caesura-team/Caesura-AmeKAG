@@ -194,10 +194,16 @@ class _WindowsJob:
 
 
 def _windows_launch_target(argv: list[str]) -> int:
-    # A single byte fits in the pipe even before Python startup finishes.
-    # The parent sends it only AFTER placing this launcher in its job. The
-    # real command inherits that job and can never start in the assign gap.
-    if sys.stdin.buffer.read(1) != b"G":
+    import ctypes
+    # The parent releases us only after job assignment. CREATE_NO_WINDOW
+    # gives this launcher its own console, with the system default code page.
+    # Retain the caller's compiler output encoding without changing its console.
+    handshake = sys.stdin.buffer.read(5)
+    if len(handshake) != 5 or handshake[:1] != b"G":
+        return 125
+    codepage = int.from_bytes(handshake[1:], "little")
+    if codepage and not ctypes.windll.kernel32.SetConsoleOutputCP(codepage):
+        print("Unable to preserve compiler output encoding in the validation console.", file=sys.stderr)
         return 125
     process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, shell=False)
     return process.wait()
@@ -259,7 +265,9 @@ def run_owned_command(argv: Sequence[str], cwd: str | Path, stdout: BinaryIO,
                 shell=False, creationflags=subprocess.CREATE_NO_WINDOW, env=env,
             )
             job.assign(process)
-            process.stdin.write(b"G")
+            import ctypes
+            codepage = ctypes.windll.kernel32.GetConsoleOutputCP()
+            process.stdin.write(b"G" + codepage.to_bytes(4, "little"))
             process.stdin.close()
         else:
             process = subprocess.Popen(

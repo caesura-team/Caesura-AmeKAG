@@ -82,6 +82,26 @@ class FinderBundleTests(unittest.TestCase):
             finder.assemble(ordinary, BUILD)
         self.assertEqual(inspect_inventory(ordinary), before)
 
+    def test_android_export_sources_survive_the_finder_toolkit_round_trip(self):
+        from studio_mobile_project import SDL_JAVA
+        java = Path("android/app/src/main/java/org/libsdl/app")
+        for name in SDL_JAVA:
+            put(self.stage, java / name, name.encode())
+        before = inspect_inventory(self.stage)
+        self.build()
+        kit = self.base / "kit"
+        finder.project_toolkit(self.app, kit, BUILD)
+        self.assertEqual(inspect_inventory(kit)["sha256"], before["sha256"])
+        put(self.resources, "android/unrelated.dylib")
+        with self.assertRaisesRegex(ValueError, "Android"):
+            finder.project_toolkit(self.app, self.base / "extra", BUILD)
+
+    def test_incomplete_android_export_payload_is_not_published(self):
+        put(self.stage, "android/app/src/main/java/org/libsdl/app/SDLActivity.java")
+        with self.assertRaisesRegex(ValueError, "Android"):
+            self.build()
+        self.assertFalse(self.app.exists())
+
     def test_preflight_keeps_broken_installation_intact(self):
         (self.stage / "scripts/kag/init.lua").unlink()
         before = inspect_inventory(self.stage)

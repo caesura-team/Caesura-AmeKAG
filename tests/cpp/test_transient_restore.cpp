@@ -110,6 +110,7 @@ public:
     int getBackbufferHeight() const override { return 720; }
     void resize(int, int) override {}
     void blitTexture(uint16_t, uint32_t, float, float, float, float, uint8_t) override {}
+    bool queueLayerQuad(uint16_t, RenderTextureHandle, const RenderLayerQuad&) override { return false; }
     void stretchBlt(uint16_t, uint32_t, float, float, float, float,
                     uint32_t, float, float, float, float, int) override {}
     void affineBlt(uint16_t, uint32_t, float, float, float, float,

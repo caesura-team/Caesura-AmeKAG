@@ -1,4 +1,5 @@
 import type * as Monaco from 'monaco-editor'
+import type { Semantics } from '../../../professional/semantic-index.mjs'
 import { request, type StudioDiagnostic, type StudioResult } from '../bridge'
 
 type Model = Monaco.editor.ITextModel
@@ -15,10 +16,11 @@ type Span = { startColumn: number; endColumn: number }
 type Item = { label: string; kind: number; detail?: string; insertText?: string }
 
 export type LanguageInput = { path: string; text: string } & (
-  | { method: 'completion' | 'index' | 'diagnostics' }
+  | { method: 'completion' | 'index' | 'diagnostics' | 'semantics' }
   | { method: 'hover'; column: number }
 )
 export type LanguageResult =
+  | { method: 'semantics'; data: Semantics }
   | ({ method: 'completion'; items: Item[] } & Span)
   | { method: 'hover'; hover?: { title: string; text: string } & Span }
   | { method: 'index'; locations: Location[] }
@@ -43,6 +45,7 @@ export function registerStudioLanguage(
   onIssues?: (issues: StudioDiagnostic[]) => void,
   navigate?: (path: string, line: number, column: number) => void,
   documents?: () => readonly string[],
+  allowLocalRename?: (path:string,line:number,column:number) => boolean,
 ): Monaco.IDisposable {
   const invoke = bridge.languageQuery
   if (!invoke) return { dispose() {} }
@@ -239,6 +242,10 @@ export function registerStudioLanguage(
       },
       async provideRenameEdits(model, position, replacement, token) {
         const version = model.getVersionId()
+        const path = pathOf(model)
+        if (path && allowLocalRename && !allowLocalRename(path,position.lineNumber,position.column)) {
+          return { edits:[],rejectReason:'请在工程导航中选择标签，预览所有章节的引用后再改名。' }
+        }
         const name = replacement.replace(/^\*/, '')
         if (!/^[A-Za-z_]\w*$/.test(name)) return { edits: [], rejectReason: '场景名需以字母或下划线开头，只能包含字母、数字和下划线。' }
         const entry = await lookup(model, position, token)

@@ -15,6 +15,7 @@
 
 [font face="default" size=22]
 [pt speed=40]
+[textbox dock_bottom=true h=210 color="20,24,32" opacity=220 visible=true]
 
 ; =============================================================================
 ;  Scene 1 — Entrance + a branch to pick what to see

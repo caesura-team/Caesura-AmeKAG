@@ -8,9 +8,12 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <memory>
+#include <new>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -26,6 +29,12 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+#if defined(__APPLE__)
+#include <stdio.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -40,6 +49,7 @@ constexpr std::size_t MaxAssetChunkBytes = 256 * 1024;
 constexpr std::array AssetKinds = {"bg", "fg", "bgm", "se", "voice"};
 constexpr std::size_t MaxRelativePathBytes = 4096;
 constexpr std::size_t MaxWorkspaceDepth = 64;
+constexpr auto TextTransactionMarker = ".caesura-studio-transaction";
 
 struct Failure : std::runtime_error {
     Failure(const char* value, const char* message) : std::runtime_error(message), code(value) {}
@@ -74,8 +84,15 @@ bool isDocument(const fs::path& path) {
     return extension == ".ks" || extension == ".lua";
 }
 
+bool isTransactionComponent(std::string_view component) {
+    if (!component.starts_with('.')) return false;
+    const auto lower = asciiLower(component);
+    return lower == TextTransactionMarker || lower.starts_with(".caesura-studio-tx-");
+}
+
 bool isPortableComponent(std::string_view component) {
-    if (component.empty() || component.back() == '.' || component.back() == ' ') return false;
+    if (component.empty() || component.back() == '.' || component.back() == ' ' ||
+        isTransactionComponent(component)) return false;
     for (const unsigned char ch : component) {
         if (ch < 32 || std::string_view("\\:\"?*<>|").find(ch) != std::string_view::npos) {
             return false;
@@ -181,7 +198,42 @@ DWORD attributes(const Handle& handle) {
     if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) badPath();
     return info.dwFileAttributes;
 }
+
+void rejectTransactionAlias(const fs::path& path) {
+    // A short Windows spelling such as CAESUR~1.KS may alias a recovery
+    // file whose long name was excluded from the visible inventory.
+    if (path.filename().native().find(L'~') == std::wstring::npos) return;
+    WIN32_FIND_DATAW data{};
+    const auto search = FindFirstFileW(path.c_str(), &data);
+    if (search == INVALID_HANDLE_VALUE) openFailed();
+    FindClose(search);
+    if (isTransactionComponent(utf8(fs::path(data.cFileName)))) badPath();
+}
 #endif
+
+struct FileKey {
+    std::uint64_t device, object;
+    bool operator==(const FileKey&) const = default;
+};
+
+FileKey fileKey(NativeHandle handle, bool singleLink = false) {
+#if defined(_WIN32)
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(handle, &info)) openFailed();
+    if (singleLink && info.nNumberOfLinks != 1) badPath();
+    return {info.dwVolumeSerialNumber,
+            (static_cast<std::uint64_t>(info.nFileIndexHigh) << 32) | info.nFileIndexLow};
+#else
+    struct stat info{};
+    if (::fstat(handle, &info) != 0) openFailed();
+    if (singleLink && info.st_nlink != 1) badPath();
+    return {static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
+#endif
+}
+
+[[noreturn]] void assetChanged() {
+    throw Failure("ASSET_CHANGED", "The selected or existing asset changed. Review the conflict again.");
+}
 
 // Pin the workspace root and each directory used in a write. Windows handles
 // deny rename/delete while held. POSIX opens every child relative to a parent
@@ -271,20 +323,25 @@ public:
 
     Handle openFile(const fs::path& leaf, bool sharedWrite = true) const {
 #if defined(_WIN32)
-        const auto path = m_path / leaf;
-        const auto sharing = FILE_SHARE_READ | (sharedWrite ? FILE_SHARE_WRITE : 0);
-        Handle file(CreateFileW(path.c_str(), GENERIC_READ, sharing,
-                                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-        if (!file) openFailed();
-        if ((attributes(file) & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
-            GetFileType(file.get()) != FILE_TYPE_DISK) badPath();
+        return openWindowsFile(leaf, GENERIC_READ, FILE_SHARE_READ | (sharedWrite ? FILE_SHARE_WRITE : 0));
 #else
         static_cast<void>(sharedWrite);
         Handle file(::openat(descriptor(), leaf.c_str(),
                              O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
         if (!file) openFailed();
-#endif
         return file;
+#endif
+    }
+
+    Handle openForReplace(const fs::path& leaf) const {
+#if defined(_WIN32)
+        // Readers denying delete can outlive the revision read but release
+        // just before MoveFileEx. Wait for them first, then keep writers and
+        // renames out while validating the exact handle we acquired.
+        return openWindowsFile(leaf, GENERIC_READ | DELETE, FILE_SHARE_READ);
+#else
+        return openFile(leaf);
+#endif
     }
 
     Handle createTemporary(const fs::path& leaf) const {
@@ -297,19 +354,137 @@ public:
 #endif
     }
 
-    ReplaceResult replace(const fs::path& staged, const fs::path& destination) const {
+    FileKey identity() const {
+#if defined(_WIN32)
+        return fileKey(m_handles.back().get());
+#else
+        return fileKey(descriptor());
+#endif
+    }
+
+    bool occupied(const fs::path& leaf) const {
+#if defined(_WIN32)
+        if (GetFileAttributesW((m_path / leaf).c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+        if (GetLastError() == ERROR_FILE_NOT_FOUND) return false;
+#else
+        struct stat info{};
+        if (::fstatat(descriptor(), leaf.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0) return true;
+        if (errno == ENOENT) return false;
+#endif
+        openFailed();
+    }
+
+    bool owns(const fs::path& leaf, FileKey key) const noexcept {
+        try {
+            const auto file = openFile(leaf);
+            return fileKey(file.get()) == key;
+        } catch (...) {
+            return false;
+        }
+    }
+
+    // Publish exactly the bytes just reviewed. Windows lets a handle deny
+    // edits and moves throughout the last read and the no-replace rename.
+    template <class Check>
+    bool publishAsset(const fs::path& staged, const fs::path& destination, Check check) const {
+#if defined(_WIN32)
+        const auto temporary = m_path / staged;
+        Handle file(CreateFileW(temporary.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr,
+                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!file) openFailed();
+        if ((attributes(file) & FILE_ATTRIBUTE_DIRECTORY) != 0 || GetFileType(file.get()) != FILE_TYPE_DISK) {
+            badPath();
+        }
+        check(file);
+        const auto target = m_path / destination;
+        const auto& name = target.native();
+        const auto length = name.size() * sizeof(wchar_t);
+        const auto size = sizeof(FILE_RENAME_INFO) + length;
+        auto storage = std::make_unique<std::byte[]>(size);
+        auto* rename = new (storage.get()) FILE_RENAME_INFO{};
+        rename->ReplaceIfExists = FALSE;
+        rename->FileNameLength = static_cast<DWORD>(length);
+        std::copy(name.begin(), name.end(), rename->FileName);
+        if (SetFileInformationByHandle(file.get(), FileRenameInfo, rename, static_cast<DWORD>(size))) return true;
+        const auto error = GetLastError();
+        if (error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS || occupied(destination)) return false;
+        throw Failure("WRITE_FAILED", "The new asset could not be published.");
+#else
+        const auto file = openFile(staged, false);
+        check(file);
+        if (!publishNew(staged, destination)) return false;
+        if (!owns(destination, fileKey(file.get()))) assetChanged();
+        return true;
+#endif
+    }
+
+    // An ordinary overwrite can destroy an edit arriving between the last
+    // revision check and publication. Exchange the names, then inspect the
+    // displaced file before releasing it. The caller also checks the bytes.
+    template <class Matches>
+    void replaceAsset(const fs::path& staged, const fs::path& destination,
+                      [[maybe_unused]] const fs::path& backupName, Matches matches) const {
+#if defined(_WIN32)
+        const auto backup = m_path / backupName;
+        if (!CreateDirectoryW(backup.c_str(), nullptr)) {
+            throw Failure("WRITE_FAILED", "An exclusive asset backup could not be created.");
+        }
+        struct EmptyDirectory {
+            const fs::path& path;
+            ~EmptyDirectory() { RemoveDirectoryW(path.c_str()); }
+        } cleanup{backup};
+        const Directory pinned(*this, backupName);
+        const auto previous = backupName / "original";
+        const auto exchange = [&](const fs::path& replacement, const fs::path& displaced) {
+            if (occupied(displaced)) return false;
+            if (ReplaceFileW((m_path / destination).c_str(), (m_path / replacement).c_str(),
+                             (m_path / displaced).c_str(), 0, nullptr, nullptr)) return true;
+            // ReplaceFile can fail after moving the old file. Never overwrite
+            // a new occupant while attempting to put it back.
+            if (!occupied(destination) && occupied(displaced)) publishNew(displaced, destination);
+            return false;
+        };
+#else
+        const auto& previous = staged;
+        const auto exchange = [&]([[maybe_unused]] const fs::path& replacement, const fs::path&) {
+#if defined(__linux__) && defined(SYS_renameat2)
+            return ::syscall(SYS_renameat2, descriptor(), replacement.c_str(),
+                             descriptor(), destination.c_str(), 2u /* RENAME_EXCHANGE */) == 0;
+#elif defined(__APPLE__) && defined(RENAME_SWAP)
+            return ::renameatx_np(descriptor(), replacement.c_str(), descriptor(),
+                                  destination.c_str(), RENAME_SWAP) == 0;
+#else
+            return false;
+#endif
+        };
+#endif
+        if (!exchange(staged, previous)) {
+            throw Failure("WRITE_FAILED", "Safe asset replacement failed. Check permissions and recovery files.");
+        }
+        if (matches(destination, true)) {
+            if (matches(previous, false)) {
+                remove(previous);
+                return;
+            }
+            if (matches(destination, true) && exchange(previous, staged)) assetChanged();
+        }
+        // The destination is no longer our upload, or rollback could not
+        // complete. Keep the displaced bytes for manual recovery.
+        throw Failure("WRITE_FAILED", "Keep the .caesura-studio- recovery files and check the destination.");
+    }
+
+    ReplaceResult replace(const fs::path& staged, const fs::path& destination, Handle& checked) const {
 #if defined(_WIN32)
         const auto source = m_path / staged;
         const auto target = m_path / destination;
+        // MoveFileEx requires that even our own destination handle be closed.
+        if (!checked.close()) return ReplaceResult::Failed;
         if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             return ReplaceResult::Published;
         }
-        const DWORD error = GetLastError();
-        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED) {
-            return ReplaceResult::Busy;
-        }
-        return ReplaceResult::Failed;
+        return replacementBusy(GetLastError()) ? ReplaceResult::Busy : ReplaceResult::Failed;
 #else
+        static_cast<void>(checked);
         const auto parent = descriptor();
         return ::renameat(parent, staged.c_str(), parent, destination.c_str()) == 0
             ? ReplaceResult::Published : ReplaceResult::Failed;
@@ -362,13 +537,35 @@ public:
 
 private:
 #if defined(_WIN32)
+    static bool replacementBusy(DWORD error) {
+        return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION || error == ERROR_ACCESS_DENIED;
+    }
+
+    Handle openWindowsFile(const fs::path& leaf, DWORD access, DWORD sharing) const {
+        const auto path = m_path / leaf;
+        Handle file(CreateFileW(path.c_str(), access, sharing,
+                                nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+        if (!file) {
+            if ((access & DELETE) && replacementBusy(GetLastError())) return file;
+            openFailed();
+        }
+        if ((attributes(file) & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+            GetFileType(file.get()) != FILE_TYPE_DISK) badPath();
+        rejectTransactionAlias(path);
+        return file;
+    }
+
     void openDirectory(const fs::path& path, bool forCreation = false) {
-        Handle folder(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        // Attribute-only access does not enforce deny-delete sharing on a
+        // Windows directory. Keep the path fixed until publication completes.
+        Handle folder(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE,
                                   nullptr, OPEN_EXISTING,
                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
         if (!folder) openFailed();
         const auto attrs = attributes(folder);
         if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) badPath();
+        rejectTransactionAlias(path);
         if (forCreation) {
             if ((attrs & FILE_ATTRIBUTE_HIDDEN) != 0) badPath();
             // An 8.3 alias may resolve to a hidden or excluded directory.
@@ -493,8 +690,7 @@ struct Document {
     FileInfo info;
 };
 
-Document readFile(const Directory& folder, const fs::path& leaf) {
-    const auto file = folder.openFile(leaf);
+Document readFile(const Handle& file) {
     Document document;
     document.info = fileInfo(file);
     if (document.info.size > MaxDocumentBytes) {
@@ -508,6 +704,10 @@ Document readFile(const Directory& folder, const fs::path& leaf) {
         document.text.append(chunk, bytes);
     }
     return document;
+}
+
+Document readFile(const Directory& folder, const fs::path& leaf) {
+    return readFile(folder.openFile(leaf));
 }
 
 std::string hex(std::span<const uint8_t> bytes) {
@@ -536,7 +736,14 @@ public:
 
     ~StagedFile() {
         m_file.close();
-        if (m_owned) m_folder.remove(m_leaf);
+        // A failed exchange may have left somebody else's original under
+        // the staging name. Never unlink an asset just because of its name.
+        if (m_owned && (!m_asset || m_folder.owns(m_leaf, *m_asset))) m_folder.remove(m_leaf);
+    }
+
+    FileKey trackAsset() {
+        m_asset = fileKey(m_file.get(), true);
+        return *m_asset;
     }
 
     bool append(std::string_view text) {
@@ -575,9 +782,9 @@ public:
         return true;
     }
 
-    ReplaceResult publish(const fs::path& destination) {
+    ReplaceResult publish(const fs::path& destination, Handle& checked) {
         if (!m_owned) return ReplaceResult::Failed;
-        const auto result = m_folder.replace(m_leaf, destination);
+        const auto result = m_folder.replace(m_leaf, destination, checked);
         if (result == ReplaceResult::Published) m_owned = false;
         return result;
     }
@@ -587,6 +794,7 @@ private:
     fs::path m_leaf;
     Handle m_file;
     bool m_owned = true;
+    std::optional<FileKey> m_asset;
 };
 
 bool isUtf8(const std::string& text) {
@@ -632,6 +840,33 @@ void collectDocuments(const Directory& folder, const fs::path& relative, std::si
     });
 }
 
+// Use the sorted, project-confined inventory for both real and proposed
+// workspaces. Never resolve an untrusted manifest path against the host.
+std::string chooseWorkspaceEntry(const std::vector<std::string>& documents,
+                                 const std::optional<std::string>& explicitEntry) {
+    const auto hasDocument = [&documents](const auto& path) {
+        return std::binary_search(documents.begin(), documents.end(), path);
+    };
+    if (explicitEntry) {
+        if (!hasDocument(*explicitEntry)) {
+            throw Failure("INVALID_ENTRY", "caesura.project.json entry must name an existing project script.");
+        }
+        return *explicitEntry;
+    }
+    if (hasDocument("story.ks")) return "story.ks";
+    std::string entry;
+    for (const auto& path : documents) {
+        if (!asciiLower(path).ends_with(".ks")) continue;
+        if (entry.empty() || std::count(path.begin(), path.end(), '/') <
+                             std::count(entry.begin(), entry.end(), '/')) {
+            entry = path;
+        }
+    }
+    if (entry.empty() && hasDocument("entry.lua")) entry = "entry.lua";
+    if (entry.empty() && !documents.empty()) entry = documents.front();
+    return entry;
+}
+
 struct Asset {
     std::string path;
     std::string kind;
@@ -650,6 +885,62 @@ bool isAssetFormat(const fs::path& path, std::string_view kind) {
         return extension == ".png" || extension == ".jpg" || extension == ".jpeg";
     }
     return extension == ".wav" || extension == ".ogg" || extension == ".mp3" || extension == ".flac";
+}
+
+// Same signature boundary as Studio's asset-preview.cjs. Decoding remains
+// the image/audio backend's job.
+bool assetSignature(const fs::path& name, std::string_view bytes) {
+    const auto ext = asciiLower(utf8(name.extension()));
+    if (ext == ".png") return bytes.starts_with("\x89PNG\r\n\x1a\n");
+    if (ext == ".jpg" || ext == ".jpeg") return bytes.starts_with("\xff\xd8\xff");
+    if (ext == ".wav") return bytes.size() >= 12 && bytes.substr(8, 4) == "WAVE" &&
+        (bytes.starts_with("RIFF") || bytes.starts_with("RIFX") || bytes.starts_with("RF64"));
+    if (ext == ".ogg") return bytes.starts_with("OggS");
+    if (ext == ".flac") return bytes.starts_with("fLaC");
+    if (ext == ".mp3") return bytes.starts_with("ID3") || (bytes.size() >= 2 &&
+        static_cast<unsigned char>(bytes[0]) == 0xff && (static_cast<unsigned char>(bytes[1]) & 0xe0) == 0xe0);
+    return false;
+}
+
+struct AssetVersion {
+    FileKey key;
+    FileInfo info;
+    std::string stamp, sha256;
+
+    bool same(const AssetVersion& other) const {
+        return key == other.key && stamp == other.stamp && sha256 == other.sha256;
+    }
+};
+
+AssetVersion inspectAsset(carc::ICryptoEngine& crypto, const Handle& file, const fs::path& name,
+                          StagedFile* copy = nullptr, bool singleLink = true) {
+    const auto stamp = assetFileStamp(file);
+    const auto info = fileInfo(file);
+    const auto key = fileKey(file.get(), singleLink);
+    if (info.size > MaxAssetBytes) throw Failure("TOO_LARGE", "Studio imports are limited to 64 MiB.");
+    // ICryptoEngine hashes a single span. Keep only one bounded file in
+    // memory and release it before checking the other asset or the stage.
+    std::string bytes(static_cast<std::size_t>(info.size), '\0');
+    seekAssetFile(file, 0);
+    std::span<char> pending(bytes);
+    while (!pending.empty()) {
+        const auto count = readSome(file, pending);
+        if (!count) assetChanged();
+        pending = pending.subspan(count);
+    }
+    if (!assetSignature(name, bytes)) {
+        throw Failure("INVALID_ASSET", "The file signature does not match its image or audio format.");
+    }
+    AssetVersion result{key, info, revision(crypto, stamp), revision(crypto, bytes)};
+    if (result.stamp.find_first_not_of('0') == std::string::npos ||
+        result.sha256.find_first_not_of('0') == std::string::npos) {
+        throw Failure("READ_FAILED", "The selected asset could not be hashed.");
+    }
+    if (copy && !copy->append(bytes)) {
+        throw Failure("WRITE_FAILED", "The selected asset could not be staged.");
+    }
+    if (assetFileStamp(file) != stamp) assetChanged();
+    return result;
 }
 
 bool isUnavailablePath(const Failure& error) {
@@ -739,10 +1030,29 @@ private:
         return Json{{"id", id}, {"error", {{"code", code}, {"message", message}}}}.dump();
     }
 
+    // A second window can begin a batch while an ordinary save is staged
+    // or waiting for a reader. Check both at dispatch and before publishing.
+    // Only the host's recovery service may interpret or remove this marker.
+    void requireWritable(const Directory* parent = nullptr, const fs::path& relative = {}) const {
+        if (m_directory.occupied(TextTransactionMarker)) {
+            throw Failure("TEXT_RECOVERY_REQUIRED", "Review the pending multi-file save before writing.");
+        }
+        const Directory current(m_root);
+        if (current.identity() != m_directory.identity() ||
+            (parent && !relative.empty() && Directory(current, relative).identity() != parent->identity())) {
+            throw Failure("PROJECT_CHANGED", "The selected project directory changed. Reopen the project.");
+        }
+    }
+
     Json dispatch(std::string_view method, const Json& params) {
+        if (method == "document.save" || method == "document.create" || method == "assets.import") {
+            requireWritable();
+        }
         if (method == "workspace.info") return info();
         if (method == "assets.list") return assets();
-        if (method == "assets.import") return importAsset(params);
+        if (method == "assets.inspectImport" || method == "assets.inspectSource" || method == "assets.import") {
+            return importAsset(params, method);
+        }
         if (method == "assets.read") return readAsset(params);
         if (method == "document.read" || method == "document.save" || method == "document.create") {
             const auto& path = stringArgument(params, "path");
@@ -759,49 +1069,53 @@ private:
         throw Failure("UNKNOWN_METHOD", "This workspace operation is unavailable.");
     }
 
-    Json info() {
-        std::vector<std::string> documents;
-        std::size_t inventoryBytes = 0;
-        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
-        std::sort(documents.begin(), documents.end());
-        auto name = utf8(m_root.filename());
-        if (name.empty()) name = utf8(m_root);
-        std::string entry;
+    struct Manifest {
+        std::string name;
+        std::optional<std::string> entry;
+        bool present = false;
+        std::string version;
+    };
+
+    Manifest readManifest() const {
+        Manifest result;
+        result.name = utf8(m_root.filename());
+        if (result.name.empty()) result.name = utf8(m_root);
         try {
             const auto manifest = Json::parse(readFile(m_directory, "caesura.project.json").text,
                                               nullptr, false);
             if (!manifest.is_object()) {
                 throw Failure("INVALID_MANIFEST", "caesura.project.json must contain a JSON object.");
             }
-            if (manifest.contains("name") && manifest["name"].is_string()) {
-                name = manifest["name"].get<std::string>();
+            result.present = true;
+            if (manifest.contains("version") && manifest["version"].is_string()) {
+                const auto& version = manifest["version"].get_ref<const std::string&>();
+                if (version.size() <= 128) result.version = version;
             }
-            if (manifest.contains("entry") && manifest["entry"].is_string()) {
-                entry = manifest["entry"].get<std::string>();
+            if (manifest.contains("name") && manifest["name"].is_string()) {
+                result.name = manifest["name"].get<std::string>();
+            }
+            if (manifest.contains("entry")) {
+                if (!manifest["entry"].is_string()) {
+                    throw Failure("INVALID_ENTRY", "caesura.project.json entry must be a script path string.");
+                }
+                result.entry = manifest["entry"].get<std::string>();
             }
         } catch (const Failure& error) {
             if (std::string_view(error.code) != "NOT_FOUND") throw;
         }
-        const auto hasDocument = [&documents](const auto& path) {
-            return std::binary_search(documents.begin(), documents.end(), path);
-        };
-        if (!hasDocument(entry)) {
-            if (hasDocument("story.ks")) {
-                entry = "story.ks";
-            } else {
-                entry.clear();
-                for (const auto& path : documents) {
-                    if (!asciiLower(path).ends_with(".ks")) continue;
-                    if (entry.empty() || std::count(path.begin(), path.end(), '/') <
-                                             std::count(entry.begin(), entry.end(), '/')) {
-                        entry = path;
-                    }
-                }
-                if (entry.empty() && hasDocument("entry.lua")) entry = "entry.lua";
-                if (entry.empty() && !documents.empty()) entry = documents.front();
-            }
-        }
-        return {{"root", utf8(m_root)}, {"name", std::move(name)}, {"entry", std::move(entry)},
+        return result;
+    }
+
+    Json info() {
+        std::vector<std::string> documents;
+        std::size_t inventoryBytes = 0;
+        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+        std::sort(documents.begin(), documents.end());
+        auto manifest = readManifest();
+        auto entry = chooseWorkspaceEntry(documents, manifest.entry);
+        const char* mode = !manifest.present ? "unmanaged" : manifest.entry ? "explicit" : "inferred";
+        return {{"root", utf8(m_root)}, {"name", std::move(manifest.name)}, {"entry", std::move(entry)},
+                {"compatibility", {{"entryMode", mode}, {"version", std::move(manifest.version)}}},
                 {"documents", documents}};
     }
 
@@ -826,7 +1140,8 @@ private:
         return {{"assets", std::move(items)}};
     }
 
-    Json importAsset(const Json& params) const {
+    Json importAsset(const Json& params, std::string_view method) const {
+        const bool inspect = method != "assets.import";
         const auto& kind = stringArgument(params, "kind");
         if (!isAssetKind(kind)) {
             throw Failure("INVALID_ASSET", "Select a supported asset category.");
@@ -846,32 +1161,128 @@ private:
             throw Failure("INVALID_ASSET", "The selected file format does not match the asset category.");
         }
 
-        // The dialog may use a native alias for the containing folder (for
-        // example /var on macOS). The selected file itself is opened no-follow.
-        const Directory outside(fs::canonical(source.parent_path()));
-        const auto file = outside.openFile(leaf);
-        const auto length = fileInfo(file).size;
-        if (length > MaxAssetBytes) throw Failure("TOO_LARGE", "Studio imports are limited to 64 MiB.");
-        if (length == 0) throw Failure("INVALID_ASSET", "The selected asset is empty.");
-
-        const auto assetRoot = m_directory.ensureChild("assets");
-        const auto destination = assetRoot.ensureChild(kind);
-        StagedFile staged(destination, stagingName());
-        char buffer[65536];
-        std::size_t copied = 0;
-        while (const auto count = readSome(file, buffer)) {
-            copied += count;
-            if (copied > MaxAssetBytes) throw Failure("TOO_LARGE", "Studio imports are limited to 64 MiB.");
-            if (!staged.append({buffer, count})) {
-                throw Failure("WRITE_FAILED", "The selected asset could not be staged.");
+        validateNewDocument(leaf);
+        const bool reviewed = params.contains("resolution");
+        const auto action = reviewed ? stringArgument(params, "resolution") : std::string{};
+        const bool replace = action == "replace";
+        const bool copy = action == "copy";
+        if ((reviewed && (inspect || (!replace && !copy && action != "rename"))) ||
+            (copy && (params.contains("existingSha256") || params.contains("existingRevision"))) ||
+            (!reviewed && (params.contains("name") || params.contains("sourceRevision") ||
+                           params.contains("existingRevision") || params.contains("sourceSha256") ||
+                           params.contains("existingSha256")))) {
+            throw Failure("INVALID_REQUEST", "Review the asset conflict before choosing a resolution.");
+        }
+        const auto& output = reviewed ? stringArgument(params, "name") : name;
+        if (output.find('/') != std::string::npos || !isPortableComponent(output)) badPath();
+        const auto target = fromUtf8(output);
+        validateNewDocument(target);
+        if (asciiLower(utf8(target.extension())) != asciiLower(utf8(leaf.extension())) ||
+            (reviewed && (replace != (output == name))) || (copy && asciiLower(output) == asciiLower(name))) {
+            throw Failure("INVALID_ASSET", "Use the original name for replacement or a new name with the same extension.");
+        }
+        const auto category = fs::path("assets") / kind;
+        auto result = Asset{utf8(category / target), kind, output}.json();
+        const auto collision = [] {
+            throw Failure("ASSET_EXISTS", "An asset with this name already exists.");
+        };
+        if (!inspect && !reviewed) {
+            // Keep the original collision contract, even if the incoming
+            // media is invalid. This probe never authorizes an overwrite.
+            try {
+                if (Directory(m_directory, category, true).occupied(leaf)) collision();
+            } catch (const Failure& error) {
+                if (std::string_view(error.code) != "NOT_FOUND") throw;
             }
         }
-        if (copied != length) throw Failure("READ_FAILED", "The selected asset changed while being imported.");
-        if (!staged.finish()) throw Failure("WRITE_FAILED", "The staged asset could not be flushed.");
-        if (!staged.publishNew(leaf)) {
-            throw Failure("ASSET_EXISTS", "An asset with this name already exists.");
+
+        // A dialog may use a native alias for the containing folder (e.g.
+        // /var on macOS). The selected leaf itself is always opened no-follow.
+        const auto sourceFolder = fs::canonical(source.parent_path());
+        for (const auto& component : sourceFolder) {
+            if (isTransactionComponent(utf8(component))) badPath();
         }
-        return Asset{utf8(fs::path("assets") / kind / leaf), kind, name}.json();
+        const Directory outside(sourceFolder);
+        const auto file = outside.openFile(leaf, false);
+        const auto selected = inspectAsset(m_crypto, file, leaf, nullptr, false);
+        if (method == "assets.inspectSource") {
+            result["sourceRevision"] = selected.stamp;
+            result["sourceSha256"] = selected.sha256;
+            return result;
+        }
+        if (copy && (stringArgument(params, "sourceRevision") != selected.stamp ||
+                     stringArgument(params, "sourceSha256") != selected.sha256)) assetChanged();
+        const bool mustExist = inspect || (reviewed && !copy);
+        if (!inspect) requireWritable();
+        const auto assetRoot = mustExist ? Directory(m_directory, "assets", true) : m_directory.ensureChild("assets", true);
+        const auto destination = mustExist ? Directory(assetRoot, kind, true) : assetRoot.ensureChild(kind, true);
+        std::optional<AssetVersion> existing;
+        if (mustExist) {
+            existing = inspectAsset(m_crypto, destination.openFile(leaf, false), leaf);
+            // Case and 8.3 aliases must not silently change the reviewed name.
+            bool exact = false;
+            destination.forEachChild([&](const fs::path& child, bool isDirectory) {
+                if (!isDirectory && child.native() == leaf.native()) exact = true;
+            });
+            if (!exact) badPath();
+            if (inspect) {
+                result["sourceRevision"] = selected.stamp;
+                result["existingRevision"] = existing->stamp;
+                result["sourceSha256"] = selected.sha256;
+                result["existingSha256"] = existing->sha256;
+                return result;
+            }
+            if (stringArgument(params, "sourceRevision") != selected.stamp ||
+                stringArgument(params, "existingRevision") != existing->stamp ||
+                stringArgument(params, "sourceSha256") != selected.sha256 ||
+                stringArgument(params, "existingSha256") != existing->sha256) assetChanged();
+            if (replace && existing->info.readOnly) throw Failure("READ_ONLY", "The asset is read-only.");
+            if (replace && existing->key == selected.key) throw Failure("INVALID_ASSET", "Select a different source.");
+        }
+        if (!replace && destination.occupied(target)) collision();
+        const fs::path scratch = stagingName();
+        requireWritable(&destination, category);
+        StagedFile staged(destination, scratch);
+        const auto stagedKey = staged.trackAsset();
+        if (!selected.same(inspectAsset(m_crypto, file, leaf, &staged, false))) assetChanged();
+        if (!staged.finish(replace ? existing->info.permissions : 0)) {
+            throw Failure("WRITE_FAILED", "The staged asset could not be flushed.");
+        }
+        const auto matches = [&](const fs::path& path, bool uploaded) noexcept {
+            try {
+                const auto actual = inspectAsset(m_crypto, destination.openFile(path, false), leaf);
+                return uploaded ? actual.key == stagedKey && actual.sha256 == selected.sha256
+                                : actual.key == existing->key && actual.sha256 == existing->sha256;
+            } catch (...) {
+                return false;
+            }
+        };
+        const Directory sourceNow(fs::canonical(source.parent_path()));
+        if (outside.identity() != sourceNow.identity() ||
+            !selected.same(inspectAsset(m_crypto, sourceNow.openFile(leaf, false), leaf, nullptr, false))) assetChanged();
+        if (existing && !existing->same(inspectAsset(m_crypto, destination.openFile(leaf, false), leaf))) assetChanged();
+        const Directory rootNow(m_root);
+        if (rootNow.identity() != m_directory.identity() ||
+            Directory(rootNow, category, true).identity() != destination.identity()) assetChanged();
+        if (replace) {
+            auto backup = scratch;
+            backup.replace_extension(".bak");
+            if (!matches(scratch, true)) assetChanged();
+            requireWritable();
+            destination.replaceAsset(scratch, target, backup, matches);
+            // Content is already committed. Do not invite another write if
+            // the system was unable to remove a temporary recovery entry.
+            try {
+                if (destination.occupied(backup) || destination.occupied(scratch)) result["recoveryPending"] = true;
+            } catch (const Failure&) {
+                result["recoveryPending"] = true;
+            }
+        } else if (!destination.publishAsset(scratch, target, [&](const Handle& pending) {
+            const auto actual = inspectAsset(m_crypto, pending, leaf);
+            if (actual.key != stagedKey || actual.sha256 != selected.sha256) assetChanged();
+            requireWritable(&destination, category);
+        })) collision();
+        return result;
     }
 
     Json readAsset(const Json& params) const {
@@ -937,10 +1348,34 @@ private:
 
         Json result = {{"path", path}, {"text", text}, {"revision", revision(m_crypto, text)}};
         const auto publish = [&](const Directory& folder) {
+            requireWritable(&folder, relative.parent_path());
             StagedFile staged(folder, stagingName());
             if (!staged.append(text) || !staged.finish()) {
                 throw Failure("WRITE_FAILED", "The new script could not be written.");
             }
+            if (params.contains("expectedEntry")) {
+                // Recovery copies are part of the script inventory. Re-evaluate
+                // the fallback with the proposed file before publishing it.
+                const auto& expected = stringArgument(params, "expectedEntry");
+                // Native games also load a root entry.lua before the scene.
+                // Protect its portable spelling even on case-sensitive hosts.
+                if (asciiLower(path) == "entry.lua") {
+                    throw Failure("ENTRY_WOULD_CHANGE", "A copy cannot install a game bootstrap script.");
+                }
+                const auto explicitEntry = readManifest().entry;
+                documents.clear();
+                inventoryBytes = path.size() + 3;
+                collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+                std::sort(documents.begin(), documents.end());
+                if (chooseWorkspaceEntry(documents, explicitEntry) != expected) {
+                    throw Failure("PROJECT_CHANGED", "The project entry changed before creating the copy.");
+                }
+                documents.insert(std::lower_bound(documents.begin(), documents.end(), path), path);
+                if (chooseWorkspaceEntry(documents, explicitEntry) != expected) {
+                    throw Failure("ENTRY_WOULD_CHANGE", "The new filename would change the project entry.");
+                }
+            }
+            requireWritable(&folder, relative.parent_path());
             if (!staged.publishNew(relative.filename())) {
                 throw Failure("DOCUMENT_EXISTS", "A project file with this name already exists.");
             }
@@ -949,6 +1384,7 @@ private:
         if (parent == fs::path("assets") / "script") {
             // Empty templates lack the canonical destination of [call] and
             // [jump]. Keep both parent handles alive through publication.
+            requireWritable();
             const auto assets = m_directory.ensureChild("assets", true);
             const auto scripts = assets.ensureChild("script", true);
             publish(scripts);
@@ -987,12 +1423,16 @@ private:
         checkRevision(current);
 
         const auto publish = [&] {
+            requireWritable(&folder, relative.parent_path());
             StagedFile staged(folder, stagingName());
             if (!staged.append(text) || !staged.finish(current.info.permissions)) {
                 throw Failure("WRITE_FAILED", "The staged document could not be written.");
             }
-            checkRevision(readFile(folder, leaf));
-            return staged.publish(leaf);
+            auto target = folder.openForReplace(leaf);
+            if (!target) return ReplaceResult::Busy;
+            checkRevision(readFile(target));
+            requireWritable(&folder, relative.parent_path());
+            return staged.publish(leaf, target);
         };
         auto outcome = publish();
 #if defined(_WIN32)

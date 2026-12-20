@@ -1,6 +1,6 @@
 .studio-stage {
-  --stage-live: var(--accent, #9fdbcb);
-  --stage-focus: #96c8ff;
+  --stage-live: var(--success);
+  --stage-focus: var(--accent);
   --stage-code: 'Caesura Studio CJK', Menlo, Consolas, monospace;
   min-height: 0; min-width: 0; height: 100%; width: 100%; overflow: auto;
   color: var(--fg); background: var(--bg-panel); font-size: 12px; line-height: 1.45;
@@ -27,42 +27,44 @@
   content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 6px 2px 0;
   border-radius: 50%; background: currentColor;
 }
-.studio-stage .stage-heading [data-mode="exception"] { color: #ff928b }
-.studio-stage .stage-heading [data-mode="waiting"] { color: #efc482 }
+.studio-stage .stage-heading [data-mode="exception"] { color: var(--danger) }
+.studio-stage .stage-heading [data-mode="waiting"] { color: var(--warning) }
 .studio-stage .stage-heading [data-mode="running"] { color: var(--stage-focus) }
 .studio-app .studio-stage .stage-heading button { font-family: var(--stage-code); color: var(--stage-focus) }
 .studio-stage .stage-heading code { margin-left: auto; max-width: 28%; overflow: hidden; text-overflow: ellipsis; color: var(--fg-dim) }
+/* The game frame and its on-image pins keep the same neutral matte and
+   high-contrast overlays regardless of the surrounding Studio appearance. */
 .studio-stage .stage-viewport { background: #101316; display: grid; place-items: center; padding: 6px 8px 0 }
 .studio-stage .studio-stage-frame {
   position: relative; width: 100%; max-width: max(350px, calc((100cqh - 438px) * 16 / 9));
-  aspect-ratio: 16/9; overflow: hidden; background: var(--bg-input);
+  aspect-ratio: 16/9; overflow: hidden; background: #171d21;
 }
 .studio-app .studio-stage .stage-screen {
   display: block; width: 100%; height: 100%; padding: 0; border: 0;
-  border-radius: 0; cursor: default; color: var(--fg-dim);
+  border-radius: 0; cursor: default; color: #e3ebea;
 }
-.studio-app .studio-stage .stage-screen:hover { background: transparent }
+.studio-app .studio-stage button.stage-screen:enabled:is(:hover, :focus-visible) { background: transparent }
 .studio-app .studio-stage .stage-screen[aria-disabled="false"] { cursor: pointer }
 .studio-stage .stage-screen img { width: 100%; height: 100%; display: block; object-fit: contain; user-select: none }
 .studio-stage .stage-caption {
   color: var(--fg-dim); font-size: 11px; padding: 5px 9px; justify-content: space-between;
-  background: #101316; white-space: nowrap;
+  background: var(--bg-input); white-space: nowrap;
 }
 .studio-stage .stage-caption > span:first-child { min-width: 0; text-overflow: ellipsis; overflow: hidden }
-.studio-app .studio-stage .stage-pin {
+.studio-app .studio-stage .stage-viewport button.stage-pin {
   position: absolute; display: flex; gap: 4px; align-items: center; max-width: 50%;
   transform: translate(-4px, -4px); padding: 1px 6px 1px 4px; min-height: 22px;
   touch-action: none; cursor: grab; user-select: none; color: #fff;
   background: #19242dd9; border: 1px solid #fff; box-shadow: 0 1px 4px #0008;
 }
 .studio-stage .stage-pin svg { flex: none }
-.studio-app .studio-stage .stage-pin[data-editable="false"] { cursor: pointer }
+.studio-app .studio-stage .stage-viewport button.stage-pin[data-editable="false"] { cursor: pointer }
 .studio-stage .stage-pin[data-right="true"] { translate: calc(-100% + 8px) 0 }
 .studio-stage .stage-pin[data-bottom="true"] { translate: 0 calc(-100% + 8px) }
 .studio-stage .stage-pin[data-right="true"][data-bottom="true"] { translate: calc(-100% + 8px) calc(-100% + 8px) }
 .studio-stage .stage-pin span { text-overflow: ellipsis; overflow: hidden }
-.studio-app .studio-stage .stage-pin[aria-pressed="true"] { background: #165951; z-index: 1 }
-.studio-app .studio-stage .stage-pin[data-dragging="true"] { cursor: grabbing; z-index: 2; background: #254971 }
+.studio-app .studio-stage .stage-viewport button.stage-pin[aria-pressed="true"] { background: #165951; z-index: 1 }
+.studio-app .studio-stage .stage-viewport button.stage-pin[data-dragging="true"] { cursor: grabbing; z-index: 2; background: #254971 }
 .studio-stage .stage-section { border-top: 1px solid var(--border) }
 .studio-stage .stage-section h3 { font-size: 12px; font-weight: 600; margin: 0 }
 .studio-app .studio-stage .stage-section-heading {
@@ -79,7 +81,7 @@
 .studio-stage .stage-strip::-webkit-scrollbar, .studio-stage .stage-actors::-webkit-scrollbar { height: 6px }
 .studio-stage .stage-graph { margin: -3px 5px 6px }
 .studio-stage .stage-graph-content { position: relative; padding-top: 26px }
-.studio-stage .stage-graph-content svg { position: absolute; top: 0; fill: none; stroke: #7b8c93; stroke-width: 1.25 }
+.studio-stage .stage-graph-content svg { position: absolute; top: 0; fill: none; stroke: var(--fg-dim); stroke-width: 1.25 }
 .studio-stage .stage-graph-content [data-live="true"] { stroke: var(--stage-live) }
 .studio-stage .stage-graph-content [data-kind="call"] path:first-of-type { stroke-dasharray: 4 3 }
 .studio-stage .stage-node-row { display: flex }
@@ -89,8 +91,8 @@
 }
 .studio-app .studio-stage .stage-node-row [data-edge] { color: var(--stage-focus); border-style: dashed }
 .studio-app .studio-stage [data-node][aria-current="true"] {
-  background: color-mix(in srgb, var(--stage-live) 10%, var(--bg-input));
-  border-color: var(--stage-live); color: var(--stage-live);
+  background: color-mix(in srgb, var(--stage-live) 8%, var(--bg-input));
+  border-color: var(--stage-live); color: color-mix(in srgb, var(--stage-live) 80%, var(--fg));
 }
 .studio-stage .stage-timeline { display: flex; margin: 0 10px 8px 7px }
 .studio-stage .stage-legend, .studio-stage .stage-tick {
@@ -108,19 +110,19 @@
 }
 .studio-app .studio-stage .stage-tick button { padding: 0 2px; min-height: 0; font-size: 11px }
 .studio-app .studio-stage .stage-tick [data-break] { font: 11px var(--stage-code); color: var(--fg-dim) }
-.studio-app .studio-stage .stage-tick [data-break][aria-pressed="true"] { color: #ff9891 }
+.studio-app .studio-stage .stage-tick [data-break][aria-pressed="true"] { color: var(--danger) }
 .studio-stage [data-break] i {
   display: inline-block; width: 6px; height: 6px; margin-right: 3px;
-  border-radius: 50%; background: #ff7b72;
+  border-radius: 50%; background: var(--danger);
 }
 .studio-stage [data-lane="story"] { grid-row: 2; --lane: var(--stage-focus) }
-.studio-stage [data-lane="visual"] { grid-row: 3; --lane: #d6adff }
-.studio-stage [data-lane="audio"] { grid-row: 4; --lane: #ffd491 }
+.studio-stage [data-lane="visual"] { grid-row: 3; --lane: color-mix(in srgb, var(--accent) 65%, var(--danger)) }
+.studio-stage [data-lane="audio"] { grid-row: 4; --lane: var(--warning) }
 .studio-app .studio-stage .stage-tick [data-cue] {
-  color: var(--lane); margin: 1px 0 2px;
-  background: color-mix(in srgb, var(--lane) 14%, var(--bg-panel));
+  color: color-mix(in srgb, var(--lane) 80%, var(--fg)); margin: 1px 0 2px;
+  background: color-mix(in srgb, var(--lane) 9%, var(--bg-input));
 }
-.studio-app .studio-stage .stage-tick [aria-current="true"] { border-color: var(--stage-live); color: var(--stage-live) }
+.studio-app .studio-stage .stage-tick [aria-current="true"] { --lane: var(--stage-live); border-color: var(--stage-live) }
 .studio-app .studio-stage :is([data-cue], [data-node], [data-edge])[aria-pressed="true"] {
   outline: 1px dashed var(--stage-focus); outline-offset: -3px;
 }
@@ -143,16 +145,17 @@
   font: 12px var(--stage-code); padding: 4px; margin-top: 2px;
   border-radius: 3px; border: 1px solid var(--border);
 }
-.studio-stage .stage-fields input:disabled { opacity: .7 }
+.studio-stage .stage-fields input:disabled { color: var(--fg-dim); opacity: 1 }
 .studio-app .studio-stage .stage-fields button { border-color: var(--border) }
 .studio-stage .stage-origin { justify-content: space-between; margin-top: 8px }
 .studio-app .studio-stage .stage-locate {
   display: flex; gap: 6px; color: var(--stage-focus); align-items: baseline; padding: 1px;
 }
 .studio-stage .stage-locate span { overflow: hidden; text-overflow: ellipsis }
-.studio-app .studio-stage .studio-stage-apply { flex: none; border-color: var(--border); color: var(--stage-live) }
+.studio-app .studio-stage .studio-stage-apply { flex: none; border-color: var(--action); color: var(--on-action); background: var(--action) }
+.studio-app .studio-stage button.studio-stage-apply:enabled:is(:hover, :focus-visible) { background: var(--action-hover) }
 .studio-stage .stage-error, .studio-stage .stage-empty { margin: 0 10px 10px; font-size: 12px; color: var(--fg-dim) }
-.studio-stage .stage-error { margin: 6px 0 2px; color: #ff9891 }
+.studio-stage .stage-error { margin: 6px 0 2px; color: var(--danger) }
 @container (height < 635px) {
   .studio-stage .studio-stage-frame { max-width: clamp(192px, calc((100cqh - 368px) * 16 / 9), 350px) }
   .studio-app .studio-stage .stage-section-heading { min-height: 24px }

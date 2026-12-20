@@ -1,11 +1,14 @@
 // Web supplies trusted scenes and input/output; kag_runner owns every session.
 export async function installRunnerBridge(lua, audioClock, presentScene) {
   lua.global.set('__READ_WEB_AUDIO_CLOCK', audioClock)
+  lua.global.set('__READ_WEB_FRAME_CLOCK', () => performance.now())
   lua.global.set('__PRESENT_WEB_SCENE', presentScene)
   await lua.doString(`
     local runner = require('kag_runner')
     local read_audio_clock = __READ_WEB_AUDIO_CLOCK
     __READ_WEB_AUDIO_CLOCK = nil
+    local frame_clock = __READ_WEB_FRAME_CLOCK
+    __READ_WEB_FRAME_CLOCK = nil
     local present_scene = __PRESENT_WEB_SCENE
     __PRESENT_WEB_SCENE = nil
     local audio_wait_owner, audio_wait_clock
@@ -46,6 +49,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
 
     local function publishText(ctx)
       __SCENE_DRAWS_TABLE = {}
+      if package.loaded['kag.ui_theme'] then require('kag.ui_theme').publish(ctx) end
       if not ctx then return end
       local function text(text,x,y,r,g,b,a,scale,bold,italic,strike)
         if type(text)=='string' and #text>0 then
@@ -111,12 +115,19 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       if ctx._web_restore_history then
         __RESTORED_WEB_BACKLOG = require('kag.save_state').copy(ctx.backlog or {})
         __SCENE_BACKLOG = nil
+        __WEB_LINE_IDENTITIES = nil
       end
     end
     __PUBLISH_WEB_RUNNER = publish
 
+    local sources = setmetatable({}, {__mode='k'})
     local function page(ctx)
       local draws = {}
+      local page = ctx.text_state and ctx.text_state.page_src
+      if page and #page == 1 and type(page[1].line_id)=='string' then
+        local line = page[1]
+        sources[draws] = {line_id=line.line_id,scene=line.scene,src=line.src,name=line.speaker}
+      end
       for _, d in ipairs(ctx.text_state and ctx.text_state.draws or {}) do
         if d.text and #d.text > 0 then
           draws[#draws+1] = {t=tostring(d.text), x=d.x or 0, y=d.y or 0}
@@ -129,7 +140,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       if ctx._choiceMode then
         local buttons = ctx._choiceButtonsActive or ctx._choiceButtons or {}
         local button = buttons[tonumber(opts.choiceIndex) or 1]
-        _GAME_MOUSE_X = tonumber(opts.choiceX) or 100
+        _GAME_MOUSE_X = tonumber(opts.choiceX) or (button and button.x and button.w and (button.x + button.w/2)) or 100
         _GAME_MOUSE_Y = tonumber(opts.choiceY)
           or (button and ((tonumber(button.y) or 450)+(tonumber(button.h) or 24)/2)) or 460
         if type(_KAG_onClick)=='function' then _KAG_onClick() end
@@ -140,6 +151,10 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       __SCENE_PAGE = draws
       __SCENE_BACKLOG = __SCENE_BACKLOG or {}
       __SCENE_BACKLOG[#__SCENE_BACKLOG+1] = draws
+      if sources[draws] then
+        __WEB_LINE_IDENTITIES = __WEB_LINE_IDENTITIES or {}
+        __WEB_LINE_IDENTITIES['page'..#__SCENE_BACKLOG] = sources[draws]
+      end
     end
 
     local function click(ctx, opts)
@@ -159,6 +174,31 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       local limit = tonumber(opts.maxFrames) or 200000
       local clicked = advance or __CLICK == true
       __CLICK = false
+      -- Real players present timed beats on a browser frame, then resume
+      -- the same Lua owner with elapsed seconds. Offline simulations still
+      -- have their deterministic 16 ms clock. Input and audio own their own
+      -- waits and must not be consumed by the visual clock.
+      local last_frame, frame_owner
+      local function visual_delta(ctx)
+        local command = ctx._executing_command
+        if not opts.realtime or ctx.skip_mode or not (ctx._waitState or command == 'camera'
+            or command == 'tween' or command == 'fade' or command == 'move'
+            or (ctx.tweens and #ctx.tweens > 0)) then
+          last_frame, frame_owner = nil, nil
+          return 0.016
+        end
+        publishText(ctx)
+        local ok, frame = pcall(function() return present_scene(__SCENE_DRAWS_TABLE):await() end)
+        if runner.get_ctx() ~= ctx then error('timed-presentation-owner-changed', 0) end
+        if not ok or type(frame) ~= 'number' then
+          runner.stop()
+          error('timed-presentation-failed:'..tostring(frame), 0)
+        end
+        local now = frame_clock()
+        local elapsed = frame_owner == ctx and math.min(250, math.max(0, now - last_frame)) or 0
+        last_frame, frame_owner = now, ctx
+        return elapsed / 1000
+      end
       while frames < limit do
         local ctx = runner.get_ctx()
         if not ctx then return 'ERR:no-context' end
@@ -204,7 +244,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
         else
           local skipped_page = ctx.waiting_input and ctx.skip_mode and page(ctx)
           if skipped_page and ctx.skip_mode==true then aim_choice(ctx,opts) end
-          ok, reason = runner.update(0.016)
+          ok, reason = runner.update(visual_delta(ctx))
           if ok and skipped_page then remember_page(skipped_page) end
         end
         local current = runner.get_ctx()
@@ -262,7 +302,8 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
             if not ok then require('kag.presentation').discard(prepared._presentation) end
           end
         else
-          ok, reason = runner.start(name, {replace=true, batch_seen=opts.autoClick or opts.skip})
+          ok, reason = runner.start(name, {replace=true, batch_seen=opts.autoClick or opts.skip,
+            project_entry=opts.projectEntry,web_title=opts.initialTitle==true,from_menu=opts.fromMenu==true})
         end
         if not ok then
           __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = old_loader, old_has
@@ -277,6 +318,7 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
         if mode=='load' then runner.get_ctx()._web_restore_history=true end
       end
       local ctx = runner.get_ctx()
+      if ctx._opening_title then publish();return 'TITLE' end
       local cps = tonumber(opts.textSpeed)
       if cps and cps > 0 then ctx.cps=cps; ctx.text_speed=math.max(1,math.floor(1000/cps)) end
       if (mode~='load' and mode~='audio-tick') or opts.skip~=nil then ctx.skip_mode = opts.skip == true end

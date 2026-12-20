@@ -179,6 +179,12 @@ if swfn then
         warn_count('[jump target=*end]' .. NL .. '[ch text="dead"]' .. NL .. '*end', "unreachable after [jump]") == 1)
     check("warn unreachable clean terminal jump",
         warn_count('[ch text="x"]' .. NL .. '[jump target=*end]' .. NL .. '*end', "unreachable after [jump]") == 0)
+    local theme = '; @caesura-ui-v1' .. NL .. '[ui_theme data=[=[{"schema":1,"systemMenu":true}]=]]'
+    check("entry theme is read before a terminal chapter jump",
+        warn_count('[jump target="next.ks::*start"]' .. NL .. theme, "unreachable after [jump]") == 0)
+    check("theme metadata cannot mask dead dialogue",
+        warn_count('[jump target="next.ks::*start"]' .. NL .. theme .. NL .. '[ch text="dead"]',
+            "unreachable after [jump]") == 1)
     check("warn unreachable ignores [call]",
         warn_count('[call target=*sub]' .. NL .. '[ch text="after"]' .. NL .. '*sub', "unreachable after [jump]") == 0)
     check("warn unreachable ignores conditional jump",

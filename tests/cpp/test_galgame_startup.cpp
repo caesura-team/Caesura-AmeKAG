@@ -227,6 +227,71 @@ TEST_CASE("macOS desktop: a portable CLI can launch from an unrelated folder or 
     std::ofstream(project / "scripts/config.lua") << "config";
     std::ofstream(project / "scripts/kag/init.lua") << "init";
     CHECK(macCliResourceRoot(executable, launch) == project);
+    std::ofstream(installed / "caesura.game.json") << "{}";
+    CHECK(macCliResourceRoot(executable, launch) == installed);
+}
+
+TEST_CASE("macOS desktop: an authored game selects only its own named entry and product identity") {
+    namespace fs = std::filesystem;
+    TestPaths::ScopedTempDir scope("apple-authored");
+    const auto root = fs::canonical(scope.path());
+    const auto application = root / fs::path(u8"改名游戏.app") / "Contents";
+    const auto executable = application / "MacOS/CaesuraAmeKAG";
+    const auto content = application / "Resources/CaesuraGame";
+    const auto manifest = application / "Resources/CaesuraPlayer.json";
+    const std::string identity = "39e0132f-e97b-44a2-a6dc-fbe1d2b6e064";
+    const std::string digest(64, 'c');
+    fs::create_directories(executable.parent_path());
+    std::ofstream(executable) << "engine";
+    for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua", "assets/fonts/NotoSansCJKsc-Regular.otf",
+                                 "projects/work/caesura-boot.lua", "projects/work/chapters/first.ks", "BUILD-INFO.json",
+                                 "cache/ksc/first.ksc"}) {
+        fs::create_directories((content / relative).parent_path());
+        std::ofstream(content / relative) << "resource";
+    }
+    std::ofstream(content / "caesura.game.json") << "{\"schema\":1,\"gameId\":\"" << identity
+        << "\",\"name\":\"Game\",\"version\":\"1.0\"}";
+    const auto writeManifest = [&](const std::string& entry) {
+        std::ofstream(manifest) << "{\"schema\":1,\"gameId\":\"" << identity << "\",\"entry\":\"" << entry
+            << "\",\"boot\":\"projects/work/caesura-boot.lua\",\"sourceSha256\":\"" << digest << "\"}";
+    };
+    writeManifest("projects/work/chapters/first.ks");
+    CHECK(macApplicationContent(executable) == content);
+    CHECK_FALSE(fs::exists(content / "demo"));
+    SUBCASE("an ambiguous, missing or unsafe entry cannot select an example or another game") {
+        fs::create_directory(application / "Resources/CaesuraContent");
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+        fs::remove(application / "Resources/CaesuraContent");
+        writeManifest("projects/work/../work/chapters/first.ks");
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+        writeManifest("projects/work/chapters/missing.ks");
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+        fs::remove(manifest);
+        CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
+    }
+    SUBCASE("an unrelated game profile cannot be used") {
+        fs::create_directory(root / "other");
+        CHECK_THROWS_AS(prepareAppleGameRoot(content, root / "other"), fs::filesystem_error);
+        CHECK(fs::is_empty(root / "other"));
+    }
+#if !defined(_WIN32)
+    SUBCASE("resources are immutable and cache/log paths are per build") {
+        const auto game = root / identity;
+        fs::create_directory(game);
+        const auto runtime = prepareAppleGameRoot(content, game);
+        CHECK(runtime == game / "runtime" / digest);
+        CHECK(fs::equivalent(runtime / "projects", content / "projects"));
+        CHECK(fs::equivalent(runtime / "scripts", content / "scripts"));
+        CHECK(fs::is_directory(runtime / "logs"));
+        CHECK(fs::is_regular_file(runtime / "cache/ksc/first.ksc"));
+        CHECK_FALSE(fs::equivalent(runtime / "cache", content / "cache"));
+        CHECK_FALSE(fs::exists(content / "logs"));
+        CHECK(prepareAppleGameRoot(content, game) == runtime);
+        fs::remove(runtime / "projects");
+        fs::create_directory(runtime / "projects");
+        CHECK_THROWS_AS(prepareAppleGameRoot(content, game), fs::filesystem_error);
+    }
+#endif
 }
 
 #if defined(__APPLE__)

@@ -11,7 +11,8 @@ import type { DebugVisual, StageAction } from './stageTypes'
 type Workspace = ReturnType<typeof useStudioWorkspace>
 type Editor = ReturnType<typeof useSourceEditor>
 type Run = { sessionId: string; runId: string; seq: number; baseline: Map<string, string> }
-type Preferences = { points: SourcePoint[]; watches: string[]; breakOnError: boolean; stopOnEntry: boolean }
+type Preferences = { points: SourcePoint[]; watches: string[]; breakOnError: boolean; stopOnEntry: boolean
+  record:boolean; profile:boolean; seed:number }
 export type Panel = 'problems' | 'output' | 'console' | 'terminal'
 type View = {
   phase: Phase
@@ -27,7 +28,8 @@ type View = {
   pending: boolean
 }
 const idle: View = { phase: 'idle', frames: [], change: 0, data: [], pending: false }
-const defaults: Preferences = { points: [], watches: [], breakOnError: true, stopOnEntry: false }
+const defaults: Preferences = { points: [], watches: [], breakOnError: true, stopOnEntry: false,
+  record:false,profile:false,seed:1 }
 const storageKey = (project: string) => 'caesura.studio.debug.v1.' + project
 
 function load(project?: string): Preferences {
@@ -41,7 +43,9 @@ function load(project?: string): Preferences {
       [p.condition, p.hitCondition, p.logMessage].every(s => s === undefined || typeof s === 'string')).slice(0, 1024) : []
     const watches = Array.isArray(saved.watches)
       ? saved.watches.filter((w: string) => typeof w === 'string' && w.length <= 512).slice(0, 64) : []
-    return { points, watches, breakOnError: saved.breakOnError !== false, stopOnEntry: saved.stopOnEntry === true }
+    return { points, watches, breakOnError: saved.breakOnError !== false, stopOnEntry: saved.stopOnEntry === true,
+      record:saved.record===true,profile:saved.profile===true,
+      seed:Number.isSafeInteger(saved.seed) && saved.seed>0 && saved.seed<2147483647 ? saved.seed : 1 }
   } catch { return defaults }
 }
 
@@ -63,7 +67,7 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
   const [logs, setLogs] = useState<ConsoleItem[]>([])
   const [error, setError] = useState('')
   const [editingPoint, setEditingPoint] = useState<SourcePoint>()
-  const [savePrompt, setSavePrompt] = useState<{ entry: boolean }>()
+  const [savePrompt, setSavePrompt] = useState<{ entry:boolean; replay:boolean }>()
   const [writeback, review] = useState<(WritebackPlan & { source: string; revisionId: number })>()
   const tools = useRef({ editor, showDebug, openPanel })
   tools.current = { editor, showDebug, openPanel }
@@ -163,18 +167,23 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
         if (event.error) setError(event.text.trimEnd())
         break
       case 'running':
-        update({ phase: 'running', visual: undefined, pauseId: undefined, frames: [], frameId: undefined,
+        review(undefined)
+        update({ phase: 'running', visual: undefined, png: undefined, pauseId: undefined, frames: [], frameId: undefined,
           reason: undefined, description: undefined })
         setError('')
         break
       case 'frame':
-        update({ visual: event.visual, png: event.png ?? state.current.png,
+        // Metadata-only updates may reuse the image of this revision only.
+        if (state.current.visual?.revision !== event.visual.revision) review(undefined)
+        update({ visual: event.visual, png: event.png ??
+          (state.current.visual?.revision === event.visual.revision ? state.current.png : undefined),
           ...(event.visual.waiting ? { phase: 'waiting' as const } : {}) })
         break
       case 'stopped':
+        review(undefined)
         setError('')
         update({ phase: 'paused', reason: event.reason, pauseId: event.pauseId, frames: [], frameId: undefined,
-          visual: undefined, description: event.description })
+          visual: undefined, png: undefined, description: event.description })
         if (event.reason === 'exception') tools.current.openPanel('console')
         void stopped(owner, event.pauseId)
         break
@@ -234,14 +243,15 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [files, project?.sessionId])
 
-  async function start(entry = prefs.current.stopOnEntry, confirmed = false) {
-    if (!supported || run.current) return
+  async function start(entry = prefs.current.stopOnEntry, confirmed = false, replay = false) {
+    if (!supported || run.current || (replay && !prefs.current.record)) return
     const before = live.current
     const project = before.project
-    if (!project || before.reading || before.busy || before.switchRequest || before.files.some(f => f.saving)) return
+    if (!project || before.reading || before.busy || before.composing || before.projectError ||
+        before.switchRequest || before.files.some(f => f.saving || f.checkingDisk)) return
     if (before.files.some(f => f.draft || f.conflict)) return fail('请先处理草稿或磁盘冲突。')
     if (before.files.some(workspace.dirty)) {
-      if (!confirmed) return setSavePrompt({ entry })
+      if (!confirmed) return setSavePrompt({ entry,replay })
       if (!await workspace.saveAll()) return
     }
     const current = live.current
@@ -253,11 +263,13 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     run.current = owner
     tools.current.showDebug()
     tools.current.openPanel('console')
-    append({ type: 'task', text: '正在构建调试副本 · ' + project.entry })
+    append({ type: 'task', text: (replay ? '选择路线并核对调试副本 · ' : '正在构建调试副本 · ') + project.entry })
     setError('')
     update({ ...idle, phase: 'starting' })
     const response = await request(() => bridge.debugStart!(project.sessionId, owner.runId, {
       breakpoints: prefs.current.points.filter(item => project.documents.includes(item.path)),
+      ...(prefs.current.record && {trace:{seed:prefs.current.seed,maxBytes:8*1024*1024,profile:prefs.current.profile}}),
+      ...(replay && {replay:true as const}),
       revisions, stopOnEntry: entry, breakOnError: prefs.current.breakOnError,
     }))
     if (live.current.project?.sessionId !== project.sessionId || (run.current && run.current !== owner)) return
@@ -265,6 +277,7 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
       if (owner === run.current) end(owner)
       if (response.error.code !== 'CANCELLED' && response.error.code !== 'STALE_SESSION') fail(response.error.message)
     } else if (owner === run.current && state.current.phase === 'starting') update({ phase: 'running' })
+    if (replay && response.ok && owner === run.current) append({type:'task',text:'路线与停点状态已核对，可继续调试。'})
   }
 
   async function perform(action: () => Promise<unknown>) {
@@ -360,7 +373,8 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
     review(undefined)
     const read = await request(() => bridge.readDocument(owner.sessionId, plan.path))
     if (owner !== run.current) return
-    if (!read.ok || read.value.revision !== plan.revision || state.current.visual?.revision !== plan.revisionId) {
+    if (!read.ok || read.value.revision !== plan.revision || displaySource(read.value.text) !== plan.source ||
+        state.current.phase !== 'paused' || state.current.visual?.revision !== plan.revisionId) {
       return fail('剧本或画面已变化，未应用调整。')
     }
     if (!await stop() || live.current.project?.sessionId !== owner.sessionId) return
@@ -376,6 +390,10 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
   }
 
   return { supported, view, runId: run.current?.runId, started: view.phase !== 'idle', settings,
+    recording: view.phase!=='idle' && settings.record,
+    saveTrace:(pauseId:number) => perform(async () => {
+      if (await send<boolean>({command:'exportRoute',pauseId})) append({type:'task',text:'已导出路线记录，包括来源摘要和输入位置。'})
+    }),
     status: view.phase === 'paused' ? stopReasons.get(view.reason ?? '') ?? '暂停' :
       { idle: '就绪', running: '运行中', starting: '准备中', stopping: '停止中', waiting: '等待输入' }[view.phase],
     editingPoint, setEditingPoint, configure, setPoints, updatePoint, toggle, start, stop, move, chooseFrame,

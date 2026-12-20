@@ -8,6 +8,15 @@
 
 namespace Caesura {
 
+// Local clipping is applied before scaling and clockwise degree rotation.
+// x/y locate the transformed top-left corner in logical canvas pixels.
+struct RenderLayerQuad {
+    float x = 0, y = 0, width = 0, height = 0;
+    uint8_t opacity = 255;
+    float scaleX = 1, scaleY = 1, rotation = 0;
+    float clipX = 0, clipY = 0, clipWidth = 0, clipHeight = 0;
+};
+
 // Final scene bounds in drawable pixels. The input path uses the same
 // integer rounding as the GPU viewport, including on high-density displays.
 struct PresentationViewport {
@@ -231,6 +240,10 @@ public:
     // The texture handle is an opaque integer (bgfx texture id).
     virtual void blitTexture(uint16_t targetView, uint32_t textureId,
                               float x, float y, float w, float h, uint8_t opacity) = 0;
+    // Valid only between beginBatch and flushBatch. An empty clipped area is
+    // a successful no-op. False means the command could not be admitted.
+    virtual bool queueLayerQuad(uint16_t targetView, RenderTextureHandle texture,
+                                const RenderLayerQuad& quad) = 0;
 
     // -- Stretch Blit / Affine Blit (transform.lua GPU path) --------------
     // Stretch: blits src_rect -> dst_rect with sampler filter.

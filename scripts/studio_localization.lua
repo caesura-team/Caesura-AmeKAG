@@ -78,11 +78,71 @@ local function read_bytes(path)
     return bytes
 end
 
-local request = assert(json.decode(read_bytes(assert(arg[1]))))
+-- One count-checked snapshot, decoded a record at a time. Missing records
+-- must fail the review rather than silently dropping the last translation.
+local function read_request(path)
+    local input <close> = assert(io.open(path, "rb"))
+    local function record()
+        local line = assert(input:read("*l"), "Incomplete localization snapshot")
+        return assert(json.decode(line))
+    end
+    local request = record()
+    request.scenes, request.translations = {}, {}
+    for index = 1, request.sceneCount do request.scenes[index] = record() end
+    for _ = 1, request.translationCount do
+        local pair = record()
+        assert(not request.translations[pair[1]], "Duplicate translation in snapshot")
+        request.translations[pair[1]] = pair[2]
+    end
+    local extra, reason = input:read(1)
+    assert(not extra and not reason, "Invalid localization snapshot")
+    return request
+end
+local request = read_request(assert(arg[1]))
 local function respond(value)
-    local file = assert(io.open(assert(arg[2]), "wb"))
-    assert(file:write((assert(json.encode(value)))))
+    -- One chapter can fit the strict codec while 100 valid chapters exceed
+    -- its single-value budget. Stream one bounded row at a time, preserving
+    -- the original JSON object format and using the codec for every literal.
+    local output = assert(arg[2])
+    local file = assert(io.open(output, "wb"))
+    local bytes,limit = 0,{}
+    local function emit(part)
+        if not part or bytes+#part > 8*1024*1024 then error(limit,0) end
+        bytes=bytes+#part
+        assert(file:write(part))
+    end
+    local function dictionary(data)
+        if type(data)~="table" then emit(json.encode(data));return end
+        emit("{")
+        local first=true
+        for key,item in pairs(data) do
+            if not first then emit(",") end
+            first=false
+            emit(json.encode(key));emit(":");dictionary(item)
+        end
+        emit("}")
+    end
+    local ok,reason=pcall(function()
+        if value.problem then emit(json.encode(value));return end
+        emit('{"dictionary":')
+        dictionary(value.dictionary)
+        for _,key in ipairs({"entries","issues"}) do
+            emit(',"'..key..'":[')
+            for i,row in ipairs(value[key]) do
+                if i>1 then emit(",") end
+                emit(json.encode(row))
+            end
+            emit("]")
+        end
+        emit("}")
+    end)
     assert(file:close())
+    if not ok then
+        if reason~=limit then error(reason,0) end
+        file=assert(io.open(output,"wb"))
+        assert(file:write('{"problem":"LOCALIZATION_REPORT_LIMIT"}'))
+        assert(file:close())
+    end
 end
 local dict
 if request.dictionary then
@@ -100,48 +160,95 @@ local scene_paths = {}
 for index, scene in ipairs(request.scenes) do scene_paths[index] = scene.name end
 local bundle_keys = #scene_paths > 0 and assert(compiler.bundleSceneKeys(scene_paths)) or {}
 local entries, issues, seen = json.array(), json.array(), {}
+local all, counts, ids = {}, {}, {}
+local function problem(code,item)
+    issues[#issues+1]={code=code,scene=item.scene,key=item.key}
+end
 for index, scene in ipairs(request.scenes) do
-    local ok, messages = pcall(extract.extract_messages, read_bytes(scene.file))
+    local ok, records = pcall(extract.extract_rows,read_bytes(scene.file))
     if not ok then
-        issues[#issues+1] = {code="SCENE_PARSE_FAILED", scene=scene.name}
+        issues[#issues+1] = {code="SCENE_PARSE_FAILED",scene=scene.name}
     else
-        for _, text in ipairs(messages) do
-            local key = i18n.line_key(scene.name, text)
-            if seen[key] and seen[key] ~= text then
-                issues[#issues+1] = {code="TRANSLATION_KEY_COLLISION", scene=scene.name, key=key}
-            elseif not seen[key] then
-                seen[key] = text
-                local native = i18n.line_key("projects/" .. request.project .. "/" .. scene.name, text)
-                local browser = i18n.line_key(bundle_keys[index], text)
-                local aliases = json.array({key, native, browser})
-                -- Represent conflicting older aliases explicitly instead of
-                -- reporting two hosts as already using the same translation.
-                local candidates = {}
-                for _, alias in ipairs(aliases) do
-                    local current = dict.lines[alias]
-                    if current and current ~= "" then candidates[current] = true end
+        for _,record in ipairs(records) do
+            local text=record.text
+            local old=i18n.line_key(scene.name,text)
+            local aliases,local_seen = json.array(),{}
+            for _,path in ipairs({scene.name,"projects/"..request.project.."/"..scene.name,bundle_keys[index]}) do
+                local alias=i18n.line_key(path,text)
+                if not local_seen[alias] then
+                    aliases[#aliases+1]=alias
+                    counts[alias]=(counts[alias] or 0)+1
+                    local_seen[alias]=true
                 end
-                local previous
-                for current in pairs(candidates) do
-                    if previous then
-                        issues[#issues+1] = {code="TRANSLATION_ALIAS_CONFLICT", scene=scene.name, key=key}
-                        break
-                    end
-                    previous = current
-                end
-                local row = {key=key, scene=scene.name, source=text, aliases=aliases,
-                    previous=dict.lines[native] or dict.lines[browser] or dict.lines[key] or "",
-                    dynamic=text:find("${", 1, true) ~= nil,
-                    placeholders=json.array(i18n.placeholder_keys(text))}
-                local proposed = request.translations and request.translations[key]
-                if proposed then
-                    row.proposed_placeholders = json.array(i18n.placeholder_keys(proposed))
-                    row.proposed_dynamic = proposed:find("${", 1, true) ~= nil
-                end
-                entries[#entries+1] = row
+            end
+            local stable=i18n.stable_key(record.id)
+            local row={key=stable or old,scene=scene.name,source=text,aliases=aliases,
+                dynamic=record.macro or text:find("$" .. "{",1,true)~=nil,
+                context=table.concat({record.label,record.cmd,record.speaker}," · "),token=record.token,
+                placeholders=json.array(i18n.placeholder_keys(text))}
+            if record.id and (not stable or record.duplicate or record.macro) then
+                problem("INVALID_LINE_ID",row)
+            elseif stable and ids[stable] then
+                problem("DUPLICATE_LINE_ID",row)
+            else
+                if stable then ids[stable]=true; row.id=record.id end
+                all[#all+1]=row
             end
         end
     end
 end
 
-respond({dictionary=dict, entries=entries, issues=issues})
+local layout=require("kag.text_layout")
+local originals=dict.__studio_line_source or {}
+if type(originals)~="table" then respond({problem="LANGUAGE_FORMAT_UNSUPPORTED"});return end
+for _,row in ipairs(all) do
+    local key,text=row.key,row.source
+    if seen[key] then
+        if seen[key]~=text then problem("TRANSLATION_KEY_COLLISION",row)
+        else problem("TRANSLATION_LEGACY_REPEAT",row) end
+    else
+        seen[key]=text
+        local previous,conflict,shared
+        for _,alias in ipairs(row.aliases) do
+            local current=dict.lines[alias]
+            if current and current~="" then
+                if previous and previous~=current then conflict=true end
+                if counts[alias]>1 then shared=true end
+                previous=previous or current
+            end
+        end
+        if row.id then
+            -- One legacy key might have been shared by multiple speakers.
+            -- Keep its value for review but never duplicate it automatically.
+            row.aliases=json.array({key})
+            if dict.lines[key] and dict.lines[key]~="" then
+                previous=dict.lines[key]
+                if originals[key] and originals[key]~=text then
+                    row.review=true
+                    problem("TRANSLATION_SOURCE_CHANGED",row)
+                end
+            elseif conflict or shared then
+                row.review=true
+                problem(conflict and "TRANSLATION_ALIAS_CONFLICT" or "TRANSLATION_AMBIGUOUS_LEGACY",row)
+            elseif previous then
+                row.migrate=true
+                problem("TRANSLATION_MIGRATION_AVAILABLE",row)
+            end
+        elseif conflict then
+            problem("TRANSLATION_ALIAS_CONFLICT",row)
+        end
+        row.previous=previous or ""
+        local proposed=request.translations and request.translations[key]
+        if proposed then
+            row.proposed_placeholders=json.array(i18n.placeholder_keys(proposed))
+            row.proposed_dynamic=proposed:find("$" .. "{",1,true)~=nil
+        end
+        local candidate=(proposed and proposed~="" and proposed) or (not row.review and previous)
+        if candidate and #candidate>0 then
+            local lines=layout.wrap(candidate,{max_width=1184,font_size=24})
+            if #lines>4 then row.overflow=true end
+        end
+        entries[#entries+1]=row
+    end
+end
+respond({dictionary=dict,entries=entries,issues=issues})

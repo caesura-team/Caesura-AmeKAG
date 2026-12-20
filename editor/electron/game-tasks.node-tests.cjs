@@ -75,6 +75,83 @@ async function fixture(t) {
   return { project, cache, scripts, tasks, ready, gone, sockets }
 }
 
+test('export identifies an absent bundled tool before starting a job and does not require Node for native export', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'Studio 缺工具-'))
+  const project = { root: path.join(root, 'story'), sessionId: 'session', entry: 'story.ks' }
+  const tasks = new StudioGameTasks(root, path.join(root, 'missing-python'), path.join(root, 'cache'))
+  t.after(async () => {
+    await tasks.dispose()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+  const start = target => tasks.startExport('session', project, target, path.join(root, 'exports'))
+  const missing = (target, name) => {
+    assert.throws(() => start(target), { code: 'TOOLS_NOT_FOUND', message: name })
+    assert.equal(tasks.exportJobs.active, null)
+  }
+  const lua = path.join(root, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
+  await fs.mkdir(path.dirname(lua), { recursive: true })
+  await fs.mkdir(path.join(root, 'scripts'))
+  const cli = path.join(root, 'scripts/studio_export.py')
+  await fs.writeFile(cli, "print('{\"event\":\"error\",\"code\":\"TEST_TOOL_RUNNING\",\"message\":\"started\"}')")
+  await fs.writeFile(lua, 'fixture')
+  missing('web', /Python/)
+  tasks.python = python
+  missing('web', /Node/)
+  const job = start('native')
+  assert.equal((await tasks.exportJobs.wait('session', job.jobId)).error.code, 'TEST_TOOL_RUNNING')
+  await fs.unlink(lua)
+  missing('native', /Lua/)
+  tasks.node = process.execPath
+  missing('web', /Lua/)
+  await fs.writeFile(lua, 'fixture')
+  await fs.unlink(cli)
+  missing('web', /studio_export\.py/)
+})
+
+test('localization accepts multi-chapter reports and never echoes an oversized report as an error', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-large-translation-'))
+  const tasks = new StudioGameTasks(root, python, path.join(root, 'cache'))
+  t.after(async () => {
+    await tasks.dispose()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+  const lua = path.join(root, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
+  await fs.mkdir(path.dirname(lua), { recursive: true })
+  await fs.writeFile(lua, '')
+  await fs.mkdir(path.join(root, 'scripts'))
+  // Capture the production child-process output and enforce separate budgets
+  // for locale tables and the ordinary diagnostic channel.
+  await fs.writeFile(path.join(root, 'scripts', 'caesura.py'), [
+    'import json, sys',
+    'size = (9 if "ja" in sys.argv else 5) * 1024**2',
+    'print(json.dumps(dict(schema=1, language="en", revision="review", issues=[], target="native",',
+    '    diagnostics=[], entries=[dict(source="x" * size + "private-dialogue"), dict(source="last")])))',
+  ].join('\n'))
+  const accepted = await tasks.localize({ root }, 'en')
+  assert.equal(accepted.entries.at(-1).source, 'last')
+  await assert.rejects(tasks.localize({ root }, 'ja'), { code: 'TRANSLATION_REPORT_LIMIT' })
+  await assert.rejects(tasks.checkProject({ root }, 'native'))
+})
+
+test('an invalid refreshed entry blocks preview, debug and frame builds before staging', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-entry-'))
+  const cache = path.join(root, 'cache')
+  const project = { root, projectId: 'a'.repeat(64), sessionId: 'one', entry: 'old.ks' }
+  let verified = 0
+  const tasks = new StudioGameTasks(root, python, cache, null, null, async current => {
+    assert.equal(current, project)
+    ++verified
+    throw Object.assign(new Error('missing script'), { code: 'INVALID_ENTRY' })
+  })
+  t.after(async () => { await tasks.dispose(); await fs.rm(root, { recursive: true, force: true }) })
+  await assert.rejects(tasks.startPreview(project), { code: 'INVALID_ENTRY' })
+  await assert.rejects(tasks.capturePreview(project), { code: 'INVALID_ENTRY' })
+  await assert.rejects(tasks.startDebugRuntime(project, new AbortController().signal), { code: 'INVALID_ENTRY' })
+  assert.equal(verified, 3)
+  assert.equal(tasks.active, null)
+  assert.deepEqual(await fs.readdir(root), [])
+})
+
 test('stop during debugger launch reaps the blocked CLI and its child before retry', async t => {
   const { project, tasks, cache, scripts, ready, gone } = await fixture(t)
   const events = []

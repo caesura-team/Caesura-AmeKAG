@@ -203,6 +203,7 @@ TEST_CASE("DebugManager high-index subsystems are tallied") {
 
     // dumpFullReport includes every SubSys key (all 12), not just the first 7.
     const std::string report = dm.dumpFullReport();
+    CHECK(report.find("\"engine\": \"Caesura (AmeKAG) v" CAESURA_VERSION "\"") != std::string::npos);
     for (int i = 0; i < 12; ++i) {
         const SubSys sub = static_cast<SubSys>(i);
         CHECK(report.find(SubSysName(sub)) != std::string::npos);

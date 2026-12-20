@@ -1,6 +1,8 @@
-const { spawn } = require('node:child_process')
+const { execFile, spawn } = require('node:child_process')
+const runFile = require('node:util').promisify(execFile)
 const { createHash, randomUUID } = require('node:crypto')
 const fs = require('node:fs/promises')
+const { statSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
@@ -67,20 +69,22 @@ async function removeAttempt(cache, attempt) {
   }
 }
 
-function run(executable, args, cwd, { showWindow = false, env = process.env, input, signal } = {}) {
+function run(executable, args, cwd, { showWindow = false, env = process.env, input, signal, outputBytes } = {}) {
   signal?.throwIfAborted()
   const child = spawn(executable, args, {
     cwd, env, windowsHide: !showWindow, stdio: [input !== undefined || signal ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
   let logs = ''
   let stdout = ''
+  let bytes = 0
   let oversized = false
   function collect(chunk) { logs = (logs + chunk).slice(-65536) }
   child.stdout.setEncoding('utf8').on('data', chunk => {
     collect(chunk)
     if (input === undefined || oversized) return
     stdout += chunk
-    if (stdout.length > 4 * 1024 * 1024) {
+    if (outputBytes !== undefined) bytes += Buffer.byteLength(chunk)
+    if (outputBytes !== undefined ? bytes > outputBytes : stdout.length > 4 * 1024 * 1024) {
       oversized = true
       child.kill()
     }
@@ -116,12 +120,13 @@ async function stopGame(running) {
 }
 
 class StudioGameTasks {
-  constructor(engineRoot, python, cache, node, engineBinary) {
+  constructor(engineRoot, python, cache, node, engineBinary, verifyLaunch) {
     this.engineRoot = engineRoot
     this.python = python
     this.cache = cache
     this.node = node
     this.engineBinary = engineBinary
+    this.verifyLaunch = verifyLaunch
     this.exportJobs = new StudioExportJobs((project, target, output) => this.#launchExport(project, target, output))
     this.active = null
     this.commands = new Set()
@@ -131,14 +136,24 @@ class StudioGameTasks {
     this.disposing = false
   }
 
-  async createProject(destination, template) {
+  async createProject(destination, template, story, parentId) {
     if (!['blank', 'basic', 'showcase'].includes(template)) {
       throw studioError('INVALID_TEMPLATE', 'Choose a Studio project template.')
     }
-    return this.#cli(['create', path.basename(destination), '--template', template, '--out', destination])
+    if (story !== undefined && (template !== 'basic' || typeof story !== 'string' ||
+        !story.trim() || !story.isWellFormed() || story.includes('\0') || Buffer.byteLength(story) > 2 * 1024 * 1024)) {
+      throw studioError('INVALID_STORY', '首幕内容无效，请检查台词与选项。')
+    }
+    const expected = parentId ? ['--expected-parent', parentId] : []
+    return this.#cli(['create', '--template', template, '--out', destination, '--studio-json', ...expected, '--', path.basename(destination)],
+      { createInput: JSON.stringify({ schema: 1, story }) })
   }
 
-  async duplicateProject(project, destination) {
+  async duplicateProject(project, destination, parentId) {
+    if (parentId) {
+      return this.#cli(['duplicate', project.root, '--out', destination, '--expected-parent', parentId,
+        '--expected-source', project.folderId], { createInput: '' })
+    }
     return this.#cli(['duplicate', project.root, '--out', destination])
   }
 
@@ -185,6 +200,15 @@ class StudioGameTasks {
 
   #launchExport(project, target, output) {
     const script = path.join(this.engineRoot, 'scripts', 'studio_export.py')
+    // startExport reserves a job synchronously. Check the specific local
+    // tools for this target before reserving it or spawning the CLI.
+    const tools = [['Python', this.python], ['Lua', this.#lua()], ['studio_export.py', script]]
+    if (target === 'web') tools.push(['Node.js', this.node])
+    for (const [name, file] of tools) {
+      if (!file || !path.isAbsolute(file) || !statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        throw studioError('TOOLS_NOT_FOUND', '缺少导出工具 ' + name)
+      }
+    }
     const env = { ...process.env, CAESURA_LUA: this.#lua(), CAESURA_NODE: this.node || '' }
     for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'LUA_INIT', 'LUA_INIT_5_4', 'LUA_PATH', 'LUA_PATH_5_4',
       'LUA_CPATH', 'LUA_CPATH_5_4', 'CAESURA_RESOURCE_ROOT']) {
@@ -312,6 +336,8 @@ class StudioGameTasks {
   }
 
   async #capturePreview(project, replay) {
+    if (this.verifyLaunch) await this.verifyLaunch(project)
+    if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     await fs.mkdir(this.cache, { recursive: true })
     const snapshot = replay ? null : await this.#staticPreview(project)
     const previous = this.warmCapture
@@ -412,7 +438,8 @@ class StudioGameTasks {
         frameId: randomUUID(), scene: state.scene, tokenIndex: state.tokenIndex,
         pausedAt: state.pausedAt, requestedStop: replay?.stopAt,
         source: project.entry, revision, fingerprint, logicalWidth: Number(dimensions[1]), logicalHeight: Number(dimensions[2]),
-        anchors: matched && state.scene === buildInfo.entry_scene ? state.anchors : [],
+        anchors: matched && state.scene === buildInfo.entry_scene &&
+          ((state.waiting && state.revealed) || state.pausedAt > 0) ? state.anchors : [],
         width: png.readUInt32BE(16), height: png.readUInt32BE(20), png: frame,
         reusedPreview: Boolean(reusable),
       }
@@ -492,13 +519,24 @@ class StudioGameTasks {
   #buildPreview(project, game, signal) {
     return this.#cli([
       'build', project.root, '--entry', project.entry, '--out', game,
-      '--engine', this.#engine(),
+      '--engine', this.#engine(), '--studio-preview',
     ], { signal })
+  }
+
+  async debugInputNames(project,signal) {
+    const script = path.join(this.engineRoot,'scripts','studio_preview_build.py')
+    const args = ['-I','-B','-X','utf8',script,'--input-names',project.root]
+    const { stdout } = await runFile(this.python,args,{
+      cwd:this.engineRoot,signal,windowsHide:true,timeout:30000,maxBuffer:4096,
+    })
+    return stdout.trim()
   }
 
   // Each debugger owns an unpublished build. Never import saves from the
   // interactive preview or promote a debugging session to the next preview.
-  async startDebugRuntime(project, signal) {
+  async startDebugRuntime(project, signal, profile = false, beforeLaunch) {
+    if (this.verifyLaunch) await this.verifyLaunch(project)
+    signal.throwIfAborted()
     await fs.mkdir(this.cache, { recursive: true })
     const directory = await fs.mkdtemp(path.join(this.cache, 'caesura-preview-'))
     const game = path.join(directory, 'game')
@@ -513,7 +551,11 @@ class StudioGameTasks {
       const info = JSON.parse(await fs.readFile(path.join(game, 'BUILD-INFO.json'), 'utf8'))
       if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
       signal.throwIfAborted()
-      const env = { ...process.env, CAESURA_STUDIO_BREAK_TOKEN: '1' }
+      // A packaged entry.lua runs before the first KAG breakpoint. A replay
+      // must check the immutable build inputs before starting this process.
+      if (beforeLaunch) await beforeLaunch({game,info})
+      signal.throwIfAborted()
+      const env = { ...process.env, CAESURA_STUDIO_BREAK_TOKEN: '1', CAESURA_STUDIO_PROFILE: profile ? '1' : '0' }
       delete env.CAESURA_RESOURCE_ROOT
       const child = spawn(this.#engine(game), ['--studio-preview-stdio', '--resolution', '1280x720'], {
         cwd: game, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
@@ -530,6 +572,8 @@ class StudioGameTasks {
 
   async #preparePreview(project, preview) {
     try {
+      if (this.verifyLaunch) await this.verifyLaunch(project)
+      if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
       await fs.mkdir(preview.cache, { recursive: true })
       const previous = await previousAttempt(preview.cache)
       preview.directory = await fs.mkdtemp(path.join(preview.cache, 'caesura-preview-'))
@@ -604,7 +648,7 @@ class StudioGameTasks {
     return path.join(this.engineRoot, 'external', 'lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
   }
 
-  async #cli(args, { structuredOutput = false, signal } = {}) {
+  async #cli(args, { structuredOutput = false, signal, createInput } = {}) {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const cli = path.join(this.engineRoot, 'scripts', signal ? 'studio_preview_build.py' : 'caesura.py')
     const lua = this.#lua()
@@ -616,11 +660,28 @@ class StudioGameTasks {
     if (this.disposing) throw studioError('CANCELLED', 'Studio is closing.')
     const command = run(this.python, ['-I', '-B', '-X', 'utf8', cli, ...args], this.engineRoot, {
       env: { ...process.env, CAESURA_LUA: lua, PYTHONUTF8: '1' },
-      input: structuredOutput ? '' : undefined, signal,
+      input: createInput ?? (structuredOutput ? '' : undefined), signal,
+      // Match the bounded UTF-8 localization report, including its issue list.
+      outputBytes: args[0] === 'localize' ? 8 * 1024 * 1024 : undefined,
     }).closed
     this.commands.add(command)
     const result = await command.finally(() => this.commands.delete(command))
     signal?.throwIfAborted()
+    if (result.oversized && args[0] === 'localize') {
+      throw studioError('TRANSLATION_REPORT_LIMIT', '翻译报告超过容量，请减少本次翻译条目后重试。')
+    }
+    if (createInput !== undefined) {
+      let report
+      try { report = JSON.parse(result.stdout.trim().split('\n').at(-1)) } catch { /* Incomplete response */ }
+      if (result.code !== 0 || report?.ok !== true) {
+        const known = ['INVALID_TEMPLATE', 'INVALID_STORY', 'INVALID_PROJECT_NAME', 'PROJECT_EXISTS', 'CREATE_FAILED']
+        if (report?.ok === false && known.includes(report.code) && typeof report.message === 'string') {
+          throw studioError(report.code, report.message)
+        }
+        throw studioError('CREATE_FAILED', '无法确认新工程。请先核对保存位置与工具体检结果。')
+      }
+      return report
+    }
     if (result.code !== 0) {
       throw studioError('BUILD_FAILED', result.logs.trim() || 'The author tool exited before completing.')
     }

@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import { request, type StudioResult, type StudioWorkspace } from '../bridge'
-import type { Change, Inspection, ScmReply, ScmRequest, ScmStatus } from './types'
+import { request, type StudioBridge, type StudioWorkspace } from '../bridge'
+import type { Change, Inspection, ScmRequest, ScmStatus } from './types'
+import type { StoryIndex } from '../navigation/useStoryIndex'
+import type { Propose } from '../navigation/proposal'
+import { SceneReview } from './SceneReview'
+import { Handoff } from './HandoffPanel'
 import './source-control.css'
 
 interface Props {
-  bridge: { sourceControl?(sessionId: string, input: ScmRequest): Promise<StudioResult<ScmReply>> }
+  bridge:Partial<Pick<StudioBridge,'sourceControl'|'languageQuery'|'listAssets'|'assetPreviewUrl'|'readDocument'|'saveHandoff'>>
   project: StudioWorkspace
+  index?:StoryIndex
+  onPropose?:Propose
   busy: boolean
   dirtyPaths: ReadonlySet<string>
   onNavigate: (path: string, line: number, column?: number) => void
 }
 
-const labels = new Map([['A', '新增'], ['D', '删除'], ['M', '修改'], ['?', '未跟踪'], ['T', '类型变化']])
+const labels = new Map([['A', '新增'], ['D', '删除'], ['M', '修改'], ['?', '未跟踪'], ['T', '类型变化'], ['U','冲突']])
 
 function Patch({ patch, navigate }: { patch: string; navigate?: (line: number) => void }) {
   const lines = patch.replace(/\n$/, '').split('\n')
@@ -42,7 +48,8 @@ function Patch({ patch, navigate }: { patch: string; navigate?: (line: number) =
   </div>
 }
 
-export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigate }: Props) {
+export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigate, index, onPropose }: Props) {
+  const [handoff,setHandoff] = useState(false)
   const [repo, changeRepo] = useState<ScmStatus>()
   const [inspection, inspect] = useState<Inspection>()
   const [message, setMessage] = useState('')
@@ -74,7 +81,7 @@ export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigat
       return
     }
     const data = response.value
-    if (data.kind === 'diff' || data.kind === 'review') {
+    if (data.kind === 'diff' || data.kind === 'review' || data.kind === 'scenes') {
       inspect(data)
       return
     }
@@ -130,7 +137,10 @@ export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigat
             <span>{name}</span>
             {path !== name && <small>{path.slice(0, -name.length - 1)}</small>}
           </button>
-          <span className="scm-flag" title={labels.get(status)}>{status}</span>
+          <span className="scm-flag" title={labels.get(status)}>{item.conflict ? '冲突' : status}</span>
+          {bridge.languageQuery && /\.ks$/i.test(path) && <button type="button" disabled={locked}
+            aria-label={'按场景查看' + title + ' ' + path}
+            onClick={() => void run({ action:'scenes',path,staged,revision })}>场景</button>}
           <button type="button" className="scm-add" aria-label={action + ' ' + path}
             title={dirty ? '请先保存当前文件' : repo.readOnly || action}
             disabled={locked || dirty || !!repo.readOnly}
@@ -155,6 +165,11 @@ export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigat
     {pending && <p role="status">{actionLabel}</p>}
     {error && <p role="alert">{error}</p>}
     {note && <p role="status">{note}</p>}
+    {index?.supported && bridge.saveHandoff && <button className="scm-handoff-button" type="button"
+      disabled={locked || !!dirtyPaths.size || !!inspection || !index.view}
+      title={dirtyPaths.size ? '先保存文稿后检查交接内容' : '检查素材、署名和许可'} onClick={() => setHandoff(true)}>
+      交接清单
+    </button>}
     {repo && <>
       <div className="scm-branch" title={repo.branch || '分离的 HEAD'}>
         <span>{repo.branch || '分离的 HEAD'}</span>
@@ -174,7 +189,14 @@ export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigat
         {repo.commitBlocked && <p>{repo.commitBlocked}</p>}
       </div>
     </>}
-    {inspection && <div className="studio-dialog-backdrop">
+    {handoff && index?.view && <Handoff bridge={bridge} project={project} index={index} view={index.view}
+      repo={repo} propose={onPropose} close={() => setHandoff(false)} blocked={locked || !!dirtyPaths.size} />}
+    {inspection?.kind==='scenes' && bridge.languageQuery && <SceneReview project={project} snapshot={inspection}
+      query={bridge.languageQuery} close={() => inspect(undefined)}
+      navigate={locked || dirtyPaths.has(inspection.path) || !project.documents.includes(inspection.path) ||
+        (inspection.staged && repo?.working.some(item => item.path === inspection.path)) ? undefined :
+        line => { inspect(undefined);onNavigate(inspection.path,line) }} />}
+    {inspection && inspection.kind!=='scenes' && <div className="studio-dialog-backdrop">
       <section className="studio-dialog scm-inspection" role="dialog" aria-modal="true" aria-labelledby="scm-inspect-title"
         onKeyDown={event => { if (!pending && event.key === 'Escape') inspect(undefined) }}>
         <header>

@@ -24,6 +24,7 @@ export function bindDebugEditor(editor: CodeEditor, monaco: typeof Monaco, sessi
 
   function render() {
     if (disposed) return
+    const light = editor.getDomNode?.()?.closest('.studio-app')?.getAttribute('data-appearance') === 'light'
     const debug = current()
     const model = editor.getModel()
     const path = pathOf(model)
@@ -48,7 +49,7 @@ export function bindDebugEditor(editor: CodeEditor, monaco: typeof Monaco, sessi
             '\n\n第 ' + column + ' 列 · 在该列按 Alt+Shift+F9 编辑') },
           beforeContentClassName: column > 1 ? 'kag-inline-point kag-inline-' + kind : undefined,
           stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
-          overviewRuler: { color: point.enabled ? '#e87171' : '#8a9199', position: monaco.editor.OverviewRulerLane.Left },
+          overviewRuler: { color: point.enabled ? light ? '#c02b25' : '#ff8580' : '#85858b', position: monaco.editor.OverviewRulerLane.Left },
         } }
     }))
     const frame = debug.view.frames.find(item => item.id === debug.view.frameId)
@@ -60,7 +61,7 @@ export function bindDebugEditor(editor: CodeEditor, monaco: typeof Monaco, sessi
         isWholeLine: true,
         className: debug.view.reason === 'exception' && top ? 'kag-exception-line' : top ? 'kag-current-line' : 'kag-caller-line',
         linesDecorationsClassName: 'kag-current-arrow',
-        overviewRuler: { color: '#f5d15b', position: monaco.editor.OverviewRulerLane.Full },
+        overviewRuler: { color: light ? '#956000' : '#f5d15b', position: monaco.editor.OverviewRulerLane.Full },
       },
     }, ...(frame.column > 1 && frame.column <= model.getLineMaxColumn(frame.line) ? [{
       range: new monaco.Range(frame.line, frame.column, frame.line, frame.column),

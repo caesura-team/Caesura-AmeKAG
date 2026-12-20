@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import { request } from '../bridge'
+import { terminalTheme, useSystemAppearance } from '../appearance'
 import type { TerminalBridge, TerminalEvent, TerminalRequest } from './index'
 import '@xterm/xterm/css/xterm.css'
 import './terminal.css'
@@ -47,6 +48,13 @@ export function TerminalPane(props: Props) {
 function ProjectTerminal({ bridge, sessionId, visible }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const owner = useRef<Shell>()
+  const appearance = useSystemAppearance()
+  const currentTheme = useRef(appearance)
+  useLayoutEffect(() => {
+    currentTheme.current = appearance
+    const term = owner.current?.term
+    if (term) term.options.theme = terminalTheme(appearance)
+  }, [appearance])
   const shown = useRef(visible)
   const [phase, setPhase] = useState<'idle' | 'opening' | 'active' | 'closing'>('idle')
   const [shell, setShell] = useState('')
@@ -146,7 +154,7 @@ function ProjectTerminal({ bridge, sessionId, visible }: Props) {
       const term = run.term = new Terminal({
         cursorBlink: true, fontSize: 13, lineHeight: 1.18, scrollback: 3000,
         fontFamily: 'Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", "Caesura Studio CJK", monospace',
-        theme: { background: '#151c20', foreground: '#e3ebea', cursor: '#9fdbcb', selectionBackground: '#416a70' },
+        theme: terminalTheme(currentTheme.current),
         linkHandler: { activate: () => {} },
       })
       // The parser handles escape sequences across arbitrarily split writes.

@@ -162,6 +162,48 @@ export async function verifyTasks({ project, filename, evidenceDirectory, withSt
   })
 }
 
+export async function verifyComposition({ filename, evidenceDirectory, withStudio, until }) {
+  const original = '\uFEFF*start\r\n; 等车 🌃\r\n[p]\r\n[end]\r\n'
+  const committed = original.replace('🌃', '🌃月台')
+  await writeFile(filename, original)
+  await withStudio('composition', async ui => {
+    const { call, evaluate } = ui
+    const { wait, shown, shortcut, key } = studioUI(ui, until, evidenceDirectory)
+    await key('\\', 'Backslash', 220, modifier)
+    await wait('[data-group="2"][data-current=true] .monaco-editor')
+    await shortcut('G')
+    await wait('.studio-quick-field input')
+    await call('Input.insertText', { text: '2:8' })
+    await key('Enter', 'Enter', 13)
+    await shown('.studio-status', '行 2，列 8')
+    await call('Input.imeSetComposition', { text: 'yue', selectionStart: 3, selectionEnd: 3 })
+    await shown('[data-group="2"] .studio-editor', 'yue')
+    await shortcut('S')
+    assert.equal(await evaluate('document.querySelector(".studio-toolbar .studio-primary").disabled'), true,
+      'The candidate must not be writable while the IME is composing')
+    assert.equal(await readFile(filename, 'utf8'), original, 'A preedit must never be saved')
+    await call('Input.insertText', { text: '月台' })
+    await shown('[data-group="1"] .studio-editor', '月台')
+    await shown('[data-group="2"] .studio-editor', '月台')
+    await shortcut('S')
+    await shown('.studio-status', '已保存')
+    assert.equal(await readFile(filename, 'utf8'), committed)
+    for (let i = 0; i < 2; ++i) await key('ArrowLeft', 'ArrowLeft', 37, 8)
+    await shown('.studio-status', '行 2，列 8')
+  })
+  await withStudio('composition-reopen', async ui => {
+    const { call } = ui
+    const { shown, shortcut } = studioUI(ui, until, evidenceDirectory)
+    await shown('.studio-status', '行 2，列 8')
+    await call('Input.insertText', { text: '渡口' })
+    await shown('.studio-status', '尚未保存')
+    await shortcut('S')
+    await shown('.studio-status', '已保存')
+    assert.equal(await readFile(filename, 'utf8'), committed.replace('月台', '渡口'))
+  })
+  console.log('Verified split composition, saved bytes and selection replacement after process restart.')
+}
+
 export async function verifyGroups({ project, filename, evidenceDirectory, withStudio, until }) {
   const second = path.join(project, 'parallel.ks')
   const original = '\uFEFF*start\r\n[ch text="海岸"]\r\n[end]\r\n'

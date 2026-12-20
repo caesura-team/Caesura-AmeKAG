@@ -1,0 +1,166 @@
+.start-scroll {
+  min-height: 0; flex: 1; overflow: auto; background: var(--bg);
+  scrollbar-width: thin;
+}
+.studio-welcome {
+  --inset: clamp(20px, 2.85vw, 36px);
+  display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 54%);
+  height: 100%; min-height: 334px; font-size: 14px;
+}
+.start-home {
+  display: grid; grid-template-rows: 1fr auto; position: relative; min-width: 0;
+  background: var(--bg-panel); border-right: 1px solid var(--border);
+}
+.start-identity {
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  padding: clamp(8px, 4vh, 28px) 20px 0; text-align: center;
+}
+.start-mark { display: block; width: clamp(68px, 17.6vh, 96px); height: auto; }
+.start-identity h1 {
+  margin: 11px 0 6px; font-size: clamp(23px, 3.1vw, 28px); line-height: 1.22;
+  font-weight: 650; letter-spacing: -.037em; color: var(--fg);
+}
+.start-system { min-height: 19px; color: var(--fg-dim); font-size: 13px; line-height: 19px; }
+.start-system dl, .start-system dl > div { display: flex; gap: 5px; margin: 0; align-items: baseline; }
+.start-system dd { margin: 0; font-variant-numeric: tabular-nums; }
+.start-system dl > div + div::before { content: '·'; margin: 0 5px; }
+.start-actions { display: grid; gap: 10px; width: min(240px, 100%); margin-top: clamp(21px, 6.7vh, 37px); }
+.studio-app .studio-welcome button, .studio-app .studio-check-dialog button {
+  display: flex; align-items: center; gap: 8px; font: inherit;
+}
+.studio-welcome svg, .studio-check-dialog svg { flex: none; }
+.studio-app .start-actions button {
+  justify-content: center; border-radius: 8px; height: 38px; padding: 0 12px;
+  font-weight: 500; font-size: 14px;
+}
+.studio-app .start-actions button:not(.studio-primary) {
+  color: var(--fg); background: var(--bg); border-color: var(--control-border);
+  box-shadow: 0 1px 2px #0000000a;
+}
+.studio-app[data-appearance=dark] .start-actions button:not(.studio-primary) { background: var(--bg-hover); }
+.studio-app .start-actions button:not(.studio-primary):enabled:hover { background: color-mix(in srgb, var(--fg) 9%, var(--bg-panel)); }
+.studio-app .start-actions button:focus-visible { outline-offset: 2px; }
+.start-utilities {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: clamp(8px, 2.8vw, 32px); padding: 15px 8px clamp(15px, 5.7vh, 32px);
+}
+.studio-app .start-utilities button, .studio-app .start-empty button, .studio-app .start-row button {
+  color: var(--fg); padding: 5px; background: transparent; border: none; border-radius: 6px;
+}
+.studio-app .start-utilities button { color: var(--fg-dim); font-size: 13px; white-space: nowrap; gap: 7px; }
+.studio-app .start-utilities button:enabled:hover { background: var(--bg-hover); color: var(--fg); }
+.start-inspect .glyph-warning { color: var(--warning); }
+.start-recents {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--bg); padding-inline: var(--inset);
+}
+.start-head { flex: none; padding: var(--inset) 0 10px; }
+.start-head h2 { font-size: 17px; line-height: 1.4; font-weight: 600; margin: 0; letter-spacing: -.018em; }
+.start-head label {
+  display: flex; align-items: center; gap: 7px; margin-top: 16px;
+  border-radius: 8px; height: 31px; padding-inline: 10px; color: var(--fg-dim);
+  background: color-mix(in srgb, var(--fg) 6.5%, var(--bg));
+}
+.start-head label:focus-within { outline: 2px solid var(--accent); }
+.studio-app .start-head input {
+  border: 0; padding: 0; font: inherit; font-size: 13px; color: var(--fg);
+  background: transparent; width: 100%; min-width: 0; outline: none;
+}
+.start-head input::placeholder { color: var(--fg-dim); opacity: 1; }
+.start-recents ul {
+  margin: 0 -8px; padding: 0 8px 20px; min-height: 0;
+  list-style: none; overflow: auto; scrollbar-width: thin;
+}
+.start-row { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.start-row + .start-row { border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent); }
+.studio-app .start-row .start-project {
+  text-align: left; min-width: 0; min-height: 57px; flex: 1; gap: 15px;
+  padding: 9px 3px; line-height: 1.35;
+}
+.start-project .glyph-folder { color: var(--accent); fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+.start-project:disabled .glyph-folder { color: var(--fg-dim); fill: none; }
+.start-project > span { display: grid; min-width: 0; gap: 3px; }
+.start-project strong { font-size: 14px; font-weight: 550; }
+.start-project > span > span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 12px; color: var(--fg-dim); overflow-wrap: anywhere;
+}
+.start-project strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.studio-app .start-project:disabled { opacity: .8; }
+.studio-app .start-row .start-locate { gap: 4px; font-size: 12px; color: var(--warning); white-space: nowrap; }
+.start-locate svg { width: 15px; height: 15px; }
+.studio-app .start-row .start-more { color: var(--fg-dim); }
+.start-menu {
+  position: absolute; top: calc(50% + 14px); z-index: 2; right: 0;
+  min-width: 150px; padding: 5px; color: var(--fg); background: var(--bg-panel);
+  border: 1px solid var(--border); box-shadow: 0 6px 22px var(--shadow); border-radius: 9px;
+}
+.start-row:last-child:not(:first-child) .start-menu { top: auto; bottom: calc(50% + 12px); }
+.studio-app .start-menu button { width: 100%; font-size: 13px; padding: 7px 8px; }
+.start-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; color: var(--fg-dim); font-size: 13px; padding-bottom: 14%;
+}
+.start-empty svg { color: color-mix(in srgb, var(--fg-dim) 70%, transparent); stroke-width: 1.25; }
+.studio-app .start-empty button { color: var(--accent); font-size: 13px; }
+@media (max-height: 445px) {
+  .start-identity { padding-top: 8px; }
+  .start-identity h1 { margin-block: 6px 3px; }
+  .start-actions { margin-top: 17px; gap: 8px; }
+  .start-utilities { padding-block: 8px 12px; }
+}
+@media (max-width: 760px) {
+  .studio-welcome { --inset: 19px; }
+  .start-utilities { gap: 6px; }
+  .studio-app .start-utilities button { font-size: 12px; gap: 4px; }
+  .studio-app .start-row .start-project { gap: 9px; }
+  .start-project .glyph-folder { width: 21px; }
+}
+@media (max-width: 590px) {
+  .studio-welcome { display: block; height: auto; }
+  .start-home { border: 0; border-bottom: 1px solid var(--border); padding-block: 12px; }
+  .start-mark { width: 58px; }
+  .start-utilities { padding: 12px 0 0; }
+  .start-recents { min-height: 180px; }
+  .start-empty { padding: 22px; }
+}
+
+.studio-check-dialog {
+  color: var(--fg); background: var(--bg-panel); border: 1px solid var(--border);
+  border-radius: 14px; padding: 0 22px; width: min(558px, calc(100% - 28px)); max-height: calc(100% - 28px);
+  overflow: auto; font-size: 13px; box-shadow: 0 18px 55px var(--shadow); scrollbar-width: thin;
+}
+.studio-check-dialog[open] { display: flex; flex-direction: column; }
+.studio-check-dialog::backdrop { background: var(--overlay); }
+.studio-check-head { display: flex; align-items: center; gap: 13px; padding: 19px 0 15px; flex: none; }
+.studio-check-head > svg { color: var(--accent); width: 28px; height: 28px; }
+.studio-check-head h2 { font-size: 18px; font-weight: 600; margin: 0; }
+.studio-check-head p { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--fg-dim); }
+.studio-app .studio-check-head button { margin-left: auto; padding: 5px; background: transparent; border: 0; }
+.studio-check-rows {
+  overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding-inline: 12px;
+  background: var(--bg); flex: 1 1 auto; min-height: 78px; scrollbar-width: thin;
+}
+.studio-check-rows section { --indicator: var(--success); }
+.studio-check-rows section + section { border-top: 1px solid var(--border); }
+.studio-check-rows section[data-level=error] { --indicator: var(--warning); }
+.studio-check-rows section[data-level=optional] { --indicator: var(--fg-dim); }
+.studio-app .studio-check-rows button {
+  width: 100%; padding: 10px 3px; gap: 10px; border: 0; font-weight: 400; background: transparent; text-align: left;
+}
+.studio-app .studio-check-rows button:hover:enabled { background: var(--bg-panel); }
+.studio-check-rows button > strong { flex: 1; font-weight: 500; }
+.studio-check-rows button > span { font-size: 12px; white-space: nowrap; }
+.studio-check-rows button > span, .studio-check-rows button svg:first-child { color: var(--indicator); }
+.studio-check-rows button svg:first-child { width: 18px; height: 18px; }
+.studio-check-rows button svg:last-child { color: var(--fg-dim); width: 14px; }
+.studio-check-rows button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.studio-check-rows section > div { padding: 0 15px 12px 31px; color: var(--fg-dim); line-height: 1.65; }
+.studio-check-dialog footer { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding: 17px 0 19px; flex: none; }
+.studio-check-dialog footer span { margin-right: auto; color: var(--fg-dim); font-size: 12px; }
+.studio-app .studio-check-dialog footer button { padding: 6px 11px; border-radius: 7px; }
+.studio-check-dialog footer button svg { width: 15px; height: 15px; }
+@media (max-width: 540px) {
+  .studio-check-dialog { padding-inline: 15px; }
+  .studio-check-dialog footer span { width: 100%; }
+}

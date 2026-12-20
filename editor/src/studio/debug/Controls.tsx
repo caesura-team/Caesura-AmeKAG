@@ -125,7 +125,7 @@ export function DebugDialogs({ debug }: { debug: Debugger }) {
   if (debug.editingPoint) return <PointDialog debug={debug} />
   if (!plan && !prompt) return null
   const cancel = () => { debug.setSavePrompt(undefined); debug.review(undefined) }
-  const title = plan ? '写回立绘位置' : '调试前保存修改'
+  const title = plan ? '写回立绘位置' : prompt?.replay ? '回放前保存修改' : '调试前保存修改'
   let diff
   if (plan) {
     const changes = planSourceEdits(plan.source, plan.edits)
@@ -143,14 +143,15 @@ export function DebugDialogs({ debug }: { debug: Debugger }) {
         onKeyDown={event => { if (event.key === 'Escape') cancel() }}>
         <h2>{title}</h2>
         {diff}
-        <p>{plan ? '将停止调试并写入编辑器。可一步撤销，按保存后才会更新磁盘文件。' :
+        <p>{plan ? '将停止调试并写入编辑器。可一步撤销，按保存后才会更新磁盘文件。' : prompt?.replay ?
+          '回放要求剧本与录制时一致。是否保存全部修改后选择路线文件？' :
           '调试器会读取已保存的工程文件。是否保存所有修改后启动？'}</p>
         <div className="studio-dialog-actions">
           <button type="button" autoFocus onClick={cancel}>取消</button>
           <button className="studio-primary" type="button" onClick={() => {
             if (plan) void debug.applyPlacement()
-            else if (prompt) { debug.setSavePrompt(undefined); void debug.start(prompt.entry, true) }
-          }}>{plan ? '停止并写入编辑器' : '保存并调试'}</button>
+            else if (prompt) { debug.setSavePrompt(undefined); void debug.start(prompt.entry, true, prompt.replay) }
+          }}>{plan ? '停止并写入编辑器' : prompt?.replay ? '保存并回放' : '保存并调试'}</button>
         </div>
       </section>
     </div>

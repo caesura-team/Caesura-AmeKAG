@@ -2,10 +2,13 @@
 // wasmoon. Prefers the pre-baked story bundle (ks_bake --web) for
 // zero-parse scene starts; falls back to raw .ks sources.
 import { createTouchChoices, fitPlayerStage } from './stage-layout.js'
+import { attachUiTheme, confirmSlotDelete } from './ui-theme.js'
 import { createPlayer } from './bridge.js'
 import { buildSceneOptions } from './scene-options.js'
 import { createPlayerSettings, VOLUME_BUSSES } from './player-settings.js'
 import { TouchGestureDetector } from './touch-gestures.js'
+import { readGameIdentity } from './game-identity.js'
+import { bindLegacyImport } from './legacy-import-ui.js'
 
 const stage = document.getElementById('stage')
 const releaseStage = fitPlayerStage(stage)
@@ -38,7 +41,8 @@ const wasmFile = (typeof self !== 'undefined' && self.__CAESURA_WASM_FILE__)
   ? self.__CAESURA_WASM_FILE__
   : undefined
 const projectCapabilities = typeof self !== 'undefined' ? self.__CAESURA_PROJECT_CAPABILITIES__ : undefined
-const player = await createPlayer({ scriptsBase: SCRIPTS_BASE, capabilities: projectCapabilities, sceneStage: stage,
+const identity = readGameIdentity(document)
+const player = await createPlayer({ scriptsBase: SCRIPTS_BASE, capabilities: projectCapabilities, sceneStage: stage, gameId:identity.gameId,
   ...(wasmFile ? { wasmFile } : {}) })
 log('engine loaded; kag table ready')
 
@@ -92,7 +96,7 @@ let storyBundleError = null
 // Centralized, persistent settings (language / auto / text speed / skip /
 // per-bus volume). Reading here so the player boots with saved preferences
 // and any UI write propagates to the engine (i18n + audio buses) live.
-const settings = createPlayerSettings()
+const settings = createPlayerSettings({gameId:identity.gameId, defaultLanguage:identity.language})
 settings.load()
 // Push the persisted volume / language into the engine at boot.
 applyVolumes(settings.get('volumes'))
@@ -140,18 +144,21 @@ settings.subscribe(({ field, settings: s }) => {
 
 /**
  * Reset all settings to their defaults and apply them to the engine +
- * UI immediately (round 87 reset): language resets to default (en), volume
+ * UI immediately (round 87 reset): language resets to the game's default, volume
  * buses return to 1.0, auto/skip off, text speed back to DEFAULT_TEXT_SPEED.
  * settings.reset() notifies subscribers ('*'), which re-applies volumes +
  * language and mirrors the controls.
  */
 function resetPlayerSettings() {
   settings.reset()
-  const s = settings.getAll()
-  autoMode = s.autoClick
+  syncAutoMode()
+}
+
+function syncAutoMode() {
+  autoMode = settings.get('autoClick')
   document.getElementById('auto').textContent = autoMode ? '⏸ Auto' : '⏩ Auto'
+  if (autoTimer) clearTimeout(autoTimer)
   if (autoMode) scheduleAuto()
-  else if (autoTimer) clearTimeout(autoTimer)
   syncSettingsControls()
 }
 
@@ -164,8 +171,9 @@ function applyVolumes(vols) {
   }
 }
 
-/** Forward the active language to the pure-Lua i18n module. */
+/** Forward the active language to the page and the pure-Lua i18n module. */
 async function applyLanguage(lang) {
+  if (identity.gameId && document.documentElement) document.documentElement.lang = lang
   try { await player.setLanguage(lang) } catch { /* noop */ }
 }
 
@@ -240,6 +248,10 @@ const DEV_MODE = (() => {
     return new URLSearchParams(location.search).get('dev') === '1'
   } catch { return false }
 })()
+
+// Keep the scene selector and diagnostic log available under ?dev=1.
+const packaged = Boolean(identity.gameId && !DEV_MODE)
+if (packaged) document.body.classList.add('game-player')
 
 /** Render (or update) the top-of-page error banner. Text only — the detail
  *  string comes from the network/Lua side, so it is never interpolated as
@@ -392,10 +404,12 @@ const syncAudioStatus = () => {
   if (audioStatusEl.textContent !== txt) audioStatusEl.textContent = txt
 }
 
-async function runScene(name) {
+async function runScene(name, { initialTitle=false, fromMenu=false }={}) {
   log('running ' + name)
   statusEl.textContent = 'running…'
   const runOpts = {
+    realtime: true,
+    initialTitle, fromMenu,
     autoClick: settings.get('autoClick'),
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
@@ -423,12 +437,16 @@ async function runScene(name) {
 }
 
 async function advance(pointer = null) {
+  // A pointer, hotkey and auto timer share the same live coroutine. Extra
+  // input during a scene transfer must not consume the next dialogue stop.
+  if (player.isDriving || themeUI?.active || player.core.uiTheme?.opening) return
   const sel = document.getElementById('scene').value
   // VN semantics: advance resumes the previously parked scene cursor one page
   // (desktop on_click parity) instead of re-running the whole scene from token 1.
   // textSpeed/skip ride along so a mid-run setting toggle takes effect on the
   // next advanced page (the bridge re-applies them to the live/wrapped ctx).
   const advOpts = {
+    realtime: true,
     autoClick: false, maxFrames: 5000, advance: true, advanceScene: sel,
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
@@ -449,6 +467,7 @@ async function advance(pointer = null) {
     out = await player.runScene(ks, sel, advOpts)
   }
   statusEl.textContent = 'advance: ' + out
+  if (String(out).startsWith('DONE:')) themeUI?.finished()
   log('advance: ' + out)
   syncTextures()
   await renderer.render()
@@ -457,6 +476,7 @@ async function advance(pointer = null) {
   syncAudioStatus()
 }
 
+let themeUI
 await loadStoryBundle()
 renderSlots()
 bindSettingsControls()
@@ -468,7 +488,20 @@ document.getElementById('advance').addEventListener('click', () => {
   void advance()
 })
 const choose = point => advance(point).catch(error => log('input error: ' + String(error?.message || error).slice(0,120)))
-const touchChoices = createTouchChoices(stage, player.core, choose)
+themeUI = attachUiTheme(stage, player.core, choose,storyBundle?.assets, {
+  packaged,
+  start(name) {
+    const entry=name ?? storyBundle?.entry ?? initialScene
+    if (!entry || !Object.hasOwn(storyBundle?.scenes ?? {},entry)) return
+    document.getElementById('scene').value=entry
+    return runScene(entry,{fromMenu:true})
+  },
+  slots:() => player.listSlots(),
+})
+const touchChoices = createTouchChoices(stage, themeUI?.touch ?? player.core, choose)
+if (themeUI) window.addEventListener('pagehide', event => {
+  if (!event.persisted) themeUI.destroy()
+})
 stage.addEventListener('click', (event) => {
   if (event.button !== 0 || event.defaultPrevented || touchChoices?.active) return
   const rect = stage.getBoundingClientRect()
@@ -494,9 +527,11 @@ document.getElementById('auto').addEventListener('click', () => {
 const backlogEl = document.getElementById('backlog')
 const backlogCount = document.getElementById('backlog-count')
 let lastBacklogLen = -1
+let lastBacklog
 const syncBacklog = () => {
   const bl = player.core.backlog
-  if (bl.length === lastBacklogLen) return
+  if (bl === lastBacklog && bl.length === lastBacklogLen) return
+  lastBacklog = bl
   lastBacklogLen = bl.length
   backlogCount.textContent = String(bl.length)
   backlogEl.textContent = ''
@@ -513,6 +548,21 @@ const syncBacklog = () => {
 // --- save slots (round 49) ---
 function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString() : '—' }
 
+const slotMessages = {
+  zh: ['存档位','请输入 0 到 99 之间的整数。','保存失败。请检查浏览器存储空间，并在对白停顿时重试。','已保存至存档位','条存档'],
+  ja: ['スロット','0 から 99 の整数を入力してください。','保存できません。空き容量を確認し、台詞の停止中にもう一度お試しください。','保存しました。スロット','件のセーブ'],
+  en: ['Save slot','Enter a whole number from 0 to 99.','Save failed. Check browser storage and retry at a dialogue pause.','Saved in slot','slot(s)'],
+}
+function slotText() {
+  return slotMessages[settings.get('language').split('-')[0]] ?? slotMessages.en
+}
+function saveNotice(message, failure) {
+  const result = document.getElementById('save-result')
+  if (!result) return
+  result.textContent = message
+  result.toggleAttribute('data-error', failure)
+}
+
 async function renderSlots() {
   const slots = player.listSlots()
   savesCount.textContent = String(slots.length)
@@ -522,7 +572,7 @@ async function renderSlots() {
     try {
       const st = player.storageStats()
       const kb = (st.bytesUsed / 1024).toFixed(1)
-      statEl.textContent = st.slots > 0 ? String(st.slots + ' slot(s) · ' + kb + ' KB') : ''
+      statEl.textContent = st.slots > 0 ? st.slots + ' ' + slotText()[4] + ' · ' + kb + ' KB' : ''
     } catch { /* stats unavailable: leave blank */ }
   }
   savesEl.textContent = ''
@@ -531,6 +581,7 @@ async function renderSlots() {
     row.className = 'save-entry'
     row.innerHTML = '<span class="slot-meta">(no saves yet — run a scene, then Save Current)</span>'
     savesEl.appendChild(row)
+    themeUI?.slotsChanged()
     return
   }
   for (const s of slots) {
@@ -538,26 +589,33 @@ async function renderSlots() {
     row.className = 'save-entry'
     const meta = document.createElement('span')
     meta.className = 'slot-meta'
-    meta.textContent = 'scene ' + s.scene + ' · token ' + s.token + ' · ' + fmtTime(s.savedAt)
+    meta.textContent = packaged ? s.scene + ' · ' + fmtTime(s.savedAt)
+      : 'scene ' + s.scene + ' · token ' + s.token + ' · ' + fmtTime(s.savedAt)
     const loadBtn = document.createElement('button')
     loadBtn.textContent = 'Load'
+    loadBtn.dataset.loadSlot=String(s.slot)
     loadBtn.addEventListener('click', async () => {
       log('loading slot ' + s.slot + '…')
       // Loading restores the displayed page; only subsequent player input
       // may consume its wait. The bridge also serves automatic test drivers.
-      const out = await player.loadSlot(s.slot, { autoClick: false })
+      const out = await player.loadSlot(s.slot, { autoClick: false, realtime:true })
       syncTextures()
       await renderer.render()
       syncBacklog()
       syncEndings()
       syncAudioStatus()
       statusEl.textContent = 'load: ' + out
+      themeUI?.loaded(out)
       log('load result: ' + out)
       renderSlots()
     })
     const delBtn = document.createElement('button')
     delBtn.textContent = 'Delete'
     delBtn.addEventListener('click', () => {
+      if (player.core.uiTheme) {
+        confirmSlotDelete(row,s,player,renderSlots)
+        return
+      }
       player.deleteSlot(s.slot)
       log('deleted slot ' + s.slot)
       renderSlots()
@@ -571,20 +629,29 @@ async function renderSlots() {
     row.appendChild(delBtn)
     savesEl.appendChild(row)
   }
+  themeUI?.slotsChanged()
 }
 
+let saving = false
 document.getElementById('save-now').addEventListener('click', async () => {
-  const slot = Number(document.getElementById('save-slot').value)
-  if (!Number.isInteger(slot) || slot < 0 || slot > 99) { log('slot must be 0..99'); return }
-  const ok = await player.saveCurrent(slot)
-  const statEl = document.getElementById('saves-storage')
-  if (ok && statEl) statEl.style.color = ''
+  if (saving) return
+  const value = document.getElementById('save-slot').value
+  const slot = Number(value)
+  if (!value.trim() || !Number.isInteger(slot) || slot < 0 || slot > 99) {
+    log('slot must be 0..99')
+    saveNotice(slotText()[1],true)
+    return
+  }
+  saving = true
+  let ok
+  try { ok = await player.saveCurrent(slot) } finally { saving = false }
   if (!ok) {
     // W2: quota / backend failure must be observable, not a silent no-op
     log('save FAILED (storage full or backend error) — not written to slot ' + slot)
-    if (statEl) { statEl.textContent = '⚠ save failed — storage full?'; statEl.style.color = '#f66' }
+    saveNotice(slotText()[2],true)
   } else {
     log('saved current position to slot ' + slot)
+    saveNotice(slotText()[3] + ' ' + slot,false)
   }
   renderSlots()
 })
@@ -602,6 +669,25 @@ const scheduleAuto = () => {
   }, 1200)
 }
 
+const localizeImport = bindLegacyImport(identity, item => {
+  if (item === 'player-settings') {
+    const loaded = settings.load()
+    applyVolumes(loaded.volumes)
+    void applyLanguage(loaded.language)
+    syncAutoMode()
+  } else {
+    void renderSlots()
+  }
+})
+function localizeSaves() {
+  localizeImport?.(settings.get('language'))
+  document.getElementById('save-slot')?.setAttribute?.('aria-label', slotText()[0])
+}
+localizeSaves()
+settings.subscribe(({field}) => {
+  if (field === '*' || field === 'language') localizeSaves()
+})
+
 // render loop: sync core state to DOM every frame (CSS transitions
 // interpolate sprite moves/fades between renders).
 //
@@ -616,8 +702,9 @@ const scheduleAuto = () => {
 // rejection is reported instead of becoming an unhandled rejection (main.mjs
 // counts those as page errors via window.__caesuraErrors).
 const frame = () => {
+  themeUI?.sync()
   touchChoices?.sync()
-  if (player.isWaitingForAudio) {
+  if (player.isWaitingForAudio && !themeUI?.active) {
     void player.tickAudio().then((out) => {
       if (out == null) return
       syncTextures()
@@ -647,7 +734,7 @@ const initialScene =
     ?? (DEV_MODE ? 'galgame_demo.ks' : null)
 if (initialScene) {
   document.getElementById('scene').value = initialScene
-  void runScene(initialScene)
+  void runScene(initialScene,{initialTitle:!requestedScene && !DEV_MODE})
 } else {
   // Bundle load failed and this is not an explicit dev session: booting a
   // demo scene here is exactly the silent substitution t3 removes. Leave the

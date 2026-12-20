@@ -129,6 +129,12 @@ def cmd_create(args):
         print(f"Error: target directory '{target_dir}' already exists.", file=sys.stderr)
         return 1
 
+    from studio_game_identity import GameIdentityError, new_identity
+    try:
+        identity = new_identity(args.project_name or os.path.basename(os.path.abspath(target_dir)))
+    except GameIdentityError as error:
+        print(f"Invalid project name ({error.code}).", file=sys.stderr)
+        return 1
     shutil.copytree(template_src, target_dir)
 
     # M1-L: post-process caesura.project.json metadata. Pure copytree left
@@ -140,7 +146,8 @@ def cmd_create(args):
     try:
         with open(project_json, "r", encoding="utf-8") as f:
             meta = json.load(f)
-        meta["name"] = args.project_name or os.path.basename(os.path.abspath(target_dir))
+        meta.update(gameId=identity["gameId"], name=identity["name"])
+        meta.setdefault("version", identity["version"])
         if args.description is not None:
             meta["description"] = args.description
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -158,12 +165,44 @@ def cmd_create(args):
     print(f"     (template from: {template_src})")
     return 0
 
-def cmd_duplicate(args):
-    from studio_export import ExportError, duplicate_project
+
+def cmd_studio_create(arguments):
+    """Studio has a closed, machine-readable contract, including argument errors."""
+    from studio_export import ProjectError, create_project
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--out", action="append")
+    parser.add_argument("--template", action="append")
+    parser.add_argument("--studio-json", action="count")
+    parser.add_argument("--expected-parent")
     try:
-        print(duplicate_project(Path(args.project), Path(args.out)))
+        args, unknown = parser.parse_known_args(arguments)
+        if unknown or args.studio_json != 1 or not args.name or len(args.out or []) != 1:
+            raise ProjectError("INVALID_PROJECT_NAME")
+        if len(args.template or []) != 1:
+            raise ProjectError("INVALID_TEMPLATE")
+        folder = create_project(args.name, args.template[0], Path(args.out[0]), sys.stdin.buffer, args.expected_parent)
+    except ProjectError as error:
+        failure = error
+    except argparse.ArgumentError as error:
+        failure = ProjectError("INVALID_TEMPLATE" if error.argument_name == "--template" else "INVALID_PROJECT_NAME")
+    except (OSError, caesura_build.BuildError, ValueError, RuntimeError, ImportError):
+        failure = ProjectError("CREATE_FAILED")
+    else:
+        print(json.dumps({"ok": True, **({"folderId": folder} if args.expected_parent is not None else {})}))
         return 0
-    except (OSError, ExportError, caesura_build.BuildError) as error:
+    print(json.dumps({"ok": False, "code": failure.code, "message": str(failure)}, ensure_ascii=False))
+    return 1
+
+
+def cmd_duplicate(args):
+    from studio_export import ExportError, ProjectError, duplicate_project
+    try:
+        result = duplicate_project(Path(args.project), Path(args.out),
+                                   expected_source=args.expected_source, expected_parent=args.expected_parent)
+        print(result if args.expected_parent is None else json.dumps({"ok": True, "folderId": result}))
+        return 0
+    except (OSError, ProjectError, ExportError, caesura_build.BuildError) as error:
         print("caesura duplicate: " + str(error), file=sys.stderr)
         return 1
 
@@ -284,6 +323,10 @@ def cmd_patch(args):
     return res.returncode
 
 def main():
+    options = sys.argv[2:]
+    flags = options[:options.index("--")] if "--" in options else options
+    if sys.argv[1:2] == ["create"] and "--studio-json" in flags:
+        sys.exit(cmd_studio_create(options))
     parser = argparse.ArgumentParser(prog="caesura", description="Caesura (AmeKAG) Creator CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
     
@@ -305,6 +348,8 @@ def main():
     p_duplicate = subparsers.add_parser("duplicate", help="Copy a saved project to a new folder")
     p_duplicate.add_argument("project", help="Saved project directory")
     p_duplicate.add_argument("--out", required=True, help="New project directory")
+    p_duplicate.add_argument("--expected-source", help=argparse.SUPPRESS)
+    p_duplicate.add_argument("--expected-parent", help=argparse.SUPPRESS)
     p_duplicate.set_defaults(func=cmd_duplicate)
     
     # flow
@@ -378,6 +423,7 @@ def main():
                          help="Also ship the repo shared asset pool (assets/), not just what the game needs")
     p_build.add_argument("--dev", action="store_true",
                          help="Keep config.dev_mode = true (default: release, strict sandbox)")
+    p_build.add_argument("--studio-preview", action="store_true", help=argparse.SUPPRESS)
     p_build.set_defaults(func=cmd_build)
 
     # package — distributable archives (desktop ZIP / web bundle)

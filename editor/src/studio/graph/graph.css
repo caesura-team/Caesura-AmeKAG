@@ -1,0 +1,135 @@
+.studio-dialog.studio-graph {
+  width: min(1380px, 96vw);
+  height: min(870px, 92vh);
+  max-height: 94vh;
+  border-radius: 16px;
+  box-shadow: 0 18px 60px var(--shadow);
+  overflow: hidden;
+}
+.studio-graph > header { align-items: center; flex-wrap: wrap; }
+.studio-graph > header h2 { margin: 0; font-size: 18px; }
+.studio-graph > header > span { margin-right: auto; font-size: 12px; color: var(--fg-dim); }
+.studio-graph > details { max-height: 20%; overflow: auto; }
+.scene-map-workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 26vw, 350px);
+  gap: 16px;
+}
+.scene-map { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+.scene-map-tools, .scene-map-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.scene-map-tools > select { max-width: min(190px, 45%); text-overflow: ellipsis; }
+.scene-map-search { position: relative; min-width: 128px; flex: 1; }
+.scene-map-workspace :is(input:not([type=checkbox]), select, textarea) {
+  border-radius: 6px;
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  font: inherit;
+  min-width: 0;
+}
+.scene-map-search input { width: 100%; }
+.scene-map-found {
+  display: grid;
+  position: absolute;
+  inset: calc(100% + 4px) auto auto 0;
+  padding: 6px;
+  border-radius: 10px;
+  width: min(370px, 72vw);
+  max-height: 35vh;
+  overflow: auto;
+  background: var(--bg-panel);
+  box-shadow: 0 8px 24px var(--shadow);
+  border: 1px solid var(--border);
+  z-index: 2;
+}
+.scene-map-found button { border: 0; text-align: left; overflow-wrap: anywhere; }
+.scene-map .studio-graph-scroll {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background-image: radial-gradient(var(--border) 1px,transparent 1px);
+  background-size: 22px 22px;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  min-height: 72px;
+}
+.scene-map .studio-graph-board {
+  min-width: 100%;
+  min-height: 100%;
+  padding: 0;
+  display: block;
+  isolation: isolate;
+}
+.scene-map-lines { position: absolute; pointer-events: none; fill: none; stroke: var(--fg-dim); stroke-width: 1.3; }
+.scene-map-lines path[data-highlight="true"] { stroke: var(--accent); stroke-width: 2; }
+.scene-map-card { position: absolute; }
+.scene-map-card .scene-map-body {
+  width: 100%;
+  height: 100%;
+  align-content: center;
+  grid-template-columns: minmax(0,1fr);
+  padding: 9px 20px 9px 12px;
+  gap: 3px;
+  border-radius: 10px;
+  cursor: grab;
+  box-shadow: 0 2px 5px var(--shadow);
+}
+.scene-map-body > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scene-map-body[aria-pressed=true] { box-shadow: 0 0 0 1px var(--accent),0 4px 12px var(--shadow); }
+.scene-map-body :is(span,small), .scene-map-status, .scene-map-summary {
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+.scene-map-body[data-ending=true] small { color: var(--success); }
+.scene-map-card .scene-map-port {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: calc(50% - 12px);
+  right: -12px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--accent);
+  cursor: crosshair;
+}
+.scene-map-port[aria-pressed=true] { color: var(--on-action); background: var(--action); }
+.scene-map-workspace .studio-graph-links {
+  min-height: 0;
+  max-height: none;
+  padding: 0 6px 10px 14px;
+  border-left: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.scene-map-heading { display: grid; gap: 4px; margin-bottom: 12px; }
+.scene-map-heading strong { font-size: 16px; }
+.scene-map-heading span, .studio-graph-link code { color: var(--fg-dim); }
+.scene-map-workspace :is(.studio-graph-link, .studio-graph-links details) {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.studio-graph-link :is(span,code) { flex-basis: 100%; white-space: pre-wrap; }
+.scene-map-workspace .studio-graph-link form { width: 100%; }
+.scene-map-workspace .studio-graph-link :is(input,select) { flex: 1; }
+.scene-map-workspace .studio-graph-links details button { width: 100%; margin-top: 6px; text-align: left; }
+.scene-map-workspace summary { cursor: pointer; }
+.scene-map-form, .scene-map-form label:not(.scene-map-attach) { display: grid; gap: 6px; }
+.scene-map-form { grid-template-columns: minmax(0,1fr); gap: 12px; }
+.scene-map-form textarea { resize: vertical; }
+.scene-map-form p { margin: 0; line-height: 1.55; }
+@media (max-width: 780px) {
+  .studio-dialog.studio-graph { padding: 12px; gap: 8px; overflow: auto; }
+  .scene-map-workspace { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(210px,1fr) minmax(150px,.8fr); }
+  .scene-map-workspace .studio-graph-links { border: 0; padding: 0; }
+  .scene-map-status { display: none; }
+}

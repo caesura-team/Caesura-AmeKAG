@@ -15,6 +15,10 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() }
 if (window.caesuraStudio) {
   document.documentElement.lang = 'zh-CN'
   document.title = 'Caesura Studio'
+  const icon = document.createElement('link')
+  icon.rel = 'icon'
+  icon.href = './studio-icon.png'
+  document.head.append(icon)
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
