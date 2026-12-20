@@ -30,7 +30,7 @@ REQUIRED = ("scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua", "dem
             "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/icon-512.png",
             "web-editor/dist/index.html", "tools/project_templates/manifest.json")
 # These are the installation roots, not names discovered from the host.
-RESOURCES = {"scripts", "assets", "demo", "projects", "shaders", "tools", "web-editor",
+RESOURCES = {"scripts", "assets", "demo", "projects", "shaders", "tools", "web-editor", "android",
              "editor", "README.md", "CHANGELOG.md", "LICENSE", "licenses",
              "FrameworkMetallibs", "FrameworkShaders"}
 # Dependency development files installed by third-party CMake projects.
@@ -56,6 +56,21 @@ def _libraries(metadata):
 def _regular(path):
     _need(not path.is_symlink() and path.is_file() and path.stat().st_size > 0
           and path.stat().st_nlink == 1, f"Missing or unsafe {path}")
+
+
+def _check_android_sources(root):
+    # Older CLI kits lack this tree. A kit that includes it must preserve
+    # exactly the SDL Java inputs used by the mobile project exporter.
+    android = root / "android"
+    if not android.exists():
+        return
+    from studio_mobile_project import SDL_JAVA
+    package = android / "app/src/main/java/org/libsdl/app"
+    expected = {package / name for name in SDL_JAVA}
+    _need({p for p in android.rglob("*") if p.is_file()} == expected,
+          "Unexpected or incomplete Android export sources")
+    for source in expected:
+        _regular(source)
 
 
 def _plist(version):
@@ -98,6 +113,7 @@ def assemble(stage: Path, metadata: dict):
     _need(not any(e["type"] == "symlink" for e in initial["entries"]), "Unexpected link in CPack install")
     unexpected = {p.name for p in stage.iterdir()} - RESOURCES - SDK_ONLY - {ENGINE, "external", *names}
     _need(not unexpected, f"Unexpected install items: {sorted(unexpected)}")
+    _check_android_sources(stage)
     for relative in (ENGINE, LUA, *names, *REQUIRED):
         _regular(stage / relative)
     _need({p.relative_to(stage).as_posix() for p in (stage / "external").rglob("*") if p.is_file()} == {LUA},
@@ -164,6 +180,7 @@ def _check_app(app, metadata):
                           (contents / "Helpers", {"lua"}), (contents / "Resources", {"CaesuraContent", "Caesura.icns"})):
         _need({p.name for p in path.iterdir()} == allowed, f"Unexpected app layout in {path.name}")
     _need({p.name for p in resources.iterdir()} <= RESOURCES, "Unexpected resource or toolkit shadow")
+    _check_android_sources(resources)
     for path in (contents / "Info.plist", contents / "Resources/Caesura.icns",
                  contents / "_CodeSignature/CodeResources", contents / "MacOS" / ENGINE,
                  contents / "Helpers/lua", *(contents / "Frameworks" / name for name in names),
