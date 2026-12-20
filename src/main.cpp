@@ -1298,7 +1298,8 @@ bool runHttpEditor(Caesura::Engine& engine, const std::string& authToken,
 #endif
 extern "C" int main(int argc, char* argv[]) {
     if (argc == 2 && argv[1] && std::strcmp(argv[1], "--version") == 0) {
-        std::printf("Caesura (AmeKAG) v%s\n", CAESURA_VERSION);
+        // Studio verifies this complete marker without executing the file.
+        std::puts("Caesura (AmeKAG) v" CAESURA_VERSION);
         return 0;
     }
     setbuf(stdout, NULL);

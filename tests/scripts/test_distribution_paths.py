@@ -56,6 +56,13 @@ def main():
             parser.error("--engine requires --config")
         if args.config.casefold() == "release":
             args.binary.append(args.engine)
+            # Studio identifies the engine without launching a candidate.
+            # Optimized builds must retain the same complete version marker.
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+            from package_studio import studio_versions
+            marker = ("Caesura (AmeKAG) v" + studio_versions()[1]).encode("ascii") + b"\0"
+            if marker not in args.engine.read_bytes():
+                raise ValueError("Release engine has no complete Studio version marker")
     if not unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(DistributionPaths)).wasSuccessful():
         return 1
     failed = False
