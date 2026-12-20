@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   buildMobileProject: (id,jobId,platform,number,reviewedSha256) =>
     ipcRenderer.invoke('studio:build-mobile-project',id,jobId,platform,number,reviewedSha256),
   showInstaller: (id,jobId,platform) => ipcRenderer.invoke('studio:show-installer',id,jobId,platform),
+  chooseUpdateInput: (id,role) => ipcRenderer.invoke('studio:choose-update-input',id,role),
+  runPlayerUpdate: (id,input) => ipcRenderer.invoke('studio:run-player-update',id,input),
+  showPlayerUpdate: (id,token) => ipcRenderer.invoke('studio:show-player-update',id,token),
   ...(process.argv.includes('--studio-terminal') && {
     terminal: (id, input) => ipcRenderer.invoke('studio:terminal', id, input),
     onTerminalEvent: callback => {

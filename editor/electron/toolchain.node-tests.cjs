@@ -97,6 +97,20 @@ test('a sealed offline installation is usable, missing optional Node isolates We
   expectIssue(await run(), ['web', 'terminal'], 'MISSING', 'node')
 })
 
+test('player update authorization pins only verified Node bytes and refuses a changed verifier', async t => {
+  const { run, at, manifest } = await fixture(t)
+  const inspect = () => run({ scope: 'updates' })
+  assert.equal((await run()).nodeSha256, undefined)
+  assert.equal((await inspect()).nodeSha256, manifest.node.sha256)
+  await fs.unlink(at('engine/web/dist/index.html'))
+  assert.equal((await inspect()).nodeSha256, manifest.node.sha256)
+  await fs.writeFile(at('engine/scripts/studio_player_signature.mjs'), 'not the verifier')
+  assert.equal((await inspect()).nodeSha256, undefined)
+  await fs.writeFile(at('engine/scripts/studio_player_signature.mjs'), 'original')
+  await fs.appendFile(at('toolchain/node/bin/node'), 'changed')
+  assert.equal((await inspect()).nodeSha256, undefined)
+})
+
 test('replacing the executable and rewriting the external manifest cannot grant trust', async t => {
   const { run, at, manifest, manifestPath } = await fixture(t)
   const other = Buffer.from(binary)

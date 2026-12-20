@@ -32,7 +32,22 @@
 .studio-build-center .android-runtime code { user-select: all; }
 .studio-build-center .android-runtime label { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; font-size: 12px; line-height: 1.5; }
 .studio-build-center .android-runtime input[type="checkbox"] { flex: none; margin: 2px 0 0; }
+.studio-build-center .build-updates { margin-top: 10px; padding: 12px 0 6px; border-top: 1px solid var(--border); font-size: 12px; }
+.build-updates summary { font-size: 13px; cursor: pointer; margin-block: 5px; }
+.build-updates .build-targets { margin-top: 12px; flex-wrap: wrap; }
+.build-updates .build-targets > button { flex-basis: 110px; }
+.build-updates code { display: block; overflow-wrap: anywhere; user-select: all; color: var(--fg-dim); }
+.build-updates label { display: block; margin-top: 12px; }
+.build-updates input[type="text"] { width: 100%; padding: 7px; color: inherit; background: var(--bg-input); border: 1px solid var(--border); border-radius: 6px; display: block; margin-top: 5px; font: 12px monospace; }
+.build-updates .update-files { display: grid; gap: 10px; margin-top: 12px; }
+.build-updates .update-files > div { display: grid; align-items: center; gap: 10px; grid-template-columns: 156px minmax(0, 1fr); overflow-wrap: anywhere; }
+.build-updates .update-review { margin-top: 14px; padding: 12px; border-radius: 7px; background: var(--bg-input); overflow-wrap: anywhere; }
+.build-updates .update-review details { margin-top: 6px; }
+.build-updates :is(.studio-dialog-actions,.update-review,[role="alert"]) { scroll-margin-block: 12px; }
+.build-updates [role="alert"] { margin-top: 10px; overflow-wrap: anywhere; }
 @media (max-width: 730px) {
+  .build-updates .update-files > div { grid-template-columns: minmax(0,1fr); gap: 5px; }
+  .build-updates .update-files button { justify-self: start; }
   .studio-build-center .build-columns { grid-template-columns: minmax(0, 1fr); }
   .build-columns > section, .build-columns > section + section { padding: 15px 0; border-left: 0; }
   .build-columns > section + section { border-top: 1px solid var(--border); }

@@ -8,6 +8,7 @@ const { TextTransactions } = require('./text-transactions.cjs')
 const { GameIdentity } = require('./game-identity.cjs')
 const { verifyArtifact } = require('./export-jobs.cjs')
 const { Distribution } = require('./distribution.cjs')
+const { PlayerUpdates, inspect: inspectUpdateFile } = require('./player-updates.cjs')
 const { RouteExplorer } = require('./route-explorer.cjs')
 const { StudioInspections } = require('./inspections.cjs')
 const { reviewHandoff } = require('./handoff.cjs')
@@ -39,6 +40,7 @@ let imports
 let gameTasks
 let studioTools
 let distribution
+let updates
 let routes
 let inspections
 const indexEpoch = new Map()
@@ -130,6 +132,7 @@ function publishToStudio(channel, event) {
 async function retireTools(id) {
   indexEpoch.delete(id)
   distribution?.retire(id)
+  updates?.retire(id)
   inspections?.retire(id)
   await routes?.cancel(id)
   imports?.retire(id)
@@ -294,6 +297,27 @@ function registerProjectIpc() {
     await diagnostics?.require('native',true)
     return toolchainPaths()
   }})
+  const chooseUpdatePath = async options => {
+    const selected = await dialog.showOpenDialog(mainWindow,options)
+    return selected.canceled ? null : selected.filePaths[0]
+  }
+  updates = new PlayerUpdates({
+    projects,identity,reserved:[process.resourcesPath,app.getPath('userData')],
+    chooseFile:chooseUpdatePath,chooseFolder:chooseUpdatePath,
+    async verify(signed) {
+      const tools=toolchainPaths()
+      if (!signed) {
+        await diagnostics?.require('native',true)
+        return tools
+      }
+      if (app.isPackaged) {
+        const checked = await inspectToolchain({resources:process.resourcesPath,studioVersion:app.getVersion(),scope:'updates'})
+        return {...tools,nodeSha256:checked.nodeSha256}
+      }
+      const node=await fs.promises.realpath(tools.node)
+      return {...tools,node,nodeSha256:(await inspectUpdateFile(node,512*1024**2)).sha256}
+    },
+  })
   const guarded = new Set(['studio:source-control','studio:terminal','studio:open-workbench','studio:duplicate-project',
     'studio:localize-apply','studio:asset-rename','studio:import-asset','studio:debug-start','studio:preview-start',
     'studio:preview-frame','studio:start-export','studio:export-windows','studio:export-web'])
@@ -460,6 +484,13 @@ function registerProjectIpc() {
       const filename = await distribution.resolve(id,jobId,platform)
       projects.require(id)
       shell.showItemInFolder(filename)
+    },
+    'studio:choose-update-input': (id,role) => updates.pick(id,role),
+    'studio:run-player-update': (id,input) => updates.run(id,input),
+    'studio:show-player-update': async (id,token) => {
+      const file = await updates.resolve(id,token)
+      projects.require(id)
+      shell.showItemInFolder(file)
     },
     'studio:confirm-window-close': () => {
       closeApproved = true
@@ -746,7 +777,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', event => {
     if (quitting || !projects) return
     event.preventDefault()
-    Promise.allSettled([distribution?.active,routes?.dispose(),inspections?.dispose()])
+    Promise.allSettled([distribution?.active,updates?.active,routes?.dispose(),inspections?.dispose()])
       .then(() => projects.dispose()).finally(() => gameTasks?.dispose()).finally(() => {
       quitting = true
       session.defaultSession.flushStorageData()

@@ -26,6 +26,8 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import studio_player_distribution as distribution
+import studio_export
+from caesura_build import BuildError, _reserve_output_directory
 from package_verification import _sha256_file
 
 
@@ -313,13 +315,16 @@ class Trust:
     node: Path
     node_sha256: str
     verifier: Path = VERIFIER
+    signature_sha256: str | None = None
 
 
 def _authorize(data, raw, trust, work, selection):
     # The pinned policy, detached approval, executable and verifier come from
     # the host, never from the patch manifest or the game's install tree.
     policy_file = _locked(trust.authority, trust.authority_sha256, "TRUST_CHANGED", 1024 * 1024)
-    authority = _parse(policy_file.read_bytes(), "INVALID_TRUST")
+    policy_bytes = policy_file.read_bytes()
+    _need(_sha(policy_bytes) == trust.authority_sha256, "TRUST_CHANGED", "发布者策略已变化，请重新核对。")
+    authority = _parse(policy_bytes, "INVALID_TRUST")
     _need(set(authority) == {"schema", "gameId", "keys", "minimumVersion", "revoked"} and
           authority["gameId"] == data["gameId"] and isinstance(authority["keys"], dict) and
           isinstance(authority["revoked"], list) and all(_hex(k) for k in authority["revoked"]),
@@ -328,6 +333,8 @@ def _authorize(data, raw, trust, work, selection):
           "VERSION_REJECTED", "目标版本低于当前外部发布策略允许的最低版本。")
     signature_file = distribution._file(trust.signature, limit=8192, code="SIGNATURE_REQUIRED")
     signature_bytes = signature_file.read_bytes()
+    _need(trust.signature_sha256 is None or trust.signature_sha256 == _sha(signature_bytes),
+          "SIGNATURE_INVALID", "签名文件已变化，请重新选择。")
     approval = _parse(signature_bytes, "SIGNATURE_INVALID")
     invalid = ("SIGNATURE_INVALID", "更新签名无效或与清单不一致，已保留旧版。")
     _need(set(approval) == {"schema", "keyId", "signature", "manifestSha256"} and
@@ -421,21 +428,24 @@ def _deliver(base, base_sha256, patch, patch_sha256, trust, work, output):
 
 
 def apply_delta(*, base, base_sha256, patch, patch_sha256, work, output, authority, authority_sha256,
-                signature, node, node_sha256, verifier=VERIFIER):
-    trust = Trust(authority, authority_sha256, signature, node, node_sha256, verifier)
+                signature, node, node_sha256, verifier=VERIFIER, signature_sha256=None):
+    trust = Trust(authority, authority_sha256, signature, node, node_sha256, verifier, signature_sha256)
     return _task(work, output, lambda scratch, out: _deliver(base, base_sha256, patch, patch_sha256, trust,
                                                             scratch, out))
 
 
 def rollback(*, current, current_sha256, previous, previous_sha256, manifest, work, output, authority,
-             authority_sha256, signature, node, node_sha256, verifier=VERIFIER):
+             authority_sha256, signature, node, node_sha256, verifier=VERIFIER, signature_sha256=None,
+             manifest_sha256=None):
     """Explicit reverse selection. Requires the old complete archive, never a reverse patch."""
-    trust = Trust(authority, authority_sha256, signature, node, node_sha256, verifier)
+    trust = Trust(authority, authority_sha256, signature, node, node_sha256, verifier, signature_sha256)
 
     def restore(scratch, out):
         _need(out.suffix.lower() == ".zip", "INVALID_PATH", "请指定新的 ZIP 文件名。")
         record = distribution._file(manifest, limit=MAX_MANIFEST)
         raw = record.read_bytes()
+        _need(manifest_sha256 is None or manifest_sha256 == _sha(raw),
+              "INVALID_MANIFEST", "更新清单已变化，请重新选择。")
         data = _manifest(raw)
         signer, stable_authority = _authorize(data, raw, trust, scratch, "base")
         old_file = _locked(previous, previous_sha256, "BASE_MISMATCH")
@@ -457,23 +467,143 @@ def rollback(*, current, current_sha256, previous, previous_sha256, manifest, wo
     return _task(work, output, restore)
 
 
-def prepare_snapshot(*, archive, sha256, confirmed_sha256, confirmed_game_id, work):
+def prepare_snapshot(*, archive, sha256, confirmed_sha256, confirmed_game_id, work, output=None):
     """Produce only an isolated local input. No URL, transport or credential is accepted."""
-    def stage(scratch, _):
+    def stage(scratch, path):
         _need(_hex(sha256) and sha256 == confirmed_sha256, "CONFIRMATION_REQUIRED", "请确认本次游戏快照摘要。")
         package = _source(archive, sha256, scratch / "review")
         _need(package.identity["gameId"] == confirmed_game_id, "CONFIRMATION_REQUIRED", "快照属于另一作品，请重新确认。")
-        snapshot = scratch / "snapshot"
-        snapshot.mkdir(mode=0o700)
-        path = snapshot / Path(archive).name
+        if path is None:
+            snapshot = scratch / "snapshot"
+            snapshot.mkdir(mode=0o700)
+            path = snapshot / Path(archive).name
+        _need(path.suffix.lower() == ".zip", "INVALID_PATH", "请指定新的 ZIP 文件名。")
         distribution._publish(Path(archive), path, sha256, package.verify_stable)
         return dict(phase="local_snapshot", gameId=confirmed_game_id, artifacts=[_artifact(path, sha256)])
-    return _task(work, None, stage)
+    return _task(work, output, stage)
+
+
+_STUDIO_INPUTS = {
+    "plan": ("base", "target"), "build": ("base", "target"),
+    "apply": ("base", "patch", "authority", "signature"),
+    "rollback": ("base", "target", "manifest", "authority", "signature"),
+    "snapshot": ("target",),
+}
+
+
+def _studio_run(request, stage):
+    """The host supplies picker-owned inputs only. Never include a path in the IPC report."""
+    action = request["action"]
+    inputs = request["inputs"]
+    game_id = request["gameId"]
+    _need(isinstance(inputs, dict) and set(inputs) == set(_STUDIO_INPUTS[action]) and
+          all(isinstance(item, dict) and set(item) == {"path", "sha256"} and _hex(item["sha256"])
+              for item in inputs.values()), "INVALID_REQUEST", "请重新选择本次更新需要的文件。")
+    work = Path(request["work"])
+    paths = {key: Path(item["path"]) for key, item in inputs.items()}
+    hashes = {key: item["sha256"] for key, item in inputs.items()}
+    if action in ("plan", "build"):
+        pair = dict(base=paths["base"], base_sha256=hashes["base"], target=paths["target"],
+                    target_sha256=hashes["target"], work=work)
+        if action == "plan":
+            result = plan_update(**pair)
+        else:
+            result = build_delta(**pair, output=stage / "update.patch")
+            _need(result["manifestSha256"] == request["planSha256"], "PLAN_CHANGED",
+                  "本次差分与已核对的变更不一致，请重新比较。")
+            manifest = (work / "manifest.json").read_bytes()
+            _need(_sha(manifest) == result["manifestSha256"])
+            signing = dict(schema=1, gameId=game_id, algorithm="Ed25519", manifestSha256=_sha(manifest),
+                           signingMessageHex=result["signingMessageHex"])
+            for name, data in (("manifest.json", manifest), ("signing-request.json", _encoded(signing) + b"\n")):
+                distribution._write(stage / name, data)
+                result["artifacts"].append(_artifact(stage / name, _sha(data)))
+        # A large project can have tens of thousands of changed names. Keep
+        # the complete list in the manifest, bound the preview in the UI.
+        changes = result.pop("changes")
+        result["changeCounts"] = {key: len(value) for key, value in changes.items()}
+        result["examples"] = {key: [name[:256] for name in value[:8]] for key, value in changes.items()}
+    elif action == "snapshot":
+        result = prepare_snapshot(archive=paths["target"], sha256=hashes["target"],
+                                  confirmed_sha256=request["confirmedSha256"], confirmed_game_id=game_id,
+                                  work=work, output=stage / "player.zip")
+    else:
+        _need(request["authoritySha256"] == hashes["authority"], "TRUST_CHANGED",
+              "所选公钥策略与独立核对的摘要不一致，请重新选择。")
+        trust = dict(authority=paths["authority"], authority_sha256=request["authoritySha256"],
+                     signature=paths["signature"], signature_sha256=hashes["signature"],
+                     node=Path(request["node"]), node_sha256=request["nodeSha256"], work=work,
+                     output=stage / "player.zip")
+        if action == "apply":
+            result = apply_delta(base=paths["base"], base_sha256=hashes["base"],
+                                 patch=paths["patch"], patch_sha256=hashes["patch"], **trust)
+        else:
+            result = rollback(previous=paths["base"], previous_sha256=hashes["base"],
+                              current=paths["target"], current_sha256=hashes["target"],
+                              manifest=paths["manifest"], manifest_sha256=hashes["manifest"], **trust)
+    _need(result["gameId"] == game_id, "WRONG_GAME", "游戏包不属于当前工程，请核对作品 ID。")
+    return result
+
+
+def _studio_delivery(request):
+    """Release a complete set of reviewed files in one no-replace rename."""
+    action = request.get("action")
+    fields = {"schema", "action", "gameId", "inputs", "work"}
+    if action != "plan":
+        fields.update(("destination", "parentId"))
+    if action == "build":
+        fields.add("planSha256")
+    elif action == "snapshot":
+        fields.add("confirmedSha256")
+    elif action in ("apply", "rollback"):
+        fields.update(("authoritySha256", "node", "nodeSha256"))
+    _need(isinstance(action, str) and action in _STUDIO_INPUTS and set(request) == fields,
+          "INVALID_REQUEST", "请通过构建中心重新选择本次操作和文件。")
+    if action == "plan":
+        return _studio_run(request, None)
+    destination = distribution._fresh(request["destination"], "OUTPUT_EXISTS")
+    parent = destination.parent
+    _need(_hex(request["parentId"]), "LOCATION_CHANGED", "请重新选择输出位置。")
+    studio_export._expect_folder(parent.stat(), request["parentId"])
+    prefix = ".caesura-update-"
+    stage = _reserve_output_directory(parent, prefix)
+    owner = stage.stat()
+    try:
+        result = _studio_run(request, stage)
+        files = result["artifacts"]
+        _need({p.name for p in stage.iterdir()} == {item["name"] for item in files})
+        for item in files:
+            _locked(stage / item["name"], item["sha256"], "VERIFY_FAILED", MAX_ARCHIVE + MAX_MANIFEST)
+        for role, item in request["inputs"].items():
+            _locked(item["path"], item["sha256"], "TRUST_CHANGED" if role == "authority" else "INPUT_CHANGED",
+                    MAX_ARCHIVE + MAX_MANIFEST)
+        studio_export._expect_folder(parent.stat(), request["parentId"])
+        _need(os.path.samestat(owner, stage.lstat()), "LOCATION_CHANGED", "暂存位置已变化，请重新生成。")
+        distribution._fresh(destination, "OUTPUT_EXISTS")
+        studio_export._publish_project(stage, destination)
+        return result
+    except BaseException:
+        studio_export.remove_stage(stage, parent, (owner.st_dev, owner.st_ino), prefix)
+        raise
+
+
+def _studio_command():
+    try:
+        raw = sys.stdin.buffer.read(256 * 1024 + 1)
+        _need(len(raw) <= 256 * 1024, "INVALID_REQUEST", "输入路径过长。")
+        return _studio_delivery(_parse(raw, "INVALID_REQUEST"))
+    except distribution.DistributionError as error:
+        raise UpdateError(error.code, str(error)) from error
+    except studio_export.ProjectError as error:
+        raise UpdateError(error.code, "请重新选择支持无覆盖写入的本机文件夹。") from error
+    except (BuildError, OSError, KeyError, TypeError, ValueError, OverflowError) as error:
+        raise UpdateError("UPDATE_FAILED", "无法生成更新，请核对所选文件、权限与可用空间。") from error
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
+    commands.add_parser("studio", help="Process one host-approved operation from stdin").set_defaults(handler=_studio_command)
     for verb, handler, fields in (
         ("plan", plan_update, "base base_sha256 target target_sha256"),
         ("build", build_delta, "base base_sha256 target target_sha256 output"),

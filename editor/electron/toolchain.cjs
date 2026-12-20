@@ -144,14 +144,18 @@ async function verifyFile(root, target, task) {
   const key = stamp(initial)
   const cached = cache.get(real)
   if (cached?.stamp === key && cached.sha256 === task.sha256 &&
-      (!task.machine || cached.machine === target)) return
+      (!task.machine || cached.machine === target)) {
+    task.observed = cached.observed
+    return
+  }
   const handle = await fs.open(real, constants.O_RDONLY | (constants.O_NOFOLLOW || 0))
   try {
     if (stamp(await handle.stat({ bigint: true })) !== key) return 'CHANGED'
     if (task.macCode || initial.size < 1048576n) {
       const bytes = await handle.readFile()
       if (task.machine && !matchesMachine(bytes, target)) return 'ARCHITECTURE'
-      if (digest(bytes) !== task.sha256 && !(task.macCode && matchesSignedImage(bytes, task.macCode))) {
+      task.observed = digest(bytes)
+      if (task.observed !== task.sha256 && !(task.macCode && matchesSignedImage(bytes, task.macCode))) {
         return 'CHANGED'
       }
     } else {
@@ -163,11 +167,12 @@ async function verifyFile(root, target, task) {
         first = false
         hash.update(chunk)
       }
-      if (hash.digest('hex') !== task.sha256) return 'CHANGED'
+      task.observed = hash.digest('hex')
+      if (task.observed !== task.sha256) return 'CHANGED'
     }
     if (stamp(await handle.stat({ bigint: true })) !== key) return 'CHANGED'
     if (cache.size >= 8192) cache.clear()
-    cache.set(real, { stamp: key, sha256: task.sha256, machine: task.machine ? target : null })
+    cache.set(real, { stamp: key, sha256: task.sha256, observed:task.observed, machine: task.machine ? target : null })
   } finally {
     await handle.close()
   }
@@ -307,6 +312,13 @@ async function inspectToolchain({ resources, studioVersion, platform = process.p
   }
   await Promise.all(Array.from({ length: 8 }, worker))
   for (const job of jobs) if (job.code) issue(job.affected, job.code, job.component)
+  // Pin the exact verified executable, including the final macOS signature.
+  // The Web player and terminal do not participate in offline verification.
+  if (scope === 'updates' && !checks.native.length &&
+      !checks.web.some(item => item.component === 'node') &&
+      jobs.some(job => job.name === 'engine/scripts/studio_player_signature.mjs' && !job.code)) {
+    result.nodeSha256 = jobs.find(job => job.component === 'node')?.observed
+  }
   return result
 }
 

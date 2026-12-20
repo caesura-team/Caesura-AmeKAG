@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_studio_player_distribution as fixtures
 import studio_player_update as update
+import studio_export
 
 NODE = None
 SIGN = """
@@ -233,6 +234,164 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(list(approved.iterdir()), [approved / self.old.name])
         self.assertEqual(sha(approved / self.old.name), sha(self.old))
         self.assertEqual(secret.read_bytes(), b"private")
+
+    def desktop(self, action, folder, **files):
+        values = {key: {"path": str(path), "sha256": sha(path)} for key, path in files.items()}
+        request = dict(schema=1, action=action, gameId=fixtures.GAME, inputs=values,
+                       work=str(self.base / ("work-" + folder)))
+        if action != "plan":
+            request.update(destination=str(self.base / folder),
+                           parentId=studio_export._studio_folder_id(self.base.stat()))
+        if action in ("apply", "rollback"):
+            request.update(node=str(NODE), nodeSha256=sha(NODE))
+            request.update(authoritySha256=values["authority"]["sha256"])
+        if action == "snapshot":
+            request.update(confirmedSha256=values["target"]["sha256"])
+        return request
+
+    def run_desktop(self, request):
+        result = subprocess.run([sys.executable, "-I", "-S", "-B", ROOT / "scripts/studio_player_update.py", "studio"],
+                                input=fixtures.document(request), capture_output=True, cwd=self.base, timeout=35)
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        reply = json.loads(result.stdout)
+        self.assertEqual(reply["ok"], not result.returncode)
+        self.assertIs(reply["sent"], False)
+        self.assertNotIn(str(self.base), json.dumps(reply))
+        return reply
+
+    def test_desktop_plan_build_sign_rebuild_and_full_rollback_in_separate_folders(self):
+        self.sign()
+        pair = dict(base=self.old, target=self.new)
+        report = self.run_desktop(self.desktop("plan", "plan", **pair))
+        self.assertEqual(report["phase"], "planned")
+        self.assertEqual(report["changeCounts"]["added"], 1)
+        self.assertEqual(report["manifestSha256"], sha(self.manifest))
+        request = self.desktop("build", "新版 补丁", **pair)
+        request["planSha256"] = report["manifestSha256"]
+        published = self.run_desktop(request)
+        self.assertEqual(published["phase"], "awaiting_signature")
+        destination = Path(request["destination"])
+        self.assertEqual({f.name for f in destination.iterdir()},
+                         {"update.patch", "manifest.json", "signing-request.json"})
+        self.assertEqual(sha(destination / "update.patch"), sha(self.delta))
+        self.assertEqual(sha(destination / "manifest.json"), sha(self.manifest))
+        signing = json.loads((destination / "signing-request.json").read_bytes())
+        self.assertEqual(signing["manifestSha256"], report["manifestSha256"])
+        self.assertEqual(signing["signingMessageHex"], report["signingMessageHex"])
+        trust = dict(signature=self.signature, authority=self.policy)
+        applied = self.run_desktop(self.desktop("apply", "重建", base=self.old, patch=destination / "update.patch", **trust))
+        self.assertEqual(applied["phase"], "rebuilt")
+        self.assertEqual(applied["signer"], self.approval["keyId"])
+        current = self.base / "重建/player.zip"
+        self.assertEqual(sha(current), sha(self.new))
+        (destination / "update.patch").write_bytes(b"unavailable")
+        reverted = self.run_desktop(self.desktop("rollback", "恢复", base=self.old, target=current,
+                                                 manifest=destination / "manifest.json", **trust))
+        self.assertEqual(reverted["phase"], "rolled_back")
+        self.assertEqual(sha(self.base / "恢复/player.zip"), sha(self.old))
+        self.assertEqual(sha(current), sha(self.new))
+        original = {self.old: sha(self.old), self.new: sha(self.new)}
+        snapshot = self.run_desktop(self.desktop("snapshot", "交接", target=self.new))
+        self.assertEqual(snapshot["phase"], "local_snapshot")
+        self.assertEqual([p.name for p in (self.base / "交接").iterdir()], ["player.zip"])
+        self.assertEqual(sha(self.base / "交接/player.zip"), sha(self.new))
+        self.assertEqual(original, {p: sha(p) for p in original})
+
+    def test_desktop_does_not_publish_different_reviews_or_overwrite_an_existing_directory(self):
+        self.sign()
+        old = sha(self.old)
+        pair = dict(base=self.old, target=self.new)
+        req = self.desktop("build", "discarded", **pair)
+        bad = dict(req, planSha256="f" * 64)
+        self.assertEqual(self.run_desktop(bad)["code"], "PLAN_CHANGED")
+        self.assertFalse(Path(req["destination"]).exists())
+        apply = self.desktop("apply", "wrong", base=self.old, patch=self.delta,
+                             authority=self.policy, signature=self.signature)
+        apply["gameId"] = "853e0922-f4c9-4b37-b156-74c4078da697"
+        self.assertEqual(self.run_desktop(apply)["code"], "WRONG_GAME")
+        self.assertFalse(Path(apply["destination"]).exists())
+        waiting = self.desktop("apply", "changed", base=self.old, patch=self.delta,
+                               authority=self.policy, signature=self.signature)
+        self.signature.write_bytes(self.signature.read_bytes()+b" ")
+        self.assertEqual(self.run_desktop(waiting)["code"], "SIGNATURE_INVALID")
+        self.assertFalse(Path(waiting["destination"]).exists())
+        signed = self.desktop("rollback", "wrong-manifest", manifest=self.manifest,
+                              authority=self.policy, signature=self.signature, **pair)
+        signed["inputs"]["manifest"]["sha256"] = "0" * 64
+        self.assertEqual(self.run_desktop(signed)["code"], "INVALID_MANIFEST")
+        self.assertFalse(Path(signed["destination"]).exists())
+        mismatch = self.desktop("snapshot", "mismatch", target=self.old)
+        mismatch["parentId"] = "1" * 64
+        self.assertEqual(self.run_desktop(mismatch)["code"], "LOCATION_CHANGED")
+        self.assertFalse(Path(mismatch["destination"]).exists())
+        reserved = self.desktop("snapshot", "existing", target=self.old)
+        occupied = Path(reserved["destination"])
+        occupied.mkdir()
+        marker = occupied / "保存.txt"
+        marker.write_bytes(b"old data")
+        self.assertEqual(self.run_desktop(reserved)["code"], "OUTPUT_EXISTS")
+        self.assertEqual(marker.read_bytes(), b"old data")
+        self.assertFalse(any(path.name.startswith(".caesura-update-") for path in self.base.iterdir()))
+        self.assertEqual(sha(self.old), old)
+
+    def test_desktop_refuses_unconfirmed_inputs_and_extra_transport_parameters(self):
+        self.sign()
+        req = self.desktop("snapshot", "not-confirmed", target=self.new)
+        self.assertEqual(self.run_desktop(dict(req, confirmedSha256=sha(self.old)))["code"], "CONFIRMATION_REQUIRED")
+        self.assertFalse(Path(req["destination"]).exists())
+        req = self.desktop("apply", "unconfirmed-key", base=self.old, patch=self.delta,
+                           signature=self.signature, authority=self.policy)
+        req["authoritySha256"] = "0" * 64
+        self.assertEqual(self.run_desktop(req)["code"], "TRUST_CHANGED")
+        self.assertFalse(Path(req["destination"]).exists())
+        req = self.desktop("snapshot", "no-transport", target=self.new)
+        self.assertEqual(self.run_desktop(dict(req, transport="unsupported"))["code"], "INVALID_REQUEST")
+        self.assertFalse(Path(req["destination"]).exists())
+
+    def test_desktop_rechecks_approval_after_staging_and_preserves_the_entire_original(self):
+        self.sign()
+        req = self.desktop("apply", "policy-changed", base=self.old, patch=self.delta,
+                           signature=self.signature, authority=self.policy)
+        expected = {p: sha(p) for p in (self.old, self.new, self.delta)}
+        execute = update._studio_run
+
+        def stage_then_revoke(request, location):
+            report = execute(request, location)
+            self.policy.write_bytes(fixtures.document(dict(self.public, revoked=[self.approval["keyId"]])))
+            return report
+
+        with patch.object(update, "_studio_run", stage_then_revoke):
+            with self.assertRaises(update.UpdateError) as error:
+                update._studio_delivery(req)
+        self.assertEqual(error.exception.code, "TRUST_CHANGED")
+        self.assertFalse(Path(req["destination"]).exists())
+        self.assertFalse(any(p.name.startswith(".caesura-update-") for p in self.base.iterdir()))
+        self.assertEqual({p: sha(p) for p in expected}, expected)
+
+    def test_desktop_process_loss_before_publication_never_exposes_a_half_ready_folder(self):
+        self.sign()
+        req = self.desktop("apply", "not-published", base=self.old, patch=self.delta,
+                           signature=self.signature, authority=self.policy)
+        expected = {p: sha(p) for p in (self.old, self.new, self.delta)}
+        interrupted = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import studio_player_update as update
+update.studio_export._publish_project = lambda *_: os._exit(87)
+raise SystemExit(update.main(['studio']))
+"""
+        status = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", interrupted, ROOT / "scripts"],
+                                input=fixtures.document(req), capture_output=True, cwd=self.base, timeout=35)
+        self.assertEqual(status.returncode, 87, status.stderr)
+        destination = Path(req["destination"])
+        self.assertFalse(destination.exists())
+        abandoned, = self.base.glob(".caesura-update-*")
+        self.assertEqual(sha(abandoned / "player.zip"), sha(self.new))
+        result = self.run_desktop(dict(req, work=str(self.base / "separate-attempt")))
+        self.assertEqual(result["phase"], "rebuilt")
+        self.assertEqual(sha(destination / "player.zip"), sha(self.new))
+        self.assertEqual({p: sha(p) for p in expected}, expected)
+        self.assertTrue(abandoned.is_dir())
 
 
 if __name__ == "__main__":

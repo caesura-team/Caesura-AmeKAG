@@ -140,6 +140,29 @@ export interface StudioCheckReport {
 export type StudioExportTarget = 'native' | 'windows' | 'web'
 
 export type GameIdentity = {gameId:string;name:string;version:string}
+export type UpdateRole = 'base'|'target'|'patch'|'manifest'|'authority'|'signature'
+export type UpdateFile = {token:string;name:string;size:number;sha256:string}
+export type UpdateRequest = {
+  gameId:string
+  files:Partial<Record<UpdateRole,string>>
+} & ({action:'plan'} | {action:'build';planSha256:string} | {action:'apply'|'rollback';authoritySha256:string}
+  | {action:'snapshot';confirmedSha256:string})
+type UpdateVersion = {name:string;version:string;bytes:number;sha256:string}
+export type UpdateComparison = {
+  signed:false
+  manifestSha256:string
+  base:UpdateVersion
+  target:UpdateVersion
+  reusedBytes:number
+  changeCounts:Record<'added'|'removed'|'modified',number>
+  examples:Record<'added'|'removed'|'modified',string[]>
+}
+type UpdateDelivery = {token:string;folderName:string;artifacts:Omit<UpdateFile,'token'>[]}
+export type UpdateResult = {gameId:string;sent:false} & (
+  ({phase:'planned'} & UpdateComparison) |
+  ({phase:'awaiting_signature'} & UpdateDelivery & UpdateComparison) |
+  ({phase:'rebuilt'|'rolled_back';signer:string;version:string;manifestSha256:string} & UpdateDelivery) |
+  ({phase:'local_snapshot'} & UpdateDelivery))
 export type AndroidRuntime = {name:string;sha256:string;files:Record<'libCaesuraAmeKAG.so'|'libSDL3.so',string>}
 export type InstallerOptions = {format:'windows-installer'|'linux-appimage'|'macos-dmg';suffix:string;available:boolean;icon?:string
   androidRuntime?:AndroidRuntime}
@@ -232,6 +255,9 @@ export interface StudioBridge extends TerminalBridge {
   buildInstaller?(id:string,jobId:string):Promise<StudioResult<InstallerReceipt>>
   buildMobileProject?(id:string,jobId:string,platform:'android'|'ios',buildNumber:number,reviewedSha256?:string):Promise<StudioResult<MobileReceipt>>
   showInstaller?(id:string,jobId:string,platform?:'android'|'ios'):Promise<StudioResult<unknown>>
+  chooseUpdateInput?(id:string,role:UpdateRole):Promise<StudioResult<UpdateFile|null>>
+  runPlayerUpdate?(id:string,input:UpdateRequest):Promise<StudioResult<UpdateResult|null>>
+  showPlayerUpdate?(id:string,token:string):Promise<StudioResult<unknown>>
   planIdentity?(id:string,input:{name:string;version:string;independent:boolean}):Promise<StudioResult<IdentityPlan>>
   applyIdentity?(id:string,token:string):Promise<StudioResult<{identity:GameIdentity;backup:string|null;changed:boolean}>>
   localizeLint?(sessionId: string, language: string): Promise<StudioResult<StudioTranslationReport>>

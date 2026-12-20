@@ -4,6 +4,7 @@ import { request, type GameIdentity, type IdentityPlan, type StudioBridge, type 
 import { type ToolState } from './launcher/ToolCheck'
 import { Glyph } from './launcher/Symbol'
 import { Installer } from './Installer'
+import { PlayerUpdates } from './PlayerUpdates'
 import './build-center.css'
 
 interface Props {
@@ -180,6 +181,9 @@ export function BuildCenter({project,bridge,tools,dirty,blocked,busy,onClose,onI
       {progress}
       {bridge.distributionOptions && target === 'native' && <Installer bridge={bridge} session={session} job={job}
         busy={editing || !!blocker || !!dirty || !!proposal || modified || !id} onBusy={setAssembling}/>}
+      {target==='native' && id && bridge.chooseUpdateInput && bridge.runPlayerUpdate &&
+        <PlayerUpdates key={session+id.gameId} session={session} gameId={id.gameId} bridge={bridge}
+          busy={editing || !!blocker || !!dirty || !!proposal || modified} onBusy={setAssembling}/>}
       {deliveries}
     </section>
   </div>
