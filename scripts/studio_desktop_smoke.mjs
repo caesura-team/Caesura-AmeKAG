@@ -345,7 +345,20 @@ if (!checkRecovery || upgradeFrom) {
 
 if (modes.includes('--launcher')) {
   const { verifyLauncher } = await import('../editor/electron/launcher.smoke.mjs')
-  await withStudio('launch-center', context => verifyLauncher(context, evidenceDirectory, until))
+  const saved = checkRecovery && !upgradeFrom ? original : original + inserted
+  const expectedLines = saved.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/)
+  await withStudio('launch-center', async context => {
+    // Monaco can briefly paint only the last line while restoring the cursor.
+    // Take the appearance baseline only after the whole short fixture is visible.
+    await until(async () => {
+      const lines = await context.evaluate(
+        'Array.from(document.querySelectorAll(".monaco-editor .view-line"), row => row.textContent)',
+      )
+      return expectedLines.every((line, i) => lines[i]?.replaceAll('\u00a0', ' ') === line)
+    }, 'all reopened fixture lines before switching appearance')
+    await verifyLauncher(context, evidenceDirectory, until)
+  })
+  assert.equal(await readFile(filename, 'utf8'), saved)
 }
 
 if (checkRecovery) {
@@ -506,6 +519,9 @@ if (modes.includes('--integrated')) {
 }
 
 if (modes.includes('--workbench')) {
+  // Other modes can leave a debug fixture with comments above *start.
+  // This test explicitly opens story:1 and checks that exact line.
+  await writeFile(filename, original + inserted)
   const chapter = '篇章/chapter02.ks'
   const unopened = '篇章/chapter03.ks'
   const chapterText = '*turn\r\n[ch text="展开旧地图"]\r\n[end]\r\n'
@@ -683,7 +699,7 @@ if (modes.includes('--canvas')) {
     const button = label => `Array.from(document.querySelectorAll("button")).find(button => button.textContent.trim() === ${JSON.stringify(label)})`
     await evaluate(`(${button('查看引擎画面')}).click()`)
     const point = await until(() => evaluate(`(() => {
-      const marker = document.querySelector('[aria-label="移动 Aina"]')
+      const marker = document.querySelector('.studio-frame-anchor[data-editable=true][aria-label="移动 Aina · 图层 0"]')
       if (!marker) return null
       const rect = marker.getBoundingClientRect()
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
@@ -692,7 +708,15 @@ if (modes.includes('--canvas')) {
     const destination = { x: point.x + 72, y: point.y + 36 }
     await call('Input.dispatchMouseEvent', { ...destination, type: 'mouseMoved', button: 'left', buttons: 1 })
     await call('Input.dispatchMouseEvent', { ...destination, type: 'mouseReleased', button: 'left', clickCount: 1 })
+    await until(() => evaluate(`(() => {
+      const review = document.querySelector('.studio-edit-review')
+      return review?.innerText.includes('1 份文稿 · 2 处更改')
+        && !!review.querySelector('button.studio-primary:enabled')
+    })()`), 'review of both coordinates in one script')
+    assert.equal(await readFile(filename, 'utf8'), source)
+    await evaluate('document.querySelector(".studio-edit-review button.studio-primary").click()')
     await until(() => evaluate(`!(${button('保存')}).disabled`), 'two unsaved coordinate edits')
+    assert.equal(await readFile(filename, 'utf8'), source)
     await evaluate(`(${button('保存')}).click()`)
     const changed = await until(async () => {
       const content = await readFile(filename, 'utf8')
