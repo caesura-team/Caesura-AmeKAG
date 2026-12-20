@@ -22,11 +22,11 @@ export function useProjectEdits(index:StoryIndex,workspace:ReturnType<typeof use
   const selected = history && (history.latest ?? undo ?? redo)
   const needsIndex = '正在索引剧本，请稍后再试。'
 
-  const propose:Propose = (title,changes) => {
+  const propose:Propose = (title,changes,review=[]) => {
     if (disabled) throw new Error('请先处理当前操作或恢复冲突。')
     if (!view) throw new Error(needsIndex)
     if (changes.some(row => view.files.get(row.path)?.source !== row.source)) throw new Error('剧本已改变，请重新采样。')
-    setReview({view,preview:{title,changes,review:[]}})
+    setReview({view,preview:{title,changes,review}})
   }
 
   function rename(target:Target) {

@@ -79,10 +79,10 @@ export function Assets(tools:PanelTools) {
         {candidates.map(asset => <option key={asset.path} value={asset.path}>{asset.path}</option>)}
       </select></label>
       <Preview tools={tools} path={path} />
-      <p>会更新静态引用和角色预设，原文件保留。动态路径需要手动核对。</p>
+      <p>更新剧本、标题图片、鉴赏解锁和角色预设中的静态引用，原文件保留。动态路径需手动核对。</p>
       <button type="button" className="studio-primary" disabled={!next || !(refs.length + mappings.length)}
         onClick={() => next && review('替换素材引用',() =>
-          replaceMedia(view,entry,model,directory,old,next),[next.path])}>预览替换引用</button>
+          replaceMedia(view,entry,model,directory,old,next),[next.path],true)}>预览替换引用</button>
     </section>
     <section>
       <h3>引用位置 · {refs.length}</h3>
@@ -92,6 +92,7 @@ export function Assets(tools:PanelTools) {
         <button type="button" className="cast-location" key={ref.file.file + ':' + ref.start}
           onClick={() => locate(ref.file.file,ref.start)}>
           {ref.file.file} · 第 {coordinates(ref.file).position(ref.start).line} 行
+          {ref.binding?.cmd === 'ui_theme' ? ' · 标题图片' : ref.binding?.cmd === 'unlock' ? ' · 鉴赏解锁' : ''}
         </button>)}
       {refs.length > limit && <button type="button" onClick={() => setLimit(n => n+40)}>显示更多</button>}
     </section>

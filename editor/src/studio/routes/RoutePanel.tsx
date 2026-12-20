@@ -3,6 +3,7 @@ import { request, type StudioBridge, type StudioWorkspace } from '../bridge'
 import { displaySource } from '../sourceText'
 import type { RouteInput, RouteLocation, RouteReport } from './types'
 import { RouteOutput } from './RouteDetails'
+import { summarizeVisits, type RouteVisits } from './visits'
 import './routes.css'
 
 interface Props {
@@ -11,6 +12,7 @@ interface Props {
   bridge:StudioBridge
   onNavigate:(path:string,source:string,offset:number)=>void
   onClose:()=>void
+  onMeasured?:(visits:RouteVisits|undefined)=>void
 }
 
 const defaults={seed:42,maxTokens:2000,maxStates:500,maxDepth:32,seconds:300}
@@ -22,7 +24,7 @@ const within=(n:number,min:number,max:number)=>Number.isInteger(n)&&n>=min&&n<=m
 type Running='explore'|'replay'|'cancel'
 type Checks=Record<number,'verified'|'diverged'>
 
-export function RoutePanel({bridge,project,saved,onClose,onNavigate}:Props) {
+export function RoutePanel({bridge,project,saved,onClose,onNavigate,onMeasured}:Props) {
   const session=project.sessionId
   const [values,set]=useState(defaults)
   const [editing,toggle]=useState(false)
@@ -67,6 +69,7 @@ export function RoutePanel({bridge,project,saved,onClose,onNavigate}:Props) {
     update(input.mode)
     notify('')
     if (input.mode==='explore') {
+      onMeasured?.(undefined)
       show(undefined)
       verify({})
       toggle(false)
@@ -76,11 +79,14 @@ export function RoutePanel({bridge,project,saved,onClose,onNavigate}:Props) {
     pending.current=false
     update(undefined)
     if (!result.ok) {
-      if (result.error.code==='STALE_ROUTE_SOURCE') verify({})
+      if (result.error.code==='STALE_ROUTE_SOURCE') { verify({});onMeasured?.(undefined) }
       notify(result.error.message)
       return
     }
-    if (index===undefined) show({report:result.value,key:id})
+    if (index===undefined) {
+      show({report:result.value,key:id})
+      onMeasured?.(summarizeVisits(project,result.value))
+    }
     else verify(old=>({...old,[index]:result.value.status==='verified'?'verified':'diverged'}))
   }
   function explore() {
@@ -102,6 +108,7 @@ export function RoutePanel({bridge,project,saved,onClose,onNavigate}:Props) {
     if (!result.ok) { notify(result.error.message);return }
     if (result.value.path!==item.path || result.value.revision!==view.report.revisions[item.path]) {
       verify({})
+      onMeasured?.(undefined)
       notify('剧本已变化，请重新探索后定位。')
       return
     }

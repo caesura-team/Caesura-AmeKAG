@@ -5,7 +5,7 @@ import { coordinates, issueText } from './catalog'
 import { documentSnapshot, patches, verifyPatch, type DocumentSnapshot, type TextPatch } from './snapshot'
 
 export type SourceProposal = { path:string; source:string; edits:readonly PositionedEdit[] }
-export type Propose = (title:string, changes:readonly SourceProposal[]) => void
+export type Propose = (title:string, changes:readonly SourceProposal[], review?:string[]) => void
 export type Preview = { title:string;changes:readonly SourceProposal[];review:string[] }
 export type FilePlan = ReplacementFile & {
   before:string; after:string; snapshot:DocumentSnapshot; patches:TextPatch[]

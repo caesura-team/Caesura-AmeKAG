@@ -31,6 +31,7 @@ import { CastPanel } from './cast/CastPanel'
 import { SkinPanel } from './skin/SkinPanel'
 import { InspectionsPanel } from './inspections/InspectionsPanel'
 import { RoutePanel } from './routes/RoutePanel'
+import type { RouteVisits } from './routes/visits'
 import { BuildCenter } from './BuildCenter'
 import { ProjectSymbols } from './navigation/ProjectSymbols'
 import { useStoryIndex } from './navigation/useStoryIndex'
@@ -189,6 +190,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const [showCast,setShowCast] = useState(false)
   const [showSkin,setShowSkin] = useState(false)
   const [showRoutes,setShowRoutes] = useState(false)
+  const [routeVisits,setRouteVisits]=useState<RouteVisits>()
   const [showInspections,setShowInspections] = useState(false)
   const [showBuild,setShowBuild] = useState(false)
   const [symbolsOpen,setSymbolsOpen] = useState(false)
@@ -230,6 +232,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
 
   const { project } = state
   const storyIndex = useStoryIndex(bridge, project, state.files, documentPath)
+  useEffect(()=>{ setRouteVisits(undefined) },[project?.sessionId,project?.projectId,project?.entry,hasDirty])
   useEffect(() => {
     const script = active ? (dirty(active) ? '● ' : '') + active.saved.path : undefined
     document.title = [script, project?.name, 'Caesura Studio'].filter(Boolean).join(' — ')
@@ -851,7 +854,14 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
               disabled={busy || !!project.recovery?.blocked || !!active.draft || !!active.conflict}
               onInsert={sourceEditor.insert} onChangeSource={sourceEditor.change} onNavigate={sourceEditor.navigate}
               projectDocuments={project.documents} savedForAssetChange={canRun && !state.projectError && !previewActive}
-              onNavigateReference={sourceEditor.navigateLine} renameAsset={bridge.assetRename ? workspace.renameAsset : undefined} />
+              onNavigateReference={sourceEditor.navigateLine} renameAsset={bridge.assetRename ? async (...args) => {
+                const result = await workspace.renameAsset(...args)
+                if (result.ok && result.value.applied && workspace.live.current.project?.sessionId === project.sessionId) {
+                  setRouteVisits(undefined)
+                  storyIndex.refresh() // A rename can also rewrite closed chapters.
+                }
+                return result
+              } : undefined} />
             </div>
           )}
         </div>
@@ -906,7 +916,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
           }}
           onClose={() => setShowFrame(false)} />
       )}
-      {showRoutes && project && <RoutePanel key={project.sessionId} bridge={bridge} project={project} saved={canRun}
+      {showRoutes && project && <RoutePanel key={JSON.stringify([project.sessionId,project.projectId,project.entry])}
+        bridge={bridge} project={project} saved={canRun}
+        onMeasured={setRouteVisits}
         onClose={()=>setShowRoutes(false)}
         onNavigate={(path,source,offset)=>{setShowRoutes(false);void sourceEditor.navigate(path,source,offset)}}/>}
       {showInspections && project && <InspectionsPanel bridge={bridge} project={project}
@@ -918,8 +930,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         onPropose={(title,changes) => { edits.propose(title,changes);setShowSkin(false) }}
         onNavigate={(path,source,start) => {setShowSkin(false);void sourceEditor.navigate(path,source,start)}}/>}
       {showCast && project && <CastPanel key={project.sessionId} bridge={bridge} project={project} index={storyIndex}
+        routes={canRun ? routeVisits : undefined}
         activePath={documentPath} onClose={() => setShowCast(false)}
-        onPropose={(title,changes) => { edits.propose(title,changes);setShowCast(false) }}
+        onPropose={(title,changes,review) => { edits.propose(title,changes,review);setShowCast(false) }}
         onNavigate={(path,source,start) => {setShowCast(false);void sourceEditor.navigate(path,source,start)}}/>}
       {showBuild && project && <BuildCenter key={project.sessionId} bridge={bridge} project={project} tools={tools}
         blocked={buildBlocked} dirty={state.files.filter(dirty).length} busy={busy} onSave={() => void saveAll()} job={state.exportJob}

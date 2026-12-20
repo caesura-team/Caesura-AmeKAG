@@ -20,10 +20,11 @@ function fixture(saved=true) {
   const cancelRoutes=vi.fn(async()=>({ok:true,value:true}))
   const readDocument=vi.fn(async()=>({ok:true,value:{path:'story.ks',text:'\ufeff*start\r\n[assert exp="false"]\r\n[end]',revision:'b'.repeat(64)}}))
   const bridge={exploreRoutes,cancelRoutes,readDocument} as unknown as StudioBridge
-  const onClose=vi.fn(),onNavigate=vi.fn()
-  const panel=(clean:boolean)=><RoutePanel bridge={bridge} project={project} saved={clean} onNavigate={onNavigate} onClose={onClose}/>
+  const onClose=vi.fn(),onNavigate=vi.fn(),onMeasured=vi.fn()
+  const panel=(clean:boolean)=><RoutePanel bridge={bridge} project={project} saved={clean} onNavigate={onNavigate}
+    onMeasured={onMeasured} onClose={onClose}/>
   const view=render(panel(saved))
-  return {view,exploreRoutes,cancelRoutes,onNavigate,onClose,readDocument,clean:(value:boolean)=>view.rerender(panel(value))}
+  return {view,exploreRoutes,cancelRoutes,onNavigate,onClose,onMeasured,readDocument,clean:(value:boolean)=>view.rerender(panel(value))}
 }
 const action=(name:string)=>screen.getByRole('button',{name})
 const start=()=>fireEvent.click(action('开始探索'))
@@ -58,7 +59,7 @@ it('replays a shortest failure with the original seed and navigates to normalize
 })
 
 it('lists unexplored positions and refuses an externally modified document',async()=>{
-  const {onNavigate,readDocument}=fixture()
+  const {onNavigate,onMeasured,readDocument}=fixture()
   start()
   await screen.findByText('最短失败路线')
   fireEvent.click(action('未经过'))
@@ -67,10 +68,23 @@ it('lists unexplored positions and refuses an externally modified document',asyn
   fireEvent.click(action('定位停点'))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent',expect.stringContaining('剧本已变化'))
   expect(onNavigate).not.toHaveBeenCalled()
+  expect(onMeasured).toHaveBeenLastCalledWith(undefined)
+})
+
+it('publishes a bounded scene summary for exploration but not for a single replay',async()=>{
+  const {onMeasured}=fixture()
+  start()
+  await screen.findByText('最短失败路线')
+  expect(onMeasured).toHaveBeenLastCalledWith({session:'test',project:'1',entry:'story.ks',partial:true,
+    revisions:report.revisions,visited:[{file:'story.ks',name:'start'}]})
+  const count=onMeasured.mock.calls.length
+  fireEvent.click(action('回放这条路线'))
+  await screen.findByText(/回放一致/)
+  expect(onMeasured).toHaveBeenCalledTimes(count)
 })
 
 it('discards a late report after cancellation and cancels a live run on close',async()=>{
-  const {cancelRoutes,exploreRoutes,view}=fixture()
+  const {cancelRoutes,exploreRoutes,view,onMeasured}=fixture()
   let complete!:(data:{ok:true;value:RouteReport})=>void
   exploreRoutes.mockImplementation(()=>new Promise(resolve=>{complete=resolve}))
   start()
@@ -81,4 +95,23 @@ it('discards a late report after cancellation and cancels a live run on close',a
   start()
   view.unmount()
   expect(cancelRoutes).toHaveBeenCalledTimes(2)
+  complete({ok:true,value:report})
+  await Promise.resolve()
+  expect(onMeasured.mock.calls).toEqual([[undefined],[undefined]])
+})
+
+it('does not publish a late report after changes to the script while exploring',async()=>{
+  const {exploreRoutes,clean,onMeasured,cancelRoutes}=fixture()
+  let finish!:(result:{ok:true;value:RouteReport})=>void
+  exploreRoutes.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  start()
+  clean(false)
+  expect(cancelRoutes).toHaveBeenCalledWith('test')
+  finish({ok:true,value:report})
+  await Promise.resolve()
+  expect(onMeasured.mock.calls).toEqual([[undefined]])
+  clean(true)
+  start()
+  await screen.findByText('最短失败路线')
+  expect(onMeasured.mock.calls.at(-1)?.[0]?.visited).toEqual([{file:'story.ks',name:'start'}])
 })

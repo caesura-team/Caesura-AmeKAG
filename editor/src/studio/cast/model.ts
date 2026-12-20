@@ -17,11 +17,20 @@ export function roster(view:IndexView) {
   const references = new Map<string,Reference[]>()
   const rows:Row[] = []
   const incomplete = [...view.errors.keys()]
-  let unverified = 0
+  const unresolved:{file:IndexedFile;start:number;cmd:string}[] = []
   for (const [path,file] of view.files) {
     const data = file.data
-    if (!data.cast || data.issues.some(x => x.kind === 'limit' || x.kind === 'syntax')) incomplete.push(path)
+    if (!data.cast || data.castIssue || data.issues.some(x => x.kind === 'limit' || x.kind === 'syntax')) incomplete.push(path)
     const consumed = new Set<number>()
+    const opaque = new Set<number>()
+    function skip(item:{start:number;cmd:string}) {
+      if (opaque.has(item.start)) return
+      opaque.add(item.start)
+      unresolved.push({file,start:item.start,cmd:item.cmd})
+    }
+    for (const issue of data.issues) {
+      if (['macro','unknown','lua'].includes(issue.kind)) skip(issue)
+    }
     const byToken = new Map<number,Row>()
     for (const line of data.cast ?? []) {
       const row = {file,line}
@@ -32,7 +41,7 @@ export function roster(view:IndexView) {
         const span = line[field]
         if (!span?.expected) continue
         consumed.add(span.start)
-        if (line.opaque) { unverified++; continue }
+        if (line.opaque) { skip({start:span.start,cmd:line.cmd}); continue }
         const name = span.expected.replaceAll('\\','/')
         add(references,name,{file,start:span.start,row,field})
       }
@@ -40,14 +49,14 @@ export function roster(view:IndexView) {
     for (const binding of data.assets) {
       if (consumed.has(binding.start)) continue
       const row = byToken.get(binding.token)
-      if (binding.mode !== 'static' || row?.line.opaque) { unverified++; continue }
+      if (binding.mode !== 'static' || row?.line.opaque) { skip(binding); continue }
       if (binding.cmd === 'csp' && binding.field === 'name' && row) {
         // The implicit assets/char/<name>.png is not a path literal.
         add(references,binding.path,{file,start:binding.start,row,field:'portrait'})
       } else add(references,binding.path,{file,start:binding.start,binding})
     }
   }
-  return {roles,references,rows,incomplete,unverified}
+  return {roles,references,rows,incomplete,unresolved,unverified:unresolved.length}
 }
 
 export function statistics(view:IndexView, entry:string, visited?:readonly Visit[]) {
