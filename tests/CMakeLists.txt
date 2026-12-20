@@ -944,9 +944,31 @@ endif()
 # contracts plus headless route / cross-scene flag assertions via
 # scripts/verify_golden_vn.sh. Fixture and driver are fully tracked; the
 # interpreter is this build's lua_cli target. A missing product is a failure.
-find_program(CAESURA_BASH_PROGRAM bash)
+if(WIN32)
+    # System32/bash.exe starts WSL. It cannot open a native drive path
+    # passed by CTest and may silently launch an unrelated distribution.
+    find_package(Git QUIET)
+    set(_bash_locations "$ENV{ProgramFiles}/Git/bin" "$ENV{LOCALAPPDATA}/Programs/Git/bin")
+    if(Git_FOUND)
+        get_filename_component(_git_bin "${GIT_EXECUTABLE}" DIRECTORY)
+        list(PREPEND _bash_locations "${_git_bin}/../bin")
+    endif()
+    file(TO_CMAKE_PATH "$ENV{SystemRoot}" _windows)
+    string(TOLOWER "${_windows}/system32/bash.exe" _wsl_launcher)
+    string(TOLOWER "${CAESURA_BASH_PROGRAM}" _cached_bash)
+    if(_cached_bash STREQUAL _wsl_launcher)
+        unset(CAESURA_BASH_PROGRAM CACHE)
+    endif()
+    find_program(CAESURA_BASH_PROGRAM NAMES bash HINTS ${_bash_locations})
+    string(TOLOWER "${CAESURA_BASH_PROGRAM}" _selected_bash)
+    if(_selected_bash STREQUAL _wsl_launcher)
+        set(CAESURA_BASH_PROGRAM CAESURA_BASH_PROGRAM-NOTFOUND)
+    endif()
+else()
+    find_program(CAESURA_BASH_PROGRAM bash)
+endif()
 if(CAESURA_REQUIRE_TEST_PREREQUISITES AND NOT CAESURA_BASH_PROGRAM)
-    message(FATAL_ERROR "Complete validation requires Bash for the Golden VN regression")
+    message(FATAL_ERROR "Golden VN validation requires Bash. On Windows, set CAESURA_BASH_PROGRAM to Git for Windows bin/bash.exe.")
 endif()
 if(CAESURA_BASH_PROGRAM)
     add_test(
