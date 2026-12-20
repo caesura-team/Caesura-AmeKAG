@@ -313,7 +313,7 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # A detached Release executable has no embedded checkout path. Give it
     # its own templates and the same offline Web inputs as the Studio host.
     cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${CMAKE_BINARY_DIR}" NORMALIZE _in_checkout)
-    if(NOT _in_checkout)
+    if(NOT _in_checkout AND EXISTS "${CMAKE_SOURCE_DIR}/tools/project_templates/manifest.json")
         add_custom_target(CaesuraEditorTemplates
             COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/tools/project_templates"
@@ -324,7 +324,7 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         add_dependencies(${PROJECT_NAME} CaesuraEditorTemplates)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
-        if(_in_checkout)
+        if(_in_checkout OR NOT EXISTS "${CMAKE_SOURCE_DIR}/web/dist/capabilities-build.json")
             add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/web/dist"
@@ -342,11 +342,13 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
             add_dependencies(${PROJECT_NAME} CaesuraEditorWeb)
         endif()
     endif()
-    # A rebuild must never copy local works into another workspace or
-    # overwrite an author's project in the build tree.
+    # Seed previously absent projects. Never overwrite a working copy
+    # that was edited in the output directory.
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:${PROJECT_NAME}>/projects"
+        COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE=${CMAKE_SOURCE_DIR}/projects"
+        "-DDESTINATION=$<TARGET_FILE_DIR:${PROJECT_NAME}>/projects"
+        -P "${CMAKE_SOURCE_DIR}/cmake/SeedDesktopProjects.cmake"
         VERBATIM
     )
 
