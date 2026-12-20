@@ -92,7 +92,12 @@ local function catalog(files,opts,timed_out)
                 if i%64 == 0 and timed_out() then return digest,"time" end
                 local _,newlines=file.source:sub(last,token.offset-1):gsub("\n","")
                 last,line=token.offset,line+newlines
-                if token.type=="label" then label="*"..token.name end
+                if token.type=="label" then
+                    label="*"..token.name
+                elseif token.cmd=="label" then
+                    local name=compiler.normalize_params(token.cmd,token.params).name
+                    if name and name:match("^[%a_][%w_]*$") then label="*"..name end
+                end
                 local cmd=token.cmd or (token.type=="text" and "ch" or token.type)
                 if #cmd>1024 or (label and #label>4096) then return digest,"source" end
                 file.positions[i]={path=file.path,offset=last-1,line=line,token=i,cmd=cmd,label=label}
@@ -101,9 +106,7 @@ local function catalog(files,opts,timed_out)
                     -- Preserve the original arguments for admission. Use a
                     -- zero-time marker for presentation-only instructions
                     -- in the control-flow stream before normal compilation.
-                    local params={}
-                    for _,pair in ipairs(token.params) do params[pair[1]]=pair[2] end
-                    file.visuals[i]=params
+                    file.visuals[i]=compiler.normalize_params(cmd,token.params)
                 end
             end
         end
@@ -177,6 +180,9 @@ local function run(opts,files)
             end
         end
         kd.check=function(ctx,cmd,index)
+            -- A suspended callee may unwind into its caller during teardown.
+            -- Keep the first stop and its evidence bound to the callee.
+            if stop then return "pause" end
             owner=ctx
             ctx._studioRandom=draw
             ctx.handle_error=function() ctx._command_error=true;ctx.stop_flag=true end

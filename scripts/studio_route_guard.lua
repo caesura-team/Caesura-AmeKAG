@@ -15,7 +15,9 @@ local code = names("iscript endscript emb eval lua script macro endmacro erasema
 local storage = names("save load quicksave quickload autosave savegame loadgame deletesave saveglobal")
 local external = names("url openurl input edit network ai aiwrite exec achievement cloud cloudsync screenshot replay")
 local effects = names("movie video playvideo playmovie waitsound waitbgm voice_wait minigame startgame")
+local portraits = names("sprite_swap sprite_move sprite_scale sprite_fade")
 local marks = names("bg fg csp csl csd camera tween trans image cl ui_theme playse stopse playbgm stopbgm voice stopvoice playvoice unlock ending")
+for cmd in pairs(portraits) do marks[cmd] = true end
 function M.visual(cmd) return marks[cmd] and cmd ~= "ui_theme" end
 local direct = names([[
     label end stop jump goto call return link if elseif else endif while endwhile for endfor break
@@ -112,11 +114,14 @@ function M.admit(ctx, cmd, p)
         end
     elseif cmd == "set" or cmd == "inc" or cmd == "random" then
         if not variable(p.var or p[1]) then return "unknown", "variable" end
+    elseif portraits[cmd] then
+        if not p.speaker or p.speaker == "" or
+            (cmd == "sprite_swap" and (not p.sprite or p.sprite == "")) then return "unknown", "unsupported" end
     elseif cmd == "unlock" or cmd == "ending" then
         -- The explorer substitutes wait(0) for these presentation markers.
         -- Never invoke the real handler or claim an item was persisted.
         -- No admitted scalar expression can observe the player's gallery.
-        local id = p.id or p[1]
+        local id = p.id or (cmd == "unlock" and p.name) or p[1]
         if type(id) ~= "string" or id == "" or #id > 1024 then return "unknown", "unsupported" end
         if cmd == "unlock" and p.type and p.type ~= "cg" and p.type ~= "music" then
             return "barrier", "external"

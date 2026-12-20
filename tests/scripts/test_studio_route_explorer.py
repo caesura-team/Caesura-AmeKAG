@@ -130,6 +130,38 @@ class RouteExplorer(unittest.TestCase):
         callee = next(n["id"] for n in report["nodes"] if n["cmd"] == "return")
         self.assertEqual(row["steps"].count(callee), 2)
 
+    def test_named_label_command_and_gallery_aliases_keep_the_actual_scene_identity(self):
+        report = self.report('*start\n[jump target=*arrive]\n[assert exp="false"]\n'
+                             '[label name=arrive][unlock name="assets/bg/港.png"]'
+                             '[unlock type=music "assets/bgm/tide.wav"][end]')
+        self.assertEqual(report["status"], "complete", report["results"])
+        row, = report["results"]
+        self.assertEqual(row["where"]["label"], "*arrive")
+        self.assertEqual([node["label"] for node in report["nodes"] if node["cmd"] == "unlock"],
+                         ["*arrive", "*arrive"])
+        self.assertNotIn("assert", [node["cmd"] for node in report["nodes"]])
+
+    def test_visual_cast_changes_are_markers_and_child_barriers_keep_the_child_location(self):
+        source = {MAIN: '*start\n[call target="east.ks::*run"]\n[end]',
+                  EAST: ('[label name=run]\n[ch name=Kai text=go]\n[sprite_swap speaker=Kai sprite="assets/fg/新.png"]'
+                         '[sprite_move speaker=Kai x=100][sprite_scale speaker=Kai scale=1]'
+                         '[sprite_fade speaker=Kai to=0]\n[return]')}
+        report = self.report(source)
+        self.assertEqual(report["status"], "complete", report["results"])
+        self.assertEqual([node["cmd"] for node in report["nodes"] if node.get("presentation")],
+                         ["sprite_swap", "sprite_move", "sprite_scale", "sprite_fade"])
+        self.verify(source, report["results"][0])
+        for tag, reason in (('[save slot=1]', 'storage'), ('[sprite_swap speaker=Kai sprite="$f.art"]', 'dynamic')):
+            with self.subTest(tag=tag):
+                source[EAST] = '[label name=run]\n[ch name=Kai text=go]\n' + tag + '\n[return]'
+                blocked = self.report(source)
+                row, = blocked["results"]
+                self.assertEqual(row["reason"], reason)
+                self.assertEqual((row["where"]["path"], row["where"]["label"], row["where"]["line"]),
+                                 (EAST, "*run", 3))
+                self.assertFalse(any(node["cmd"] in ("end", "return") for node in blocked["nodes"]))
+                self.verify(source, row)
+
     def test_no_exit_and_a_counter_loop_are_different(self):
         closed = "*forever\n[jump target=*forever]\n[end]"
         row, = self.report(closed)["results"]
