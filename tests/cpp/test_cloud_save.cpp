@@ -1133,6 +1133,16 @@ public:
         ShortFixed, ShortChunked, DeclaredTooLarge, StreamTooLarge, Timeout
     };
     explicit U26SnapshotHttpServer(Mode mode) : gate(release.get_future().share()) {
+        // Avoid making the fixed read deadline depend on the loopback
+        // socket's default send window. Keep the real chunk decoder, body
+        // size, final extra byte and timeout unchanged.
+        if (mode == Mode::StreamTooLarge) {
+            server.set_tcp_nodelay(true);
+            server.set_socket_options([](socket_t socket) {
+                httplib::default_socket_options(socket);
+                httplib::set_socket_opt(socket, SOL_SOCKET, SO_SNDBUF, 2 * 1024 * 1024);
+            });
+        }
         server.Get("/saves/save_0.json", [this, mode](const httplib::Request&, httplib::Response& res) {
             ++gets;
             entered = true;
@@ -1399,6 +1409,7 @@ TEST_CASE("U26 cloud snapshot: actual incomplete and oversized HTTP bodies are u
     U26SnapshotHttpServer server(mode);
     HttpCloudSaveProvider provider(server.endpoint(), 500);
     const auto snapshot = provider.readSnapshot(CloudSide::Cloud, "save_0.json");
+    CAPTURE(snapshot.observedBytes);
     u26CheckReadFailure(snapshot, expected, error);
     CHECK(snapshot.httpStatus == 200);
     CHECK(snapshot.observedBytes <= u26SnapshotLocalLimit);
