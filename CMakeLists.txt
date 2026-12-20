@@ -281,13 +281,16 @@ endif()
 # Android assets are selected and staged by the packaging driver. Desktop
 # output copies must not consume ignored web builds or local projects.
 if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    # An edit to a script or a Web chunk does not cause a C++ relink.
+    # Refresh these inputs for targeted builds as well as the full test build.
+    add_custom_target(CaesuraDesktopScripts
         COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_SOURCE_DIR}/scripts"
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/scripts"
         COMMENT "Copying scripts to output directory..."
         VERBATIM
     )
+    add_dependencies(${PROJECT_NAME} CaesuraDesktopScripts)
 
     # Copy demo assets to output directory (separated from engine source)
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
@@ -311,13 +314,14 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
     # its own templates and the same offline Web inputs as the Studio host.
     cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${CMAKE_BINARY_DIR}" NORMALIZE _in_checkout)
     if(NOT _in_checkout)
-        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+        add_custom_target(CaesuraEditorTemplates
             COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/tools/project_templates"
             "$<TARGET_FILE_DIR:${PROJECT_NAME}>/tools/project_templates"
             COMMENT "Staging desktop project templates"
             VERBATIM
         )
+        add_dependencies(${PROJECT_NAME} CaesuraEditorTemplates)
     endif()
     if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
         if(_in_checkout)
@@ -329,11 +333,13 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
                 VERBATIM)
         else()
             find_program(CAESURA_NODE_PROGRAM NAMES node nodejs REQUIRED)
-            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+            add_custom_target(CaesuraEditorWeb
                 COMMAND "${CAESURA_NODE_PROGRAM}" "${CMAKE_SOURCE_DIR}/cmake/StageEditorWeb.mjs"
                         "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
                 COMMENT "Verifying and staging the offline Web player"
                 VERBATIM)
+            add_dependencies(CaesuraEditorWeb CaesuraDesktopScripts)
+            add_dependencies(${PROJECT_NAME} CaesuraEditorWeb)
         endif()
     endif()
     # A rebuild must never copy local works into another workspace or
