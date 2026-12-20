@@ -36,13 +36,15 @@ Windows 示例使用 PowerShell。脚本需要 Bash 时显式调用该解释器�
 以下命令从仓库根目录执行。已有构建目录应先核对其 CMake cache、生成器、架构与工具链，避免把不同配置混到同一目录。依赖安装和跨平台细节见[入门指南](../guides/getting-started.md)。
 
 ```powershell
-# Windows / MSVC；SDL3 等依赖按本机工具链配置
-cmake -S . -B build -DCAESURA_LIVE2D=OFF
+# Windows / MSVC。SDL3_DIR 指向与目标架构一致的完整 SDK。
+cmake -S . -B build -DCAESURA_LIVE2D=OFF -DSDL3_DIR="C:/SDK/SDL3-3.2.0/cmake"
 cmake --build build --config Debug --parallel
 
 # 普通引擎入口
 & './build/Debug/CaesuraAmeKAG.exe'
 ```
+
+如使用 vcpkg，可将 `-DSDL3_DIR` 替换为 `-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake`。请勿混用不同架构的 CMake 缓存。仓库外的桌面构建会在程序目录准备工程模板，已有作者工程保留在原处。需要离线 Web 导出时，先按 [Studio 构建说明](../../editor/README.md)烘焙并构建 Web 播放器，再配置桌面构建。播放器与源码须为同一版本。
 
 单配置生成器应在配置阶段指定 `-DCMAKE_BUILD_TYPE=Debug`。Linux/macOS 可使用 `cmake --build build --parallel`；FFmpeg 不可用时可在配置阶段指定 `-DCAESURA_ENABLE_FFMPEG=OFF`，并明确该构建的能力范围。
 

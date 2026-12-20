@@ -69,16 +69,11 @@ Lua工具脚本由真正的Lua解释器运行：源码构建使用`build/lua/Deb
 
 **路径 B 五步（克隆源码 + 构建；10–30+ 分钟，不占 30 分钟 KPI 预算）**
 
-1. **构建引擎**（一次性，§1–§2）：先备好 vcpkg SDL3（§1.1 第 4 步，Windows **必备**——
-   新鲜克隆的 `external/SDL3` 只含头与 CMake 配置，预编译 `.lib/.dll` 被 `.gitignore`
-   的 `SDL3-*/` 排除、不入库；**不传 toolchain 直接 configure 会报
-   `SDL3::SDL3 is not an executable or library`**——CI 的 build-windows 自己就用
-   vcpkg，见 `.github/workflows/ci.yml` `Install SDL3 (vcpkg)` 步），然后：
+1. **构建引擎**（一次性，§1–§2）。Windows 源码检出包含 SDL3 头文件和配置，链接库和 DLL 需另外提供。可按 §1.1 第 4 步安装 vcpkg SDL3，然后运行
    `cmake -B build -S . -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="C:/vcpkg/scripts/buildsystems/vcpkg.cmake"`
    → `cmake --build build --config Debug --parallel`（示例命令与 §2.1 相同；
    三平台差异速查表里 `SDL3 来源` 行的 Windows 单元格已同步为 vcpkg 口径）。
-   例外：本地工作树若带**完整** vendored 拷贝（`external/SDL3/SDL3-3.2.0` 含
-   `lib/` `bin/` 的历史手工产物）才能不传 toolchain 自动使用——**新鲜克隆没有这个例外**。
+   也可以通过 `-DSDL3_DIR=<SDK>/cmake` 指定完整 SDK。使用本地 `external/SDL3/SDL3-3.2.0` 时，x64 构建需同时具备 `lib/x64/SDL3.lib` 和 `lib/x64/SDL3.dll`。配置阶段会拒绝只有头文件的 SDK。
    **注意**：git bash 下不带 `-G` 的 `cmake -B build` 会选错生成器
    （首跑报 `CMAKE_C_COMPILER not set`）——git bash 与 PowerShell 都建议带
    `-G "Visual Studio 17 2022" -A x64`。

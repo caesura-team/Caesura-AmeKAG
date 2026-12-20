@@ -33,24 +33,30 @@ set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/external/zstd/build/cmake ${CMAKE_BINARY_DIR}/zstd)
 
 # Dependencies
-# The repository ships a Windows SDL3 package. Prefer it when callers have not
-# selected another package so a fresh configure does not depend on user caches.
+# A clean Windows checkout has the SDL headers and package metadata, but
+# not the DLL/import library. Don't shadow an installed SDK with those files.
 if(WIN32 AND NOT SDL3_DIR AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
-    set(_CAESURA_BUNDLED_SDL3_DIR
-        "${CMAKE_SOURCE_DIR}/external/SDL3/SDL3-3.2.0/cmake")
-    if(EXISTS "${_CAESURA_BUNDLED_SDL3_DIR}/SDL3Config.cmake")
-        set(SDL3_DIR "${_CAESURA_BUNDLED_SDL3_DIR}" CACHE PATH
-            "Directory containing SDL3Config.cmake" FORCE)
-        message(STATUS "SDL3: bundled (external/SDL3/SDL3-3.2.0)")
+    set(_sdl_root "${CMAKE_SOURCE_DIR}/external/SDL3/SDL3-3.2.0")
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+        set(_sdl_arch x86)
+    elseif(CMAKE_VS_PLATFORM_NAME STREQUAL "ARM64" OR CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+        set(_sdl_arch arm64)
+    else()
+        set(_sdl_arch x64)
     endif()
-    unset(_CAESURA_BUNDLED_SDL3_DIR)
+    if(EXISTS "${_sdl_root}/cmake/SDL3Config.cmake" AND EXISTS "${_sdl_root}/include/SDL3/SDL.h"
+       AND EXISTS "${_sdl_root}/lib/${_sdl_arch}/SDL3.lib" AND EXISTS "${_sdl_root}/lib/${_sdl_arch}/SDL3.dll")
+        set(_caesura_sdl_hint "${_sdl_root}/cmake")
+    endif()
+    unset(_sdl_arch)
+    unset(_sdl_root)
 endif()
-find_package(SDL3 CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED HINTS ${_caesura_sdl_hint})
+unset(_caesura_sdl_hint)
 
 # Normalize the SDL3 target name: package managers (vcpkg) may expose
 # SDL3::SDL3, SDL3::SDL3-shared, SDL3::SDL3-static, or a bare SDL3 target.
-# When none is defined, fall back to an interface shim so the rest of the
-# build can always reference SDL3::SDL3.
+# Never synthesize a usable link target from an incomplete headers-only kit.
 if(NOT TARGET SDL3::SDL3)
     if(TARGET SDL3::SDL3-shared)
         add_library(SDL3::SDL3 ALIAS SDL3::SDL3-shared)
@@ -59,14 +65,8 @@ if(NOT TARGET SDL3::SDL3)
     elseif(TARGET SDL3)
         add_library(SDL3::SDL3 ALIAS SDL3)
     else()
-        add_library(SDL3::SDL3 INTERFACE IMPORTED)
-        find_path(SDL3_INCLUDE_DIR SDL3/SDL.h)
-        if(SDL3_INCLUDE_DIR)
-            set_target_properties(SDL3::SDL3 PROPERTIES
-                INTERFACE_INCLUDE_DIRECTORIES "${SDL3_INCLUDE_DIR}")
-        endif()
-        set_target_properties(SDL3::SDL3 PROPERTIES
-            INTERFACE_LINK_LIBRARIES "SDL3")
+        message(FATAL_ERROR "SDL3 at ${SDL3_DIR} has no linkable target for this architecture. "
+                "Select a complete SDK with -DSDL3_DIR=<SDK>/cmake or configure using the vcpkg toolchain.")
     endif()
 endif()
 
@@ -307,25 +307,40 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         VERBATIM
     )
 
-    # Copy the prebuilt web player so the editor package/web endpoint and the
-    # HTTP smoke can assemble a site from the output dir (same pattern as demo).
-    if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
+    # A detached Release executable has no embedded checkout path. Give it
+    # its own templates and the same offline Web inputs as the Studio host.
+    cmake_path(IS_PREFIX CMAKE_SOURCE_DIR "${CMAKE_BINARY_DIR}" NORMALIZE _in_checkout)
+    if(NOT _in_checkout)
         add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_SOURCE_DIR}/web/dist"
-            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/web/dist"
-            COMMENT "Copying web player to output directory..."
+            "${CMAKE_SOURCE_DIR}/tools/project_templates"
+            "$<TARGET_FILE_DIR:${PROJECT_NAME}>/tools/project_templates"
+            COMMENT "Staging desktop project templates"
             VERBATIM
         )
     endif()
-
-    # Copy PM-created projects to output (may be empty at first)
-    file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/projects")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
+        if(_in_checkout)
+            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/web/dist"
+                "$<TARGET_FILE_DIR:${PROJECT_NAME}>/web/dist"
+                COMMENT "Copying web player to output directory..."
+                VERBATIM)
+        else()
+            find_program(CAESURA_NODE_PROGRAM NAMES node nodejs REQUIRED)
+            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND "${CAESURA_NODE_PROGRAM}" "${CMAKE_SOURCE_DIR}/cmake/StageEditorWeb.mjs"
+                        "$<TARGET_FILE_DIR:${PROJECT_NAME}>"
+                COMMENT "Verifying and staging the offline Web player"
+                VERBATIM)
+        endif()
+    endif()
+    # A rebuild must never copy local works into another workspace or
+    # overwrite an author's project in the build tree.
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/projects"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
         "$<TARGET_FILE_DIR:${PROJECT_NAME}>/projects"
-        COMMENT "Copying projects to output directory..."
         VERBATIM
     )
 
