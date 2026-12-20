@@ -64,6 +64,29 @@ class ValidationRunnerTests(unittest.TestCase):
             run_dir=self.repo / directory, purpose="test-fixture",
         )
 
+    def test_clock_step_is_recorded_and_caught_up_before_closing_a_check(self):
+        # The host clock stepped back 425 ms during a fast validation command.
+        at = "2026-12-20T03:31:52.004594+00:00"
+        back = "2026-12-20T03:31:51.579380+00:00"
+        recovered = "2026-12-20T03:31:52.011000+00:00"
+        finish = "2026-12-20T03:31:52.030100+00:00"
+        with patch("run_validation._utc_now", side_effect=[at, at, back, recovered, finish]):
+            result = self.execute([self.check(code="print('executed once')")])
+        row, = result["checks"]
+        self.assertEqual(row["finished_at"], recovered)
+        self.assertEqual(row["clock_regressions"], [{"field": "finished_at", "observed": back, "previous": at}])
+        self.assertEqual(result["finished_at"], finish)
+        self.assertEqual((self.repo / "raw/one/sample.stdout.log").read_text(), "executed once\n")
+
+    def test_unrecovered_clock_is_never_clamped_to_the_start_time(self):
+        at = "2026-12-20T03:31:52.004594+00:00"
+        back = "2026-12-20T03:00:00.000000+00:00"
+        with patch("run_validation._utc_now", side_effect=[at, at, back, at]):
+            result = self.execute([self.check()])
+        row, = result["checks"]
+        self.assertEqual(row["finished_at"], back)
+        self.assertEqual(row["clock_regressions"][0]["observed"], back)
+
     def test_captures_real_exit_streams_digest_and_identity(self):
         result = self.execute([self.check(code="import sys; print('PASS'); print('error', file=sys.stderr); sys.exit(7)")])
         check = result["checks"][0]

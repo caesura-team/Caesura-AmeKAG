@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 
 from validation_process import run_owned_command
@@ -100,6 +101,25 @@ def _source_identity(root: Path) -> dict:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _checkpoint(record: dict, field: str, previous: str) -> str:
+    """Observe a real UTC timestamp without backdating or replaying a command."""
+    observed = _utc_now()
+    difference = (datetime.fromisoformat(previous) - datetime.fromisoformat(observed)).total_seconds()
+    if difference <= 0:
+        return observed
+    # Small host clock corrections are possible on virtual machines. Retain
+    # the original reading and give the wall clock a bounded chance to catch
+    # up before publishing this boundary. Never clamp a bad timestamp: a
+    # persistent regression must still fail the collector's chronology check.
+    record.setdefault("clock_regressions", []).append({
+        "field": field, "observed": observed, "previous": previous,
+    })
+    if difference > 2:
+        return observed
+    time.sleep(difference + 0.002)
+    return _utc_now()
 
 
 def _expand(value: str, variables: dict[str, str]) -> str:
@@ -216,7 +236,7 @@ def _verify_executed_bytes(row: dict, run_dir: Path) -> None:
 
 
 def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str,
-                   blocked_by_build: bool = False) -> dict:
+                   blocked_by_build: bool = False, previous: str | None = None) -> dict:
     name = check["id"]
     scope = create_capture(run_dir, run_id=run_id, check_id=name, purpose=purpose)
     environment = capture_environment(dict(os.environ), scope=scope)
@@ -225,8 +245,9 @@ def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str,
     stderr = run_dir / f"{name}.stderr.log"
     row = {
         "id": name, "command": check["command"], "cwd": check["cwd"],
-        "started_at": _utc_now(), "exit_code": 127,
+        "exit_code": 127,
     }
+    row["started_at"] = _checkpoint(row, "started_at", previous) if previous else _utc_now()
     binary = Path(check["binary"]) if check.get("binary") else None
     with stdout.open("wb") as out, stderr.open("wb") as err:
         if blocked_by_build:
@@ -264,7 +285,7 @@ def _execute_check(check: dict, run_dir: Path, *, run_id: str, purpose: str,
     # The wrappers may consume a native child's stderr or accept its nonzero
     # exit. Bind the files produced in this check's scope after writers stop.
     row["sanitizer_capture"] = snapshot_capture(run_dir, name, complete=cleanup_complete)
-    row["finished_at"] = _utc_now()
+    row["finished_at"] = _checkpoint(row, "finished_at", row["started_at"])
     row["stdout"] = _reference(stdout, run_dir)
     row["stderr"] = _reference(stderr, run_dir)
     _verify_executed_bytes(row, run_dir)
@@ -337,16 +358,18 @@ def run_profile(*, repo: Path, profile_file: Path, profile_name: str,
     # from a previous build. Preserve the failed receipt and the entire check
     # list, but never start those binaries, even indirectly through CTest.
     build_failed = False
+    previous = result["started_at"]
     for check in checks:
         binary = check.get("binary")
         depends = check["id"] in {"cpp", "lua-main", "lua-orphan", "ctest"} or (
             binary and Path(binary).resolve().is_relative_to(build_dir))
         row = _execute_check(check, run_dir, run_id=run_id, purpose=purpose,
-                             blocked_by_build=build_failed and bool(depends))
+                             blocked_by_build=build_failed and bool(depends), previous=previous)
         result["checks"].append(row)
+        previous = row["finished_at"]
         if check["id"] == "build" and row["exit_code"] != 0:
             build_failed = True
-    result["finished_at"] = _utc_now()
+    result["finished_at"] = _checkpoint(result, "finished_at", previous)
     after = _source_identity(repo)
     result["finished_worktree_fingerprint"] = after["worktree_fingerprint"]
     result["source_changed_during_run"] = before != after
