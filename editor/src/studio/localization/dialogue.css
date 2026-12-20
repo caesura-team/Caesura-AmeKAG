@@ -31,4 +31,22 @@
 .voice-waveform svg { height: 40px; width: 100%; fill: var(--accent); }
 .voice-waveform audio { width: 100%; height: 36px; }
 .studio-translation td > small { color: var(--fg-dim); display: block; }
+.studio-translation-pages input[type="search"] {
+  flex: 1 1 180px; min-width: 120px; max-width: 330px; border: 1px solid var(--border);
+  background: var(--bg-input); color: inherit; padding: 6px 8px; border-radius: 5px;
+}
+.studio-translation-pages > span { color: var(--fg-dim); }
+.studio-translation-pages nav { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+.studio-translation-pages nav span { font-variant-numeric: tabular-nums; padding-inline: 4px; }
+.studio-translation .studio-translation-issues {
+  max-height: 16vh; margin-block: 8px; overflow: auto; overflow-wrap: anywhere;
+}
+.studio-translation .studio-translation-issues button { margin-left: 8px; padding: 3px 6px; }
+.studio-translation .studio-translation-table { max-height: 54vh; overflow: auto; }
+.studio-translation-table[data-paged="true"] { height: 54vh; }
+.studio-translation .studio-translation-table table { table-layout: fixed; min-width: 610px; }
+.studio-translation .studio-translation-table th { position: sticky; top: 0; background: var(--bg-panel); }
+.studio-translation-table th:first-child { width: 24%; }
+.studio-translation-table th:last-child { width: 7em; }
+.studio-translation-table td:last-child { white-space: nowrap; }
 @media (max-width:700px) { .voice-match { grid-template-columns: 1fr; } }

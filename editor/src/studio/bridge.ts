@@ -183,6 +183,7 @@ export interface StudioTranslationReport {
   revision: string
   passed: boolean
   applied: boolean
+  unchanged?: boolean
   entries: StudioTranslationEntry[]
   issues: { severity: StudioDiagnostic['severity']; code: string; message: string; key?: string; scene?: string }[]
 }

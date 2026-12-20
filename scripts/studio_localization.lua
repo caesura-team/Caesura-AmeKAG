@@ -78,7 +78,27 @@ local function read_bytes(path)
     return bytes
 end
 
-local request = assert(json.decode(read_bytes(assert(arg[1]))))
+-- One count-checked snapshot, decoded a record at a time. Missing records
+-- must fail the review rather than silently dropping the last translation.
+local function read_request(path)
+    local input <close> = assert(io.open(path, "rb"))
+    local function record()
+        local line = assert(input:read("*l"), "Incomplete localization snapshot")
+        return assert(json.decode(line))
+    end
+    local request = record()
+    request.scenes, request.translations = {}, {}
+    for index = 1, request.sceneCount do request.scenes[index] = record() end
+    for _ = 1, request.translationCount do
+        local pair = record()
+        assert(not request.translations[pair[1]], "Duplicate translation in snapshot")
+        request.translations[pair[1]] = pair[2]
+    end
+    local extra, reason = input:read(1)
+    assert(not extra and not reason, "Invalid localization snapshot")
+    return request
+end
+local request = read_request(assert(arg[1]))
 local function respond(value)
     -- One chapter can fit the strict codec while 100 valid chapters exceed
     -- its single-value budget. Stream one bounded row at a time, preserving

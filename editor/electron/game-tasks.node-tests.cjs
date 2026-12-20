@@ -108,6 +108,31 @@ test('export identifies an absent bundled tool before starting a job and does no
   missing('web', /studio_export\.py/)
 })
 
+test('localization accepts multi-chapter reports and never echoes an oversized report as an error', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-large-translation-'))
+  const tasks = new StudioGameTasks(root, python, path.join(root, 'cache'))
+  t.after(async () => {
+    await tasks.dispose()
+    await fs.rm(root, { recursive: true, force: true })
+  })
+  const lua = path.join(root, 'external/lua', process.platform === 'win32' ? 'lua.exe' : 'lua')
+  await fs.mkdir(path.dirname(lua), { recursive: true })
+  await fs.writeFile(lua, '')
+  await fs.mkdir(path.join(root, 'scripts'))
+  // Capture the production child-process output and enforce separate budgets
+  // for locale tables and the ordinary diagnostic channel.
+  await fs.writeFile(path.join(root, 'scripts', 'caesura.py'), [
+    'import json, sys',
+    'size = (9 if "ja" in sys.argv else 5) * 1024**2',
+    'print(json.dumps(dict(schema=1, language="en", revision="review", issues=[], target="native",',
+    '    diagnostics=[], entries=[dict(source="x" * size + "private-dialogue"), dict(source="last")])))',
+  ].join('\n'))
+  const accepted = await tasks.localize({ root }, 'en')
+  assert.equal(accepted.entries.at(-1).source, 'last')
+  await assert.rejects(tasks.localize({ root }, 'ja'), { code: 'TRANSLATION_REPORT_LIMIT' })
+  await assert.rejects(tasks.checkProject({ root }, 'native'))
+})
+
 test('an invalid refreshed entry blocks preview, debug and frame builds before staging', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-entry-'))
   const cache = path.join(root, 'cache')

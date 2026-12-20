@@ -53,3 +53,59 @@ it('requires a choice of the original for copied lines and never silently rewrit
   await waitFor(() => expect(onPropose).toHaveBeenCalledTimes(1))
   expect(onPropose.mock.calls[0][1][0].edits[0].start).toBe(view.files.get('story.ks')!.data.cast![0].lineId!.start)
 })
+
+it('reports an already applied CSV without offering an empty write', async () => {
+  const saved = {
+    schema:1 as const,language:'en',targetPath:'assets/lang/en.lua',revision:'first',
+    passed:true,applied:false,entries:[],issues:[],
+  }
+  const apply = vi.fn()
+  const bridge = {
+    localizeLint:async () => ({ok:true,value:saved}),
+    localizePreview:async () => ({ok:true,value:{...saved,unchanged:true}}),
+    localizeApply:apply,
+  } as unknown as StudioBridge
+  render(<TranslationView bridge={bridge} sessionId="project" onClose={vi.fn()} />)
+  await screen.findByText('assets/lang/en.lua')
+  click('选择 CSV 预览')
+  await screen.findByText('CSV 与已保存译文一致，无需写入。')
+  expect((screen.getByRole('button',{name:'应用已审阅翻译'}) as HTMLButtonElement).disabled).toBe(true)
+  expect(apply).not.toHaveBeenCalled()
+})
+
+it('exposes a late blocking issue and locates a specific line across pages and filters', async () => {
+  const entries = Array.from({length: 101}, (_, index) => ({
+    key:'@line:ln_' + index, scene:'chapter' + index + '.ks', source:'原文第' + index + '句',
+    translation:'', status:'missing' as const,
+  }))
+  const issues = entries.map(({scene,key}) => ({
+    severity:'warning', code:'TRANSLATION_MISSING', message:'No translation', scene, key,
+  }))
+  const saved = {schema:1, language:'en', targetPath:'assets/lang/en.lua', revision:'first',
+    passed:true, applied:false, entries, issues}
+  const mismatch = {severity:'error', code:'PLACEHOLDER_MISMATCH', message:'请保留占位符',
+    key:'@line:ln_100', scene:'chapter100.ks'}
+  const invalid = [...entries.slice(0,-1), {...entries[100], rejected:'{extra}'}]
+  const bridge = {
+    localizeLint:async () => ({ok:true, value:saved}),
+    localizePreview:async () => ({ok:true, value:{...saved, entries:invalid, passed:false, issues:[...issues, mismatch]}}),
+    localizeApply:vi.fn(),
+  } as unknown as StudioBridge
+  render(<TranslationView bridge={bridge} sessionId="large" onClose={vi.fn()} />)
+  await screen.findByText('缺译 101 条')
+  expect(screen.queryAllByText(/No translation/)).toHaveLength(0)
+  click('末页')
+  expect(screen.getByText('3 / 3')).toBeTruthy()
+  expect(screen.getByText('原文第100句')).toBeTruthy()
+  fireEvent.change(screen.getByRole('searchbox', {name:'筛选译文'}), {target:{value:'chapter23.ks'}})
+  expect(screen.getByText('原文第23句')).toBeTruthy()
+  expect(screen.queryByText('原文第100句')).toBeNull()
+  click('选择 CSV 预览')
+  await screen.findByText('PLACEHOLDER_MISMATCH')
+  click('定位台词')
+  expect(screen.getByText('原文第100句')).toBeTruthy()
+  expect(screen.getByText('{extra}')).toBeTruthy()
+  expect(screen.getByText('待修正')).toBeTruthy()
+  expect(screen.queryByText('原文第23句')).toBeNull()
+  expect((screen.getByRole('button',{name:'应用已审阅翻译'}) as HTMLButtonElement).disabled).toBe(true)
+})

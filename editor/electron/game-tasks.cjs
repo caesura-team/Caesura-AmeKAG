@@ -69,20 +69,22 @@ async function removeAttempt(cache, attempt) {
   }
 }
 
-function run(executable, args, cwd, { showWindow = false, env = process.env, input, signal } = {}) {
+function run(executable, args, cwd, { showWindow = false, env = process.env, input, signal, outputBytes } = {}) {
   signal?.throwIfAborted()
   const child = spawn(executable, args, {
     cwd, env, windowsHide: !showWindow, stdio: [input !== undefined || signal ? 'pipe' : 'ignore', 'pipe', 'pipe'],
   })
   let logs = ''
   let stdout = ''
+  let bytes = 0
   let oversized = false
   function collect(chunk) { logs = (logs + chunk).slice(-65536) }
   child.stdout.setEncoding('utf8').on('data', chunk => {
     collect(chunk)
     if (input === undefined || oversized) return
     stdout += chunk
-    if (stdout.length > 4 * 1024 * 1024) {
+    if (outputBytes !== undefined) bytes += Buffer.byteLength(chunk)
+    if (outputBytes !== undefined ? bytes > outputBytes : stdout.length > 4 * 1024 * 1024) {
       oversized = true
       child.kill()
     }
@@ -659,10 +661,15 @@ class StudioGameTasks {
     const command = run(this.python, ['-I', '-B', '-X', 'utf8', cli, ...args], this.engineRoot, {
       env: { ...process.env, CAESURA_LUA: lua, PYTHONUTF8: '1' },
       input: createInput ?? (structuredOutput ? '' : undefined), signal,
+      // Match the bounded UTF-8 localization report, including its issue list.
+      outputBytes: args[0] === 'localize' ? 8 * 1024 * 1024 : undefined,
     }).closed
     this.commands.add(command)
     const result = await command.finally(() => this.commands.delete(command))
     signal?.throwIfAborted()
+    if (result.oversized && args[0] === 'localize') {
+      throw studioError('TRANSLATION_REPORT_LIMIT', '翻译报告超过容量，请减少本次翻译条目后重试。')
+    }
     if (createInput !== undefined) {
       let report
       try { report = JSON.parse(result.stdout.trim().split('\n').at(-1)) } catch { /* Incomplete response */ }

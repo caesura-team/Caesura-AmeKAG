@@ -8,11 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from caesura_build import find_lua
+import studio_localization as localization
 
 
 class StudioLocalization(unittest.TestCase):
@@ -195,6 +197,175 @@ end
         self.assertEqual([item["key"] for item in report["entries"]], ["@line:"+row[0] for row in rows])
         self.assertEqual(report["entries"][-1]["source"],rows[-1][1])
 
+    def test_large_review_preserves_first_and_last_rows_across_codec_blocks_and_reopen(self):
+        # The full authoring fixture has 3,901 entries. A valid translated
+        # table can exceed both the old CSV limit and one 1 MiB JSON value.
+        rows = []
+        for i in range(3901):
+            rows.append(dict(Key=f"@line:ln_{i:032x}", Scene="scenes/开场.ks", Source=f"站台 {i}",
+                             Translation=f'{i} "駅",\n' + "春の夜に" * 20,
+                             Language="ja", Context="", Review=""))
+        self.scene.write_text("\n".join(
+            f'[ch line_id={row["Key"][6:]} text="{row["Source"]}"]' for row in rows), encoding="utf-8")
+        self.write_rows(rows)
+        self.assertGreater(sum(len((row["Key"] + row["Translation"]).encode()) for row in rows), 1024**2)
+        proposal = self.invoke("--import-csv", str(self.csv))
+        self.assertTrue(proposal["passed"], proposal["issues"][:1])
+        self.assertEqual(len(proposal["entries"]), len(rows))
+        self.assertEqual(self.locale.read_text(encoding="utf-8"), self.original)
+        done = self.invoke("--import-csv", str(self.csv), "--apply", "--expected-revision", proposal["revision"])
+        self.assertTrue(done["applied"], done["issues"][:1])
+        self.assertIn("以前", self.locale.read_text(encoding="utf-8"))
+        self.csv = self.base / "reopened.csv"
+        reopened = self.invoke("--export-csv", str(self.csv))
+        self.assertTrue(reopened.get("exported"), reopened["issues"][:1])
+        self.assertEqual([(row["Key"], row["Translation"]) for row in self.csv_rows()],
+                         [(row["Key"], row["Translation"]) for row in rows])
+
+    def test_late_invalid_or_duplicate_row_rejects_the_entire_table(self):
+        # Keep enough ordinary rows ahead of the final problem to cross
+        # batch boundaries; none of them may be published prematurely.
+        self.scene.write_text("".join(f'[ch text="line {i}"]\n' for i in range(600))
+                              + self.scene.read_text(encoding="utf-8"), encoding="utf-8")
+        self.translated_csv("正しい {greeting}")
+        rows = self.csv_rows()
+        good = self.invoke("--import-csv", str(self.csv))
+        self.assertTrue(good["passed"], good["issues"][:1])
+        for invalid, code in ((rows + [rows[0]], "INVALID_TRANSLATION_CSV"),
+                              (rows[:-1] + [{**rows[-1], "Translation": "{extra}"}], "PLACEHOLDER_MISMATCH")):
+            self.write_rows(invalid)
+            preview = self.invoke("--import-csv", str(self.csv))
+            self.assertFalse(preview["passed"])
+            self.assertIn(code, {issue["code"] for issue in preview["issues"]})
+            stale = self.invoke("--import-csv", str(self.csv), "--apply", "--expected-revision", good["revision"])
+            self.assertFalse(stale["applied"])
+            self.assertEqual(self.locale.read_text(encoding="utf-8"), self.original)
+
+    def test_csv_and_cell_limits_reject_before_publication(self):
+        self.csv.write_bytes(b"a" * (2 * 1024**2 + 1))
+        report = self.invoke("--import-csv", str(self.csv))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["issues"][0]["code"], "TRANSLATION_CSV_LIMIT")
+        self.write_rows([dict(Key="old", Scene="story.ks", Source="Hello", Translation="字" * 90000)])
+        report = self.invoke("--import-csv", str(self.csv))
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["issues"][0]["code"], "INVALID_TRANSLATION_CSV")
+        self.assertEqual(self.locale.read_text(encoding="utf-8"), self.original)
+
+    def test_a_source_larger_than_the_default_csv_field_can_be_exported_and_read_back(self):
+        text = "a" * 150000
+        self.scene.write_text(f'[ch line_id=ln_long text="{text}"]', encoding="utf-8")
+        exported = self.invoke("--export-csv", str(self.csv))
+        self.assertTrue(exported["exported"])
+        preview = self.invoke("--import-csv", str(self.csv))
+        self.assertTrue(preview["passed"], preview["issues"][:1])
+        self.assertEqual(preview["entries"][0]["source"], text)
+
+    def test_a_fallback_dictionary_review_cannot_authorize_creation_in_a_different_project(self):
+        other = self.base / "副本"
+        (other / "scenes").mkdir(parents=True)
+        (other / "scenes" / self.scene.name).write_bytes(self.scene.read_bytes())
+        self.locale.unlink()
+        self.translated_csv("ようこそ {greeting}")
+        preview = self.invoke("--import-csv", str(self.csv))
+        self.assertTrue(preview["passed"])
+        result = localization.localize(other, "ja", import_csv=self.csv, apply=True, expected=preview["revision"])
+        self.assertFalse(result["applied"])
+        self.assertIn("STALE_TRANSLATION_PREVIEW", {item["code"] for item in result["issues"]})
+        self.assertFalse((other / "assets/lang/ja.lua").exists())
+
+    def test_glossary_issue_fanout_is_reported_without_returning_an_unbounded_error_list(self):
+        terms = [f"term{i:03}" for i in range(512)]
+        phrase = " ".join(terms)
+        self.scene.write_text("\n".join(f'[ch text="{phrase}" line_id=ln_{i}]' for i in range(24)),
+                              encoding="utf-8")
+        self.invoke("--export-csv", str(self.csv))
+        rows = self.csv_rows()
+        for row in rows:
+            row["Translation"] = "訳"
+        for term in terms:
+            rows.append(dict(Key="@term:" + term, Scene="ja", Source=term, Translation="駅" * 220,
+                             Language="ja", Context="", Review=""))
+        self.write_rows(rows)
+        preview = self.invoke("--import-csv", str(self.csv))
+        self.assertFalse(preview["passed"])
+        self.assertEqual([issue["code"] for issue in preview["issues"]], ["LOCALIZATION_REPORT_LIMIT"])
+        self.assertEqual(self.locale.read_text(encoding="utf-8"), self.original)
+
+    def test_repeat_import_identifies_no_changes_without_rewriting_existing_bytes(self):
+        self.translated_csv("ようこそ {greeting}")
+        self.apply_rows()
+        unchanged = self.locale.read_bytes() + b"-- a manual comment to keep\n"
+        self.locale.write_bytes(unchanged)
+        preview = self.invoke("--import-csv", str(self.csv))
+        self.assertTrue(preview["passed"])
+        self.assertTrue(preview.get("unchanged"))
+        result = self.invoke("--import-csv", str(self.csv), "--apply", "--expected-revision", preview["revision"])
+        self.assertFalse(result["applied"])
+        self.assertTrue(result.get("unchanged"))
+        self.assertEqual(self.locale.read_bytes(), unchanged)
+
+    def test_dictionary_too_large_is_rejected_at_preview(self):
+        self.translated_csv("ようこそ {greeting}")
+        # A legal project dictionary can expand past its runtime file budget
+        # during an edit. Preserve all previous values and refuse the edit.
+        rows = self.csv_rows()
+        rows[0]["Translation"] = 'A' * 4096 + ' {greeting}'
+        self.write_rows(rows)
+        data = "return { greeting='駅', lines = {},\n" + "".join(
+            f'item{i} = "' + ("x" * 130500) + '",\n' for i in range(16)) + "}\n"
+        self.locale.write_text(data, encoding="utf-8")
+        self.assertLess(self.locale.stat().st_size, 2 * 1024**2)
+        preview = self.invoke("--import-csv", str(self.csv))
+        self.assertFalse(preview["passed"])
+        self.assertIn("LANGUAGE_SIZE_LIMIT", {item["code"] for item in preview["issues"]})
+        self.assertEqual(self.locale.read_text(encoding="utf-8"), data)
+
+    def test_final_revision_guard_preserves_external_edit_during_staging(self):
+        self.translated_csv("ようこそ {greeting}")
+        preview = self.invoke("--import-csv", str(self.csv))
+        external = self.original + "-- another window\n"
+        sync = os.fsync
+
+        def edit_during_stage(fd):
+            sync(fd)
+            self.locale.write_text(external, encoding="utf-8")
+
+        with patch.object(os, "fsync", edit_during_stage):
+            result = localization.localize(self.project, "ja", import_csv=self.csv, apply=True,
+                                           expected=preview["revision"])
+        self.assertFalse(result["applied"])
+        self.assertIn("STALE_TRANSLATION_PREVIEW", {item["code"] for item in result["issues"]})
+        self.assertEqual(self.locale.read_text(encoding="utf-8"), external)
+        self.assertEqual(list(self.locale.parent.iterdir()), [self.locale])
+
+    def test_overlapping_applies_cannot_both_replace_the_same_reviewed_locale(self):
+        self.translated_csv("一番 {greeting}")
+        first = self.csv
+        initial = self.invoke("--import-csv", str(first))
+        self.csv = self.base / "second.csv"
+        self.translated_csv("二番 {greeting}")
+        second = self.invoke("--import-csv", str(self.csv))
+        results = []
+        replace = os.replace
+
+        def overlap(staged, target):
+            # Freeze the first writer after its final revision check.
+            with patch.object(os, "replace", replace):
+                results.append(localization.localize(self.project, "ja", import_csv=self.csv, apply=True,
+                                                     expected=second["revision"]))
+            replace(staged, target)
+
+        with patch.object(os, "replace", overlap):
+            result = localization.localize(self.project, "ja", import_csv=first, apply=True,
+                                           expected=initial["revision"])
+        self.assertTrue(result["applied"])
+        self.assertEqual(len(results), 1)
+        self.assertFalse(results[0]["applied"])
+        self.assertFalse(results[0]["passed"])
+        self.assertIn("一番", self.locale.read_text(encoding="utf-8"))
+        self.assertEqual(list(self.locale.parent.iterdir()), [self.locale])
+
     def test_stable_rows_without_a_locale_and_unconfirmed_changed_sources_do_not_apply(self):
         self.scene.write_text('[ch line_id=ln_a text=First]',encoding="utf-8")
         self.invoke("--export-csv",str(self.csv))
@@ -249,6 +420,9 @@ assert(i.localize('Branch A', '开场.ks') == '選択肢 A')
         bad = self.invoke("--import-csv", str(self.csv))
         self.assertFalse(bad["passed"])
         self.assertIn("PLACEHOLDER_MISMATCH", [row["code"] for row in bad["issues"]])
+        invalid = next(row for row in bad["entries"] if row["source"] == "Hi {greeting}")
+        self.assertEqual(invalid.get("rejected"), "wrong")
+        self.assertNotEqual(invalid["translation"], "wrong")
         apply = self.invoke("--import-csv", str(self.csv), "--apply", "--expected-revision", bad["revision"])
         self.assertFalse(apply["applied"])
         self.assertEqual(self.locale.read_text(encoding="utf-8"), self.original)
