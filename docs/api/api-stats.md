@@ -16,7 +16,7 @@
 | KAG contract commands (command-contracts.md) | 146 |
 | RPC HTTP endpoints (EditorServer) | 36 |
 | RPC stdin JSON-RPC methods | 29 |
-| Lua runtime scripts (scripts/, excl. demo/check) | 105 |
+| Lua runtime scripts (scripts/, excl. demo/check) | 106 |
 
 ## 2. C++ interfaces by module
 
