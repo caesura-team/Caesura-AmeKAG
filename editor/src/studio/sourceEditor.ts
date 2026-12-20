@@ -127,7 +127,10 @@ export function useSourceEditor(
   return {
     bindEditor,
     position: () => editors.current.get(selected.current)?.getPosition(),
-    runAction: (name:string) => editors.current.get(selected.current)?.getAction(name)?.run(),
+    // Monaco registers definition and reference navigation as commands.
+    // Replay a shortcut held during indexing through the full dispatcher.
+    runAction: (name: 'editor.action.revealDefinition' | 'editor.action.goToReferences' | 'editor.action.rename') =>
+      editors.current.get(selected.current)?.trigger('keyboard', name, {}),
     hasFocus: () => !!editors.current.get(selected.current)?.hasTextFocus(),
     commands: (report: (error: string) => void) => sourceCommands(() => editors.current.get(selected.current), report),
     focusGroup: (pane: EditorGroup) => editors.current.get(pane)?.focus(),
