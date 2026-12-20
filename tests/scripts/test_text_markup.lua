@@ -391,6 +391,29 @@ check("nameplate: plate re-rendered for new speaker",
 
 local viewport = require("viewport")
 local original_wh = viewport.wh
+for _, size in ipairs({ {1280, 720}, {1920, 1080}, {720, 1280} }) do
+    viewport.wh = function() return size[1], size[2] end
+    local plain = { backlog = {}, current_scene = "minimal.ks", token_index = 1 }
+    TextCommands.ch(plain, { name = "舟", text = "靠岸了。" })
+    local name, line = table.unpack(TextScene.get_state(plain).draws)
+    check("default speaker stays immediately above the dialogue " .. size[1],
+          name and line and name.text == "[舟]" and line.text == "靠岸了。"
+          and name.x == line.x and name.y >= 0 and name.y + 24 <= line.y
+          and line.y - name.y <= 64 and line.y + 24 <= size[2])
+    TextCommands.ch(plain, { name = "舟", text = "右侧", pos = "right" })
+    local right = TextScene.get_state(plain).draws[1]
+    check("explicit right speaker stays on the right " .. size[1], right and right.x == size[1] - 248)
+    TextCommands.ch(plain, { name = "舟", text = "居中", pos = "center" })
+    TextCommands.ch(plain, { name = "舟", text = "仍在中间" })
+    check("explicit center is inherited on the next line " .. size[1],
+          TextScene.get_state(plain).draws[1].x == math.floor(size[1] / 2) - 100)
+    TextCommands.textbox(plain, Schema.coerce("textbox", { dock_bottom = true, visible = false }, plain))
+    TextCommands.ch(plain, { name = "默", text = "无底色" })
+    TextCommands.ch(plain, { name = "默", text = "下一句" })
+    name, line = table.unpack(TextScene.get_state(plain).draws)
+    check("a hidden dock retains plain speaker alignment " .. size[1],
+          name.x == line.x and line.y - name.y >= 24 and line.y - name.y <= 64)
+end
 for _, size in ipairs({ {1280, 720}, {1920, 1080} }) do
     local width, height = size[1], size[2]
     viewport.wh = function() return width, height end

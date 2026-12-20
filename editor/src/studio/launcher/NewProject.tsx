@@ -8,7 +8,7 @@ type Submit = (template: StudioTemplate, input?: StudioCreation, opening?: Openi
 
 function Preview({ template, intro }: { template: StudioTemplate; intro: Intro }) {
   const basic = template === 'basic'
-  const first = basic ? intro.line : template === 'blank' ? 'Your story begins here.'
+  const first = basic ? intro.line : template === 'blank' ? '你的故事从这里开始。'
     : 'Welcome to the Caesura showcase template. Pick a feature to explore.'
   return <section className="create-preview" aria-label="开场预览">
     <h3>开场预览</h3>

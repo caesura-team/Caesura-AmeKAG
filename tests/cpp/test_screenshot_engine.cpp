@@ -199,6 +199,36 @@ TEST_CASE("Studio player hides the renderer banner in release games and retains 
     CHECK(std::count(frames.events.begin(), frames.events.end(), "overlay") == (dev ? 1 : 0));
 }
 
+TEST_CASE("Studio capture follows the selected player mode while a bare editor retains diagnostics") {
+    Frames frames;
+    Test::LifecycleProbe renderer, animation;
+    auto cfg = configFor(frames, renderer, animation);
+    cfg.headless = false;
+    cfg.editorMode = true;
+    cfg.frameLimit = 1;
+    Engine engine(std::move(cfg));
+    REQUIRE(engine.init());
+    installFrameScript(engine, frames);
+    const char* config = nullptr;
+    bool showBanner = true;
+    SUBCASE("Studio preview of a release game") {
+        config = "_CAESURA_CONFIG = { dev_mode = false }";
+        showBanner = false;
+    }
+    SUBCASE("developer preview") { config = "_CAESURA_CONFIG = { dev_mode = true }"; }
+    SUBCASE("bare editor without a game") { config = "_CAESURA_CONFIG = nil"; }
+    SUBCASE("no user accessors") {
+        config = "_CAESURA_CONFIG = setmetatable({}, {__index=function() error('unexpected accessor') end})";
+    }
+    auto* state = engine.lua().state();
+    REQUIRE(luaL_dostring(state, config) == LUA_OK);
+    const int top = lua_gettop(state);
+    engine.run();
+    CHECK(frames.presented == 1);
+    CHECK(std::count(frames.events.begin(), frames.events.end(), "overlay") == (showBanner ? 1 : 0));
+    CHECK(lua_gettop(state) == top);
+}
+
 TEST_CASE("U15 engine RPC capture consumes the PNG from its own frame") {
     Frames frames;
     Test::LifecycleProbe renderer,animation;

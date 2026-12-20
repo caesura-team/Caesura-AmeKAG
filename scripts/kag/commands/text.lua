@@ -252,7 +252,11 @@ local function _drawMessage(ctx, entry, yOverride)
         else
             local style = ctx.textbox_style
             local nameY = 540
-            if style and style.dock_bottom and style.visible then
+            if not style or not style.visible then
+                -- Plain dialogue follows the viewport. Preserve the legacy
+                -- coordinates of custom fixed-position textboxes.
+                nameY = math.max(0, msgY - lineHeight - DOCKED_NAME_GAP)
+            elseif style.dock_bottom then
                 local box = require("layers").get("_textbox")
                 nameY = math.max(box and box.y or 0, msgY - lineHeight - DOCKED_NAME_GAP)
             end
@@ -747,11 +751,14 @@ function TextCommands.ch(ctx, params)
     ctx.characters = ctx.characters or {}
     if #speaker > 0 then
         if not ctx.characters[speaker] then
-            ctx.characters[speaker] = { pos = pos }
+            -- The portrait defaults to center, but its unpositioned caption
+            -- follows the dialogue. A later explicit center must persist.
+            ctx.characters[speaker] = { pos = pos, auto_name = not params.pos or nil }
         else
             -- Inherit stored position unless explicitly overridden
             if params.pos then
                 ctx.characters[speaker].pos = pos
+                ctx.characters[speaker].auto_name = nil
             else
                 pos = ctx.characters[speaker].pos or "center"
             end
@@ -887,8 +894,11 @@ function TextCommands.ch(ctx, params)
         nameX = vw - 248
         msgX  = vw - 496    -- right-side text starts earlier for readability
     else  -- center (default)
-        nameX = math.floor(vw / 2) - 100   -- speaker name centered
         msgX  = 48     -- dialogue text left-aligned (standard galgame convention)
+        local style = ctx.textbox_style
+        local automatic = ctx.characters[speaker] and ctx.characters[speaker].auto_name
+            and (not style or not style.visible or style.dock_bottom)
+        nameX = automatic and msgX or math.floor(vw / 2) - 100
     end
 
     local color = resolve_color(ctx, params)

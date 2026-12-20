@@ -746,10 +746,10 @@ void Engine::run(const OwnerPump& ownerPump) {
     }
     m_running = true;
     m_platformCloseRequested = false;
-    // main publishes the selected game's dev_mode after loading its entry
-    // script. Read it once per run, without invoking user table accessors.
+    // Studio captures use the editor transport but load the same game
+    // configuration as a player. A bare editor has no game config.
     m_showDebugOverlay = true;
-    if (auto* L = m_lua->state(); L && !m_config.editorMode && !m_config.headless) {
+    if (auto* L = m_lua->state(); L && !m_config.headless) {
         lua_pushglobaltable(L);
         lua_pushliteral(L, "_CAESURA_CONFIG");
         lua_rawget(L, -2);
