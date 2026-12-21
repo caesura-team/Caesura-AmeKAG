@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Project-owned code and materials now use the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party components retain their own terms. For previous releases, see the license in the corresponding tag.
+- The [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) covers project-owned code, documentation, examples and assets throughout Caesura, including Studio. As of 2026-12-21, the copyright holders also offer these materials in all historical revisions and release packages under MITNC-1.0, including the tag-only `v1.0.0-alpha`. Existing MIT grants remain in effect. Third-party components and assets retain their own licenses.
 
 ## [1.3.0]
 
