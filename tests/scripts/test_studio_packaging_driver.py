@@ -491,10 +491,13 @@ class StudioPackagingDriverTests(unittest.TestCase):
     def workbench_fixture(self, root, target="windows-x64"):
         source = root / "workbench-input"
         source.mkdir()
-        app = source / "resources/app"
+        mac = target == "macos-arm64"
+        app = source / ("VSCodium.app/Contents/Resources/app" if mac else "resources/app")
         app.mkdir(parents=True)
-        (source / "VSCodium.exe").write_bytes(executable_header(target))
-        (source / "VSCodium.exe").chmod(0o755)
+        binary = source / ("VSCodium.app/Contents/MacOS/VSCodium" if mac else "VSCodium.exe")
+        binary.parent.mkdir(parents=True, exist_ok=True)
+        binary.write_bytes(executable_header(target))
+        binary.chmod(0o755)
         (app / "product.json").write_text(
             '{"applicationName":"codium","version":"1.143.17232"}', encoding="utf-8")
         (app / "package.json").write_text('{"name":"vscodium"}', encoding="utf-8")
@@ -569,6 +572,22 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 (output / "resources/app/product.json").write_text("changed", encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "distribution changed"):
                     workbench.verify_workbench(output, "windows-x64", expected=result)
+
+    def test_mac_workbench_preserves_the_pinned_app_executable(self):
+        import stage_studio_workbench as workbench
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve(strict=True)
+            archive = self.workbench_fixture(root, "macos-arm64")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            output = root / "workbench"
+            with patch.dict(workbench.ARCHIVE_SHA256, {"macos-arm64": digest}):
+                result = workbench.stage_workbench(archive, output, "macos-arm64")
+                self.assertEqual(result["executable"], "VSCodium.app/Contents/MacOS/VSCodium")
+                executable = output / result["executable"]
+                self.assertEqual(executable.read_bytes(), executable_header("macos-arm64"))
+                executable.rename(executable.with_name("Electron"))
+                with self.assertRaisesRegex(ValueError, "Missing packaging input"):
+                    workbench.verify_workbench(output, "macos-arm64", expected=result)
 
     def test_workbench_pinned_archive_still_refuses_member_traversal(self):
         import stage_studio_workbench as workbench

@@ -36,7 +36,7 @@ test('only the supported platform-specific bundled executable paths are selected
   const root = path.resolve(given)
   assert.equal(workbenchExecutable(given, 'win32'), path.join(root, 'VSCodium.exe'))
   assert.equal(workbenchExecutable(given, 'linux'), path.join(root, 'codium'))
-  assert.equal(workbenchExecutable(given, 'darwin'), path.join(root, 'VSCodium.app', 'Contents', 'MacOS', 'Electron'))
+  assert.equal(workbenchExecutable(given, 'darwin'), path.join(root, 'VSCodium.app', 'Contents', 'MacOS', 'VSCodium'))
   assert.throws(() => workbenchExecutable(given, 'android'), { code: 'WORKBENCH_UNSUPPORTED' })
 })
 

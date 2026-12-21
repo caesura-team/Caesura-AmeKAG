@@ -26,7 +26,7 @@ ARCHIVE_SHA256 = {
 LAYOUTS = {
     "windows-x64": ("VSCodium.exe", "resources/app"),
     "linux-x64": ("codium", "resources/app"),
-    "macos-arm64": ("VSCodium.app/Contents/MacOS/Electron", "VSCodium.app/Contents/Resources/app"),
+    "macos-arm64": ("VSCodium.app/Contents/MacOS/VSCodium", "VSCodium.app/Contents/Resources/app"),
 }
 RUNTIME_HELPERS = ("game-tasks.cjs", "workspace.cjs", "export-jobs.cjs")
 MANIFEST = "CAESURA-WORKBENCH.json"
