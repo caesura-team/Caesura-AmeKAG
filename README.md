@@ -133,6 +133,8 @@ python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --c
 
 Caesura 全项目的自有代码、文档、示例与素材采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，涵盖引擎、Studio、Web、移动端、扩展和工具。SPDX 标识为 `LicenseRef-MITNC-1.0`。复制或再分发时请保留版权和许可声明，并遵守第 2 条对 Anthropic, PBC 及其他所列主体的限制。第三方组件和素材沿用各自的许可证。
 
-**历史版本补充授权**（2026-12-21）
+**许可变更声明**（2026-12-21）
 
-著作权人同时按 [MITNC-1.0](LICENSE) 授权使用所有历史版本中的上述项目自有内容，涵盖历史源码和发布包，包括仅有标签的 [v1.0.0-alpha](https://github.com/caesura-team/Caesura-AmeKAG/tree/v1.0.0-alpha)、v1.0.0、v1.0.1、v1.1.0、v1.2.0、v1.2.1 和 v1.3.0。使用者可以选择适用这份补充许可。原标签和发布包保持不变，此前已按 MIT 许可授予的权利继续有效。
+自本声明发布之日起，项目方对上述自有内容仅按 [MITNC-1.0](LICENSE) 授权，停止提供 MIT 许可，并在适用法律允许的范围内撤回此前的 MIT 授权。本声明取代此前的补充授权说明。
+
+本声明涵盖当前及所有历史版本的源码和发布包，包括仅有标签的 [v1.0.0-alpha](https://github.com/caesura-team/Caesura-AmeKAG/tree/v1.0.0-alpha)、v1.0.0、v1.0.1、v1.1.0、v1.2.0、v1.2.1 和 v1.3.0。原始标签及发布包未改动，其中的 MIT 文本记录发布时的许可条款。此前授权能否撤回及撤回的效力由适用法律决定。
