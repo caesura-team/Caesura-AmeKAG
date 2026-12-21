@@ -1,5 +1,6 @@
 {
   "name": "caesura-native-validation",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "version": "1.0.0",
   "description": "Expo EAS orchestration for Caesura native Apple validation"

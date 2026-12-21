@@ -258,6 +258,25 @@ async function saveDocument(evaluate, text) {
   assert.equal(await readFile(filename, 'utf8'), text)
 }
 
+async function waitForVisibleFixture(evaluate, source, description) {
+  const expected = source.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/)
+  await until(async () => {
+    // Monaco emits one .view-line per visual row. A narrow window can wrap a
+    // dialogue across rows, but each source line must still end at a row boundary.
+    const rows = await evaluate(
+      'Array.from(document.querySelectorAll(".monaco-editor .view-line"), row => row.textContent)',
+    )
+    let index = 0
+    return expected.every(line => {
+      let rendered = ''
+      while (index < rows.length && rendered.length < line.length) {
+        rendered += rows[index++].replaceAll('\u00a0', ' ')
+      }
+      return rendered === line
+    })
+  }, description)
+}
+
 async function withWindowsFileInUse(action) {
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const hold = `
@@ -314,12 +333,7 @@ if (!checkRecovery || upgradeFrom) {
   }, upgradeFrom && path.resolve(upgradeFrom))
 
   async function verifySavedDialogue({ evaluate }) {
-    await until(async () => {
-      const content = await evaluate(
-        'Array.from(document.querySelectorAll(".monaco-editor .view-line")).map(line => line.textContent).join("\\n")',
-      )
-      return content.replaceAll('\u00a0', ' ').includes('从 Studio 保存后的台词 🌙')
-    }, 'the saved dialogue in the reopened editor')
+    await waitForVisibleFixture(evaluate, original + inserted, 'the saved dialogue in the reopened editor')
     assert.equal(await readFile(filename, 'utf8'), original + inserted)
   }
   if (upgradeFrom) {
@@ -346,16 +360,10 @@ if (!checkRecovery || upgradeFrom) {
 if (modes.includes('--launcher')) {
   const { verifyLauncher } = await import('../editor/electron/launcher.smoke.mjs')
   const saved = checkRecovery && !upgradeFrom ? original : original + inserted
-  const expectedLines = saved.replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/)
   await withStudio('launch-center', async context => {
     // Monaco can briefly paint only the last line while restoring the cursor.
     // Take the appearance baseline only after the whole short fixture is visible.
-    await until(async () => {
-      const lines = await context.evaluate(
-        'Array.from(document.querySelectorAll(".monaco-editor .view-line"), row => row.textContent)',
-      )
-      return expectedLines.every((line, i) => lines[i]?.replaceAll('\u00a0', ' ') === line)
-    }, 'all reopened fixture lines before switching appearance')
+    await waitForVisibleFixture(context.evaluate, saved, 'all reopened fixture lines before switching appearance')
     await verifyLauncher(context, evidenceDirectory, until)
   })
   assert.equal(await readFile(filename, 'utf8'), saved)

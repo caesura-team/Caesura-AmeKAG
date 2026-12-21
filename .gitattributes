@@ -2,6 +2,8 @@
 * text=auto
 
 # Source code
+/LICENSE text eol=lf
+/editor/workbench-extension/LICENSE text eol=lf
 *.cpp text eol=lf
 *.h text eol=lf
 *.c text eol=lf

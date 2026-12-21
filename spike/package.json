@@ -1,5 +1,6 @@
 {
   "name": "caesura-web-spike",
+  "license": "SEE LICENSE IN ../LICENSE",
   "private": true,
   "type": "module",
   "dependencies": {

@@ -1092,12 +1092,14 @@ TEST_CASE("Pointer: Pinch maps to wheel delta from cumulative scale") {
         if (ev.type == SDL_EVENT_MOUSE_WHEEL) wheels.push_back(ev.wheel.y);
     });
     router.setFocus(InputFocus::GAME);
-    PointEv(router, PointerAction::Pinch, 0, 0, 1.0f, 1.1f);   // baseline 1.0
-    PointEv(router, PointerAction::Pinch, 0, 0, 1.2f, 1.3f);   // +0.2
-    CHECK(wheels.size() == 2);
+    constexpr int32_t pointerId = 1;
+    PointEv(router, PointerAction::Pinch, 0, 0, pointerId, 1.1f);
+    PointEv(router, PointerAction::Pinch, 0, 0, pointerId, 1.3f);
+    REQUIRE(wheels.size() == 2);
+    CHECK(wheels[0] == doctest::Approx(0.0f));  // the first scale sets the baseline
     CHECK(wheels[1] == doctest::Approx(2.0f));  // 0.2 * 10
     router.setFocus(InputFocus::KAG);            // pinch baseline resets
-    PointEv(router, PointerAction::Pinch, 0, 0, 1.0f, 1.5f);   // new baseline
+    PointEv(router, PointerAction::Pinch, 0, 0, pointerId, 1.5f);
     CHECK(router.isClickPending() == false);     // pinch is not a KAG click
 }
 

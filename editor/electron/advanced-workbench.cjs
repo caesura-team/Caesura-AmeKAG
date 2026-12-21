@@ -8,7 +8,7 @@ const { studioError } = require('./workspace.cjs')
 const executablePaths = new Map([
   ['win32', ['VSCodium.exe']],
   ['linux', ['codium']],
-  ['darwin', ['VSCodium.app', 'Contents', 'MacOS', 'Electron']],
+  ['darwin', ['VSCodium.app', 'Contents', 'MacOS', 'VSCodium']],
 ])
 
 function workbenchExecutable(workbenchRoot, platform = process.platform) {

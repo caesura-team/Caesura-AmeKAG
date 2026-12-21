@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Changed
+
+- Project-owned code and materials now use the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party components retain their own terms. For previous releases, see the license in the corresponding tag.
+
 ## [1.3.0]
 
 ### Added
