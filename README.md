@@ -12,7 +12,7 @@
 
 [![CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/workflows/ci.yml/badge.svg)](https://github.com/caesura-team/Caesura-AmeKAG/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/caesura-team/Caesura-AmeKAG)](https://github.com/caesura-team/Caesura-AmeKAG/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS-2ea44f)
 
 [快速开始](#快速开始) · [教程与示例](#教程与示例) · [文档](#文档) · [平台支持](#平台支持) · [参与开发](#参与开发)
@@ -21,7 +21,7 @@
 
 ---
 
-Caesura 是面向程序员与独立团队的开源视觉小说引擎。剧本语言是 **KAG Neo-Genesis** —— KAG
+Caesura 是面向程序员与独立团队的源码可用视觉小说引擎。剧本语言是 **KAG Neo-Genesis** —— KAG
 脚本语言的现代化迭代（由 KAG3 演化而来、兼容 KAG3，旧工程可导入迁移）；从写下第一行剧本，
 到把游戏打包成 Windows / Linux / macOS / Web 四个平台的成品，全部工作流在一个仓库内完成。
 
@@ -131,4 +131,6 @@ python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --c
 
 ## 许可证
 
-[MIT](LICENSE)
+项目自有代码及相关作品采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，SPDX 标识为 `LicenseRef-MITNC-1.0`。该许可明确排除 Anthropic, PBC 及第 2 条定义的其他主体。复制或再分发时请保留版权和许可声明，并遵守第 2 条的限制。
+
+第三方组件与素材沿用各自的许可证。已发布版本以相应标签中的许可证为准。

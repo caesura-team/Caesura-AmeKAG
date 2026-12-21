@@ -40,6 +40,15 @@ test('only the supported platform-specific bundled executable paths are selected
   assert.throws(() => workbenchExecutable(given, 'android'), { code: 'WORKBENCH_UNSUPPORTED' })
 })
 
+test('Studio and its workbench extension ship the project license alongside vendor notices', async () => {
+  const editor = path.resolve(__dirname, '..')
+  const license = await fs.readFile(path.join(editor, '..', 'LICENSE'))
+  const resource = require('../electron-builder.cjs').extraResources.find(item => item.to === 'LICENSE')
+  assert.ok(resource)
+  assert.deepEqual(await fs.readFile(path.resolve(editor, resource.from)), license)
+  assert.deepEqual(await fs.readFile(path.join(editor, 'workbench-extension', 'LICENSE')), license)
+})
+
 test('the Mac package preserves empty VSCodium localization folders and never fabricates missing resources', async t => {
   const { afterPack } = require('../electron-builder.cjs')
   const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'studio-locale-'))

@@ -24,6 +24,7 @@ async function restoreMacLocales({ electronPlatformName, packager, appOutDir }) 
 }
 
 const extraResources = [
+  { from: '../LICENSE', to: 'LICENSE' },
   { from: process.env.CAESURA_STUDIO_PROFESSIONAL_ROOT, to: 'professional' },
   { from: process.env.CAESURA_STUDIO_ENGINE_ROOT, to: 'engine' },
   { from: process.env.CAESURA_STUDIO_PYTHON_ROOT, to: 'toolchain/python' },

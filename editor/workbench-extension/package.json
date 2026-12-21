@@ -4,7 +4,7 @@
   "description": "Author and test Caesura visual novels in the Studio Workbench.",
   "publisher": "caesura",
   "version": "0.2.0",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": { "vscode": "^1.84.0" },
   "main": "./extension.cjs",
   "extensionKind": ["ui"],
