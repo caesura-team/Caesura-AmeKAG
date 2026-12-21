@@ -40,6 +40,32 @@ test('only the supported platform-specific bundled executable paths are selected
   assert.throws(() => workbenchExecutable(given, 'android'), { code: 'WORKBENCH_UNSUPPORTED' })
 })
 
+test('the Mac package preserves empty VSCodium localization folders and never fabricates missing resources', async t => {
+  const { afterPack } = require('../electron-builder.cjs')
+  const root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'studio-locale-'))
+  t.after(() => fs.rm(root, {recursive:true, force:true}))
+  const original = process.env.CAESURA_STUDIO_WORKBENCH_ROOT
+  t.after(() => {
+    if (original === undefined) delete process.env.CAESURA_STUDIO_WORKBENCH_ROOT
+    else process.env.CAESURA_STUDIO_WORKBENCH_ROOT = original
+  })
+  process.env.CAESURA_STUDIO_WORKBENCH_ROOT = path.join(root, 'input')
+  const parts = ['VSCodium.app', 'Contents', 'Resources']
+  const source = path.join(root, 'input', ...parts)
+  const target = path.join(root, 'out', 'workbench', ...parts)
+  for (const item of ['en.lproj', 'zh_CN.lproj', 'de.lproj', 'unrelated']) {
+    await fs.mkdir(path.join(source, item), {recursive:true})
+  }
+  await fs.writeFile(path.join(source, 'de.lproj', 'Localizable.strings'), 'keep me')
+  await fs.mkdir(path.join(target, 'en.lproj'), {recursive:true})
+  const ctx = {appOutDir:path.join(root,'out'), packager:{ getResourcesDir:dir => dir }}
+  await afterPack({...ctx, electronPlatformName:'linux'})
+  assert.deepEqual(await fs.readdir(target), ['en.lproj'])
+  await afterPack({...ctx, electronPlatformName:'darwin'})
+  assert.deepEqual((await fs.readdir(target)).sort(), ['en.lproj', 'zh_CN.lproj'])
+  assert.deepEqual(await fs.readdir(path.join(target,'zh_CN.lproj')), [])
+})
+
 test('passes a literal Unicode folder and fixed context without inheriting injection variables', async t => {
   const { binary, settings } = await fixture(t)
   const inherited = ['NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE', 'VSCODE_IPC_HOOK_CLI',
