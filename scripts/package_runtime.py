@@ -523,6 +523,17 @@ def _wait_for_final_executable(process, contract, transition):
     raise RuntimeContractError("Final executable was not observed within the explicit exec deadline")
 
 
+def _confirm_child_exit(process, error, result):
+    # The executable mapping can disappear before poll() sees the exit.
+    # Only the retained child can prove its exit and supply the real code.
+    try:
+        exit_code = process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        raise error
+    result["exit_observation"] = dict(source="retained-child-wait",
+        identity_error=str(error), wait_exit_code=exit_code)
+
+
 def _runtime_launcher(request_path: Path) -> int:
     request = json.loads(request_path.read_text(encoding="utf-8"))
     result_path = Path(request["result_path"])
@@ -540,40 +551,34 @@ def _runtime_launcher(request_path: Path) -> int:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
         process = subprocess.Popen(request["argv"], cwd=request["cwd"], env=request["env"],
                                    stdin=subprocess.DEVNULL, shell=False, creationflags=flags)
-        try:
-            if contract is not None:
+        if contract is not None:
+            try:
                 identity = _wait_for_final_executable(process, contract, result["exec_transition"])
-            else:
-                identity = process_identity(process.pid)
-                if Path(identity.executable) != Path(request["argv"][0]):
-                    raise RuntimeContractError("Started process executable differs from explicit command")
-            if identity is not None:
-                result["process"] = asdict(identity)
-                _write_json(identity_path, asdict(identity))
-            else:
-                # As for a fast directly launched command, retain the real
-                # exit but do not invent a live process identity/readiness.
-                result["identity_error"] = "Python exited before its final image could be verified"
-        except RuntimeContractError as error:
-            # A command may legitimately finish before observation. Its exit
-            # remains useful, but no process identity/readiness is invented.
-            result["identity_error"] = str(error)
-            if contract is not None or process.poll() is None:
+            except RuntimeContractError as error:
+                result["identity_error"] = str(error)
                 raise
+            if identity is None:
+                result["identity_error"] = "Python exited before its final image could be verified"
+        else:
+            try:
+                identity = process_identity(process.pid)
+            except RuntimeContractError as error:
+                # A short command such as lua -v may already be exiting at
+                # the first observation. Never publish readiness in this case.
+                result["identity_error"] = str(error)
+                _confirm_child_exit(process, error, result)
+                identity = None
+            if identity is not None and Path(identity.executable) != Path(request["argv"][0]):
+                raise RuntimeContractError("Started process executable differs from explicit command")
+        if identity is not None:
+            result["process"] = asdict(identity)
+            _write_json(identity_path, asdict(identity))
         while process.poll() is None:
             if contract is not None:
                 try:
                     current = process_identity(process.pid)
                 except RuntimeContractError as error:
-                    # The executable mapping can disappear before poll sees
-                    # the child exit. Only a wait on this retained Popen child
-                    # can prove exit; query failure alone is never proof.
-                    try:
-                        exit_code = process.wait(timeout=1)
-                    except subprocess.TimeoutExpired:
-                        raise error
-                    result["exit_observation"] = dict(source="retained-child-wait",
-                        identity_error=str(error), wait_exit_code=exit_code)
+                    _confirm_child_exit(process, error, result)
                     break
                 if current != identity:
                     raise RuntimeContractError("Verified final executable changed while the owned child was running")
