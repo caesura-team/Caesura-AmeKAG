@@ -7,6 +7,7 @@ import os
 import shutil
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import tarfile
@@ -387,7 +388,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 launch.assert_not_called()
 
     def test_payload_rejects_replaced_tools_by_name_before_launching_node(self):
-        from package_studio import TERMINAL_JS, sha256, verify_payload
+        from package_studio import TERMINAL_JS, TERMINAL_PACKAGE, sha256, verify_payload
         target = host_target("linux", "x86_64")
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
@@ -398,11 +399,12 @@ class StudioPackagingDriverTests(unittest.TestCase):
             node.chmod(0o755)
             (node.parent.parent / "LICENSE").write_bytes(b"Node")
             terminal = {}
-            for name in ("terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit",
+            for name in ("package.json", "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit",
                          "build/Release/pty.node", *(f"lib/{name}" for name in TERMINAL_JS)):
                 item = resources / "studio-pty" / name
                 item.parent.mkdir(parents=True, exist_ok=True)
-                item.write_bytes(executable_header(target.name) if name.endswith(".node") else b"terminal")
+                data = executable_header(target.name) if name.endswith(".node") else b"terminal"
+                item.write_bytes(TERMINAL_PACKAGE if name == "package.json" else data)
                 terminal[name] = sha256(item)
             profile = engine / "web/dist/capabilities-build.json"
             profile.parent.mkdir(parents=True)
@@ -454,6 +456,44 @@ class StudioPackagingDriverTests(unittest.TestCase):
             self.assertTrue((cache / "load.cpython-312.pyc").exists())
             self.assertTrue((source / "python.pdb").exists())
 
+    def test_terminal_package_loads_commonjs_even_below_a_module_project(self):
+        from package_studio import stage_terminal, verify_terminal, TERMINAL_JS, sha256
+        node = os.environ.get("CAESURA_TEST_NODE") or shutil.which("node")
+        if not node:
+            self.skipTest("The module loader check needs Node, required in a full validation build")
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            editor = Path(temporary)
+            (editor / "package.json").write_text('{"type":"module"}', encoding="utf-8")
+            modules = editor / "node_modules"
+            vendor = modules / "node-pty"
+            for item in [editor / "professional/terminal-worker.cjs", vendor / "LICENSE",
+                         modules / "@xterm/xterm/LICENSE", modules / "@xterm/addon-fit/LICENSE",
+                         *(vendor / "lib" / name for name in TERMINAL_JS)]:
+                item.parent.mkdir(exist_ok=True, parents=True)
+                item.write_text("// fixture", encoding="utf-8")
+            (vendor / "lib/index.js").write_text("module.exports = require('./utils')", encoding="utf-8")
+            (vendor / "lib/utils.js").write_text("module.exports = 42", encoding="utf-8")
+            (vendor / "package.json").write_text('{"scripts":{"test":"unused"}}', encoding="utf-8")
+            (vendor / "build/Release").mkdir(parents=True)
+            (vendor / "build/Release/pty.node").write_bytes(executable_header(target.name))
+            payload = editor / "studio-pty"
+            manifest = stage_terminal(editor, payload, target)
+            probe = subprocess.run([node, "--input-type=commonjs", "-e",
+                                    "console.log(require(process.argv[1]))", str(payload / "lib/index.js")],
+                                   cwd=editor, capture_output=True, timeout=15)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertEqual(probe.stdout.strip(), b"42")
+            boundary = payload / "package.json"
+            self.assertEqual(json.loads(boundary.read_bytes()), {"type": "commonjs"})
+            self.assertEqual(manifest["package.json"], sha256(boundary))
+            boundary.write_text('{"type":"module"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "terminal"):
+                verify_terminal(payload, manifest, target, True)
+            manifest["package.json"] = sha256(boundary)
+            with self.assertRaisesRegex(ValueError, "terminal module type"):
+                verify_terminal(payload, manifest, target, True)
+
     def test_terminal_packaging_pins_only_runtime_files_for_the_selected_host(self):
         from package_studio import stage_terminal, verify_terminal, TERMINAL_JS
         for system, arch, folder, binaries in (
@@ -477,6 +517,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                     (vendor / folder / name).write_bytes(executable_header(target.name))
                 manifest = stage_terminal(editor, payload, target)
                 self.assertIn("terminal-worker.cjs", manifest)
+                self.assertEqual(json.loads((payload / "package.json").read_bytes()), {"type": "commonjs"})
                 self.assertNotIn("lib/injected.js", manifest)
                 self.assertNotIn("lib/index.test.js", manifest)
                 self.assertEqual({Path(name).name for name in manifest if name.startswith("build/")}, set(binaries))

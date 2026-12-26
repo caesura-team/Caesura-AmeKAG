@@ -287,7 +287,7 @@ async function inspectToolchain({ resources, studioVersion, platform = process.p
     add('toolchain/node/' + (win ? 'node.exe' : 'bin/node'), manifest.node?.sha256, nodeFeatures, 'node', binary)
     const native = win ? ['conpty.node', 'conpty_console_list.node'] :
       platform === 'darwin' ? ['pty.node', 'spawn-helper'] : ['pty.node']
-    inventory('studio-pty', manifest.terminal, ['terminal-worker.cjs', 'lib/index.js',
+    inventory('studio-pty', manifest.terminal, ['package.json', 'terminal-worker.cjs', 'lib/index.js',
       ...native.map(name => 'build/Release/' + name)], ['terminal'], 'terminal')
     if (!hex(manifest.scripts?.['package_game.mjs']) || !hex(manifest.scripts?.['web_capability_profile.mjs'])) {
       issue(['web'], 'INVALID', 'scripts')

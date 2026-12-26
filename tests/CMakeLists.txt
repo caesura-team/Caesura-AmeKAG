@@ -896,6 +896,8 @@ if(Python3_EXECUTABLE)
         message(FATAL_ERROR "Complete validation requires Node 22+ for package probe contracts")
     endif()
     if(CAESURA_NODE_PROGRAM)
+        set_tests_properties(CaesuraPackage_studio_packaging_driver PROPERTIES
+            ENVIRONMENT "CAESURA_TEST_NODE=${CAESURA_NODE_PROGRAM}")
         add_test(NAME CaesuraStudioPlayerUpdate
             COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_player_update.py
                     --node "${CAESURA_NODE_PROGRAM}")

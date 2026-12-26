@@ -64,7 +64,7 @@ async function fixture(t, edit = () => {}) {
       'debug-model.cjs', 'debug-visual.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
       'debug-breakpoints.lua', 'debug-route.lua', 'placement.cjs', 'placement.lua', 'kag-service.lua', 'semantic-index.mjs',
       'inspection-worker.cjs']),
-    terminal: await files('studio-pty', ['terminal-worker.cjs', 'build/Release/pty.node', 'lib/index.js']),
+    terminal: await files('studio-pty', ['package.json', 'terminal-worker.cjs', 'build/Release/pty.node', 'lib/index.js']),
   }
   await edit(manifest, { at, write })
   const manifestPath = at('engine/STUDIO-TOOLCHAIN.json')
@@ -154,6 +154,14 @@ test('Lua checks read their own dependencies on each request without erasing ful
   assert.deepEqual((await lua()).checks.debug, [{ code: 'CHANGED', component: 'manifest' }])
 })
 
+test('an installation missing the terminal module boundary blocks only the terminal', async t => {
+  const { run } = await fixture(t, async (manifest, {at}) => {
+    delete manifest.terminal['package.json']
+    await fs.unlink(at('studio-pty/package.json'))
+  })
+  expectIssue(await run(), ['terminal'], 'INVALID', 'terminal')
+})
+
 test('component failures keep unrelated tools available and never include filenames or OS messages', async t => {
   const { run, at } = await fixture(t)
   for (const [file, component, impacted] of [
@@ -164,6 +172,7 @@ test('component failures keep unrelated tools available and never include filena
     ['toolchain/python/lib/python3.12/os.py', 'python', ['native', 'web', 'debug']],
     ['professional/session.cjs', 'debug', ['debug']],
     ['studio-pty/terminal-worker.cjs', 'terminal', ['terminal']],
+    ['studio-pty/package.json', 'terminal', ['terminal']],
   ]) {
     await fs.writeFile(at(file), 'sensitive: developer file contents')
     const result = await run()

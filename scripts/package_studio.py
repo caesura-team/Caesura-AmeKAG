@@ -616,6 +616,9 @@ TERMINAL_NATIVE = {
     "macos-arm64": ("prebuilds/darwin-arm64", ("pty.node", "spawn-helper")),
     "linux-x64": ("build/Release", ("pty.node",)),
 }
+# node-pty's .js files are CommonJS. Without their own package scope,
+# portable installs inherit an unrelated ancestor's "type": "module".
+TERMINAL_PACKAGE = b'{"type":"commonjs"}\n'
 
 
 def stage_terminal(editor, destination, target):
@@ -632,7 +635,9 @@ def stage_terminal(editor, destination, target):
         **{f"build/Release/{name}": vendor / folder / name for name in binaries},
     }
     destination.mkdir()
-    manifest = {}
+    boundary = destination / "package.json"
+    boundary.write_bytes(TERMINAL_PACKAGE)
+    manifest = {boundary.name: sha256(boundary)}
     for name, item in sources.items():
         require_file(item)
         if item.is_symlink() or item.resolve() != editor.resolve() / item.relative_to(editor) or not item.stat().st_size:
@@ -652,7 +657,7 @@ def stage_terminal(editor, destination, target):
 def verify_terminal(root, manifest, target, unsigned):
     binaries = {f"build/Release/{name}" for name in TERMINAL_NATIVE[target.name][1]}
     names = binaries | {f"lib/{name}" for name in TERMINAL_JS} | {
-        "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit"}
+        "package.json", "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit"}
     if root.is_symlink() or not root.is_dir() or set(manifest) != names:
         raise ValueError("Unexpected terminal manifest.")
     files = set()
@@ -663,6 +668,8 @@ def verify_terminal(root, manifest, target, unsigned):
             files.add(item.relative_to(root).as_posix())
     if names != files:
         raise ValueError("Unexpected terminal component list.")
+    if manifest["package.json"] != hashlib.sha256(TERMINAL_PACKAGE).hexdigest():
+        raise ValueError("Invalid terminal module type.")
     for name, digest in manifest.items():
         item = root / name
         if name in binaries:
