@@ -129,9 +129,19 @@ public:
         // Exclusive creation, not the name alone, establishes ownership.
         constexpr int maxAttempts = 128;
         for (int attempt = 0; attempt < maxAttempts; ++attempt) {
+            const auto sequence = temporarySequence.fetch_add(1, std::memory_order_relaxed);
             m_path = target.parent_path() /
-                (".caesura-save-tmp-" + std::to_string(saveProcessId()) + "-" +
-                 std::to_string(temporarySequence.fetch_add(1, std::memory_order_relaxed)));
+                (".caesura-save-tmp-" + std::to_string(saveProcessId()) + "-" + std::to_string(sequence));
+#ifdef _WIN32
+            // A digest-named backup directory can leave just enough space for
+            // save_0.json. Keep the sibling within the same 11 UTF-16 units.
+            // CREATE_NEW still arbitrates collisions, including counter wrap.
+            if (m_path.native().size() >= MAX_PATH && target.native().size() < MAX_PATH) {
+                const auto ticket = static_cast<DWORD>(sequence + saveProcessId() * maxAttempts);
+                const auto prefix = target.filename().native().starts_with(L"~") ? L"." : L"~";
+                m_path = target.parent_path() / (prefix + std::to_wstring(ticket));
+            }
+#endif
             if (!proceedWith(SaveWriteStage::CreateTemporary, m_path)) return false;
 #ifdef _WIN32
             m_handle = CreateFileW(m_path.c_str(), GENERIC_WRITE, 0, nullptr,

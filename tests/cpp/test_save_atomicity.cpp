@@ -308,6 +308,39 @@ TEST_CASE("Storage player profile: atomic backup precedes publication and all fa
     CHECK(atomicSaveRawBytes(target) == data);
 }
 
+#ifdef _WIN32
+TEST_CASE("Storage atomic save: a long backup folder still supports exclusive temporary creation") {
+    TestPaths::ScopedTempDir directory("long_slot");
+    const auto base = std::filesystem::canonical(directory.path());
+    REQUIRE(base.native().size() < 240);
+    const auto folder = base / std::wstring(240 - base.native().size(), L'w');
+    REQUIRE(std::filesystem::create_directory(folder));
+    const auto slot = folder / "save_auto.json";
+    REQUIRE(slot.native().size() == 256);
+    atomicSaveSeed(slot, "original");
+    std::vector<std::filesystem::path> attempts;
+    ScopedSaveWriteTestHook hook({
+        [](SaveWriteStage stage, const std::filesystem::path& path, void* ctx) {
+            if (stage != SaveWriteStage::CreateTemporary) return true;
+            auto& paths = *static_cast<std::vector<std::filesystem::path>*>(ctx);
+            paths.push_back(path);
+            if (paths.size() == 1) atomicSaveSeed(path, "another writer");
+            return true;
+        }, &attempts});
+    LocalFileSaveProvider provider;
+    REQUIRE(provider.writeFile(slot.string(), "complete"));
+    REQUIRE(attempts.size() == 2);
+    for (const auto& path : attempts) {
+        CHECK(path.parent_path() == folder);
+        CHECK(path != slot);
+        CHECK(path.native().size() < MAX_PATH);
+    }
+    CHECK(atomicSaveRawBytes(attempts.front()) == "another writer");
+    CHECK_FALSE(std::filesystem::exists(attempts.back()));
+    CHECK(atomicSaveRawBytes(slot) == "complete");
+}
+#endif
+
 TEST_CASE("Storage atomic save: exclusive creation retries preserve colliding files and directories") {
     TestPaths::ScopedTempDir directory("atomic_collision");
     const auto slot = directory.path() / "slot.sav";

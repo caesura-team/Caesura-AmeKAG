@@ -175,6 +175,28 @@ class PlayerProfileTests(unittest.TestCase):
         self.select(A, version="2.0")
         self.script("for _, i in ipairs({2,-1,-2}) do assert(KAG.load_game(i).legacy) end")
 
+    def test_legacy_backup_near_windows_path_limit_uses_a_publishable_temporary_name(self):
+        # The digest directory and final filename fit the legacy Windows API,
+        # but adding the usual process/sequence suffix can exceed MAX_PATH.
+        raw = b'{"data":{"route":"kept"}}'
+        leaf = "save_auto.json"
+        source = self.legacy / leaf
+        source.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        def backup():
+            return self.profile / A / "legacy-backups" / digest
+        padding = 241 - len(str(backup()).encode("utf-16-le")) // 2 - 1
+        self.assertGreater(padding, 0)
+        self.profile = self.profile / ("p" * padding)
+        self.profile.mkdir()
+        self.assertEqual(len(str(backup() / leaf).encode("utf-16-le")) // 2, 256)
+        self.import_file(source, "IMPORTED")
+        self.assertEqual(source.read_bytes(), raw)
+        self.assertEqual((self.profile / A / "saves" / leaf).read_bytes(), raw)
+        self.assertEqual((backup() / leaf).read_bytes(), raw)
+        self.assertEqual([p.name for p in backup().iterdir()], [leaf])
+        self.import_file(source, "ALREADY_IMPORTED")
+
     def test_invalid_slots_or_corrupt_legacy_envelopes_are_never_published(self):
         for name, data in (
             ("save_100.json", b'{"data":{}}'), ("save_01.json", b'{"data":{}}'),
