@@ -34,6 +34,10 @@ extern const uint8_t  kEmbeddedDXBC_FS_Texture[];
 extern const size_t   kEmbeddedDXBC_FS_Texture_size;
 extern const uint8_t  kEmbeddedDXBC_fs_modulated_texture[];
 extern const size_t   kEmbeddedDXBC_fs_modulated_texture_size;
+extern const uint8_t  kEmbeddedDXBC_vs_glyph[];
+extern const size_t   kEmbeddedDXBC_vs_glyph_size;
+extern const uint8_t  kEmbeddedDXBC_fs_glyph[];
+extern const size_t   kEmbeddedDXBC_fs_glyph_size;
 
 // ---------------------------------------------------------------------------
 // Precompiled DX11 DXBC bytecodes -- blend / transition / VFX / fullscreen

@@ -29,8 +29,10 @@ PLATFORM_SHADERS = (
     "fs_postfx_vignette", "fs_postfx_lut", "fs_postfx_blur", "fs_postfx_bloom",
     "fs_postfx_lut3d", "stretch_blt_fs", "affine_blt_fs",
 )
-DXBC_SHADERS = ("vs_fullscreen", "fs_modulated_texture", "fs_blend", "fs_transition", "fs_postfx_lut3d")
-EXISTING_DXBC = frozenset(DXBC_SHADERS) - {"fs_modulated_texture"}
+DXBC_SHADERS = ("vs_fullscreen", "fs_modulated_texture", "fs_blend", "fs_transition", "fs_postfx_lut3d",
+                "vs_glyph", "fs_glyph")
+EMBED_ONLY_DXBC = frozenset(("fs_modulated_texture", "vs_glyph", "fs_glyph"))
+EXISTING_DXBC = frozenset(DXBC_SHADERS) - EMBED_ONLY_DXBC
 NEW_SHADER = "fs_modulated_texture"
 SYMBOL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -313,7 +315,7 @@ def generate(args) -> int:
         generated = {}
         dxbc_text = originals[target_paths[0]].decode("utf-8")
         for name, data in binaries["dxbc"].items():
-            dxbc_text = replace_array(dxbc_text, "kEmbeddedDXBC_" + name, data, allow_new=name == NEW_SHADER)
+            dxbc_text = replace_array(dxbc_text, "kEmbeddedDXBC_" + name, data, allow_new=name in EMBED_ONLY_DXBC)
         generated[target_paths[0]] = dxbc_text.encode("utf-8")
         for path, backend, prefix in ((target_paths[1], "gl", "GL"), (target_paths[2], "metal", "Metal")):
             generated[path] = platform_source(originals[path].decode("utf-8"), prefix, binaries[backend]).encode("utf-8")
