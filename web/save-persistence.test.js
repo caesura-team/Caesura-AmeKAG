@@ -7,7 +7,7 @@
 // reload 后数据仍存在" is verified at the bridge level (a reload == a fresh
 // engine over the same storage), plus overwrite / invalid slot / empty save /
 // corrupt payload / quota-failure observability.
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
@@ -141,6 +141,90 @@ describe('W2 web storage persistence (real localStorage + fresh instance)', () =
     }
     // no storage written for any invalid slot
     expect(Object.keys(localStorage).filter((k) => k.startsWith(SAVE_PREFIX)).length).toBe(0)
+  })
+
+  it('rejects coercible invalid slot arguments without replacing, restoring or deleting live saves', async () => {
+    const p = await mk()
+    try {
+      const source = '[ch text="first"]\n[p]\n[end]'
+      await p.runScene(source, 'first.ks', {autoClick:false})
+      expect(await p.saveCurrent(0)).toBe(true)
+      expect(await p.saveCurrent('1')).toBe(true)
+      const original = [0, 1].map(n => localStorage.getItem(SAVE_PREFIX + n))
+      await p.runScene('[ch text="second"]\n[p]\n[end]', 'second.ks', {autoClick:false})
+      const count = p.core.events.length
+      for (const bad of [null, false, true, '', ' ', [], [1], '0x1', '1e0', Symbol('slot')]) {
+        expect(await p.saveCurrent(bad)).toBe(false)
+        expect(await p.loadSlot(bad)).toBe('ERR:invalid-slot')
+        expect(p.deleteSlot(bad)).toBe(false)
+      }
+      expect(p.core.events.slice(count).filter(e => e.kind.startsWith('save.'))).toEqual([])
+      expect([0, 1].map(n => localStorage.getItem(SAVE_PREFIX + n))).toEqual(original)
+      expect(p.deleteSlot('01')).toBe(true)
+      expect(p.listSlots().map(s => s.slot)).toEqual([0])
+    } finally { await p.dispose() }
+  })
+
+  it('never reports a successful delete when the browser kept the slot', async () => {
+    const p = await mk()
+    const key = SAVE_PREFIX + '2'
+    const raw = JSON.stringify({state:{progress:2}, scene:'two.ks', token:2})
+    localStorage.setItem(key, raw)
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Site data blocked', 'SecurityError')
+    })
+    try {
+      expect(p.deleteSlot(2)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(raw)
+      remove.mockImplementation(() => {})
+      expect(p.deleteSlot(2)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(raw)
+    } finally { remove.mockRestore(); await p.dispose() }
+  })
+
+  it('binds reviewed saves to one player and one slot and allows a deliberate overwrite after refresh', async () => {
+    const p = await mk()
+    const other = await mk()
+    try {
+      const source = '[ch text="here"]\n[p]\n[end]'
+      await p.runScene(source, 'here.ks', {autoClick:false})
+      await other.runScene(source, 'other.ks', {autoClick:false})
+      expect(await p.saveCurrent(5, null)).toBe(true)
+      const [first] = p.listSlots()
+      const key = SAVE_PREFIX + '5'
+      const bytes = localStorage.getItem(key)
+      localStorage.setItem(SAVE_PREFIX + '6', bytes)
+      expect(await p.saveCurrent(5, null)).toBe(false)
+      expect(await p.saveCurrent(6, first)).toBe(false)
+      expect(await other.saveCurrent(5, first)).toBe(false)
+      expect(await other.loadSlot(5, {}, first)).toBe('ERR:slot-changed')
+      expect(other.deleteSlot(5, first)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(bytes)
+      expect(await other.saveCurrent(5, other.listSlots()[0])).toBe(true)
+      expect(JSON.parse(localStorage.getItem(key)).scene).toBe('other.ks')
+      expect(p.deleteSlot(5, first)).toBe(false)
+      expect(p.deleteSlot(5, p.listSlots()[0])).toBe(true)
+    } finally { await p.dispose(); await other.dispose() }
+  })
+
+  it('does not accept an ignored storage write or silently use RAM in a browser without storage', async () => {
+    const p = await mk()
+    try {
+      await p.runScene('[ch text="pause"]\n[p]\n[end]', 'blocked.ks', {autoClick:false})
+      const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {})
+      try {
+        expect(await p.saveCurrent(5)).toBe(false)
+        expect(createPlayerSettings().save()).toBe(false)
+      } finally { write.mockRestore() }
+      vi.stubGlobal('localStorage', undefined)
+      const blocked = await mk()
+      try {
+        await blocked.runScene('[ch text="pause"]\n[p]\n[end]', 'blocked.ks', {autoClick:false})
+        expect(await blocked.saveCurrent(5)).toBe(false)
+        expect(blocked.listSlots()).toEqual([])
+        expect(createPlayerSettings().save()).toBe(false)
+      } finally { await blocked.dispose() }
+    } finally { vi.unstubAllGlobals(); await p.dispose() }
   })
 
   it('empty save (no scene has run) returns false without touching storage', async () => {

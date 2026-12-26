@@ -70,6 +70,8 @@
     .ending-entry { padding: 4px 6px; font-size: 13px; color: #fc9; border-radius: 4px; }
     .ending-entry::before { content: "★ "; color: #fa3; }
     .saves-wrap { max-width: 1280px; margin: 8px auto; }
+    #save-result:not(:empty), #settings-result:not(:empty) { margin: 6px 0; line-height: 1.5; overflow-wrap: anywhere; }
+    #save-result[data-error], #settings-result:not(:empty) { border-inline-start: 3px solid currentColor; padding-inline-start: 8px; }
     .saves-actions { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .saves-actions input { width: 64px; padding: 4px 6px; background: #222; color: #ddd; border: 1px solid #444; border-radius: 4px; }
     #legacy-panel { margin: 8px 0; border: 1px solid #54677f; border-radius: 6px; background: #18202a;
@@ -174,6 +176,7 @@
     <label>SE <input id="settings-se" type="range" min="0" max="1" step="0.05" value="1" /></label>
     <label>Voice <input id="settings-voice" type="range" min="0" max="1" step="0.05" value="1" /></label>
     <button id="settings-reset" type="button">↺ Reset</button>
+    <span id="settings-result" role="status" aria-live="polite"></span>
   </div>
   <div id="stage-frame"><div id="stage"></div></div>
   <div class="status-line">Audio: <span id="audio-status">—</span></div>

@@ -10,6 +10,8 @@
 // once and keeps the returned controller.
 
 import { gameStoragePrefix } from './game-identity.js'
+import { makePlayerStorage } from './player-storage.js'
+export { makeMemoryStorage } from './player-storage.js'
 
 // ---- setting schema ---------------------------------------------------
 export const VOLUME_BUSSES = ['bgm', 'se', 'voice']
@@ -86,29 +88,6 @@ export function sanitizeSettings(raw) {
   return { language, autoClick, textSpeed, skipMode, volumes }
 }
 
-/** A storage backend with the minimal KV contract the settings controller
- *  needs. Returns a process-lifetime in-memory Map store (used by tests and
- *  headless environments that lack localStorage). */
-export function makeMemoryStorage() {
-  const mem = new Map()
-  return {
-    get: (k) => (mem.has(k) ? mem.get(k) : null),
-    set: (k, v) => { mem.set(k, String(v)); return true },
-    del: (k) => { mem.delete(k) },
-  }
-}
-
-function defaultStorage() {
-  if (typeof localStorage !== 'undefined' && localStorage) {
-    return {
-      get: (k) => { try { return localStorage.getItem(k) } catch { return null } },
-      set: (k, v) => { try { localStorage.setItem(k, String(v)); return true } catch { return false } },
-      del: (k) => { try { localStorage.removeItem(k) } catch { /* noop */ } },
-    }
-  }
-  return makeMemoryStorage()
-}
-
 // ---- controller ----------------------------------------------------------
 /**
  * createPlayerSettings({ storage?, storageKey? | gameId? })
@@ -128,7 +107,7 @@ export function createPlayerSettings(opts = {}) {
     throw new TypeError('Cannot override the settings key of a gameId')
   }
   const key = opts.storageKey ?? (gameStoragePrefix(opts.gameId) + 'player-settings')
-  const storage = opts.storage ?? defaultStorage()
+  const storage = opts.storage ?? makePlayerStorage()
   function initialSettings() {
     const initial = defaultSettings()
     if (opts.gameId && ['en', 'zh', 'zh-TW', 'ja'].includes(opts.defaultLanguage)) {
@@ -139,16 +118,41 @@ export function createPlayerSettings(opts = {}) {
   // current state (always valid — sanitized on every write/load)
   let state = initialSettings()
   const listeners = new Set()
+  const changed = new Set()
+
+  function readSettings() {
+    let raw
+    try { raw = storage.get(key) } catch { return null }
+    if (storage.readable === false) return null
+    if (!raw) return initialSettings()
+    let parsed
+    try { parsed = JSON.parse(raw) } catch { return initialSettings() }
+    const saved = sanitizeSettings(parsed)
+    if (typeof parsed?.language !== 'string') saved.language = initialSettings().language
+    return saved
+  }
 
   const notify = (field, value, prev) => {
     for (const fn of [...listeners]) {
       try { fn({ field, value, prev, settings: { ...state } }) } catch { /* listener errors are non-fatal */ }
     }
   }
-  // persist current state as JSON (never throws; storage may reject)
+  // Merge only user edits with the latest preferences. Missing permission
+  // is not an empty profile. Keep edits pending until a write succeeds.
   const persist = () => {
-    const raw = JSON.stringify(state)
-    storage.set(key, raw)
+    let saved = false
+    const latest = readSettings()
+    if (latest) {
+      for (const field of changed) {
+        if (VOLUME_BUSSES.includes(field)) latest.volumes[field] = state.volumes[field]
+        else latest[field] = state[field]
+      }
+      try { saved = storage.set(key, JSON.stringify(changed.size ? latest : state)) !== false }
+      catch { saved = false }
+      if (saved) changed.clear()
+    }
+    opts.onPersist?.(saved)
+    return saved
   }
 
   const controller = {
@@ -159,10 +163,11 @@ export function createPlayerSettings(opts = {}) {
       return { language: state.language, autoClick: state.autoClick, textSpeed: state.textSpeed, skipMode: state.skipMode, volumes: { ...state.volumes } }
     },
     set(field, value) {
-      if (!(field in DEFAULT_SETTINGS)) return false
+      if (!Object.hasOwn(DEFAULT_SETTINGS, field)) return false
       const next = sanitizeSettings({ ...state, [field]: value })
       const prev = field === 'volumes' ? { ...state.volumes } : state[field]
       state = next
+      changed.add(field)
       notify(field, next[field], prev)
       persist()
       return true
@@ -172,20 +177,20 @@ export function createPlayerSettings(opts = {}) {
       const clamped = clampVolume(v)
       const prev = state.volumes[bus]
       state = { ...state, volumes: { ...state.volumes, [bus]: clamped } }
+      changed.add(bus)
       notify('volumes', { ...state.volumes }, prev)
       persist()
       return true
     },
     load() {
-      const raw = storage.get(key)
-      if (!raw) { state = initialSettings(); return this.getAll() }
-      let parsed = null
-      try { parsed = JSON.parse(raw) } catch { /* corrupt payload -> defaults */ }
-      state = sanitizeSettings(parsed)
-      if (typeof parsed?.language !== 'string') state.language = initialSettings().language
+      const latest = readSettings()
+      if (latest) {
+        state = latest
+        changed.clear()
+      }
       return this.getAll()
     },
-    save() { persist(); return true },
+    save() { return persist() },
     subscribe(fn) {
       listeners.add(fn)
       return () => listeners.delete(fn)
@@ -194,6 +199,8 @@ export function createPlayerSettings(opts = {}) {
     reset() {
       const prev = state
       state = initialSettings()
+      changed.clear()
+      for (const field of Object.keys(state)) changed.add(field)
       notify('*', this.getAll(), prev)
       return this.getAll()
     },
