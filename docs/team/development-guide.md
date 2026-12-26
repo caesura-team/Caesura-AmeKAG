@@ -115,6 +115,8 @@ python scripts/caesura.py package my_vn --target web
 
 ## 受控验证与 RC 证据
 
+Windows 原生包需要核验动态库时，`engine_frames` 和 `created_game_frames` 会先等渲染器完成初始化，再核对该进程实际加载的库。启动期间模块列表可能变化，详见 [Microsoft 对 GetModuleFileNameExW 的说明](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmodulefilenameexw)。两步共用原有就绪时限。`renderer_ready` 记录标准输出中截至初始化完成行的字节数和摘要，`loaded_modules` 记录随后取得的进程及模块快照。快照只覆盖采样时刻。缺失完整初始化行、进程更换或无法核实必需库来源均会导致失败。
+
 真实执行由 [run_validation.py](../../scripts/run_validation.py) 记录，检查集合由 [validation_profiles.json](../../scripts/validation_profiles.json) 指定。[verify_release_candidate.py](../../scripts/verify_release_candidate.py) 重新解析原始报告，并将结果绑定到 profile、源码身份和外部可信执行回执；它不会自动批准发布。
 
 以下是需要正式执行验证时的调用示例，本指南没有执行这些命令或生成证据。将日期占位符换成本次唯一目录，保留已有记录；运行前应按选定 profile 配置 `CAESURA_REQUIRE_TEST_PREREQUISITES=ON`。

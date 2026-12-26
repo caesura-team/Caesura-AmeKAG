@@ -1017,6 +1017,11 @@ class NativePackageRuntimeTests(unittest.TestCase):
             shutil.copy2(Path(os.environ["SystemRoot"]) / "System32/version.dll", library)
             self.config.update(sdl_linkage="shared", sdl_libraries=[library.name])
             prefix = "import ctypes, time\nrelease = Path(os.environ['TEMP']) / ('load-library-' + root.name)\nif '--editor' not in sys.argv:\n    deadline = time.monotonic() + 5\n    while not release.exists():\n        if time.monotonic() >= deadline: raise RuntimeError('library barrier expired')\n        time.sleep(.005)\nmodule = ctypes.WinDLL(str(root/'u22-delayed-version.dll'))\nif '--editor' not in sys.argv:\n    observed = Path(os.environ['TEMP']) / ('library-observed-' + root.name)\n    while not observed.exists():\n        if time.monotonic() >= deadline: raise RuntimeError('observation barrier expired')\n        time.sleep(.005)\n"
+            # The library must still arrive after the first inspection, even
+            # though the Windows renderer has already announced readiness.
+            prefix = prefix.replace("    while not release.exists():",
+                                    "    print('[BgfxRenderDevice] Initialized 800x600', flush=True)\n"
+                                    "    while not release.exists():")
             self.engine_script.write_text(ENGINE_FIXTURE.replace("if '--editor' not in sys.argv:\n", prefix + "if '--editor' not in sys.argv:\n", 1), encoding="utf-8")
             cli = CLI_FIXTURE.replace("shutil.copy2(binary, target/binary.name)", "shutil.copy2(binary, target/binary.name)\n    shutil.copy2(package/'u22-delayed-version.dll', target/'u22-delayed-version.dll')")
             (self.package / "scripts/caesura.py").write_text(cli, encoding="utf-8")
@@ -1141,6 +1146,7 @@ class NativePackageRuntimeTests(unittest.TestCase):
                             if foreign:
                                 case.assertTrue(kernel.FreeLibrary(state['foreign_handle']));state['foreign_handle']=None
                         elif mode=='denied':result,error=0,5
+                        elif mode=='no-error':result,error=0,0
                         elif mode=='truncated':result,error=len(args[2])-1,122
                         state['failures'].append(dict(size=result,last_error=error,module=state['target']))
                     ctypes.set_last_error(error)
@@ -1184,7 +1190,7 @@ class NativePackageRuntimeTests(unittest.TestCase):
                 self.assertEqual(observed['status'],'NOT_VERIFIED')
 
         def test_module_snapshot_denial_and_truncation_are_not_retried(self):
-            for mode,code in [('denied',5),('truncated',122)]:
+            for mode,code in [('denied',5),('truncated',122),('no-error',0)]:
                 with self.subTest(mode=mode),self.module_snapshot_boundary(mode=mode) as (identity,required,state):
                     with self.assertRaises(runtime._ObservationError) as caught:
                         runtime._loaded_libraries(identity,self.package,required,time.monotonic()+3)
@@ -1289,17 +1295,71 @@ class NativePackageRuntimeTests(unittest.TestCase):
         self.assertEqual(report["status"], "RUNTIME_PASS", report["errors"])
         self.assertEqual(report["stages"][0]["commands"][0]["observations"]["browser_mode"], "query_token")
 
-    def execute_fixture(self, *, timeout, monitor=None, controlled=False, child_code=None):
+    def execute_fixture(self, *, timeout, monitor=None, controlled=False, child_code=None,
+                        name="child", readiness_timeout=2):
         self.assertIsNotNone(runtime, "Native package runtime controller is not implemented")
         attempt = self.root / "direct"; attempt.mkdir()
         env = runtime.native_env(self.package, engine=self.package/self.engine_name,
                                  lua=self.package/self.lua_name, work=self.root,
                                  home=self.root, temp=self.root)
-        return runtime._execute(attempt, "child", [FIXTURE_PYTHON, "-I", "-c", child_code or "import time; time.sleep(30)"],
-                                self.root, env, timeout, 2, monitor=monitor, controlled=controlled,
+        return runtime._execute(attempt, name, [FIXTURE_PYTHON, "-I", "-c", child_code or "import time; time.sleep(30)"],
+                                self.root, env, timeout, readiness_timeout, monitor=monitor, controlled=controlled,
                                 editor_port=self.port if controlled else None)
 
     if os.name == "nt":
+        def test_frame_observer_waits_for_complete_renderer_line_in_owned_stdout(self):
+            name = "engine_frames"
+            log = self.root/"direct/commands"/name/"stdout.log"
+            observed = []
+            def inspect(identity, deadline):
+                self.assertEqual(process_runtime.process_identity(identity.pid), identity)
+                observed.append(log.read_bytes())
+                (self.root/"observed").touch()
+                return {"process": identity.pid}
+            result = self.execute_fixture(name=name, timeout=6, monitor=inspect, child_code=(
+                "import time,sys,pathlib\n"
+                "print('[BgfxRenderDevice] Initialized 10x20',file=sys.stderr,flush=True)\n"
+                "print('[BgfxRenderDevice] Initialized 1280x',end='',flush=True)\n"
+                "time.sleep(.2)\n"
+                "print('720 (renderer ready)',flush=True)\n"
+                "end=time.monotonic()+3\n"
+                "while not pathlib.Path('observed').exists() and time.monotonic()<end: time.sleep(.005)"))
+            self.assertTrue(result['passed'],result['errors'])
+            self.assertEqual(len(observed),1)
+            self.assertEqual(observed[0].splitlines(),[b'[BgfxRenderDevice] Initialized 1280x720 (renderer ready)'])
+            self.assertEqual(result['renderer_ready'], {
+                'bytes':len(observed[0]), 'sha256':hashlib.sha256(observed[0]).hexdigest()})
+
+        def test_frame_readiness_scan_has_a_finite_prefix(self):
+            observed = []
+            result = self.execute_fixture(name="created_game_frames", timeout=5,
+                monitor=lambda identity, deadline: observed.append(identity) or {},
+                child_code="import time; print('x'*65536); print('[BgfxRenderDevice] Initialized 640x480',flush=True); time.sleep(.5)")
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['run']['actual_exit_code'],0)
+            self.assertEqual(observed,[])
+            self.assertEqual(result['observations']['loaded_modules']['status'],'NOT_VERIFIED')
+
+        def test_frame_observer_rejects_exit_without_renderer(self):
+            observed = []
+            result = self.execute_fixture(name="created_game_frames", timeout=4,
+                monitor=lambda identity, deadline: observed.append(identity) or {},
+                child_code="import time; print('[BgfxRenderDevice] Initialized 0x0',flush=True); time.sleep(.2)")
+            self.assertFalse(result['passed'])
+            self.assertEqual(result['run']['actual_exit_code'],0)
+            self.assertEqual(observed,[])
+            self.assertEqual(result['observations']['loaded_modules']['status'],'NOT_VERIFIED')
+
+        def test_renderer_wait_cannot_extend_module_readiness_deadline(self):
+            observed = []
+            result = self.execute_fixture(name="engine_frames", timeout=5, readiness_timeout=.4,
+                monitor=lambda identity, deadline: observed.append(identity) or {},
+                child_code="import time; time.sleep(.65); print('[BgfxRenderDevice] Initialized 640x480',flush=True); time.sleep(.2)")
+            self.assertEqual(result['run']['actual_exit_code'],0)
+            self.assertFalse(result['passed'])
+            self.assertEqual(observed,[])
+            self.assertIn('deadline',' '.join(result['errors']))
+
         def execute_with_identity_lock(self, *, transient, child_exits=False):
             """Hold a real Windows deny-share handle across the first read.
 
