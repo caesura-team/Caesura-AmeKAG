@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Studio 0.2.1 keeps a chapter closed when its recovery draft cannot be read. Retry reads both the script and the draft before editing resumes.
+- The Web player can start when a browser blocks site data. It reports storage failures and checks the last displayed save before loading, replacing or deleting it. Damaged slots require confirmation before removal.
+- Changing one Web preference preserves unrelated settings already saved in another tab. Reset now persists the game's defaults.
+
 ### Changed
 
 - As of 2026-12-21, the project licenses its own code, documentation, examples and assets solely under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). This applies to Caesura and Studio, including all historical source revisions and release packages, starting with the tag-only `v1.0.0-alpha`. The project has stopped offering the MIT license and withdraws prior MIT grants to the extent permitted by applicable law. This [notice](README.md#许可证) supersedes the previous supplemental offer. Original tags and packages are unchanged. Third-party components and assets retain their own licenses.
