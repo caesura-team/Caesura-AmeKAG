@@ -477,7 +477,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   }
   const jsStubs = {
     audio: { lua: () => {} },
-    transform: { lua: () => {} }, vfx: { lua: () => {}, flash: () => {}, shake: () => {}, quake: () => {} },
+    transform: { lua: () => {} }, vfx: { lua: () => {} },
     flow: { scene_cache: () => {}, load_scene: () => {} },
     pool: {}, config: { ai: () => {} }, system: { lua: () => {} },
     settings: {},
@@ -630,11 +630,6 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     for _, name in ipairs({'backend','layers','audio','transform','flow','replay','pool','config','system','settings','gallery','music_room','title_menu','saveload_menu','chapter_select','dev_hud','history_ui','toast','ks_i18n','fileutil','sandbox','mods'}) do
       package.loaded[name] = _G[name]
     end
-    local web_vfx = {}
-    for name, binding in pairs(_G.vfx) do web_vfx[name] = binding end
-    web_vfx.blur = require('vfx').blur
-    _G.vfx, package.loaded.vfx = web_vfx, web_vfx
-
     -- Web parity (round 77): load the REAL pure-Lua i18n module (scripts/
     -- i18n.lua has set_language; a JS-object stub would report a non-table
     -- type and the [i18n language=] handler would degrade before recording
@@ -669,6 +664,15 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   })
   lua.global.set('__IMAGE_RESTORE', imageRestore)
   await lua.doString(`
+    -- vfx.lua captures its layer module at load time. Install it only
+    -- after the live layer proxies exist so offsets reach the renderer.
+    local web_vfx = {}
+    for name, binding in pairs(_G.vfx) do web_vfx[name] = binding end
+    local effects = require('vfx')
+    web_vfx.blur, web_vfx.quake, web_vfx.shake = effects.blur, effects.quake, effects.shake
+    web_vfx.flash, web_vfx.stop_all = effects.flash, effects.stop_all
+    _G.vfx, package.loaded.vfx = web_vfx, web_vfx
+
     local image = __IMAGE_RESTORE
     local transient = __TRANSIENT_RESTORE
     Restore = Restore or {}
@@ -697,8 +701,13 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     __TRANSIENT_RESTORE = nil
     local kag = require('kag')
   `)
-  await installRunnerBridge(lua, () => audio.currentTime, async (draws,from,to,epoch) => {
+  await installRunnerBridge(lua, () => audio.currentTime, async (draws,from,to,epoch,creditAfter) => {
     core.setDraws(draws ? JSON.parse(JSON.stringify(draws)) : [])
+    if (Number.isFinite(creditAfter)) {
+      const timing={after:creditAfter<0?null:creditAfter}
+      const frame=await core.presentScene(null,timing)
+      return {frame,resumed:timing.after===null,skip:core.skip_mode===true}
+    }
     const completedTransition=Number.isSafeInteger(from)&&from>0&&Number.isSafeInteger(to)&&to>0
       &&Number.isSafeInteger(epoch)&&epoch>0 ? {from,to,epoch} : null
     return core.presentScene(completedTransition)
@@ -790,6 +799,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         Restore.apply_font=font.apply_font
         Restore.discard_font=font.discard_font
         Restore.clear_font=font.clear_font
+        backend.resize_default_font=function(size) return font.resize_default(size) end
         backend.text_set_font=function(face,size) return font.select_font(face or 'default',size or 24):await() end
         KAG.set_font=function(id)
           if id~=0 and id~=1 then return false end
@@ -852,7 +862,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       audioWaiting = typeof out === 'string' && out.startsWith('WAIT_AUDIO:')
       if (mode !== 'audio-tick') {
         audioWaitOptions = {}
-        for (const key of ['autoClick', 'maxFrames', 'textSpeed', 'skip', 'choiceIndex', 'choiceX', 'choiceY', 'realtime']) {
+        for (const key of ['autoClick', 'maxFrames', 'maxScriptFrames', 'textSpeed', 'skip', 'choiceIndex', 'choiceX', 'choiceY', 'realtime']) {
           if (opts[key] !== undefined) audioWaitOptions[key] = opts[key]
         }
       }

@@ -55,6 +55,7 @@ local tests = {
     "test_textspeed",
     "test_voice_wait_runner",
     "test_runner_first_render",
+    "test_page_timing",
     "test_choice_eof_continuation",
     "test_ks_check_public_dispatch",
     "test_ime_composition",

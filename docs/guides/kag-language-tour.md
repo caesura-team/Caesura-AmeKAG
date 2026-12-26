@@ -212,7 +212,7 @@ Lua 侧反向驱动：`kag.jump('next.ks')` / `kag.call('*sub')` / `kag.save_gam
 ```kag
 [trans type="fade" time=800]         ; 转场
 [quake time=500 amplitude=8]         ; 震屏
-[flash color="#ffffff" time=200]
+[flash r=255 g=235 b=190 time=200]   ; 暖色闪光，持续 200 毫秒
 [vfx type="grayscale" time=500]      ; 色盲/高对比滤镜
 [vfx postfx="bloom" strength=0.5 amount=0.8]  ; PostFx chain (bloom/vignette/lut/softblur/none)
 [vfx postfx="vignette" strength=0.6 radius=0.5 rgb=255,128,64]
@@ -665,8 +665,21 @@ TJS→Lua 翻译层（`scripts/kag/expr.lua`，字符串字面量内不翻译）
 | 命令 | 用途 |
 |------|------|
 | `[trans]` / `[fade]` / `[blur]` | 转场（溶解/淡入淡出/模糊） |
-| `[scroll]` / `[camera]` / `[move]` | 画面滚动 / 摄像机 / 图层移动 |
+| `[scroll]` / `[camera]` / `[move]` | 滚动字幕 / 摄像机 / 图层移动 |
 | `[quake]` / `[vib]` | 震屏 / 消息层震动 |
+
+用 `[scroll]` 播放片尾字幕。下面的脚本会在玩家翻页后依次显示两段字幕，等第二段滚出画面再显示对白。
+
+```ks
+[ch text="检票完成"]
+[p]
+[scroll text="末班车到站" speed=420 size=42 color="red"]
+[scroll text="谢谢乘车" speed=420 size=28 color="yellow"]
+[ch text="回到站台"]
+[p]
+```
+
+`speed` 是每秒向上移动的逻辑像素数，默认 60。要留出可以保存的停顿，请在字幕前后安排 `[p]`。Web 播放器切到后台时暂停滚动，回到页面后从原位置继续。
 
 ### 21.7 vfx — 特效与滤镜（6）
 

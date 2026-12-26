@@ -94,6 +94,21 @@ export function createFontRestore({core,fetchImpl=globalThis.fetch,assetUrl=path
       if (state && !state.used) consume(ticket)
     },
     clear_font:clear,
+    // [scroll] may change only the size of the face already in use. Explicit
+    // selections and restore tickets always go through the full byte check.
+    resize_default(size) {
+      const face=activeResource?.face, start=revision
+      if (closed || !Number.isInteger(size) || size<1 || size>256 ||
+          !selected.active || selected.font!==2 || selected.path!==DEFAULT_FONT.path ||
+          face?.status!=='loaded' || !fontSet.has?.(face)) return false
+      const family=face.family
+      if (revision!==start || closed) return false
+      const value={...selected,size}
+      core.font=Object.freeze({...value,family})
+      selected=value
+      revision++ // A slower selection cannot undo a later credit-size change.
+      return true
+    },
     async select_font(face='default',size=24) {
       const start=++revision
       let ticket

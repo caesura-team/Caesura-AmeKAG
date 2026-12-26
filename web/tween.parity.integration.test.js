@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { createPlayer } from './bridge.js'
 import { DomRenderer } from './dom-renderer.js'
+import { installCanvasHost } from './test-support/canvas-host.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const rootDir = join(here, '..')
@@ -58,7 +59,282 @@ beforeAll(async () => {
 })
 
 describe('web [tween] parity (wasmoon + real tween.lua)', () => {
-  it('presents intermediate frames against elapsed wall time before crossing a timed wait', async () => {
+  it('keeps a 144 Hz credit roll within its original tick budget and hands back the next page', async () => {
+    const stage = document.createElement('div')
+    const real = await createPlayer({scriptsBase:'http://local/scripts/',fetchImpl:fileFetch,sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm')})
+    let clock = 0
+    const now = vi.spyOn(performance,'now').mockImplementation(() => clock)
+    vi.stubGlobal('requestAnimationFrame', callback => {
+      queueMicrotask(() => {clock += 1000/144; callback(clock)})
+      return 1
+    })
+    try {
+      const story = '[scroll text="Next" size=40 speed=1000]\n'.repeat(3) + '[p]\n[end]'
+      const options = {realtime:true,autoClick:false,maxFrames:260,maxScriptFrames:12}
+      expect(await real.runScene(story,'high.ks',options)).toMatch(/^WAIT:/)
+      expect(clock).toBeGreaterThan(2400)
+      expect(await real.lua.doString("return require('kag_runner').get_ctx()._scrollFrame==nil")).toBe(true)
+      const wait='[wait time=500]\n[p]\n[end]'
+      expect(await real.runScene(wait,'budget.ks',options)).toMatch(/^ERR:frame-limit@/)
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+    }
+  })
+
+  it('skips credits immediately in a live skip session and keeps the fixed-step drive bounded', async () => {
+    const story='[scroll text="Long roll" speed=1]\n[end]'
+    const opts={skip:true,autoClick:true,maxFrames:12}
+    expect(await player.runScene(story,'live-skip.ks',{...opts,realtime:true})).toMatch(/^DONE:/)
+    expect(await player.runScene(story,'budget-skip.ks',opts)).toMatch(/^ERR:frame-limit@/)
+    expect(await player.runScene('[end]','after.ks',opts)).toMatch(/^DONE:/)
+  })
+
+  it('does not spend the credit skip gesture on the next page', async () => {
+    const stage = document.createElement('div')
+    const real = await createPlayer({scriptsBase:'http://local/scripts/',fetchImpl:fileFetch,sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm')})
+    let count=0, maxNodes=0, clock=0
+    const now=vi.spyOn(performance,'now').mockImplementation(()=>clock)
+    vi.stubGlobal('requestAnimationFrame', callback=>{
+      queueMicrotask(()=>{
+        clock+=100; callback(clock)
+        maxNodes=Math.max(maxNodes,stage.querySelectorAll('.caesura-message span').length)
+        if (++count===4) real.core.skip_mode=true
+      })
+      return count
+    })
+    try {
+      const story='[scroll text="first" size=30 speed=100]\n[p]\n[set var=f.past value=1]\n[end]'
+      const out=await real.runScene(story,'interrupt.ks',{realtime:true,autoClick:false,maxFrames:20})
+      expect(out).toMatch(/^WAIT:/)
+      expect(count).toBeLessThanOrEqual(5)
+      expect(maxNodes).toBeGreaterThan(0)
+      expect(await real.lua.doString("local c=require('kag_runner').get_ctx();return c._scrollFrame==nil and not c.f.past")).toBe(true)
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+    }
+  })
+
+  it('bounds a long roll by the viewport and releases it on an explicit frame limit', async () => {
+    const stage=document.createElement('div')
+    const real=await createPlayer({scriptsBase:'http://local/scripts/',fetchImpl:fileFetch,sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm')})
+    let clock=0
+    const lines=[]
+    const now=vi.spyOn(performance,'now').mockImplementation(()=>clock)
+    vi.stubGlobal('requestAnimationFrame', callback=>{
+      queueMicrotask(()=>{
+        clock+=250
+        callback(clock)
+        lines.push([...stage.querySelectorAll('.caesura-message span')].map(s=>s.textContent))
+      })
+      return 1
+    })
+    try {
+      const credits=Array.from({length:300},(_,i)=>'row-'+i).join('\n')
+      const first='[scroll text="'+credits+'" size=30 speed=1000]\n[end]'
+      expect(await real.runScene(first,'long.ks',{realtime:true,maxFrames:16})).toMatch(/^ERR:frame-limit@/)
+      expect(lines.length).toBeGreaterThan(10)
+      expect(lines[0]).toContain('row-0')
+      expect(lines.at(-1)).not.toContain('row-0')
+      expect(lines.at(-1).length).toBeGreaterThan(10)
+      expect(lines.every(x=>x.length<=30)).toBe(true)
+      expect(await real.lua.doString("local c=require('kag_runner').get_ctx();return not c or c._scrollFrame==nil")).toBe(true)
+      await real.renderer.render()
+      expect(stage.textContent).not.toContain('row-')
+      expect(await real.runScene('[p]\n[end]','new.ks',{autoClick:false})).toMatch(/^WAIT:/)
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+    }
+  })
+
+  it('does not time out an inactive credit window, but rejects a stalled active presenter', async () => {
+    const stage=document.createElement('div')
+    const real=await createPlayer({scriptsBase:'http://local/scripts/',fetchImpl:fileFetch,sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm')})
+    let hidden=false
+    vi.useFakeTimers()
+    const state=vi.spyOn(document,'hidden','get').mockImplementation(()=>hidden)
+    vi.stubGlobal('requestAnimationFrame',vi.fn(()=>7))
+    vi.stubGlobal('cancelAnimationFrame',vi.fn())
+    try {
+      const timing={after:100}
+      const next=real.core.presentScene(null,timing).catch(e=>e)
+      hidden=true;document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(timing.after).toBeNull()
+      expect(real.renderer._frameWaits.size).toBe(1)
+      hidden=false;document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(2001)
+      expect((await next).message).toMatch(/deadline/)
+      expect(real.renderer._frameWaits.size).toBe(0)
+      hidden=true
+      const paused=real.core.presentScene(null,{after:20}).catch(e=>e)
+      real.renderer.destroy()
+      expect((await paused).message).toMatch(/closed/)
+      hidden=false;document.dispatchEvent(new Event('visibilitychange'))
+      expect(real.renderer._frameWaits.size).toBe(0)
+    } finally {
+      state.mockRestore()
+      vi.unstubAllGlobals()
+      vi.useRealTimers()
+      await real.dispose()
+    }
+  })
+
+  it.each([false, true])('presents both credits and retires the last frame (after page click: %s)', async afterPage => {
+    const stage = document.createElement('div')
+    const real = await createPlayer({
+      scriptsBase:'http://local/scripts/', fetchImpl:fileFetch, sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm'),
+    })
+    let clock = 0
+    const samples = []
+    const now = vi.spyOn(performance,'now').mockImplementation(() => clock)
+    vi.stubGlobal('requestAnimationFrame', callback => {
+      queueMicrotask(() => {
+        clock += 100
+        callback(clock)
+        const line = stage.querySelector('.caesura-message span')
+        if (line) samples.push({text:line.textContent, y:parseFloat(line.style.top),
+          x:parseFloat(line.style.left), size:line.style.fontSize, color:line.style.color})
+      })
+      return samples.length
+    })
+    try {
+      const story = (afterPage ? '[p]\n' : '') + '[scroll text="散场之后" speed=1000 size=38 color="red"]\n' +
+        '[scroll text="明天见" speed=1000 size=23 color="yellow"]\n[p]\n[end]'
+      const opts={realtime:true,autoClick:false,maxFrames:150}
+      expect(await real.runScene(story,'roll.ks',opts)).toMatch(/^WAIT:/)
+      if (afterPage) {
+        expect(samples).toHaveLength(0)
+        expect(await real.runScene(story,'roll.ks',{...opts,advance:true,advanceScene:'roll.ks'})).toMatch(/^WAIT:/)
+      }
+      for (const [name,size,color] of [['散场之后','38px','rgb(255, 0, 0)'],['明天见','23px','rgb(255, 255, 0)']]) {
+        const frames = samples.filter(s => s.text === name)
+        expect(frames.length).toBeGreaterThan(6)
+        expect(frames.every(s => s.x === 32 && s.size === size && s.color === color)).toBe(true)
+        expect(frames[0].y - frames.at(-1).y).toBeGreaterThan(600)
+        expect(frames.slice(1).every((s,i) => s.y <= frames[i].y)).toBe(true)
+      }
+      expect(await real.lua.doString("return require('kag_runner').get_ctx()._scrollFrame == nil")).toBe(true)
+      expect(real.core.draws).toHaveLength(0)
+      expect(real.core.textBuffer).toBe('')
+      await real.renderer.render()
+      expect(stage.textContent).not.toContain('明天见')
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+    }
+  })
+
+  it('paints successive flash colors only while their operation is active', async () => {
+    const stage = document.createElement('div')
+    const restoreCanvas = installCanvasHost()
+    const real = await createPlayer({
+      scriptsBase:'http://local/scripts/', fetchImpl:fileFetch, sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm'),
+    })
+    let clock = 0
+    const peaks = []
+    const now = vi.spyOn(performance,'now').mockImplementation(() => clock)
+    vi.stubGlobal('requestAnimationFrame', callback => {
+      queueMicrotask(() => {
+        clock += 50
+        callback(clock)
+        const flash = stage.querySelector('canvas[data-layer^="__flash"]')
+        if (flash && Number(flash.style.opacity)>0.49) peaks.push({
+          color:[...flash.getContext('2d').getImageData(0,0,1,1).data],
+          transition:flash.style.transition,
+        })
+      })
+      return clock
+    })
+    try {
+      const story = '[p]\n[flash time=400 r=45 g=110 b=0]\n' +
+        '[flash time=400 r=20 g=40 b=180]\n[p]\n[end]'
+      const opts = {realtime:true,autoClick:false,maxFrames:100}
+      expect(await real.runScene(story,'light.ks',opts)).toMatch(/^WAIT:/)
+      const status = await real.runScene(story,'light.ks',{...opts,advance:true,advanceScene:'light.ks'})
+      expect(status).toMatch(/^WAIT:/)
+      expect(peaks).toEqual([
+        {color:[45,110,0,255],transition:'none'},
+        {color:[20,40,180,255],transition:'none'},
+      ])
+      await real.renderer.render()
+      expect(stage.querySelector('canvas[data-layer^="__flash"]')).toBeNull()
+      expect(real.core.layers.size).toBe(0)
+      expect(real.core.textures.size).toBe(0)
+      const cached = await real.lua.doString("return require('backend').create_solid_texture(45,110,0,255)")
+      const repeated = Array.from({length:260}, (_,i) =>
+        '[flash time=32 r='+(i%256)+' g=110 b='+Math.floor(i/256)+']').join('\n')
+      expect(await real.runScene(repeated+'\n[end]','colors.ks',{autoClick:true})).toMatch(/^DONE:/)
+      expect([...real.core.textures.keys()]).toEqual([cached])
+      expect(await real.runScene('[flash time=400 r=45 g=110 b=0]\n[end]','closed.ks',
+        {...opts,maxFrames:3})).toMatch(/^ERR:frame-limit@/)
+      expect([...real.core.textures.keys()]).toEqual([cached])
+      expect(real.core.layers.size).toBe(0)
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+      restoreCanvas()
+    }
+  })
+
+  it.each(['quake','shake','vib','vibrate'])('shows intermediate %s offsets after a click and clears them', async effect => {
+    const stage = document.createElement('div')
+    const real = await createPlayer({
+      scriptsBase:'http://local/scripts/', fetchImpl:fileFetch, sceneStage:stage,
+      wasmFile:join(here,'node_modules','wasmoon','dist','glue.wasm'),
+    })
+    let clock = 0
+    const samples = []
+    const now = vi.spyOn(performance,'now').mockImplementation(() => clock)
+    vi.stubGlobal('requestAnimationFrame', callback => {
+      queueMicrotask(() => {
+        clock += 50
+        callback(clock)
+        const image = stage.querySelector('[data-layer="front"]')
+        const message = stage.querySelector('.caesura-message')
+        samples.push([image?.style.transform, message?.style.transform])
+      })
+      return samples.length
+    })
+    try {
+      const story = '[csp name=Rain layer=front storage="assets/fg/girl_uniform.png" x=20 y=35]\n' +
+        '[ch text="前方到站"]\n[' + effect + ' time=500]\n[p]\n[end]'
+      const opts = {realtime:true,autoClick:false,maxFrames:100}
+      expect(await real.runScene(story,'beat.ks',opts)).toMatch(/^WAIT:/)
+      const status = await real.runScene(story,'beat.ks',{...opts,advance:true,advanceScene:'beat.ks'})
+      expect(status).toMatch(/^WAIT:/)
+      expect(samples.length).toBeGreaterThanOrEqual(10)
+      const target = effect.startsWith('vib') ? 1 : 0
+      expect(samples.some(values => values[target]?.includes('translate('))).toBe(true)
+      if (target===1) expect(samples.every(values => !values[0])).toBe(true)
+      await real.renderer.render()
+      expect(stage.querySelector('[data-layer="front"]').style.transform).toBe('')
+      expect(stage.querySelector('.caesura-message').style.transform).toBe('')
+      const layer=real.core.layers.get('front')
+      expect([layer.x,layer.y]).toEqual([20,35])
+      expect(layer.quake.active || layer.shake.active).toBeFalsy()
+      expect(await real.lua.doString("local c=require('kag_runner').get_ctx();return #(c.active_operations or {})")).toBe(0)
+    } finally {
+      now.mockRestore()
+      vi.unstubAllGlobals()
+      await real.dispose()
+    }
+  })
+
+  it.each(['start','page-wait','page-tween'])('presents intermediate frames before crossing a timed beat (%s)', async mode => {
     const stage = document.createElement('div')
     const real = await createPlayer({
       scriptsBase:'http://local/scripts/', fetchImpl:fileFetch, sceneStage:stage,
@@ -77,9 +353,16 @@ describe('web [tween] parity (wasmoon + real tween.lua)', () => {
       return seq
     })
     try {
+      const beat = mode==='page-tween' ? 'wait=true]\n' : 'wait=false]\n[wait ms=1000]\n'
       const ks = '[csp name=Rain layer=front storage="assets/fg/girl_uniform.png" x=0 y=170]\n' +
-        '[tween target=front attr=x from=0 to=100 dur=1000 wait=false]\n[wait ms=1000]\n[p]\n[end]'
-      const result = await real.runScene(ks,'timed.ks',{realtime:true,autoClick:false,maxFrames:200})
+        (mode==='start' ? '' : '[p]\n') + '[tween target=front attr=x from=0 to=100 dur=1000 ' + beat + '[p]\n[end]'
+      const opts={realtime:true,autoClick:false,maxFrames:200}
+      if (mode!=='start') {
+        expect(await real.runScene(ks,'timed.ks',opts)).toMatch(/^WAIT:/)
+        expect(real.core.layers.get('front').x).toBe(0)
+        Object.assign(opts,{advance:true,advanceScene:'timed.ks'})
+      }
+      const result = await real.runScene(ks,'timed.ks',opts)
       expect(result).toMatch(/^WAIT:/)
       expect(samples.length).toBeGreaterThanOrEqual(10)
       expect(samples.some(x => x >= 40 && x <= 60)).toBe(true)

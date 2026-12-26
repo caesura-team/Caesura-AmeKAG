@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Studio 0.2.1 keeps a chapter closed when its recovery draft cannot be read. Retry reads both the script and the draft before editing resumes.
 - Studio now recognizes a working title menu in a running preview. Waiting on the title screen no longer triggers a startup timeout or runs the opening scene early.
+- Turning a page leaves timed waits, movement and scrolling credits to the frame clock. An unfinished credit roll can no longer be saved as a checkpoint.
+- The Web player displays scrolling credits at their requested speed, color and size, pauses them in a hidden tab and reuses the active default font when only the size changes.
+- The Web player now renders screen shake and message vibration. Consecutive flashes use their own colors and retire their temporary layers on completion or cancellation.
 - Direct3D text rendering keeps the edges of scaled glyphs consistent when a restored scene loads characters in a different order.
 - Windows can back up legacy saves close to the file path limit without overwriting existing backups.
 - The bundled terminal now starts when an enclosing folder uses JavaScript modules.

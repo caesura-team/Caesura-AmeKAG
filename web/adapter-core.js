@@ -44,7 +44,7 @@ export class AdapterCore {
     return JSON.stringify([list,this.draws,this.textBuffer,this.palette,this.font??null,this.sceneBlur,this.screenOffset])
   }
 
-  async presentScene(completedTransition = null) {
+  async presentScene(completedTransition = null, creditTiming = null) {
     const presenter = this._scenePresenter
     if (!presenter) throw new Error('Scene presentation is unavailable')
     const before = presenter.frame
@@ -63,7 +63,7 @@ export class AdapterCore {
       this._log('scene.presented', {frame:receipt.frame})
       return receipt.frame
     }
-    const frame = await presenter.nextFrame()
+    const frame = await presenter.nextFrame(creditTiming)
     if (this._scenePresenter !== presenter || !Number.isSafeInteger(frame)
       || frame <= before || presenter.frame < frame) {
       throw new Error('Scene presentation owner or frame changed')

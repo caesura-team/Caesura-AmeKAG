@@ -454,7 +454,7 @@ async function advance(pointer = null) {
   // next advanced page (the bridge re-applies them to the live/wrapped ctx).
   const advOpts = {
     realtime: true,
-    autoClick: false, maxFrames: 5000, advance: true, advanceScene: sel,
+    autoClick: false, maxScriptFrames: 5000, advance: true, advanceScene: sel,
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
   }

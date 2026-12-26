@@ -319,30 +319,31 @@ function VFX.flash(ctx, params)
     local b = clamp_byte(params.b or params.blue or 255)
     local elapsed_ms = 0
 
-    -- Create flash layer if not exists
-    local flashLayer = ctx._flashLayer
-    if not flashLayer then
-        flashLayer = { name="__flash", z=9998, visible=true, dirty=true, _prevTexture=0,
-                       x=0, y=0, w=1280, h=720, alpha=0, blend="additive" }
-        ctx._flashLayer = flashLayer
-        ctx.layers = ctx.layers or {}
-        ctx.layers["__flash"] = flashLayer
-    end
-    flashLayer._operation = ct
-    local function cleanup()
-        if flashLayer._operation == ct then
-            flashLayer._operation = nil
-            flashLayer.alpha = 0
-            flashLayer.dirty = true
+    -- A context-only table never reaches either renderer. Attach one
+    -- temporary layer to the live tree. An author may already have a layer
+    -- of this name. The script record must never retain a released handle.
+    local flashLayer, texture, state, owned
+    local function release_texture()
+        if owned then
+            owned = false
+            if state then state.texture = 0 end
+            backend.destroy_texture(texture)
         end
     end
+    local function cleanup()
+        if state then state.alpha, state.visible = 0, false end
+        if flashLayer and layers.get_layer(flashLayer.id) == flashLayer then
+            layers.remove_layer(flashLayer)
+        end
+    end
+    ct:register(release_texture)
     ct:register(cleanup)
 
     local midPoint_ms = dur_ms / 2
 
     while elapsed_ms < dur_ms do
         elapsed_ms = elapsed_ms + next_frame_ms(isCoroutine)
-        if ct.cancelled or flashLayer._operation ~= ct then return end
+        if ct.cancelled then return end
 
         local alpha_val
         if elapsed_ms < midPoint_ms then
@@ -353,17 +354,49 @@ function VFX.flash(ctx, params)
         if alpha_val < 0 then alpha_val = 0 end
         if alpha_val > 1 then alpha_val = 1 end
 
-        flashLayer.alpha = alpha_val * 0.5
-        flashLayer.dirty = true
-
-        if not flashLayer.texture then
-            pcall(function()
-                flashLayer.texture = backend.create_solid_texture(r, g, b, 255)
-            end)
+        -- Backend returns false for a headless host. Keep the timeline
+        -- running there. A failed allocation on a renderer returns nil.
+        if texture == nil then
+            local reason
+            local restore = rawget(_G, "Restore")
+            if restore and restore.prepare_color and restore.materialize_image then
+                -- Standalone colors are not interned. A long sequence of
+                -- distinct flashes uses one texture slot, even on cancellation.
+                local ticket, why = restore.prepare_color(r, g, b, 255)
+                if not ticket then error(why or "Flash color unavailable", 0) end
+                texture, reason = restore.materialize_image(ticket)
+                if type(texture) ~= "number" or texture <= 0 then error(reason or "Flash texture unavailable", 0) end
+                owned = true
+            else
+                -- Older hosts cache solids and may share them with live UI.
+                texture, reason = backend.create_solid_texture(r, g, b, 255)
+            end
+            if texture == nil or texture == 0 then error(reason or "Flash texture unavailable", 0) end
+        end
+        if texture and not flashLayer then
+            local id = "__flash"
+            while layers.get_layer(id) or layers.get(id) do id = id .. "_" end
+            local width, height = require("viewport").logical(1920, 1080)
+            local vp = ctx.viewport or {}
+            -- Keep the existing script-facing record detached. A live
+            -- layer has a parent, children and renderer-specific resources.
+            state = {name=id, z=9998, x=0, y=0, w=vp.width or width, h=vp.height or height,
+                     texture=texture, alpha=0, visible=true, blend="additive"}
+            ctx.layers = ctx.layers or {}
+            if ctx.layers.__flash == ctx._flashLayer then ctx.layers.__flash = state end
+            ctx._flashLayer = state
+            flashLayer = layers.add_layer(nil, {id=id, name=id, z=state.z, opacity=0, blend_mode=state.blend})
+            flashLayer._tweened = true
+            layers.set_layer_image(flashLayer, texture, 0, 0, state.w, state.h)
+        end
+        if flashLayer then
+            state.alpha = alpha_val * 0.5
+            layers.set_layer_opacity(flashLayer, math.floor(255 * state.alpha + 0.5))
         end
     end
 
     cleanup()
+    release_texture()
     operation:complete()
 end
 

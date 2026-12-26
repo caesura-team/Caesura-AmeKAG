@@ -98,7 +98,7 @@ _Category: text · Blocking: no (fire-and-forget) · register a choice button la
 
 ### `[camera]`
 
-_Category: transition · Blocking: no (fire-and-forget) · KAG3-compatible camera command_
+_Category: transition · Blocking: yes (waits for completion) · KAG3-compatible camera command_
 
 | Param | Type | Default | Range / Choices | Required | Aliases |
 |---|---|---|---|---|---|
@@ -1045,7 +1045,7 @@ _Category: save · Blocking: no (fire-and-forget) · KAG3-compatible saveplace c
 
 ### `[scroll]`
 
-_Category: transition · Blocking: no (fire-and-forget) · KAG3-compatible scroll command_
+_Category: transition · Blocking: yes (waits for completion) · KAG3-compatible scroll command_
 
 | Param | Type | Default | Range / Choices | Required | Aliases |
 |---|---|---|---|---|---|
