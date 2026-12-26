@@ -1191,8 +1191,16 @@ local cc_bar_tex = nil  -- cached solid texture for the CC backing bar
 function kag_runner.render()
     if not ctx then return false, "no-context" end
     local owner = ctx
-    if ctx._system_co then
-        require("layers").render_overlay_text()
+    local menu = owner._system_co
+    if menu then
+        local submitted = require("layers").render_overlay_text()
+        -- Interactive previews may wait here before the first story token.
+        -- A queued or failed frame must not acknowledge the opening menu.
+        if submitted and ctx == owner and owner._system_co == menu
+                and owner._opening_title and owner.input_focus == "title" and not owner._title_announced then
+            owner._title_announced = true
+            print("[Player menu] Title ready: " .. owner._theme_entry)
+        end
         return true,0
     end
     require("kag.commands.video").render(ctx)

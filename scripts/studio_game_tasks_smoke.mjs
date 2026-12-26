@@ -78,6 +78,24 @@ with ZipFile(sys.argv[1]) as archive:
 }
 
 try {
+  // An ordinary preview can correctly wait on a title before the first
+  // story token. It must become stoppable without any simulated input.
+  const entry = path.join(root, project.entry)
+  const original = await readFile(entry)
+  await writeFile(entry, [
+    '*start', '[save slot=9]', '[ch text="标题后才会显示"]', '[p]', '[end]',
+    '; @caesura-ui-v1', '[ui_theme data=[=[{"schema":1,"title":"候车室","systemMenu":true}]=]]', '',
+  ].join('\n'))
+  const title = await tasks.startPreview(project)
+  assert.equal(title.running, true)
+  assert.match(tasks.active.running.getLogs(), /\[Player menu\] Title ready: /u)
+  assert.doesNotMatch(tasks.active.running.getLogs(), /\[KAG Runner\] Started:/u)
+  assert.ok(!(await readdir(cache, { recursive: true })).some(file => file.endsWith('save_9.json')))
+  await tasks.stopPreview()
+  assert.equal(tasks.active, null)
+  await writeFile(entry, original)
+  console.log('Preview reached its title, waited without executing the story and stopped on request.')
+
   await tasks.startPreview(project)
   const initialSave = await waitForSave()
   assert.ok(initialSave.byteLength > 0, 'Opening scene creates a real save')

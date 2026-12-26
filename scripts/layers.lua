@@ -65,10 +65,14 @@ end
 -- Menu coroutines run in update. Submit their text after scene and panel
 -- composition so an opaque panel cannot cover its own labels.
 function Layers.render_overlay_text()
+    local submitted = #overlayText > 0
     for _, draw in ipairs(overlayText) do
-        backend.render_text(table.unpack(draw, 1, draw.n))
+        if not backend.render_text(table.unpack(draw, 1, draw.n)) then
+            submitted = false
+        end
     end
     Layers.clear_overlay_text()
+    return submitted
 end
 
 -- ═══════════════════════════════════════════════════════════════════════════

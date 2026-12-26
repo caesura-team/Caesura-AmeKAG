@@ -600,7 +600,7 @@ class StudioGameTasks {
         if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
         throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview closed during startup.')
       })
-      await Promise.race([ended, this.#waitForStory(running, preview)])
+      await Promise.race([ended, this.#waitForPreview(running, preview)])
       return { running: true }
     } catch (error) {
       await this.#cleanup(preview)
@@ -608,15 +608,18 @@ class StudioGameTasks {
     }
   }
 
-  async #waitForStory(running, preview) {
+  async #waitForPreview(running, preview) {
+    // The opening menu must be usable even if the author never presses Start.
+    // Wait for its first submitted frame, not the earlier package boot message.
+    const ready = /^(?:\[KAG Runner\] Started|\[Player menu\] Title ready): [^\r\n]+\r?\n/mu
     const deadline = Date.now() + 20000
     while (Date.now() < deadline && !preview.stopped && !preview.exited) {
-      if (running.getLogs().includes('[KAG Runner] Started:')) return
+      if (ready.test(running.getLogs())) return
       await pause(50)
     }
     if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
     if (!preview.exited) await stopGame(running)
-    throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview did not start a story.')
+    throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview did not start a story or display its title menu.')
   }
 
   async stopPreview() {
