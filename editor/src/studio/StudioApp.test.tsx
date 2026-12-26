@@ -763,6 +763,57 @@ describe('桌面工程编辑', () => {
     expect(screen.getByRole('button', { name: '丢弃草稿' })).toBeTruthy()
   })
 
+  it('keeps an unreadable chapter draft out of the editor and retries both reads before offering recovery', async () => {
+    const path = 'second.ks'
+    const draft = { path, text: '\uFEFF未发布的第二章 🌧\r\n', baseRevision: 'before' }
+    const unavailable = { ok: false as const, error: { code: 'PROFILE_READ_FAILED', message: '草稿暂时无法读取' } }
+    const loadDraft = vi.fn<StudioBridge['loadDraft']>()
+      .mockResolvedValueOnce(ok(null))
+      .mockResolvedValueOnce(unavailable)
+      .mockResolvedValueOnce(unavailable)
+      .mockResolvedValueOnce(ok(draft))
+    let disk = '原第二章'
+    const desktop = bridge({ loadDraft, readDocument: async (_session, file) =>
+      ok({ path: file, text: file === path ? disk : '第一章', revision: disk }) })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open() as HTMLTextAreaElement
+    fireEvent.click(screen.getByRole('button', { name: path }))
+    await screen.findByText(/草稿暂时无法读取/)
+    expect(editor.value).toBe('第一章')
+    expect(screen.queryByRole('button', { name: '重试草稿同步' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    await screen.findByText(/草稿暂时无法读取/)
+    expect(editor.value).toBe('第一章')
+    disk = '其他窗口已更新第二章'
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    await screen.findByRole('button', { name: '恢复草稿' })
+    expect(loadDraft).toHaveBeenLastCalledWith(project.sessionId, path)
+    expect(loadDraft).toHaveBeenCalledTimes(4)
+    expect(screen.getByText(disk, { selector: 'pre' })).toBeTruthy()
+    expect(screen.getByText(/未发布的第二章/, { selector: 'pre' })).toBeTruthy()
+    expect(desktop.storeDraft).not.toHaveBeenCalled()
+    expect(desktop.clearDraft).not.toHaveBeenCalled()
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '恢复草稿' }))
+    await waitFor(() => expect(desktop.storeDraft).toHaveBeenCalledWith(project.sessionId, { ...draft, baseRevision: disk }))
+  })
+
+  it('does not create an editable entry on a rejected draft read, even when a disk copy exists', async () => {
+    const loadDraft = vi.fn<StudioBridge['loadDraft']>().mockRejectedValueOnce(new Error('读取被中断'))
+      .mockResolvedValueOnce(ok(null))
+    const desktop = bridge({ loadDraft })
+    render(<StudioApp bridge={desktop} />)
+    fireEvent.click(screen.getByRole('button', { name: '打开工程' }))
+    const retry = await screen.findByRole('button', { name: '重试读取' })
+    expect(screen.queryByRole('textbox', { name: '剧本文本' })).toBeNull()
+    expect(desktop.clearDraft).not.toHaveBeenCalled()
+    expect(desktop.storeDraft).not.toHaveBeenCalled()
+    fireEvent.click(retry)
+    await screen.findByRole('textbox', { name: '剧本文本' })
+    expect(loadDraft).toHaveBeenCalledTimes(2)
+    expect(desktop.readDocument).toHaveBeenCalledTimes(2)
+  })
+
   it('actually retries a failed refresh of an open file and never discards edits made before retry', async () => {
     const readDocument = vi.fn<StudioBridge['readDocument']>()
       .mockResolvedValueOnce(ok({ path: 'story.ks', text: '可见原文', revision: 'base' }))

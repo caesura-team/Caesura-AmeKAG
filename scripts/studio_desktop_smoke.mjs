@@ -277,18 +277,18 @@ async function waitForVisibleFixture(evaluate, source, description) {
   }, description)
 }
 
-async function withWindowsFileInUse(action) {
+async function withWindowsFileInUse(action, { file = filename, exclusive = false } = {}) {
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const hold = `
     $ErrorActionPreference = 'Stop'
-    $stream = [IO.File]::Open($env:CAESURA_STUDIO_SMOKE_FILE, 'Open', 'Read', 'ReadWrite')
+    $stream = [IO.File]::Open($env:CAESURA_STUDIO_SMOKE_FILE, 'Open', 'Read', $env:CAESURA_STUDIO_SMOKE_SHARE)
     try {
       [Console]::WriteLine('locked')
       [void][Console]::ReadLine()
     } finally { $stream.Dispose() }
   `
   const child = spawn(powershell, ['-NoProfile', '-NonInteractive', '-Command', hold], {
-    env: { ...process.env, CAESURA_STUDIO_SMOKE_FILE: filename },
+    env: { ...process.env, CAESURA_STUDIO_SMOKE_FILE: file, CAESURA_STUDIO_SMOKE_SHARE: exclusive ? 'None' : 'ReadWrite' },
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
@@ -456,6 +456,58 @@ if (checkRecovery) {
     assert.equal(await readFile(filename, 'utf8'), draftText)
   })
   console.log('Studio package recovered an abrupt exit, protected an external edit, and reopened the explicitly saved draft.')
+
+  if (process.platform === 'win32') {
+    // Lock the second draft *after* project inventory, when opening a chapter
+    // can fail independently of the project-level recovery check.
+    const chapter = '第二章.ks'
+    const chapterFile = path.join(project, chapter)
+    const openChapter = `document.querySelector('.studio-tree-open[title="${chapter}"]')`
+    const activeChapter = `document.querySelector('.studio-tree-open[aria-current="page"]')?.title`
+    const journal = path.join(path.dirname(draftFile), createHash('sha256').update(chapter).digest('hex') + '.json')
+    const pending = original + draftLine
+    await writeFile(chapterFile, original)
+    await withStudio('draft-lock-prepare', async context => {
+      await until(() => context.evaluate(`Boolean(${openChapter})`), 'the second chapter in the explorer')
+      await context.evaluate(`${openChapter}.click()`)
+      await until(async () => await context.evaluate(activeChapter) === chapter, 'the second chapter selected')
+      await waitForVisibleFixture(context.evaluate, original, 'the second chapter text')
+      await appendSource(context, draftLine)
+      await until(async () => {
+        const raw = await readFile(journal, 'utf8').catch(error => {
+          if (error.code !== 'ENOENT') throw error
+        })
+        return raw && JSON.parse(raw).text === pending
+      }, 'the second chapter journal')
+    }, executable, true)
+    const bytes = await readFile(journal)
+    await withStudio('draft-lock-retry', async ({ evaluate, call }) => {
+      await waitForVisibleFixture(evaluate, draftText, 'the active first chapter')
+      await withWindowsFileInUse(async () => {
+        await evaluate(`${openChapter}.click()`)
+        await until(() => evaluate('!!document.querySelector(".studio-message[role=alert]")'), 'the read failure')
+        assert.equal(await evaluate(`Boolean(${button('重试读取')})`), true, 'Retry must reload the unread draft')
+        assert.equal(await evaluate(activeChapter), 'story.ks')
+        const image = await call('Page.captureScreenshot', {format:'png'})
+        await writeFile(path.join(evidenceDirectory, 'draft-lock-blocked.png'), Buffer.from(image.data, 'base64'))
+      }, {file:journal, exclusive:true})
+      await evaluate(`(${button('重试读取')}).click()`)
+      await until(() => evaluate(`Boolean(${button('恢复草稿')})`), 'the recovered second chapter')
+      assert.deepEqual(await readFile(journal), bytes)
+      assert.equal(await readFile(chapterFile, 'utf8'), original)
+      await evaluate(`(${button('恢复草稿')}).click()`)
+      await until(() => evaluate(`!(${save}).disabled`), 'the recovered chapter ready to save')
+      await evaluate(`(${save}).click()`)
+      await until(async () => {
+        try { await lstat(journal); return false }
+        catch (error) { if (error.code !== 'ENOENT') throw error }
+        return true
+      }, 'removal of the saved second chapter journal')
+      assert.equal(await readFile(chapterFile, 'utf8'), pending)
+    })
+    assert.equal(await readFile(filename, 'utf8'), draftText)
+    console.log('An exclusive Windows lock could not replace an unread draft. Retry recovered the exact second chapter.')
+  }
 }
 
 if (modes.includes('--workbench-launch')) {

@@ -239,7 +239,14 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       return
     }
 
-    const backup = draft.ok ? draft.value : null
+    // Edits immediately enqueue a draft write. Until the previous draft
+    // has been read, opening the tab could overwrite the only recovery copy.
+    if (!draft.ok) {
+      update((current) => ({ ...current, reading: undefined, readError: { path, message: draft.error.message } }))
+      return
+    }
+
+    const backup = draft.value
     const saved = document.value
     if (backup) draftsOnDisk.current.set(path, backup)
     const recovery = backup && backup.text !== saved.text ? backup : undefined
@@ -251,7 +258,6 @@ export function useStudioWorkspace(bridge: StudioBridge) {
         group.paths.every(member=>linked.includes(member))) ?
         [...(current.pendingGroups??[]),{id:Symbol(),paths:linked,undo:false}] : current.pendingGroups,
       reading: undefined,
-      draftError: draft.ok ? current.draftError : draft.error.message,
       files: [...current.files, { saved, text: saved.text, saving: false, draft: recovery }],
     }))
   }

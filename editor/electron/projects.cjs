@@ -134,7 +134,7 @@ async function readDraft(file) {
     return draft
   } catch (error) {
     if (error.code === 'ENOENT') return null
-    throw studioError('PROFILE_READ_FAILED', '原草稿不完整，已保留原件。请核对 Studio 用户目录中的草稿。')
+    throw studioError('PROFILE_READ_FAILED', '草稿读取失败，已保留原件。请关闭占用草稿的程序后重试。若仍失败，请备份并检查 Studio 用户目录中的 drafts。')
   }
 }
 
