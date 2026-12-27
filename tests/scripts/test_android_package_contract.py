@@ -9,6 +9,7 @@ try:
 except ModuleNotFoundError:
  contract=None
 from package_runtime import run_runtime_command
+from android_elf import verify_game_package
 
 def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def hashed(data):return hashlib.sha256(data).hexdigest()
@@ -16,10 +17,10 @@ CHAIN='This jar contains entries whose certificate chain is invalid. Reason: PKI
 SELF='This jar contains entries whose signer certificate is self-signed.'
 JAR='jar verified, with signer errors.\n\nError:\n'+CHAIN+'\n'+SELF+'\n\nWarning:\nThis jar contains signatures that do not include a timestamp.\n'
 
-def elf(machine=183):
+def elf(machine=183,alignment=16384):
  ident=b'\x7fELF'+bytes([2,1,1])+bytes(9)
  head=struct.pack('<16sHHIQQQIHHHHHH',ident,3,machine,1,0,64,0,0,64,56,1,64,0,0)
- return head+struct.pack('<IIQQQQQQ',1,5,0,0,0,120,120,4096)
+ return head+struct.pack('<IIQQQQQQ',1,5,0,0,0,120,120,alignment)
 
 class AndroidPackageTests(unittest.TestCase):
  def setUp(self):
@@ -45,10 +46,19 @@ class AndroidPackageTests(unittest.TestCase):
   self.codes={'jarsigner':4};self.hook=None;self.calls=[]
   self.child=self.root/'synthetic_tool.py';self.child.write_text('import sys\nprint(sys.argv[1],end="")\nraise SystemExit(int(sys.argv[2]))\n')
   self.pack()
- def pack(self):
+ def pack(self,alignment=16384):
   for path,entries in ((self.apk,self.apk_entries),(self.aab,self.aab_entries)):
    with zipfile.ZipFile(path,'w') as z:
-    for name,data in entries.items():z.writestr(name,data)
+    for name,data in entries.items():
+     if path==self.apk and name.endswith('.so'):
+      item=zipfile.ZipInfo(name)
+      if alignment:
+       padding=-(z.fp.tell()+30+len(name.encode())+4)%alignment
+       item.extra=struct.pack('<HH',0xcafe,padding)+bytes(padding)
+      else:
+       item.compress_type=zipfile.ZIP_DEFLATED
+      z.writestr(item,data)
+     else:z.writestr(name,data)
  def runner(self,argv,**kw):
   role=next(k for k,v in self.tools.items() if v['path']==argv[0])
   if role=='java':
@@ -86,6 +96,40 @@ class AndroidPackageTests(unittest.TestCase):
   self.apk_entries['assets/game/demo/first_vn/story.ks']=b'changed';self.pack()
   with self.assertRaises((ValueError,RuntimeError)):self.call()
   self.assertFalse(self.calls)
+ def test_4k_library_in_otherwise_consistent_packages_is_rejected(self):
+  name='lib/arm64-v8a/libSDL3.so'
+  legacy=elf(alignment=4096)
+  self.apk_entries[name]=self.aab_entries['base/'+name]=legacy
+  self.expected['required_apk_entries'][name]=hashed(legacy)
+  self.expected['required_aab_entries']['base/'+name]=hashed(legacy)
+  self.pack()
+  with self.assertRaisesRegex(ValueError,'16 KiB'):self.call()
+  self.assertFalse(self.calls)
+ def test_stored_apk_libraries_need_16k_data_offsets_but_compressed_libraries_do_not(self):
+  self.pack(alignment=4096)
+  with self.assertRaisesRegex(ValueError,'16 KiB'):self.call()
+  self.assertFalse(self.calls)
+  for alignment in (16384,None):
+   with self.subTest(alignment=alignment):
+    self.pack(alignment=alignment)
+    self.assertEqual(self.call()['status'],'FIXTURE_PACKAGE_VERIFIED')
+ def test_manual_release_checks_final_manifest_and_both_native_libraries(self):
+  for path,entries,prefix,manifest in (
+      (self.apk,self.apk_entries,'lib/arm64-v8a/','AndroidManifest.xml'),
+      (self.aab,self.aab_entries,'base/lib/arm64-v8a/','base/manifest/AndroidManifest.xml')):
+   for change in ('clean','manifest','engine','sdl','extra','4k'):
+    with self.subTest(archive=path.suffix,change=change):
+     data=dict(entries)
+     if change=='manifest':del data[manifest]
+     if change=='engine':del data[prefix+'libCaesuraAmeKAG.so']
+     if change=='sdl':del data[prefix+'libSDL3.so']
+     if change=='extra':data[prefix+'extra.so']=elf()
+     if change=='4k':data[prefix+'libSDL3.so']=elf(alignment=4096)
+     with zipfile.ZipFile(path,'w',compression=zipfile.ZIP_DEFLATED) as z:
+      for key,value in data.items():z.writestr(key,value)
+     if change=='clean':verify_game_package(path)
+     else:
+      with self.assertRaises(ValueError):verify_game_package(path)
  def test_wrong_elf_and_unexpected_native_abi_refused(self):
   name='lib/arm64-v8a/libCaesuraAmeKAG.so';self.apk_entries[name]=elf(62)
   self.aab_entries['base/'+name]=elf(62)

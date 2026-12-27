@@ -73,6 +73,8 @@ SDL3 CMake 包**。二选一：
 cmake -S /path/to/SDL3 -B /path/to/SDL3-android \
   -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+  -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+  -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,common-page-size=16384" \
   -DCMAKE_INSTALL_PREFIX=/path/to/SDL3-android-install \
   -DSDL_STATIC=OFF -DSDL_TEST=OFF -DSDL_EXAMPLES=OFF
 cmake --build /path/to/SDL3-android --parallel
@@ -82,7 +84,12 @@ export SDL3_DIR=/path/to/SDL3-android-install/lib/cmake/SDL3
 ```
 
 **B. 直接复用已有 Android SDL3 安装**：若已有预编译 Android SDL3 且含
-`SDL3Config.cmake`，直接 `export SDL3_DIR=.../lib/cmake/SDL3`。
+`SDL3Config.cmake`，请先设置 `SDL3_DIR`，核对实际选中的共享库。NDK r27 下请在新目录重建旧的 4 KiB 库，
+保留原安装目录。切换到新安装的 `lib/cmake/SDL3` 后，再配置引擎。
+
+```bash
+python3 -I -B scripts/android_elf.py "$SDL3_DIR/../../libSDL3.so"
+```
 
 > 引擎顶层对 SDL3 target 有归一化（`SDL3::SDL3` ← `SDL3-shared`/`SDL3-static`/裸
 > `SDL3`），Android 共享库通常暴露为 `SDL3::SDL3-shared`，会自动解析。
@@ -127,12 +134,18 @@ cmake -S . -B build-android-arm64 \
   -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-24 \
+  -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
   -DCMAKE_BUILD_TYPE=Release \
   -DCAESURA_LIVE2D=OFF \
   -DCAESURA_ENABLE_FFMPEG=OFF \
   -DSDL3_DIR="$SDL3_DIR" \
   -DSOLOUD_BACKEND_OPENSLES=ON
 ```
+
+Studio 的 Release 构建会检查两个 ARM64 动态库的所有 ELF 加载段。构建后可对引擎与 SDL3 一起运行
+`python3 -I -B scripts/android_elf.py build-android-arm64/libCaesuraAmeKAG.so "$SDL3_DIR/../../libSDL3.so"`。
+未压缩且直接从 APK 加载的动态库还要核对 ZIP 偏移。最后在对应页面大小的系统上运行应用。
+具体步骤见 [Android 的 16 KB 页面兼容性指南](https://developer.android.com/guide/practices/page-sizes)。
 
 说明：
 - `CAESURA_LIVE2D=OFF` — Cubism SDK 目前仅桌面渲染后端（D3D11/Metal/OpenGL-桌面），

@@ -49,7 +49,7 @@ async function fixture(t, edit = () => {}) {
       'studio_text_transaction.py','studio_game_identity.py','studio_timeline.lua',
       'studio_player_distribution.py','studio_player_icons.py','studio_player_update.py','studio_player_signature.mjs',
       'package_verification.py','player_payload.json',
-      'studio_mobile_project.py','studio_android_unsigned.py','mobile_templates/ios/CMakeLists.txt',
+      'studio_mobile_project.py','studio_android_unsigned.py','android_elf.py','mobile_templates/ios/CMakeLists.txt',
       'mobile_templates/android/MainActivity.java','studio_route_explorer.lua','studio_route_guard.lua',
       'studio_route_trace.lua','studio_route_random.lua',
       'studio_preview_build.py', 'studio_preview_layers.lua', 'config.lua', 'kag/init.lua',

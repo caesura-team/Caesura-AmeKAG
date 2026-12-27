@@ -45,7 +45,7 @@ def rewrite_zip(path, changes=(), remove=()):
     entries.update(changes)
     with zipfile.ZipFile(path, 'w') as archive:
         for name, data in entries.items():
-            archive.writestr(name, data)
+            archive.writestr(name, data, compress_type=zipfile.ZIP_DEFLATED if name.endswith('.so') else zipfile.ZIP_STORED)
 
 
 # Standard JAR entry shape observed in retained actual JDK17 signed JARs.
@@ -58,7 +58,7 @@ SIGNATURE_FIXTURE = {'META-INF/MANIFEST.MF': b'Manifest-Version: 1.0\r\n\r\n',
 
 def elf():
     ident = b'\x7fELF' + bytes([2, 1, 1]) + bytes(9)
-    return struct.pack('<16sHHIQQQIHHHHHH', ident, 3, 183, 1, 0, 64, 0, 0, 64, 56, 1, 64, 0, 0) + struct.pack('<IIQQQQQQ', 1, 5, 0, 0, 0, 120, 120, 4096)
+    return struct.pack('<16sHHIQQQIHHHHHH', ident, 3, 183, 1, 0, 64, 0, 0, 64, 56, 1, 64, 0, 0) + struct.pack('<IIQQQQQQ', 1, 5, 0, 0, 0, 120, 120, 16384)
 
 
 def inventory(root, paths):
@@ -220,7 +220,7 @@ class AndroidDriverTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(path, 'w') as z:
                     for key, data in entries.items():
-                        z.writestr(key, data)
+                        z.writestr(key, data, compress_type=zipfile.ZIP_DEFLATED if key.endswith('.so') else zipfile.ZIP_STORED)
         elif name == 'test-key':
             put(Path(argv[argv.index('-keystore') + 1]), b'NOT A PRIVATE KEY - FIXTURE ONLY')
         elif name == 'test-cert':

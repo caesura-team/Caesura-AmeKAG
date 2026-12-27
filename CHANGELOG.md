@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Android ARM64 builds support 16 KiB load alignment. Studio checks both the engine and SDL3 before a Release build. Older runtime pairs can still be used for debugging.
 - Loading or rolling back a scene can reuse an idle texture for the same font. Each selection starts with fresh glyph space, and pending draws keep their original pixels.
 - The default engine and Studio packages leave third-party development archives and local build paths out of the runtime. Packaging checks flag stale archives in a reused installation.
 - Studio 0.2.1 keeps a chapter closed when its recovery draft cannot be read. Retry reads both the script and the draft before editing resumes.

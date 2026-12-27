@@ -226,6 +226,11 @@ if(ANDROID)
     # the final name the activity loads is set by gradle meta-data
     # (android.app.lib_name) when the A2 host module lands.
     add_library(${PROJECT_NAME} MODULE src/main.cpp)
+    if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
+        # The pinned r27 NDK still defaults to 4 KiB PT_LOAD alignment.
+        target_link_options(${PROJECT_NAME} PRIVATE
+            "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")
+    endif()
 else()
     add_executable(${PROJECT_NAME} src/main.cpp)
 endif()

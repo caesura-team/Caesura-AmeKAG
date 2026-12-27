@@ -455,6 +455,7 @@ def _build_native(value, tc, command, work):
     argv = [tool('cmake'), '-S', value['repo'], '-B', str(native), '-G', 'Ninja',
             '-DCMAKE_MAKE_PROGRAM=' + tool('ninja'), '-DCMAKE_TOOLCHAIN_FILE=' + str(root('ndk') / 'build/cmake/android.toolchain.cmake'),
             '-DANDROID_NDK=' + str(root('ndk')), '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-24',
+            '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
             '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
             '-DCAESURA_LIVE2D=OFF', '-DCAESURA_ENABLE_FFMPEG=OFF', '-DSOLOUD_BACKEND_OPENSLES=ON',
             '-DSDL3_DIR=' + str(root('sdl') / 'lib/cmake/SDL3'), '-DOPENSSL_ROOT_DIR=' + str(root('openssl')),
@@ -464,6 +465,7 @@ def _build_native(value, tc, command, work):
     cache = native / 'CMakeCache.txt'
     data = _cmake_cache(cache)
     exact = dict(CMAKE_BUILD_TYPE='Release', CMAKE_GENERATOR='Ninja', ANDROID_ABI='arm64-v8a',
+                 ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES='ON',
                  ANDROID_PLATFORM='android-24', ANDROID_STL='c++_static', CAESURA_LIVE2D='OFF',
                  CAESURA_ENABLE_FFMPEG='OFF', SOLOUD_BACKEND_OPENSLES='ON')
     for key, expected in exact.items():

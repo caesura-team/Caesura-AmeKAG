@@ -525,7 +525,7 @@ def check_inputs(engine, python, node, target):
                     "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
                     "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
                     "scripts/player_payload.json",
-                    "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py",
+                    "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py", "scripts/android_elf.py",
                     "scripts/mobile_templates/ios/CMakeLists.txt", "scripts/mobile_templates/android/MainActivity.java",
                     "scripts/studio_route_explorer.lua", "scripts/studio_route_guard.lua",
                     "scripts/studio_route_trace.lua", "scripts/studio_route_random.lua",

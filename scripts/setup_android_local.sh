@@ -23,7 +23,9 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$JAVA_HOME/bin:/d/green/android-tools/gradle-8.9/bin:/d/green/android-tools/strawberry-perl/perl/bin:$PATH"
 NDK="${NDK:-$ANDROID_HOME/ndk/27.3.13750724}"
 SRC_DIR=/d/green/android-build-src
-SDL3_DIR="${SDL3_DIR:-$SRC_DIR/sdl3-android/lib/cmake/SDL3}"
+SDL_PREFIX="$SRC_DIR/sdl3-android-16k"
+SDL_BUILD="$SRC_DIR/SDL/build-android-16k"
+SDL3_DIR="${SDL3_DIR:-$SDL_PREFIX/lib/cmake/SDL3}"
 OPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-$SRC_DIR/openssl-android}"
 ADB="/d/green/platform-tools/adb.exe"
 
@@ -38,20 +40,27 @@ require "$JAVA_HOME" "JDK17"; require "$NDK" "NDK r27.3"; require "$ANDROID_HOME
 # -- 1) SDL3 android slice (install 到 sdl3-android) ---------------------
 if [[ -f "$SDL3_DIR/SDL3Config.cmake" ]]; then
     echo "[local-android] SDL3 slice exists: $SDL3_DIR"
+elif [[ "$SDL3_DIR" != "$SDL_PREFIX/lib/cmake/SDL3" ]]; then
+    echo "ERROR: SDL3Config.cmake not found under the selected SDL3_DIR" >&2
+    exit 2
 else
     echo "[local-android] building SDL3 android slice (arm64-v8a)..."
-    rm -rf "$SRC_DIR/SDL/build-android" "$SRC_DIR/sdl3-android"
     # VS 2022 generator would hijack the NDK toolchain with MSBuild's built-in
     # Android targets (r23c); MinGW Makefiles keeps the NDK in control.
-    cmake -G "Ninja" -S "$SRC_DIR/SDL" -B "$SRC_DIR/SDL/build-android" \
+    cmake -G "Ninja" -S "$SRC_DIR/SDL" -B "$SDL_BUILD" \
         -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+        -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+        -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,common-page-size=16384" \
         -DCMAKE_BUILD_TYPE=Release -DSDL_STATIC=ON -DSDL_SHARED=ON \
         -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_DOCS=OFF \
-        -DCMAKE_INSTALL_PREFIX="$SRC_DIR/sdl3-android"
-    cmake --build "$SRC_DIR/SDL/build-android" --parallel 8
-    cmake --install "$SRC_DIR/SDL/build-android"
+        -DCMAKE_INSTALL_PREFIX="$SDL_PREFIX"
+    cmake --build "$SDL_BUILD" --parallel 8
+    cmake --install "$SDL_BUILD"
 fi
+SDL_LIBRARY="$(cd "$SDL3_DIR/../.." && pwd)/libSDL3.so"
+PYTHON="${PYTHON:-$(command -v python || command -v python3)}"
+"$PYTHON" -I -B "$SCRIPT_DIR/android_elf.py" "$SDL_LIBRARY"
 
 # -- 2) OpenSSL android slice -------------------------------------------
 if [[ -f "$OPENSSL_ROOT_DIR/lib/libssl.a" && -f "$OPENSSL_ROOT_DIR/lib/libcrypto.a" ]]; then
@@ -67,16 +76,17 @@ fi
 # -- 3) 引擎交叉编译（smoke=模块库） ------------------------------------
 echo "[local-android] engine cross-compile (--smoke) ..."
 bash "$SCRIPT_DIR/build_android.sh" \
-    --ndk "$NDK" --sdl3 "$SDL3_DIR" --openssl "$OPENSSL_ROOT_DIR" --smoke
+    --abi arm64-v8a --ndk "$NDK" --sdl3 "$SDL3_DIR" --openssl "$OPENSSL_ROOT_DIR" --smoke
 
+ABI_OUT="$REPO_ROOT/build-android-arm64-v8a"
+"$PYTHON" -I -B "$SCRIPT_DIR/android_elf.py" "$ABI_OUT/libCaesuraAmeKAG.so"
 if [[ "$MODE" == "--smoke" ]]; then echo "[local-android] SMOKE DONE"; exit 0; fi
 
 # -- 4) 装配 + gradle APK ------------------------------------------------
-ABI_OUT="$REPO_ROOT/build-android-arm64-v8a"
 JNI="$REPO_ROOT/android/app/src/main/jniLibs/arm64-v8a"
 mkdir -p "$JNI"
 cp "$ABI_OUT/libCaesuraAmeKAG.so" "$JNI/"
-cp "$SRC_DIR/sdl3-android/lib/libSDL3.so" "$JNI/"
+cp "$SDL_LIBRARY" "$JNI/"
 rm -rf "$REPO_ROOT/android/app/src/main/assets/game"
 mkdir -p "$REPO_ROOT/android/app/src/main/assets/game/demo"
 cp -r "$REPO_ROOT/scripts" "$REPO_ROOT/android/app/src/main/assets/game/scripts"
