@@ -926,6 +926,25 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         self.assertEqual(inspect_inventory(stage), inspect_inventory(report['site']))
         self.assertTrue(Path(report['site']).is_relative_to(work))
         self.assertIn('PACKAGE COMPLETE', (work / 'commands/web-package.stdout.log').read_text(encoding='utf-8'))
+        # A successful invocation must yield to Node before shutdown. Observe
+        # the real CLI with a preloaded listener, without replacing process.exit
+        # or changing the original command selected by the lane above.
+        observer = base / 'observe-completion.cjs'
+        observer.write_text(
+            "process.once('beforeExit', code => setImmediate(() => "
+            "process.stdout.write('packer drained ' + code + '\\n')))\n", encoding='utf-8')
+        monitored_site = repo / 'dist' / 'monitored'
+        completed = subprocess.run(
+            [str(node), '--require', str(observer), str(repo / 'scripts/package_game.mjs'),
+             '--no-web-build', '--out', str(monitored_site), str(game)],
+            cwd=repo, capture_output=True, text=True, encoding='utf-8', timeout=60,
+            env=dict(os.environ, CAESURA_LUA=str(lua), NODE_OPTIONS=''))
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn('PACKAGE COMPLETE', completed.stdout)
+        self.assertTrue((monitored_site / 'MANIFEST.txt').is_file())
+        self.assertTrue(completed.stdout.rstrip().endswith('packer drained 0'),
+                        'Successful packaging forced Node to exit before pending work drained.')
+
         denied = subprocess.run([str(node), str(repo / 'scripts/package_game.mjs'), '--no-web-build',
             '--out', str(base / 'still-forbidden'), str(game)], cwd=repo, capture_output=True,
             text=True, encoding='utf-8', timeout=60, env=dict(os.environ, CAESURA_LUA=str(lua), NODE_OPTIONS=''))

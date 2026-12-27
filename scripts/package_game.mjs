@@ -969,5 +969,5 @@ if (RELEASE) {
   console.log('    gh release create vX.Y.Z build/CaesuraAmeKAG-*-Windows-AMD64.zip --title [TITLE] --notes-file CHANGELOG.md --draft')
 }
 
-process.exit(0)
-
+// Let Node drain pending writes and finish normal shutdown. Forcing exit
+// here can hang after the completion banner on Node 24 (nodejs/node#67596).
