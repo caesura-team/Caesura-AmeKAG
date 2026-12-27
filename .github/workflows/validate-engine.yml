@@ -237,19 +237,21 @@ jobs:
     - &pr-debug
       name: Run full Debug profile for this PR
       id: development
-      shell: bash
+      # Preserve the runner's Git selection on Windows. Git Bash prepends its own Git binaries.
+      shell: python
       if: github.event_name == 'pull_request'
       run: |
-        set -euo pipefail
-        cmd=(python scripts/run_validation.py --profile-name "$DEBUG_PROFILE"
-             --configuration Debug --build-dir build --run-dir "$EXECUTION_WORK/raw")
-        if [[ "$RUNNER_OS" == Linux ]]; then
-          xvfb-run -a -s "-screen 0 1280x720x24" "${cmd[@]}"
-        else
-          "${cmd[@]}"
-        fi
-        python scripts/ci_execution_lane.py check-debug --profile-name "$DEBUG_PROFILE" \
-          --receipt "$EXECUTION_WORK/raw/run.json"
+        import os, subprocess, sys
+        from pathlib import Path
+        raw = Path(os.environ["EXECUTION_WORK"]) / "raw"
+        profile = ["--profile-name", os.environ["DEBUG_PROFILE"]]
+        cmd = [sys.executable, "scripts/run_validation.py", *profile, "--configuration", "Debug",
+               "--build-dir", "build", "--run-dir", str(raw)]
+        if os.environ["RUNNER_OS"] == "Linux":
+            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", *cmd]
+        subprocess.run(cmd, check=True)
+        subprocess.run([sys.executable, "scripts/ci_execution_lane.py", "check-debug", *profile,
+                        "--receipt", str(raw / "run.json")], check=True)
     - name: Execute and strictly verify windows-debug once
       id: execution
       shell: pwsh

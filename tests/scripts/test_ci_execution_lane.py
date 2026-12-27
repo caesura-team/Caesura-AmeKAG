@@ -401,9 +401,7 @@ class WorkflowContractTests(unittest.TestCase):
             direct = [s for s in steps if s.get("id") == "development"]
             self.assertEqual(len(direct), 1)
             self.assertEqual(direct[0]["if"], pr)
-            for part in ("scripts/run_validation.py", "--configuration Debug", "--profile-name",
-                         "ci_execution_lane.py check-debug", "$EXECUTION_WORK/raw/run.json"):
-                self.assertIn(part, direct[0]["run"])
+            self.assertEqual(direct[0]["shell"], "python")
             self.assertNotIn("--diagnostic", direct[0]["run"])
             self.assertFalse(any(s.get("continue-on-error") for s in steps))
             for step in steps:
@@ -420,6 +418,30 @@ class WorkflowContractTests(unittest.TestCase):
         for module in ("editor", "web"):
             self.assertTrue(any(module in c and "npm test" in c for c in commands))
         self.assertTrue(any("ks_bake.lua" in c and "npm run build" in c for c in commands))
+
+    def test_pr_profile_uses_runner_python_and_only_linux_needs_xvfb(self):
+        # Git Bash puts its private, hard-linked git.exe ahead of the Windows launcher.
+        raw = Path("runner workspace") / "raw"
+        for job, runner in (("build-windows-debug", "Windows"), ("build-linux", "Linux"), ("build-macos", "macOS")):
+            config = self.jobs[job]
+            step = next(s for s in config["steps"] if s.get("id") == "development")
+            env = dict(config["env"], RUNNER_OS=runner, EXECUTION_WORK=str(raw.parent))
+            profile = ["--profile-name", env["DEBUG_PROFILE"]]
+            wrapper = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] if runner == "Linux" else []
+            with self.subTest(runner=runner), patch.dict(lane.os.environ, env), patch.object(subprocess, "run") as run:
+                self.assertEqual(step["shell"], "python")
+                exec(step["run"], {})
+                self.assertEqual(run.call_count, 2)
+                self.assertEqual(run.call_args_list[0].args[0], wrapper + [sys.executable, "scripts/run_validation.py",
+                    *profile, "--configuration", "Debug", "--build-dir", "build", "--run-dir", str(raw)])
+                run.assert_called_with([sys.executable, "scripts/ci_execution_lane.py", "check-debug",
+                                        *profile, "--receipt", str(raw / "run.json")], check=True)
+                self.assertTrue(run.call_args_list[0].kwargs["check"])
+                run.reset_mock()
+                run.side_effect = subprocess.CalledProcessError(1, "profile")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    exec(step["run"], {})
+                self.assertEqual(run.call_count, 1)
 
     def test_required_pr_gate_fails_closed_without_release_downloads(self):
         gate = yaml.safe_load((ROOT / ".github/workflows/verify-release-inputs.yml").read_bytes())
