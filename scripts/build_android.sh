@@ -62,15 +62,16 @@ done
 
 # -- Auto-discover NDK if not given ------------------------------------------
 if [[ -z "$NDK" || ! -d "$NDK" ]]; then
-    # common install locations (order matters; first with a toolchain wins)
-    for candidate in \
-        "$LOCALAPPDATA/Android/Sdk/ndk"/* \
-        "$HOME/Android/Sdk/ndk"/* \
-        "${ANDROID_HOME:-}/ndk"/* \
-        "${ANDROID_SDK_ROOT:-}/ndk"/* \
-        "/opt/android-ndk" \
-        "/usr/local/android-ndk"; do
-        if [[ -d "$candidate/build/cmake" ]]; then
+    # Linux runners have no LOCALAPPDATA. Skip absent roots under nounset
+    # instead of searching /Android or /ndk on the root filesystem.
+    candidates=()
+    for sdk in "${LOCALAPPDATA:+$LOCALAPPDATA/Android/Sdk}" "${HOME:+$HOME/Android/Sdk}" \
+               "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}"; do
+        if [[ -n "$sdk" ]]; then candidates+=("$sdk/ndk"/*); fi
+    done
+    candidates+=(/opt/android-ndk /usr/local/android-ndk)
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "$candidate/build/cmake/android.toolchain.cmake" ]]; then
             NDK="$candidate"
             break
         fi

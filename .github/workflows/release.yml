@@ -40,29 +40,7 @@ jobs:
       env:
         SOURCE_SHA: ${{ github.sha }}
         RELEASE_TAG: ${{ inputs.version || github.ref_name }}
-      run: |
-        python - <<'PY'
-        import json, os, re, subprocess
-        from pathlib import Path
-        assert Path('.git').exists(), 'Missing Git checkout'
-        source = os.environ['SOURCE_SHA']
-        assert re.fullmatch('[0-9a-f]{40}', source), 'Full source SHA required'
-        assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == source, 'Wrong checkout'
-        tag = os.environ['RELEASE_TAG']
-        assert re.fullmatch(r'v[0-9]+(?:\.[0-9]+){2,3}', tag), 'Explicit numeric release tag required'
-        target = subprocess.check_output(['git', 'rev-parse', '--verify', 'refs/tags/' + tag + '^{commit}'], text=True).strip()
-        assert target == source, 'Run from the selected existing tag'
-        expected = dict(schema_version=1, repository=os.environ['GITHUB_REPOSITORY'],
-            repository_id=int(os.environ['GITHUB_REPOSITORY_ID']), source_sha=source, trigger_head_sha=source,
-            run_id=int(os.environ['GITHUB_RUN_ID']), run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),
-            source_mode='head', workflow_path='.github/workflows/release.yml',
-            workflow_ref=os.environ['GITHUB_WORKFLOW_REF'], workflow_sha=os.environ['GITHUB_WORKFLOW_SHA'],
-            called_workflow_path='.github/workflows/validate-engine.yml', called_workflow_sha=os.environ['GITHUB_WORKFLOW_SHA'])
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-            output.write('tag=' + tag + '\n')
-            output.write('source_sha=' + source + '\n')
-            output.write('expected_json=' + json.dumps(expected, separators=(',', ':')) + '\n')
-        PY
+      run: python -I -B .github/scripts/prepare-source.py release.yml
     - name: Freeze the source policy before producer fanout
       id: policy
       env:

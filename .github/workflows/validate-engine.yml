@@ -162,26 +162,34 @@ env:
   PROFILE_SHA256: ${{ inputs.profile_sha256 }}
   ENGINE_VERSION: ${{ inputs.engine_version }}
 jobs:
+  # PRs run the three Debug profiles and android-static. Full runs also
+  # lock execution evidence and build release, Web and mobile artifacts.
   build-windows-debug:
     name: Windows · MSVC · Debug
     runs-on: windows-2022
     env:
+      WINDOWS_CONFIG: Debug
       EXPECTED_RUNNER_ARCH: X64
+      DEBUG_PROFILE: windows-debug
     steps:
-    - uses: actions/checkout@v4
+    - &checkout-source
+      uses: actions/checkout@v4
       with:
         submodules: recursive
         fetch-depth: 0
         ref: ${{ inputs.source_sha }}
         persist-credentials: false
-    - uses: actions/setup-python@v5
+    - &python
+      uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
+    - &source-guard
+      name: Verify explicit source, profile and caller identity
       id: source_guard
       shell: bash
       run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
+    - &work-paths
+      name: Choose fresh canonical evidence paths outside the checkout
       shell: python
       run: |
         import os
@@ -191,13 +199,20 @@ jobs:
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
             for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
                 out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - uses: actions/setup-node@v4
+    - &node-desktop
+      uses: actions/setup-node@v4
       with:
         node-version: 22.23.2
-    - name: Install workflow test parser
+        cache: npm
+        cache-dependency-path: |
+          editor/package-lock.json
+          web/package-lock.json
+    - &yaml-parser
+      name: Install workflow test parser
       shell: bash
       run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
-    - name: Install SDL3 (vcpkg)
+    - &windows-sdl
+      name: Install SDL3 (vcpkg)
       shell: pwsh
       run: |
         # vcpkg's recent bootstrap requires cmake >= 4.3.3, which the
@@ -205,28 +220,43 @@ jobs:
         python -m pip install --quiet --upgrade cmake
         $env:Path = "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;" + $env:Path
         vcpkg install sdl3 --triplet x64-windows
-    - name: Configure
+    - &windows-cmake
+      name: Configure
       shell: pwsh
       run: |
         cmake -B build -S . -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_APPLOCAL_DEPS=OFF -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON
-    - name: Copy SDL3 DLL
+    - &windows-runtime
+      name: Stage SDL3 for the engine and tests
       shell: pwsh
       run: |
-        New-Item -ItemType Directory -Force -Path "build/Debug" | Out-Null
-        $sdlBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows/bin/SDL3.dll"
-        if (Test-Path $sdlBin) { Copy-Item $sdlBin "build/Debug/" }
-    - name: Copy SDL3 DLL for tests
-      shell: pwsh
+        $dll = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows/bin/SDL3.dll"
+        foreach ($dir in "build/$env:WINDOWS_CONFIG", "build/tests/$env:WINDOWS_CONFIG") {
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item -LiteralPath $dll -Destination $dir -ErrorAction Stop
+        }
+    - &pr-debug
+      name: Run full Debug profile for this PR
+      id: development
+      shell: bash
+      if: github.event_name == 'pull_request'
       run: |
-        New-Item -ItemType Directory -Force -Path "build/tests/Debug" | Out-Null
-        $sdlBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows/bin/SDL3.dll"
-        if (Test-Path $sdlBin) { Copy-Item $sdlBin "build/tests/Debug/" }
+        set -euo pipefail
+        cmd=(python scripts/run_validation.py --profile-name "$DEBUG_PROFILE"
+             --configuration Debug --build-dir build --run-dir "$EXECUTION_WORK/raw")
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          xvfb-run -a -s "-screen 0 1280x720x24" "${cmd[@]}"
+        else
+          "${cmd[@]}"
+        fi
+        python scripts/ci_execution_lane.py check-debug --profile-name "$DEBUG_PROFILE" \
+          --receipt "$EXECUTION_WORK/raw/run.json"
     - name: Execute and strictly verify windows-debug once
       id: execution
       shell: pwsh
       run: |
         python scripts/ci_execution_lane.py run --profile-name windows-debug --configuration Debug --source-sha $env:SOURCE_SHA --profile-sha256 $env:PROFILE_SHA256 --build "$pwd/build" --work $env:EXECUTION_WORK --github-output $env:GITHUB_OUTPUT
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: &full-run github.event_name != 'pull_request'
     - name: Recheck exact execution evidence before upload
       shell: pwsh
       env:
@@ -235,6 +265,7 @@ jobs:
       run: |
         python scripts/ci_execution_lane.py verify --receipt $env:LANE_RECEIPT --sha256 $env:LANE_SHA256
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: *full-run
     - name: Upload accepted windows-debug execution evidence
       id: execution_upload
       uses: actions/upload-artifact@v4
@@ -242,10 +273,12 @@ jobs:
         name: u23-windows-debug-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.execution.outputs.transport_file }}
         if-no-files-found: error
-    - name: Static contract check (.ks scenes)
+      if: *full-run
+    - &windows-scenes
+      name: Static contract check (.ks scenes)
       shell: pwsh
       run: |
-        $lua = (Resolve-Path "build/lua/Debug/lua.exe").Path
+        $lua = (Resolve-Path "build/lua/$env:WINDOWS_CONFIG/lua.exe").Path
         & $lua scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Expo validation driver unit tests
@@ -253,7 +286,8 @@ jobs:
       run: |
         python -X utf8 scripts/eas/test_run_apple_validation.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Test coverage check (no orphan tests)
+    - &test-registration
+      name: Test coverage check (no orphan tests)
       shell: pwsh
       run: |
         # Regression guard (round 14): every test_*.lua / test_*.cpp must be
@@ -261,12 +295,13 @@ jobs:
         # silent green. Fails the job listing any orphan.
         python tests/scripts/check_test_coverage.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Generated docs freshness
+    - &windows-docs
+      name: Generated docs freshness
       shell: pwsh
       run: |
         python scripts/api_stats.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $lua = (Resolve-Path "build/lua/Debug/lua.exe").Path
+        $lua = (Resolve-Path "build/lua/$env:WINDOWS_CONFIG/lua.exe").Path
         python -c "import subprocess, sys; out = subprocess.check_output([sys.argv[1], 'scripts/schema_doc.lua'], encoding='utf-8'); open('docs/api/command-contracts.md', 'w', encoding='utf-8', newline='\n').write(out)" $lua
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         git diff --exit-code docs/api/api-stats.md docs/api/command-contracts.md
@@ -275,45 +310,39 @@ jobs:
           exit 1
         }
 
-    - name: Golden project static and headless contract
+    - &windows-golden
+      name: Golden project static and headless contract
       shell: pwsh
       run: |
-        $lua = (Resolve-Path "build/lua/Debug/lua.exe").Path
+        $lua = (Resolve-Path "build/lua/$env:WINDOWS_CONFIG/lua.exe").Path
         & $lua scripts/ks_check.lua tests/projects/golden_vn/story.ks
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $env:SAMPLE_STORY = "tests/projects/golden_vn/story.ks"
         & $lua tests/scripts/sample_game_headless.lua
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Web scripts index freshness
-      shell: pwsh
-      run: |
-        # Round 79 guard: deleting scripts/*.lua without regenerating
-        # web/scripts-index.json breaks the web suite (ENOENT). Regenerate to
-        # a temp file and diff against the committed artifact -- fails red
-        # when stale/missing. Lightweight: node only, no wasmoon install.
+    - &web-index
+      name: Web scripts index freshness
+      shell: bash
+      run: |-
         node web/gen-index.mjs --check
+    - &editor-tests
+      name: Editor unit tests (vitest)
+      shell: pwsh
+      run: |
+        Set-Location editor
+        npm ci --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Editor unit tests (vitest)
+        npm test
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - &web-tests
+      name: Web Player unit & integration tests (vitest)
       shell: pwsh
       run: |
-        # Editor front-end pure-logic tests (round 16): parseSceneElements
-        # and future editor pure functions. node_modules is NOT checked in
-        # (gitignored); npm ci installs from the lockfile deterministically.
-        Push-Location editor
+        Set-Location web
         npm ci --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         npm test
-        $code = $LASTEXITCODE
-        Pop-Location
-        if ($code -ne 0) { exit $code }
-    - name: Web Player unit & integration tests (vitest)
-      shell: pwsh
-      run: |
-        Push-Location web
-        npm ci --no-audit --no-fund
-        npm test
-        $code = $LASTEXITCODE
-        Pop-Location
-        if ($code -ne 0) { exit $code }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Smoke Test
       shell: pwsh
       run: |
@@ -337,8 +366,9 @@ jobs:
         $env:U21_TXN_EVIDENCE = "$pwd/artifacts/validation/asset-dependencies-ci"
         python tests/scripts/test_package_asset_dependencies.py
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: *full-run
     - name: Preserve Windows authoring evidence
-      if: always()
+      if: always() && github.event_name != 'pull_request'
       uses: actions/upload-artifact@v4
       with:
         name: windows-authoring-evidence
@@ -356,14 +386,14 @@ jobs:
           build/Debug/artifacts/validation/http-smoke-*/
         if-no-files-found: ignore
     - name: Preserve first windows-debug execution attempt
-      if: always() && env.EXECUTION_WORK != ''
+      if: (failure() || (always() && github.event_name != 'pull_request')) && env.EXECUTION_WORK != ''
       uses: actions/upload-artifact@v4
       with:
         name: u23-windows-debug-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ env.EXECUTION_WORK }}/
         if-no-files-found: warn
     timeout-minutes: 90
-    outputs:
+    outputs: &debug-outputs
       execution_artifact_id: ${{ steps.execution_upload.outputs.artifact-id }}
       execution_artifact_digest: ${{ steps.execution_upload.outputs.artifact-digest }}
       execution_manifest_sha256: ${{ steps.execution.outputs.manifest_sha256 }}
@@ -374,55 +404,38 @@ jobs:
     runs-on: macos-15
     env:
       EXPECTED_RUNNER_ARCH: ARM64
+      DEBUG_PROFILE: macos-debug
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - name: Install workflow test parser
-      shell: bash
-      run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
+    - *yaml-parser
     - uses: actions/setup-node@v4
       with:
         node-version: 22.23.2
     - name: Install Dependencies
-      run: |
+      run: |-
         brew install cmake sdl3 freetype zstd openssl@3 pkg-config lua ninja
-        python3 -m pip install --quiet pyyaml --break-system-packages 2>/dev/null || true
     - name: Configure
       run: |
         cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug -DCAESURA_ENABLE_FFMPEG=OFF -DBX_CONFIG_DEBUG=1 -DCMAKE_PREFIX_PATH="$(brew --prefix openssl@3)" -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON
+    - *pr-debug
     - name: Execute and strictly verify macos-debug once
       id: execution
       shell: bash
       run: |
         python scripts/ci_execution_lane.py run --profile-name macos-debug --configuration Debug --source-sha "$SOURCE_SHA" --profile-sha256 "$PROFILE_SHA256" --build "$PWD/build" --work "$EXECUTION_WORK" --github-output "$GITHUB_OUTPUT"
-    - name: Recheck exact execution evidence before upload
+      if: *full-run
+    - &recheck-debug-bash
+      name: Recheck exact execution evidence before upload
       shell: bash
       env:
         LANE_RECEIPT: ${{ steps.execution.outputs.lane_receipt }}
         LANE_SHA256: ${{ steps.execution.outputs.lane_sha256 }}
       run: |
         python scripts/ci_execution_lane.py verify --receipt "$LANE_RECEIPT" --sha256 "$LANE_SHA256"
+      if: *full-run
     - name: Upload accepted macos-debug execution evidence
       id: execution_upload
       uses: actions/upload-artifact@v4
@@ -430,19 +443,15 @@ jobs:
         name: u23-macos-debug-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.execution.outputs.transport_file }}
         if-no-files-found: error
+      if: *full-run
     - name: Expo validation driver unit tests
       run: python3 scripts/eas/test_run_apple_validation.py
-    - name: Golden project static and headless contract
+    - &unix-golden
+      name: Golden project static and headless contract
       run: |
         "$PWD/build/lua/lua" scripts/ks_check.lua tests/projects/golden_vn/story.ks
         SAMPLE_STORY="tests/projects/golden_vn/story.ks" "$PWD/build/lua/lua" tests/scripts/sample_game_headless.lua
-    - name: Web scripts index freshness
-      run: |
-        # Round 79 guard: deleting scripts/*.lua without regenerating
-        # web/scripts-index.json breaks the web suite (ENOENT). Regenerate to
-        # a temp file and diff against the committed artifact -- fails red
-        # when stale/missing. Lightweight: node only, no wasmoon install.
-        node web/gen-index.mjs --check
+    - *web-index
     - name: Preserve macOS RPC failure evidence
       if: failure()
       uses: actions/upload-artifact@v4
@@ -456,38 +465,24 @@ jobs:
           build/artifacts/validation/http-smoke-*/
         if-no-files-found: ignore
     - name: Preserve first macos-debug execution attempt
-      if: always() && env.EXECUTION_WORK != ''
+      if: (failure() || (always() && github.event_name != 'pull_request')) && env.EXECUTION_WORK != ''
       uses: actions/upload-artifact@v4
       with:
         name: u23-macos-debug-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ env.EXECUTION_WORK }}/
         if-no-files-found: warn
     timeout-minutes: 90
-    outputs:
-      execution_artifact_id: ${{ steps.execution_upload.outputs.artifact-id }}
-      execution_artifact_digest: ${{ steps.execution_upload.outputs.artifact-digest }}
-      execution_manifest_sha256: ${{ steps.execution.outputs.manifest_sha256 }}
-      execution_receipt_sha256: ${{ steps.execution.outputs.receipt_sha256 }}
-      execution_run_uuid: ${{ steps.execution.outputs.run_uuid }}
+    outputs: *debug-outputs
   build-linux:
     name: Linux · GCC · Debug
     runs-on: ubuntu-24.04
     env:
       EXPECTED_RUNNER_ARCH: X64
+      DEBUG_PROFILE: linux-debug
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
+    - *checkout-source
+    - *python
+    - *source-guard
     - name: Choose fresh canonical evidence paths outside the checkout
       shell: python
       run: |
@@ -498,34 +493,36 @@ jobs:
         with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
             for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package"), ("CROSSFS_WORK", "u29-web-runtime-crossfs")):
                 out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - name: Install workflow test parser
-      shell: bash
-      run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
-    - uses: actions/setup-node@v4
+    - *yaml-parser
+    - &node-web
+      uses: actions/setup-node@v4
       with:
         node-version: 22.23.2
+        cache: npm
+        cache-dependency-path: web/package-lock.json
     - name: Complete Web runtime suite across real filesystems
       id: crossfs
       shell: bash
       run: python scripts/ci_web_runtime_crossfs.py --work "$CROSSFS_WORK" --source-sha "$SOURCE_SHA"
+      if: *full-run
     - name: Preserve cross-filesystem Web runtime evidence
-      if: always() && steps.crossfs.outcome != 'skipped' && env.CROSSFS_WORK != ''
+      if: always() && github.event_name != 'pull_request' && steps.crossfs.outcome != 'skipped' && env.CROSSFS_WORK != ''
       uses: actions/upload-artifact@v4
       with:
         name: u29-web-runtime-crossfs-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ env.CROSSFS_WORK }}/
         if-no-files-found: error
-    - name: Install Dependencies
+    - &linux-dependencies
+      name: Install Dependencies
       run: |
         sudo apt-get update
         sudo apt-get install -y cmake build-essential lua5.4 libfreetype-dev libzstd-dev libssl-dev libx11-dev libxrandr-dev libxext-dev libxfixes-dev libxi-dev libxcursor-dev libxinerama-dev libpulse-dev libasound2-dev libwayland-dev libdrm-dev libgbm-dev libibus-1.0-dev libudev-dev pkg-config wget python3-yaml xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri
-    - name: Configure ALSA null device (headless audio)
+    - &linux-audio
+      name: Configure ALSA null device (headless audio)
       run: |
-        # SoLoud ALSA backend (enabled on Linux) needs a default PCM; CI
-        # runners have no sound card. A null device lets init succeed and
-        # keeps the audio path exercised instead of SIGABRT on snd_pcm.
         printf "pcm.!default { type null }\nctl.!default { type null }\n" | sudo tee /etc/asound.conf
-    - name: Build SDL3 from source
+    - &linux-sdl
+      name: Build SDL3 from source
       run: |
         wget -q https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
         tar xzf SDL3-3.2.0.tar.gz
@@ -539,18 +536,14 @@ jobs:
         rm -rf SDL3-3.2.0 SDL3-3.2.0.tar.gz
     - name: Configure
       run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug -DCAESURA_ENABLE_FFMPEG=OFF -DBX_CONFIG_DEBUG=1 -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON
+    - *pr-debug
     - name: Execute and strictly verify linux-debug once
       id: execution
       shell: bash
       run: |
         xvfb-run -a -s "-screen 0 1280x720x24" python scripts/ci_execution_lane.py run --profile-name linux-debug --configuration Debug --source-sha "$SOURCE_SHA" --profile-sha256 "$PROFILE_SHA256" --build "$PWD/build" --work "$EXECUTION_WORK" --github-output "$GITHUB_OUTPUT"
-    - name: Recheck exact execution evidence before upload
-      shell: bash
-      env:
-        LANE_RECEIPT: ${{ steps.execution.outputs.lane_receipt }}
-        LANE_SHA256: ${{ steps.execution.outputs.lane_sha256 }}
-      run: |
-        python scripts/ci_execution_lane.py verify --receipt "$LANE_RECEIPT" --sha256 "$LANE_SHA256"
+      if: *full-run
+    - *recheck-debug-bash
     - name: Upload accepted linux-debug execution evidence
       id: execution_upload
       uses: actions/upload-artifact@v4
@@ -558,31 +551,19 @@ jobs:
         name: u23-linux-debug-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.execution.outputs.transport_file }}
         if-no-files-found: error
+      if: *full-run
     - name: Bundled layout boot smoke (xvfb; A3/R6 contract)
       run: |
-        sudo apt-get install -y xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri
         xvfb-run -a -s "-screen 0 1280x720x24" bash scripts/verify_bundle_boot.sh build/CaesuraAmeKAG first_vn
         xvfb-run -a -s "-screen 0 1280x720x24" bash scripts/verify_bundle_boot.sh build/CaesuraAmeKAG demo
-    - name: Golden project static and headless contract
+    - *unix-golden
+    - *web-index
+    - name: Build the Web player for integration tests
       run: |
-        "$PWD/build/lua/lua" scripts/ks_check.lua tests/projects/golden_vn/story.ks
-        SAMPLE_STORY="tests/projects/golden_vn/story.ks" "$PWD/build/lua/lua" tests/scripts/sample_game_headless.lua
-    - name: Web scripts index freshness
-      run: |
-        # Round 79 guard: deleting scripts/*.lua without regenerating
-        # web/scripts-index.json breaks the web suite (ENOENT). Regenerate to
-        # a temp file and diff against the committed artifact -- fails red
-        # when stale/missing. Lightweight: node only, no wasmoon install.
-        node web/gen-index.mjs --check
-    - name: Web package hard gate (t144 design A)
-      run: |
-        # Bare checkout: cache/, web/dist/ and dist/ are all gitignored. Bake the
-        # demo bundle first (web/vite.config.js closeBundle copies cache/story
-        # unconditionally and ENOENTs without it), build the player, package
-        # first_vn against it and assert the packaged tree. web/dist now exists,
-        # so resources.test.js's dist cases run for real in the vitest step.
         lua5.4 scripts/ks_bake.lua --dir demo --web cache/story
         (cd web && npm ci --no-audit --no-fund && npm run build)
+    - name: Web package hard gate (t144 design A)
+      run: |
         bash scripts/package_game.sh --no-web-build tests/projects/first_vn
         bash scripts/verify_web_package.sh dist/first_vn
         python3 tests/scripts/test_package_game_node_cli.py
@@ -592,8 +573,9 @@ jobs:
         CAESURA_ENGINE="$PWD/build/CaesuraAmeKAG" CAESURA_LUA="$PWD/build/lua/lua" \
           U21_TXN_EVIDENCE="$PWD/artifacts/validation/asset-dependencies-ci" \
           python3 tests/scripts/test_package_asset_dependencies.py
+      if: *full-run
     - name: Preserve Linux authoring evidence
-      if: always()
+      if: always() && github.event_name != 'pull_request'
       uses: actions/upload-artifact@v4
       with:
         name: linux-authoring-evidence
@@ -604,7 +586,7 @@ jobs:
     - name: Web Audio real PCM and lifecycle checks
       run: node scripts/web_audio_smoke.mjs --out artifacts/validation/web-audio-ci --browser chrome
     - name: Upload Web Audio evidence
-      if: always()
+      if: failure() || (always() && github.event_name != 'pull_request')
       uses: actions/upload-artifact@v4
       with:
         name: linux-web-audio-evidence
@@ -620,7 +602,7 @@ jobs:
         xvfb-run -a -s "-screen 0 1280x720x24" python3 tests/scripts/test_replay_cli.py \
           --engine build/CaesuraAmeKAG --backend opengl --output artifacts/validation/replay-cli-ci
     - name: Preserve replay export evidence
-      if: always()
+      if: failure() || (always() && github.event_name != 'pull_request')
       uses: actions/upload-artifact@v4
       with:
         name: linux-replay-export-evidence
@@ -667,78 +649,33 @@ jobs:
     - name: Android Subsystem Regression Gate
       run: python3 scripts/verify_android_regression.py
     - name: Preserve first linux-debug execution attempt
-      if: always() && env.EXECUTION_WORK != ''
+      if: (failure() || (always() && github.event_name != 'pull_request')) && env.EXECUTION_WORK != ''
       uses: actions/upload-artifact@v4
       with:
         name: u23-linux-debug-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ env.EXECUTION_WORK }}/
         if-no-files-found: warn
     timeout-minutes: 90
-    outputs:
-      execution_artifact_id: ${{ steps.execution_upload.outputs.artifact-id }}
-      execution_artifact_digest: ${{ steps.execution_upload.outputs.artifact-digest }}
-      execution_manifest_sha256: ${{ steps.execution.outputs.manifest_sha256 }}
-      execution_receipt_sha256: ${{ steps.execution.outputs.receipt_sha256 }}
-      execution_run_uuid: ${{ steps.execution.outputs.run_uuid }}
+    outputs: *debug-outputs
+
+  # Full validation and final packages. Preserve the job names in release_input_policy.json.
   release:
     name: Windows · MSVC · Release and Package
+    if: *full-run
     runs-on: windows-2022
     env:
+      WINDOWS_CONFIG: Release
       EXPECTED_RUNNER_ARCH: X64
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 22.23.2
-    - name: Install workflow test parser
-      shell: bash
-      run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
-    - name: Install SDL3 (vcpkg)
-      shell: pwsh
-      run: |
-        # vcpkg's recent bootstrap requires cmake >= 4.3.3, which the
-        # hosted runner may lag; install a current cmake via pip first.
-        python -m pip install --quiet --upgrade cmake
-        $env:Path = "$env:LOCALAPPDATA\Programs\Python\Python312\Scripts;" + $env:Path
-        vcpkg install sdl3 --triplet x64-windows
-    - name: Configure
-      shell: pwsh
-      run: |
-        cmake -B build -S . -G "Visual Studio 17 2022" -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_APPLOCAL_DEPS=OFF -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON
-    - name: Copy SDL3 DLL
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force -Path "build/Release" | Out-Null
-        $sdlBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows/bin/SDL3.dll"
-        if (Test-Path $sdlBin) { Copy-Item $sdlBin "build/Release/" }
-    - name: Copy SDL3 DLL for tests
-      shell: pwsh
-      run: |
-        New-Item -ItemType Directory -Force -Path "build/tests/Release" | Out-Null
-        $sdlBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/x64-windows/bin/SDL3.dll"
-        if (Test-Path $sdlBin) { Copy-Item $sdlBin "build/tests/Release/" }
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
+    - *node-desktop
+    - *yaml-parser
+    - *windows-sdl
+    - *windows-cmake
+    - *windows-runtime
     - name: Execute and strictly verify windows-release once
       id: execution
       shell: pwsh
@@ -760,79 +697,19 @@ jobs:
         name: u23-windows-release-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.execution.outputs.transport_file }}
         if-no-files-found: error
-    - name: Static contract check (.ks scenes)
-      shell: pwsh
-      run: |
-        $lua = (Resolve-Path "build/lua/Release/lua.exe").Path
-        & $lua scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Test coverage check (no orphan tests)
-      shell: pwsh
-      run: |
-        # Regression guard (round 14): every test_*.lua / test_*.cpp must be
-        # registered in its runner / CMakeLists — an unregistered test is a
-        # silent green. Fails the job listing any orphan.
-        python tests/scripts/check_test_coverage.py
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Generated docs freshness
-      shell: pwsh
-      run: |
-        python scripts/api_stats.py
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $lua = (Resolve-Path "build/lua/Release/lua.exe").Path
-        python -c "import subprocess, sys; out = subprocess.check_output([sys.argv[1], 'scripts/schema_doc.lua'], encoding='utf-8'); open('docs/api/command-contracts.md', 'w', encoding='utf-8', newline='\n').write(out)" $lua
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        git diff --exit-code docs/api/api-stats.md docs/api/command-contracts.md
-        if ($LASTEXITCODE -ne 0) {
-          Write-Host "Generated docs are stale - run the generators locally and commit"
-          exit 1
-        }
-
-    - name: Golden project static and headless contract
-      shell: pwsh
-      run: |
-        $lua = (Resolve-Path "build/lua/Release/lua.exe").Path
-        & $lua scripts/ks_check.lua tests/projects/golden_vn/story.ks
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        $env:SAMPLE_STORY = "tests/projects/golden_vn/story.ks"
-        & $lua tests/scripts/sample_game_headless.lua
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Web scripts index freshness
-      shell: pwsh
-      run: |
-        # Round 79 guard: deleting scripts/*.lua without regenerating
-        # web/scripts-index.json breaks the web suite (ENOENT). Regenerate to
-        # a temp file and diff against the committed artifact -- fails red
-        # when stale/missing. Lightweight: node only, no wasmoon install.
-        node web/gen-index.mjs --check
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    - name: Editor unit tests (vitest)
-      shell: pwsh
-      run: |
-        # Editor front-end pure-logic tests (round 16): parseSceneElements
-        # and future editor pure functions. node_modules is NOT checked in
-        # (gitignored); npm ci installs from the lockfile deterministically.
-        Push-Location editor
-        npm ci --no-audit --no-fund
-        npm test
-        $code = $LASTEXITCODE
-        Pop-Location
-        if ($code -ne 0) { exit $code }
-    - name: Web Player unit & integration tests (vitest)
-      shell: pwsh
-      run: |
-        Push-Location web
-        npm ci --no-audit --no-fund
-        npm test
-        $code = $LASTEXITCODE
-        Pop-Location
-        if ($code -ne 0) { exit $code }
+    - *windows-scenes
+    - *test-registration
+    - *windows-docs
+    - *windows-golden
+    - *web-index
+    - *editor-tests
+    - *web-tests
     - name: Build editor IDE (editor/dist ships in the package)
       shell: pwsh
       run: |
-        cd editor
-        npm ci --no-audit --no-fund
+        Set-Location editor
         npm run build
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Exercise Studio services with the installed Windows engine
       shell: pwsh
       run: |
@@ -892,7 +769,7 @@ jobs:
         if-no-files-found: warn
     needs: build-windows-debug
     timeout-minutes: 90
-    outputs:
+    outputs: &release-outputs
       execution_artifact_id: ${{ steps.execution_upload.outputs.artifact-id }}
       execution_artifact_digest: ${{ steps.execution_upload.outputs.artifact-digest }}
       execution_manifest_sha256: ${{ steps.execution.outputs.manifest_sha256 }}
@@ -903,69 +780,28 @@ jobs:
       manifest_sha256: ${{ steps.package.outputs.manifest_sha256 }}
   release-linux:
     name: Linux · GCC · Release and Package
+    if: *full-run
     runs-on: ubuntu-24.04
     env:
       EXPECTED_RUNNER_ARCH: X64
     timeout-minutes: 90
     needs: build-linux
-    outputs:
-      manifest_sha256: ${{ steps.package.outputs.manifest_sha256 }}
-      execution_artifact_id: ${{ steps.execution_upload.outputs.artifact-id }}
-      execution_artifact_digest: ${{ steps.execution_upload.outputs.artifact-digest }}
-      execution_manifest_sha256: ${{ steps.execution.outputs.manifest_sha256 }}
-      execution_receipt_sha256: ${{ steps.execution.outputs.receipt_sha256 }}
-      execution_run_uuid: ${{ steps.execution.outputs.run_uuid }}
-      package_artifact_id: ${{ steps.package_upload.outputs.artifact-id }}
-      package_artifact_digest: ${{ steps.package_upload.outputs.artifact-digest }}
+    outputs: *release-outputs
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - name: Install workflow test parser
-      shell: bash
-      run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
-    - uses: actions/setup-node@v4
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
+    - *yaml-parser
+    - &node-editor
+      uses: actions/setup-node@v4
       with:
         node-version: 22.23.2
-    - name: Install Dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y cmake build-essential lua5.4 libfreetype-dev libzstd-dev libssl-dev libx11-dev libxrandr-dev libxext-dev libxfixes-dev libxi-dev libxcursor-dev libxinerama-dev libpulse-dev libasound2-dev libwayland-dev libdrm-dev libgbm-dev libibus-1.0-dev libudev-dev pkg-config wget python3-yaml xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri
-    - name: Configure ALSA null device (headless audio)
-      run: |
-        printf "pcm.!default { type null }\nctl.!default { type null }\n" | sudo tee /etc/asound.conf
-    - name: Build SDL3 from source
-      run: |
-        wget -q https://github.com/libsdl-org/SDL/releases/download/release-3.2.0/SDL3-3.2.0.tar.gz
-        tar xzf SDL3-3.2.0.tar.gz
-        cd SDL3-3.2.0
-        cmake -B build -DCMAKE_BUILD_TYPE=Release -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/usr/local \
-          "-DCMAKE_C_FLAGS=-ffile-prefix-map=$PWD=SDL3"
-        cmake --build build --parallel $(nproc)
-        sudo cmake --install build
-        sudo ldconfig
-        cd ..
-        rm -rf SDL3-3.2.0 SDL3-3.2.0.tar.gz
+        cache: npm
+        cache-dependency-path: editor/package-lock.json
+    - *linux-dependencies
+    - *linux-audio
+    - *linux-sdl
     - name: Configure Release
       run: |
         cmake -B build -S . -DCMAKE_BUILD_TYPE=Release -DCAESURA_ENABLE_FFMPEG=OFF -DCAESURA_REQUIRE_TEST_PREREQUISITES=ON
@@ -974,7 +810,8 @@ jobs:
       shell: bash
       run: |
         xvfb-run -a -s "-screen 0 1280x720x24" python scripts/ci_execution_lane.py run --profile-name linux-release --configuration Release --source-sha "$SOURCE_SHA" --profile-sha256 "$PROFILE_SHA256" --build "$PWD/build" --work "$EXECUTION_WORK" --github-output "$GITHUB_OUTPUT"
-    - name: Recheck exact execution evidence before upload
+    - &recheck-release-bash
+      name: Recheck exact execution evidence before upload
       shell: bash
       env:
         LANE_RECEIPT: ${{ steps.execution.outputs.lane_receipt }}
@@ -988,7 +825,8 @@ jobs:
         name: u23-linux-release-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ steps.execution.outputs.transport_file }}
         if-no-files-found: error
-    - name: Build editor IDE (editor/dist ships in the package)
+    - &build-editor
+      name: Build editor IDE (editor/dist ships in the package)
       run: |
         cd editor
         npm ci --no-audit --no-fund
@@ -1022,7 +860,8 @@ jobs:
           --runtime "$RUNNER_TEMP/u22-appimage-tools/runtime" \
           --runtime-sha256 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d \
           --github-output "$GITHUB_OUTPUT"
-    - name: Recheck accepted bytes immediately before upload
+    - &verify-package
+      name: Recheck accepted bytes immediately before upload
       env:
         RECEIPT: ${{ steps.package.outputs.receipt }}
         RECEIPT_SHA256: ${{ steps.package.outputs.receipt_sha256 }}
@@ -1063,50 +902,20 @@ jobs:
         if-no-files-found: warn
   release-macos:
     name: macOS · Clang · Release and Package
+    if: *full-run
     runs-on: macos-15
     env:
       EXPECTED_RUNNER_ARCH: ARM64
     timeout-minutes: 90
     needs: build-macos
-    outputs:
-      manifest_sha256: ${{ steps.package.outputs.manifest_sha256 }}
-      execution_artifact_id: ${{ steps.execution_upload.outputs.artifact-id }}
-      execution_artifact_digest: ${{ steps.execution_upload.outputs.artifact-digest }}
-      execution_manifest_sha256: ${{ steps.execution.outputs.manifest_sha256 }}
-      execution_receipt_sha256: ${{ steps.execution.outputs.receipt_sha256 }}
-      execution_run_uuid: ${{ steps.execution.outputs.run_uuid }}
-      package_artifact_id: ${{ steps.package_upload.outputs.artifact-id }}
-      package_artifact_digest: ${{ steps.package_upload.outputs.artifact-digest }}
+    outputs: *release-outputs
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - name: Install workflow test parser
-      shell: bash
-      run: python -m pip install --disable-pip-version-check PyYAML==6.0.3
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 22.23.2
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
+    - *yaml-parser
+    - *node-editor
     - name: Install Dependencies
       run: brew install cmake freetype zstd openssl@3 pkg-config ninja
     - name: Build SDL3 from source
@@ -1130,13 +939,7 @@ jobs:
       shell: bash
       run: |
         python scripts/ci_execution_lane.py run --profile-name macos-release --configuration Release --source-sha "$SOURCE_SHA" --profile-sha256 "$PROFILE_SHA256" --build "$PWD/build" --work "$EXECUTION_WORK" --github-output "$GITHUB_OUTPUT"
-    - name: Recheck exact execution evidence before upload
-      shell: bash
-      env:
-        LANE_RECEIPT: ${{ steps.execution.outputs.lane_receipt }}
-        LANE_SHA256: ${{ steps.execution.outputs.lane_sha256 }}
-      run: |
-        python scripts/ci_execution_lane.py verify --receipt "$LANE_RECEIPT" --sha256 "$LANE_SHA256"
+    - *recheck-release-bash
     - name: Upload accepted macos-release execution evidence
       id: execution_upload
       uses: actions/upload-artifact@v4
@@ -1146,11 +949,7 @@ jobs:
         if-no-files-found: error
     - name: SDL3 link evidence (otool)
       run: otool -L build/CaesuraAmeKAG | grep -i sdl3 || true
-    - name: Build editor IDE (editor/dist ships in the package)
-      run: |
-        cd editor
-        npm ci --no-audit --no-fund
-        npm run build
+    - *build-editor
     - name: Exercise Studio services with the installed macOS engine
       run: |
         set -euo pipefail
@@ -1170,11 +969,7 @@ jobs:
         python3 -B scripts/macos_app_smoke.py \
           --app "$PACKAGE_WORK/validate-dmg/app-launch/Applications/试用 Caesura.app" \
           --attempt "$PACKAGE_WORK/launch-services"
-    - name: Recheck accepted bytes immediately before upload
-      env:
-        RECEIPT: ${{ steps.package.outputs.receipt }}
-        RECEIPT_SHA256: ${{ steps.package.outputs.receipt_sha256 }}
-      run: python3 scripts/ci_package_lane.py verify --receipt "$RECEIPT" --sha256 "$RECEIPT_SHA256"
+    - *verify-package
     - name: Upload only accepted final packages and their manifest
       uses: actions/upload-artifact@v4
       with:
@@ -1185,51 +980,8 @@ jobs:
     - name: Preserve Apple tool identity and version diagnostics
       if: always()
       continue-on-error: true
-      run: |
-        python3 -B - <<'PY'
-        import hashlib, json, os, sys
-        from datetime import datetime, timezone
-        from pathlib import Path
-        root = Path.cwd().resolve()
-        sys.path.insert(0, str(root / 'scripts'))
-        from package_runtime import run_runtime_command
-        output = root / 'build-macos-install-reports' / 'apple-tool-diagnostics'
-        output.mkdir(parents=True, exist_ok=False)
-        report = {'schema': 1, 'status': 'DIAGNOSTIC_ONLY', 'commands': [],
-                  'started_utc': datetime.now(timezone.utc).isoformat(),
-                  'scope': 'Raw version-option results and tool identities; unsupported options are retained, never package acceptance.'}
-        environment = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': str(Path.home()),
-                       'TMPDIR': os.environ.get('RUNNER_TEMP', '/tmp'), 'LANG': 'C', 'LC_ALL': 'C'}
-        def identity(path):
-            resolved = path.resolve(strict=True)
-            with resolved.open('rb') as stream:
-                sha = hashlib.file_digest(stream, 'sha256').hexdigest()
-            return {'path': str(resolved), 'sha256': sha, 'size': resolved.stat().st_size}
-        for name, option in (('install_name_tool', '-version'), ('codesign', '--version'), ('xcodebuild', '-version')):
-            executable = Path('/usr/bin') / name
-            item = {'argv': [str(executable), option], 'status': 'NOT_RUN'}
-            report['commands'].append(item)
-            control = output / (name + '.owned')
-            try:
-                item['image_before'] = identity(executable)
-                with (output / (name + '.stdout')).open('xb') as stdout, (output / (name + '.stderr')).open('xb') as stderr:
-                    item['runtime'] = run_runtime_command(item['argv'], root, environment, control, stdout, stderr, 20)
-                item['status'] = 'RESULT_RECORDED'
-            except Exception as error:
-                item['status'] = 'UNAVAILABLE_OR_FAILED'
-                item['error'] = f'{type(error).__name__}: {error}'
-                if (control / 'run.json').is_file():
-                    item['runtime'] = json.loads((control / 'run.json').read_text(encoding='utf-8'))
-            finally:
-                try:
-                    item['image_after'] = identity(executable)
-                except Exception as error:
-                    item['image_after_error'] = f'{type(error).__name__}: {error}'
-                (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-        report['finished_utc'] = datetime.now(timezone.utc).isoformat()
-        (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-        print(json.dumps({'status': 'DIAGNOSTIC_ONLY', 'report': str(output / 'report.json')}))
-        PY
+      run: |-
+        python3 -B .github/scripts/macos-tool-report.py
 
     - name: Stage macOS diagnostics without following the Applications link
       if: always() && env.PACKAGE_WORK != '' && steps.package.outcome != 'skipped'
@@ -1274,6 +1026,7 @@ jobs:
         if-no-files-found: warn
   release-web:
     name: Web · Final Package
+    if: *full-run
     runs-on: ubuntu-24.04
     env:
       EXPECTED_RUNNER_ARCH: X64
@@ -1286,34 +1039,11 @@ jobs:
       pages_artifact_id: ${{ steps.pages_upload.outputs.artifact-id }}
       pages_artifact_digest: ${{ steps.pages_upload.outputs.artifact-digest }}
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        ref: ${{ inputs.source_sha }}
-        fetch-depth: 0
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
-    - uses: actions/setup-node@v4
-      with:
-        node-version: 22.23.2
-        cache: npm
-        cache-dependency-path: web/package-lock.json
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
+    - *node-web
     - name: Install Web dependencies and Lua
       run: |
         sudo apt-get update
@@ -1325,126 +1055,8 @@ jobs:
       # Chrome 152 loses the navigator network override on renderer reload.
       # Keep the strict offline assertions and select a reproducible stable
       # browser with the persisted override, instead of the runner image copy.
-      run: |
-        chrome_root="$RUNNER_TEMP/u22-chrome-153.0.8010.52"
-        mkdir "$chrome_root"
-        curl --fail --location --max-time 180 \
-          https://storage.googleapis.com/chrome-for-testing-public/153.0.8010.52/linux64/chrome-linux64.zip \
-          --output "$chrome_root/chrome.zip"
-        printf '%s  %s\n' e66f66d4802a46d4a022667e668aa950e277cadbfbed4b3777915b47413a0ef9 "$chrome_root/chrome.zip" | sha256sum --check --strict
-        install_root=/usr/lib/caesura-u22-chrome-153.0.8010.52
-        export CHROME_BINARY="$install_root/chrome-linux64/chrome"
-        # Chrome 153 discovers the sibling chrome-sandbox before consulting
-        # environment overrides. Keep the OS sandbox enabled and install the
-        # pinned helper with its required root ownership and setuid mode.
-        python3 - <<'PY'
-        import json, os, pathlib, stat
-        target = pathlib.Path(os.environ['CHROME_BINARY']).parents[1]
-        evidence = {'status': 'FAIL', 'target': str(target), 'runner_uid': os.geteuid(),
-                    'installation_parents': [], 'sandbox_runtime': 'NOT_VERIFIED'}
-        try:
-            if os.geteuid() == 0:
-                raise ValueError('Browser validation must run as the unprivileged runner')
-            for parent in reversed(target.parents):
-                info = parent.lstat()
-                row = {'path': str(parent), 'uid': info.st_uid, 'gid': info.st_gid,
-                       'mode': oct(stat.S_IMODE(info.st_mode)),
-                       'runner_writable': os.access(parent, os.W_OK)}
-                evidence['installation_parents'].append(row)
-                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or
-                        info.st_mode & 0o022 or row['runner_writable']):
-                    raise ValueError(f'Unsafe browser installation parent: {row}')
-            if os.path.lexists(target):
-                raise ValueError(f'Browser installation target already exists: {target}')
-            evidence['status'] = 'PASS'
-        except (OSError, ValueError) as error:
-            evidence['error'] = str(error)
-            raise
-        finally:
-            output = pathlib.Path(os.environ['RUNNER_TEMP']) / 'u22-chrome-153.0.8010.52' / 'preflight.json'
-            output.write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
-            print(json.dumps(evidence))
-        PY
-        sudo -n mkdir --mode=0755 -- "$install_root"
-        # Verify an immutable-to-runner archive copy before privileged unzip.
-        sudo -n install --owner=root --group=root --mode=0644 -- "$chrome_root/chrome.zip" "$install_root/chrome.zip"
-        printf '%s  %s\n' e66f66d4802a46d4a022667e668aa950e277cadbfbed4b3777915b47413a0ef9 "$install_root/chrome.zip" | sha256sum --check --strict
-        sudo -n unzip -q "$install_root/chrome.zip" -d "$install_root"
-        printf '%s  %s\n' \
-          328fbee82d8e58b05a755b2343abfd192d92ca7066353cb357fad389bc7e3989 "$CHROME_BINARY" \
-          c100b678a8c171ad0733e51b6f18d98d936d38ab945681c41da00f2ee22e7571 "$install_root/chrome-linux64/chrome_sandbox" \
-          | sha256sum --check --strict
-        test ! -e "$install_root/chrome-linux64/chrome-sandbox"
-        test ! -L "$install_root/chrome-linux64/chrome-sandbox"
-        sudo -n install --owner=root --group=root --mode=4755 -- "$install_root/chrome-linux64/chrome_sandbox" "$install_root/chrome-linux64/chrome-sandbox"
-        sudo -n rm -- "$install_root/chrome.zip"
-        python3 - <<'PY'
-        import hashlib, json, os, pathlib, stat, subprocess, sys
-        binary = pathlib.Path(os.environ['CHROME_BINARY'])
-        helper = binary.with_name('chrome-sandbox')
-        install_root = binary.parents[1]
-        root = pathlib.Path(os.environ['RUNNER_TEMP']) / 'u22-chrome-153.0.8010.52'
-        code, stdout, stderr = None, b'', b''
-        evidence = {'status': 'FAIL', 'path': str(binary), 'sha256': None,
-                    'archive_sha256': 'e66f66d4802a46d4a022667e668aa950e277cadbfbed4b3777915b47413a0ef9',
-                    'sandbox_runtime': 'NOT_VERIFIED', 'installation_parents': []}
-        def identity(path, directory=False, expected_mode=None, expected_sha256=None):
-            info = path.lstat()
-            mode = stat.S_IMODE(info.st_mode)
-            if ((not stat.S_ISDIR(info.st_mode) if directory else not stat.S_ISREG(info.st_mode)) or
-                    info.st_uid != 0 or info.st_gid != 0 or mode & 0o022 or os.access(path, os.W_OK) or
-                    (not directory and info.st_nlink != 1) or
-                    (mode & 0o7000 and path != helper) or
-                    (expected_mode is not None and mode != expected_mode)):
-                raise ValueError(f'Unsafe installed browser identity: {path}')
-            result = {'path': str(path), 'uid': info.st_uid, 'gid': info.st_gid,
-                      'mode': oct(mode), 'links': info.st_nlink, 'runner_writable': False}
-            if expected_sha256 is not None:
-                result['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
-                if result['sha256'] != expected_sha256:
-                    raise ValueError(f'Installed browser digest differs: {path}')
-            return result
-        try:
-            if os.geteuid() == 0:
-                raise ValueError('Browser validation must run as the unprivileged runner')
-            for parent in [*reversed(install_root.parents), install_root, binary.parent]:
-                evidence['installation_parents'].append(identity(parent, directory=True))
-            entries = 0
-            def traversal_error(error):
-                raise error
-            for current, directories, files in os.walk(install_root, followlinks=False, onerror=traversal_error):
-                for name in directories:
-                    identity(pathlib.Path(current) / name, directory=True)
-                for name in files:
-                    identity(pathlib.Path(current) / name)
-                entries += len(directories) + len(files)
-            evidence['tree_entries_checked'] = entries
-            evidence['binary_identity'] = identity(binary, expected_mode=0o755,
-                expected_sha256='328fbee82d8e58b05a755b2343abfd192d92ca7066353cb357fad389bc7e3989')
-            evidence['sha256'] = evidence['binary_identity']['sha256']
-            evidence['helper'] = identity(helper, expected_mode=0o4755,
-                expected_sha256='c100b678a8c171ad0733e51b6f18d98d936d38ab945681c41da00f2ee22e7571')
-            if not os.access(binary, os.X_OK) or not os.access(helper, os.X_OK):
-                raise ValueError('Installed browser and sandbox helper must be executable by the runner')
-            result = subprocess.run([str(binary), '--version'], capture_output=True, timeout=20)
-            code, stdout, stderr = result.returncode, result.stdout, result.stderr
-        except subprocess.TimeoutExpired as error:
-            code, stdout, stderr = None, error.stdout or b'', error.stderr or b''
-            stderr += b'\nBrowser version command exceeded 20 seconds.\n'
-        except (OSError, ValueError) as error:
-            code, stdout, stderr = None, b'', str(error).encode('utf-8')
-        root.joinpath('version.stdout.log').write_bytes(stdout)
-        root.joinpath('version.stderr.log').write_bytes(stderr)
-        version = stdout.decode('utf-8', errors='replace').strip()
-        accepted = code == 0 and version.split()[-1:] == ['153.0.8010.52']
-        evidence.update(status='PASS' if accepted else 'FAIL', exit_code=code, version=version)
-        root.joinpath('selection.json').write_text(json.dumps(evidence, indent=2) + '\n', encoding='utf-8')
-        print(json.dumps(evidence))
-        sys.stderr.write(stderr.decode('utf-8', errors='replace'))
-        if not accepted:
-            raise SystemExit(1)
-        PY
-        echo "CHROME_BINARY=$CHROME_BINARY" >> "$GITHUB_ENV"
+      run: |-
+        bash .github/scripts/prepare-browser.sh
     - name: Build chosen game and validate final directory, ZIP and Pages tar
       id: package
       run: |
@@ -1458,11 +1070,7 @@ jobs:
         WEB_GAME: ${{ inputs.web_game }}
         WEB_ACTIONS: ${{ inputs.web_actions }}
         WEB_ACTIONS_SHA256: ${{ inputs.web_actions_sha256 }}
-    - name: Recheck accepted bytes immediately before upload
-      env:
-        RECEIPT: ${{ steps.package.outputs.receipt }}
-        RECEIPT_SHA256: ${{ steps.package.outputs.receipt_sha256 }}
-      run: python3 scripts/ci_package_lane.py verify --receipt "$RECEIPT" --sha256 "$RECEIPT_SHA256"
+    - *verify-package
     - name: Upload accepted Web and Pages proof bundle
       uses: actions/upload-artifact@v4
       with:
@@ -1501,32 +1109,14 @@ jobs:
         if-no-files-found: warn
   ios-compile:
     name: iOS CMake probe (gate)
+    if: *full-run
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
     - name: Select a supported iOS deployment target
       id: ios-target
       shell: bash
@@ -1625,75 +1215,43 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
     - name: Script syntax + friendly diagnostics
       shell: bash
       run: |
         bash -n scripts/build_android.sh
-        # GH ubuntu runners preinstall an Android NDK/SDK, so the script
-        # may reach past the NDK gate; BOTH diagnostics are legitimate:
-        # no NDK -> clean exit-1 message, NDK present -> SDL3_DIR error.
-        out=$(bash scripts/build_android.sh 2>&1 || true)
-        echo "$out" | grep -qE "Android NDK not found|SDL3_DIR not set or invalid" || {
+        bash -n scripts/build_android_release.sh
+        bash -n scripts/setup_android_local.sh
+        # Exercise SDK discovery on Linux even when a preinstalled NDK is
+        # exported. No SDL3 package is supplied to this static check.
+        if out=$(env -u LOCALAPPDATA -u ANDROID_NDK_HOME -u ANDROID_NDK -u SDL3_DIR bash scripts/build_android.sh 2>&1); then
+          echo "Expected a missing Android dependency"; exit 1
+        fi
+        grep -qE "Android NDK not found|SDL3_DIR not set or invalid" <<< "$out" || {
           echo "expected a proper diagnostic; got:"; echo "$out"; exit 1; }
     - name: .ks contract gate for the Android demo content
       shell: bash
       run: |
-        lua=external/lua/lua.exe
-        if [ -x "$lua" ]; then :; else lua=$(command -v lua || true); fi
-        if [ -n "$lua" ]; then "$lua" scripts/ks_check.lua tests/projects/first_vn/story.ks; fi
+        if ! command -v lua5.4 >/dev/null; then
+          sudo apt-get update
+          sudo apt-get install -y lua5.4
+        fi
+        lua5.4 scripts/ks_check.lua tests/projects/first_vn/story.ks
   android-compile:
     name: Android CMake probe (gate)
+    if: *full-run
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
-    - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-        fetch-depth: 0
-        ref: ${{ inputs.source_sha }}
-        persist-credentials: false
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Verify explicit source, profile and caller identity
-      id: source_guard
-      shell: bash
-      run: python scripts/ci_execution_lane.py guard
-    - name: Choose fresh canonical evidence paths outside the checkout
-      shell: python
-      run: |
-        import os
-        from pathlib import Path
-        base = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-        suffix = "-".join(os.environ[k] for k in ("GITHUB_JOB", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
-        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as out:
-            for key, name in (("EXECUTION_WORK", "u23-execution"), ("PACKAGE_WORK", "u23-package")):
-                out.write(key + "=" + str(base / (name + "-" + suffix)) + "\n")
+    - *checkout-source
+    - *python
+    - *source-guard
+    - *work-paths
     - uses: actions/setup-java@v4
       with:
         distribution: temurin

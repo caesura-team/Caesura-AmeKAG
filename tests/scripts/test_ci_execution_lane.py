@@ -264,22 +264,51 @@ class ExecutionLaneTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Source changed"):
             lane.verify_lane(receipt, sha(receipt))
 
-    def test_embedded_identity_and_work_path_commands_write_real_output_lines(self):
+    def test_debug_gate_parses_zero_exit_results_without_producing_release_inputs(self):
+        check = self.data["profiles"][self.name]["checks"][0]
+        check.update(parser="doctest", min_discovered=2)
+        for case, passed, skipped, accepted in (("missing", 1, 0, False), ("skip", 2, 1, False),
+                                                ("complete", 2, 0, True)):
+            with self.subTest(case=case):
+                (self.repo / "probe.py").write_text(
+                    f"print('[doctest] test cases: {passed} | {passed} passed | 0 failed | {skipped} skipped')\n")
+                self.commit_profile()
+                work = self.root / case
+                receipt = lane.run_profile(repo=self.repo, profile_file=self.profile, profile_name=self.name,
+                                           build_dir=self.repo / "build", configuration="Debug", run_dir=work / "raw")
+                self.assertEqual(receipt["checks"][0]["exit_code"], 0)
+                args = dict(profile_file=self.profile, profile_name=self.name, receipt=work / "raw/run.json",
+                            source_sha=self.head, profile_sha256=sha(self.profile))
+                if accepted:
+                    lane.check_debug_receipt(**args)
+                    for key in ("source_sha", "profile_sha256"):
+                        with self.assertRaises(ValueError):
+                            lane.check_debug_receipt(**{**args, key: "0" * len(args[key])})
+                else:
+                    with self.assertRaisesRegex(ValueError, "discovery|skipped"):
+                        lane.check_debug_receipt(**args)
+                self.assertEqual({p.name for p in work.iterdir()}, {"raw"})
+
+    def test_identity_and_work_path_commands_write_real_output_lines(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
         identity = next(s["run"] for s in workflow["jobs"]["prepare"]["steps"] if s.get("id") == "identity")
-        code = identity.split("\n", 1)[1].rsplit("\nPY", 1)[0]
+        self.assertEqual(identity, "python -I -B .github/scripts/prepare-source.py ci.yml")
+        script = ROOT / ".github/scripts/prepare-source.py"
         target = self.root / "github-output"
         env = dict(lane.os.environ, SOURCE_SHA=self.head, GITHUB_OUTPUT=str(target),
                    GITHUB_REPOSITORY="test/fixture", GITHUB_REPOSITORY_ID="123",
                    GITHUB_RUN_ID="456", GITHUB_RUN_ATTEMPT="1", GITHUB_WORKFLOW_SHA="b"*40,
                    GITHUB_WORKFLOW_REF="test/fixture/.github/workflows/ci.yml@refs/heads/main")
-        subprocess.run([sys.executable, "-c", code], cwd=self.repo, env=env, check=True)
+        env["GITHUB_EVENT_NAME"] = "push"
+        subprocess.run([sys.executable, "-I", "-B", str(script), "ci.yml"], cwd=self.repo, env=env, check=True)
         lines = target.read_text().splitlines()
         self.assertEqual(lines[0], "source_sha=" + self.head)
-        if len(lines) > 1:
-            expected = json.loads(lines[1].removeprefix("expected_json="))
-            self.assertEqual(expected["source_sha"], self.head)
-            self.assertEqual(expected["workflow_sha"], "b"*40)
+        self.assertEqual(len(lines), 2)
+        expected = json.loads(lines[1].removeprefix("expected_json="))
+        self.assertEqual(expected["source_sha"], self.head)
+        self.assertEqual(expected["workflow_sha"], "b"*40)
+        self.assertEqual(expected["workflow_path"], ".github/workflows/ci.yml")
+        self.assertEqual(expected["called_workflow_path"], ".github/workflows/validate-engine.yml")
         workflow = yaml.safe_load((ROOT / ".github/workflows/validate-engine.yml").read_text(encoding="utf-8"))
         work_code = next(s["run"] for s in workflow["jobs"]["release"]["steps"] if s.get("shell") == "python")
         env.update(RUNNER_TEMP=str(self.root), GITHUB_ENV=str(self.root / "github-env"),
@@ -288,6 +317,39 @@ class ExecutionLaneTests(unittest.TestCase):
         lines = (self.root / "github-env").read_text().splitlines()
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[0], "EXECUTION_WORK=" + str(self.root / "u23-execution-release-123-2"))
+
+    def test_caller_selection_rejects_wrong_checkout_tag_and_workflow(self):
+        script = ROOT / ".github/scripts/prepare-source.py"
+        target = self.root / "identity"
+        def call(workflow, *, tag="", event="workflow_dispatch", head=None, claimed=None):
+            env = dict(lane.os.environ, SOURCE_SHA=head or self.head, GITHUB_OUTPUT=str(target),
+                       GITHUB_EVENT_NAME=event, GITHUB_REPOSITORY="test/fixture", GITHUB_REPOSITORY_ID="123",
+                       GITHUB_RUN_ID="456", GITHUB_RUN_ATTEMPT="1", GITHUB_WORKFLOW_SHA="b"*40,
+                       GITHUB_WORKFLOW_REF=f"test/fixture/.github/workflows/{claimed or workflow}@refs/heads/main",
+                       RELEASE_TAG=tag)
+            return subprocess.run([sys.executable, "-I", "-B", str(script), workflow],
+                                  cwd=self.repo, env=env, capture_output=True)
+
+        subprocess.run(["git", "tag", "v1.0.0"], cwd=self.repo, check=True)
+        for args in (dict(head="f"*40), dict(tag="bad"), dict(tag="v1.0.1"), dict(claimed="ci.yml")):
+            with self.subTest(args=args):
+                result = call("release.yml", **{"tag": "v1.0.0", **args})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(target.exists())
+        self.assertEqual(call("release.yml", tag="v1.0.0").returncode, 0)
+        self.assertIn("tag=v1.0.0", target.read_text().splitlines())
+        target.unlink()
+        self.assertEqual(call("deploy-web.yml").returncode, 0)
+        self.assertIn('"workflow_path":".github/workflows/deploy-web.yml"', target.read_text())
+        target.unlink()
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        files = {"profile_sha256": "validation_profiles.json", "policy_sha256": "release_input_policy.json"}
+        for filename in files.values():
+            (self.repo / "scripts" / filename).write_bytes(b"{}\n")
+        self.assertEqual(call("ci.yml", event="pull_request").returncode, 0)
+        locked = dict(line.split("=", 1) for line in target.read_text().splitlines())
+        self.assertEqual(locked, {"source_sha": self.head, **{
+            key: sha(self.repo / "scripts" / filename) for key, filename in files.items()}})
 
     def test_context_guard_rejects_unrelated_source_and_workflow(self):
         env = {"GITHUB_ACTIONS":"true", "GITHUB_SHA":self.head, "GITHUB_REPOSITORY":"owner/repo",
@@ -326,6 +388,135 @@ class WorkflowContractTests(unittest.TestCase):
         cls.workflow = yaml.safe_load((ROOT / ".github/workflows/validate-engine.yml").read_text(encoding="utf-8-sig"))
         cls.jobs = cls.workflow["jobs"]
 
+    def test_pull_requests_only_use_development_producers(self):
+        full, pr = "github.event_name != 'pull_request'", "github.event_name == 'pull_request'"
+        debug = {"build-windows-debug": "windows-debug", "build-linux": "linux-debug", "build-macos": "macos-debug"}
+        self.assertEqual({k for k, job in self.jobs.items() if "if" not in job}, set(debug) | {"android-static"})
+        for k in self.jobs.keys() - debug.keys() - {"android-static"}:
+            self.assertEqual(self.jobs[k].get("if"), full, k)
+        commands = []
+        for k, profile in debug.items():
+            steps = self.jobs[k]["steps"]
+            self.assertEqual(self.jobs[k]["env"]["DEBUG_PROFILE"], profile)
+            direct = [s for s in steps if s.get("id") == "development"]
+            self.assertEqual(len(direct), 1)
+            self.assertEqual(direct[0]["if"], pr)
+            for part in ("scripts/run_validation.py", "--configuration Debug", "--profile-name",
+                         "ci_execution_lane.py check-debug", "$EXECUTION_WORK/raw/run.json"):
+                self.assertIn(part, direct[0]["run"])
+            self.assertNotIn("--diagnostic", direct[0]["run"])
+            self.assertFalse(any(s.get("continue-on-error") for s in steps))
+            for step in steps:
+                run = step.get("run", "")
+                condition = step.get("if", "")
+                if (step.get("id") in {"execution", "execution_upload", "crossfs"}
+                        or "ci_execution_lane.py verify" in run or "scripts/package_game.sh" in run
+                        or "test_package_web_unicode.py" in run):
+                    self.assertEqual(condition, full, step.get("name"))
+                if step.get("uses", "").startswith("actions/upload-artifact@"):
+                    self.assertTrue(full in condition or "failure()" in condition, step["name"])
+                if full not in condition:
+                    commands.append(run)
+        for module in ("editor", "web"):
+            self.assertTrue(any(module in c and "npm test" in c for c in commands))
+        self.assertTrue(any("ks_bake.lua" in c and "npm run build" in c for c in commands))
+
+    def test_required_pr_gate_fails_closed_without_release_downloads(self):
+        gate = yaml.safe_load((ROOT / ".github/workflows/verify-release-inputs.yml").read_bytes())
+        call = self.ci["jobs"]["aggregate"]
+        job = gate["jobs"]["verify"]
+        self.assertEqual(call["name"] + " / " + job["name"], "Verify release inputs / Verify exact release inputs")
+        self.assertEqual(set(call["needs"]), {"prepare", "validate"})
+        self.assertIn("always()", call["if"])
+        self.assertEqual(call["with"]["development_passed"],
+                         "${{ needs.prepare.result == 'success' && needs.validate.result == 'success' }}")
+        self.assertNotIn("if", job)
+        pr, *full = job["steps"]
+        self.assertEqual(pr["if"], "github.event_name == 'pull_request'")
+        self.assertEqual(pr["env"]["PASSED"], "${{ inputs.development_passed }}")
+        self.assertNotIn("GITHUB_TOKEN", pr.get("env", {}))
+        self.assertEqual(pr["shell"], "python")
+        with tempfile.TemporaryDirectory() as path:
+            summary = Path(path) / "summary.md"
+            for passed, head, success in (("true","a"*40,True),("false","a"*40,False),
+                                           ("","a"*40,False),("true","b"*40,False)):
+                with self.subTest(passed=passed, head=head):
+                    env = dict(lane.os.environ, PASSED=passed, SOURCE_SHA="a"*40,
+                               PR_HEAD=head, GITHUB_STEP_SUMMARY=str(summary))
+                    r = subprocess.run([sys.executable, "-c", pr["run"]], env=env, cwd=path, capture_output=True)
+                    self.assertEqual(r.returncode == 0, success, r.stderr)
+            self.assertIn("development", summary.read_text(encoding="utf8").lower())
+        self.assertTrue(any("ci_release_gate.py" in s.get("run","") for s in full))
+        self.assertTrue(all("github.event_name != 'pull_request'" in s["if"] for s in full))
+        self.assertIn("always()", full[-1]["if"])
+        self.assertIn("github.token", json.dumps(full))
+
+    def test_pr_concurrency_and_full_entry_points(self):
+        events = self.ci["on"]
+        self.assertEqual(set(events), {"pull_request", "push", "workflow_dispatch"})
+        self.assertEqual(set(events["push"]["branches"]), {"main", "master"})
+        self.assertEqual(set(events["pull_request"]["branches"]), {"main", "master"})
+        concurrency = self.ci["concurrency"]
+        self.assertIn("github.event.pull_request.number", concurrency["group"])
+        self.assertIn("github.run_id", concurrency["group"])
+        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+        for name in ("ci", "deploy-web", "release"):
+            caller = yaml.safe_load((ROOT / f".github/workflows/{name}.yml").read_bytes())
+            for key, filename in (("validate", "validate-engine"), ("aggregate", "verify-release-inputs")):
+                self.assertEqual(caller["jobs"][key]["uses"], f"./.github/workflows/{filename}.yml")
+            self.assertIn("workflow_dispatch", caller["on"])
+            if name != "ci":
+                self.assertNotIn("pull_request", caller["on"])
+                self.assertNotIn("concurrency", caller)
+        self.assertIn("tags", yaml.safe_load((ROOT / ".github/workflows/release.yml").read_bytes())["on"]["push"])
+
+    def test_windows_release_installs_editor_dependencies_once(self):
+        commands = [s.get("run", "") for s in self.jobs["release"]["steps"]]
+        self.assertEqual(len([c for c in commands if "editor" in c and "npm ci" in c]), 1)
+        self.assertTrue(any("npm run build" in c and "editor" in c for c in commands))
+
+    def test_android_static_always_checks_the_demo_on_linux(self):
+        steps = self.jobs["android-static"]["steps"]
+        commands = "\n".join(s["run"] for s in steps if "run" in s and "if" not in s)
+        for script in ("build_android.sh", "build_android_release.sh", "setup_android_local.sh"):
+            self.assertIn("bash -n scripts/" + script, commands)
+        self.assertIn("env -u LOCALAPPDATA -u ANDROID_NDK_HOME -u ANDROID_NDK", commands)
+        self.assertIn("sudo apt-get install -y lua5.4", commands)
+        self.assertIn("lua5.4 scripts/ks_check.lua tests/projects/first_vn/story.ks", commands.splitlines())
+        self.assertNotIn("lua.exe", commands)
+
+    def test_pr_preparation_only_checks_out_the_source_guard_and_locks(self):
+        steps = self.ci["jobs"]["prepare"]["steps"]
+        checkouts = {s.get("if"): s["with"] for s in steps if s.get("uses", "").startswith("actions/checkout@")}
+        self.assertEqual(len(checkouts), 2)
+        pr = checkouts["github.event_name == 'pull_request'"]
+        full = checkouts["github.event_name != 'pull_request'"]
+        self.assertEqual(pr["fetch-depth"], 1)
+        self.assertEqual(pr["ref"], "${{ github.event.pull_request.head.sha }}")
+        self.assertFalse(pr["sparse-checkout-cone-mode"])
+        self.assertEqual(set(pr["sparse-checkout"].splitlines()), {
+            ".github/scripts/prepare-source.py", "scripts/validation_profiles.json",
+            "scripts/release_input_policy.json"})
+        self.assertEqual(full["fetch-depth"], 0)
+        self.assertEqual(full["submodules"], "recursive")
+        self.assertTrue(all(not s["persist-credentials"] for s in (pr, full)))
+
+    def test_cached_downloads_use_tracked_lockfiles_and_windows_stages_both_dlls(self):
+        for name in ("build-windows-debug", "build-linux", "release", "release-linux", "release-macos", "release-web"):
+            steps = self.jobs[name]["steps"]
+            node = next(s for s in steps if s.get("uses", "").startswith("actions/setup-node@"))
+            self.assertEqual(node["with"]["cache"], "npm")
+            for lock in node["with"]["cache-dependency-path"].splitlines():
+                self.assertIn(lock, ("editor/package-lock.json", "web/package-lock.json"))
+                self.assertTrue((ROOT / lock).is_file())
+        for key, flavor in (("build-windows-debug","Debug"), ("release","Release")):
+            job = self.jobs[key]
+            self.assertEqual(job["env"]["WINDOWS_CONFIG"], flavor)
+            copies = [s["run"] for s in job["steps"] if "SDL3.dll" in s.get("run","")]
+            self.assertEqual(len(copies), 1)
+            self.assertIn("build/$env:WINDOWS_CONFIG", copies[0])
+            self.assertIn("build/tests/$env:WINDOWS_CONFIG", copies[0])
+
     def test_studio_host_tests_use_the_installed_release_engine_on_all_desktops(self):
         for job_name in ("release", "release-linux", "release-macos"):
             with self.subTest(job=job_name):
@@ -348,6 +539,8 @@ class WorkflowContractTests(unittest.TestCase):
         text = json.dumps(self.ci["jobs"]["prepare"])
         self.assertIn("prepare_release_policy.py", text)
         self.assertIn("policy_sha256", json.dumps(self.ci["jobs"]["validate"]["with"]))
+        self.assertEqual(next(s for s in self.ci["jobs"]["prepare"]["steps"] if s.get("id") == "policy")["if"],
+                         "github.event_name != 'pull_request'")
 
     def test_six_profiles_have_distinct_outputs_and_four_package_uploads(self):
         pairs = {"build-windows-debug":"windows-debug", "release":"windows-release",

@@ -1,4 +1,5 @@
 name: CI
+run-name: ${{ github.event_name == 'pull_request' && format('PR {0} · development checks', github.event.pull_request.number) || format('Full validation · {0}', github.ref_name) }}
 'on':
   push:
     branches:
@@ -9,24 +10,39 @@ name: CI
     - master
     - main
   workflow_dispatch: null
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
   actions: read
 jobs:
   prepare:
-    name: Lock source and candidate policy
+    name: Lock source and validation profiles
     runs-on: ubuntu-24.04
     outputs:
       policy_json: ${{ steps.policy.outputs.policy_json }}
-      policy_sha256: ${{ steps.policy.outputs.policy_sha256 }}
-      profile_sha256: ${{ steps.policy.outputs.profile_sha256 }}
+      policy_sha256: ${{ steps.policy.outputs.policy_sha256 || steps.identity.outputs.policy_sha256 }}
+      profile_sha256: ${{ steps.policy.outputs.profile_sha256 || steps.identity.outputs.profile_sha256 }}
       version: ${{ steps.policy.outputs.version }}
       source_sha: ${{ steps.identity.outputs.source_sha }}
       expected_json: ${{ steps.identity.outputs.expected_json }}
     steps:
     - uses: actions/checkout@v4
+      if: github.event_name == 'pull_request'
       with:
-        ref: ${{ github.event.pull_request.head.sha || github.sha }}
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 1
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          .github/scripts/prepare-source.py
+          scripts/validation_profiles.json
+          scripts/release_input_policy.json
+    - uses: actions/checkout@v4
+      if: github.event_name != 'pull_request'
+      with:
+        ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
         submodules: recursive
@@ -37,26 +53,10 @@ jobs:
       id: identity
       env:
         SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      run: |
-        python - <<'PY'
-        import json, os, re, subprocess
-        from pathlib import Path
-        assert Path('.git').exists(), 'Missing Git checkout'
-        source = os.environ['SOURCE_SHA']
-        assert re.fullmatch('[0-9a-f]{40}', source), 'Full source SHA required'
-        assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == source, 'Wrong checkout'
-        expected = dict(schema_version=1, repository=os.environ['GITHUB_REPOSITORY'],
-            repository_id=int(os.environ['GITHUB_REPOSITORY_ID']), source_sha=source, trigger_head_sha=source,
-            run_id=int(os.environ['GITHUB_RUN_ID']), run_attempt=int(os.environ['GITHUB_RUN_ATTEMPT']),
-            source_mode='head', workflow_path='.github/workflows/ci.yml',
-            workflow_ref=os.environ['GITHUB_WORKFLOW_REF'], workflow_sha=os.environ['GITHUB_WORKFLOW_SHA'],
-            called_workflow_path='.github/workflows/validate-engine.yml', called_workflow_sha=os.environ['GITHUB_WORKFLOW_SHA'])
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-            output.write('source_sha=' + source + '\n')
-            output.write('expected_json=' + json.dumps(expected, separators=(',', ':')) + '\n')
-        PY
+      run: python -I -B .github/scripts/prepare-source.py ci.yml
     - name: Freeze the source policy before producer fanout
       id: policy
+      if: github.event_name != 'pull_request'
       env:
         SOURCE_SHA: ${{ steps.identity.outputs.source_sha }}
       run: python scripts/prepare_release_policy.py --repo . --output "$RUNNER_TEMP/release-policy.json" --github-output "$GITHUB_OUTPUT"
@@ -79,11 +79,13 @@ jobs:
       profile_sha256: ${{ needs.prepare.outputs.profile_sha256 }}
       engine_version: ${{ needs.prepare.outputs.version }}
   aggregate:
+    # This caller and the called job form the required check on master.
     name: Verify release inputs
     if: ${{ always() }}
     needs: [prepare, validate]
     uses: ./.github/workflows/verify-release-inputs.yml
     with:
+      development_passed: ${{ needs.prepare.result == 'success' && needs.validate.result == 'success' }}
       source_sha: ${{ needs.prepare.outputs.source_sha }}
       expected_json: ${{ needs.prepare.outputs.expected_json }}
       policy_json: ${{ needs.prepare.outputs.policy_json }}

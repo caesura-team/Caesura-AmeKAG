@@ -1,21 +1,26 @@
 # Caesura (AmeKAG) — Release Process
 
-The current CI, release-tag and Web Pages entry points share
-`.github/workflows/validate-engine.yml`, then call
-`.github/workflows/verify-release-inputs.yml`. Their current scope is an input
-**dry-run**. They upload verification artifacts, including the exact Pages tar,
-but do not create a release or deploy a site.
+Pull requests run the three desktop Debug profiles and the Android static
+checks, including the editor and Web development tests. The protected check
+keeps its existing name and requires successful development jobs at the PR head.
+PR results cannot serve as release inputs.
+
+Pushes to `master` or `main`, version tags and manual CI, Release or Web Pages
+runs select the full producers in `.github/workflows/validate-engine.yml` and
+the full gate in `.github/workflows/verify-release-inputs.yml`. The gate checks
+an input **dry-run**, including the exact Pages tar. Publishing or deploying
+requires a separate decision.
 The older Windows manual commands below remain an operational reference;
 they cannot replace this candidate verification or grant publication approval.
 
-Before producer fanout, `scripts/prepare_release_policy.py` freezes the clean
+Before full producer fanout, `scripts/prepare_release_policy.py` freezes the clean
 execution source, engine version, complete validation profile bytes and the
 tracked `scripts/release_input_policy.json` selection. The policy requires
 Debug and Release evidence for Windows, Linux and macOS, four final package
 roles, a separate Pages artifact role, the iOS compile gate and both Android
 gates (static contract + compile) — ten required jobs, checked by exact name.
-PR execution uses the explicit head SHA; the caller/reusable workflow commit is
-recorded separately. The tag-triggered entry point and its hard prerequisites
+The execution source and the caller/reusable workflow commit are recorded
+separately. The tag-triggered entry point and its hard prerequisites
 are documented in §6.2.
 
 The aggregate uses exact job names and fixed artifact IDs from controlled
