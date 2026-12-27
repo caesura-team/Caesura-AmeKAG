@@ -9,7 +9,7 @@ try:
 except ModuleNotFoundError:
  contract=None
 from package_runtime import run_runtime_command
-from android_elf import verify_game_package
+from android_elf import verify_apk_offsets, verify_game_package
 
 def digest(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def hashed(data):return hashlib.sha256(data).hexdigest()
@@ -113,6 +113,21 @@ class AndroidPackageTests(unittest.TestCase):
    with self.subTest(alignment=alignment):
     self.pack(alignment=alignment)
     self.assertEqual(self.call()['status'],'FIXTURE_PACKAGE_VERIFIED')
+ def test_apk_offset_check_rejects_inconsistent_local_headers(self):
+  name='lib/arm64-v8a/libSDL3.so'
+  with zipfile.ZipFile(self.apk,'w',compression=zipfile.ZIP_DEFLATED) as z:
+   z.writestr('AndroidManifest.xml',b'manifest')
+   z.writestr(name,self.apk_entries[name])
+   start=z.getinfo(name).header_offset
+  verify_apk_offsets(self.apk)
+  original=self.apk.read_bytes()
+  for offset,value,error in [(0,b'FAIL','Invalid local APK header'),
+                             (8,struct.pack('<H',zipfile.ZIP_STORED),'Invalid APK library compression method')]:
+   with self.subTest(error=error):
+    changed=bytearray(original)
+    changed[start+offset:start+offset+len(value)]=value
+    self.apk.write_bytes(changed)
+    with self.assertRaisesRegex(ValueError,error):verify_apk_offsets(self.apk)
  def test_manual_release_checks_final_manifest_and_both_native_libraries(self):
   for path,entries,prefix,manifest in (
       (self.apk,self.apk_entries,'lib/arm64-v8a/','AndroidManifest.xml'),

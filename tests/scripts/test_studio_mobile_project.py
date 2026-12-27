@@ -44,6 +44,17 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(sha(self.archive), self.digest)
         return result
 
+    def test_android_export_declares_project_repositories_for_aapt2(self):
+        self.make("android")
+        project = self.params["output"]
+        # AGP resolves AAPT2 for the app, outside buildscript.repositories.
+        settings = project / "settings.gradle"
+        self.assertRegex(settings.read_text("utf8"),
+                         r"dependencyResolutionManagement\s*\{\s*repositories\s*\{"
+                         r"\s*google\(\)\s*;?\s*mavenCentral\(\)\s*\}\s*\}")
+        manifest = json.loads((project / "CaesuraMobile.json").read_bytes())
+        self.assertEqual(manifest["files"]["settings.gradle"], sha(settings))
+
     def test_android_application_id_does_not_replace_the_jni_bridge_class(self):
         result = self.make("android")
         project = self.params["output"]
@@ -60,6 +71,8 @@ class MobileTests(unittest.TestCase):
         self.assertIn("--runtime-sha256", readme)
         self.assertIn("--android-runtime", readme)
         self.assertIn("jniLibs", readme)
+        self.assertNotIn(":app:assemble", readme)
+        self.assertNotIn(":app:bundleRelease", readme)
         activity = (main / "java/com/caesura/app/MainActivity.java").read_text("utf8")
         self.assertIn("package com.caesura.app;", activity)
         self.assertIn("nativeOnAudioFocusChanged", activity)
@@ -163,6 +176,10 @@ class MobileTests(unittest.TestCase):
                 gradle = (path / "app/build.gradle").read_text("utf8")
                 self.assertIn("preReleaseBuild", gradle)
                 self.assertNotIn("@@RELEASE_LIBRARIES@@", gradle)
+                readme = (path / "README.md").read_text("utf8")
+                self.assertIn(":app:assembleDebug", readme)
+                self.assertEqual(":app:assembleRelease" in readme, i == 0)
+                self.assertEqual(":app:bundleRelease" in readme, i == 0)
                 if i == 0:
                     for name in mobile.JNI:
                         self.assertIn(sha(libs / name), gradle)

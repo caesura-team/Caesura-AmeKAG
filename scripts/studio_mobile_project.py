@@ -232,7 +232,16 @@ tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
 
 def _android(project, package, metadata, files, icon, runtime, runtime_sha256):
     main = project / "app/src/main"
-    _write(project / "settings.gradle", 'rootProject.name = "CaesuraGame"\ninclude ":app"\n')
+    # AAPT2 is resolved by the app, separately from the buildscript plugin.
+    _write(project / "settings.gradle", """dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "CaesuraGame"
+include ":app"
+""")
     _write(project / "build.gradle", """buildscript {
     repositories { google(); mavenCentral() }
     dependencies { classpath 'com.android.tools.build:gradle:8.7.3' }
@@ -290,8 +299,21 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
     if runtime:
         note = ("\n工程已包含 arm64-v8a 的 libCaesuraAmeKAG.so 与 libSDL3.so。\n"
                 "请对照可信来源核对两份运行库的组合 SHA-256。\n\n    " + runtime_sha256 + "\n")
-        if not metadata["runtime16KiB"]:
+        tasks = ":app:assembleDebug"
+        if metadata["runtime16KiB"]:
+            tasks += " :app:assembleRelease :app:bundleRelease"
+        else:
             note += "\n当前运行库未通过 16 KiB 页面检查。仅可尝试 Debug 构建，生成 Release 前请更换运行库并重新导出。\n"
+        note += f"""
+首次构建需要从 Google Maven 和 Maven Central 获取 Android 构建插件、AAPT2 等依赖。
+在此目录执行以下命令。
+
+    gradle --no-daemon {tasks}
+
+依赖已缓存后，可离线构建。
+
+    gradle --offline --no-daemon {tasks}
+"""
     else:
         note = """
 此包只含工程源码和资源。请在 Studio 的移动工程区点击“选择 Android 运行库”，
@@ -306,10 +328,6 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
 
 使用 JDK 17、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。
 工程只面向 arm64-v8a，最低 API 24。""" + note + """
-工程含运行库且依赖已备好时，可在此目录执行以下离线构建。
-
-    gradle --offline --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
-
 产物位于 app/build/outputs。此工程没有加载签名配置。请在自己的发布环境完成正式签名，
 再在目标设备上验证安装、横屏、声音、触控、恢复以及存档升级。新建独立作品需要新的作品 ID。
 """)
