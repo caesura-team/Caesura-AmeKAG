@@ -365,6 +365,7 @@ bool TextRenderer::uploadPendingGlyphs() {
             static_cast<uint16_t>(dirty.x), static_cast<uint16_t>(dirty.y),
             static_cast<uint16_t>(dirty.w), static_cast<uint16_t>(dirty.h), owned,
             static_cast<uint16_t>(rowBytes));
+        m_ttf->textureBusy = true;
         m_ttf->acknowledgeUpload();
         return true;
     } catch (...) { return false; }
@@ -716,6 +717,7 @@ void TextRenderer::submitGlyphQuads(uint16_t viewId, const GlyphQuad* quads,
     bgfx::setVertexBuffer(0, &tvb);
     bgfx::setIndexBuffer(&tib);
     bgfx::setTexture(0, m_texSampler, m_fontTexture);
+    if (m_ttf) m_ttf->textureBusy = true;
     const float modulation[4] = {color.r/255.0f,color.g/255.0f,color.b/255.0f,color.a/255.0f};
     bgfx::setUniform(m_u_color, modulation);
     bgfx::setState(state);
@@ -1328,6 +1330,7 @@ void TextRenderer::submitTextBuffers(uint16_t viewId, TextColor color,
     bgfx::setUniform(m_u_color, fc);
     const bool needCjk = useCjk && bgfx::isValid(m_cjkAtlas);
     bgfx::setTexture(0, m_texSampler, needCjk ? m_cjkAtlas : m_fontTexture);
+    if (m_ttf && !needCjk) m_ttf->textureBusy = true;
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA);
     bgfx::submit(viewId, program);
 }

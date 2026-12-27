@@ -103,6 +103,146 @@ std::vector<uint8_t> readFontTexture(bgfx::TextureHandle source, uint16_t width,
 }
 }
 
+TEST_CASE("U27 font restore: only an identical live TTF reuses the GPU atlas") {
+    constexpr wchar_t env[]=L"CAESURA_FONT_REUSE_CHILD";
+    constexpr wchar_t name[]=L"U27 font restore: only an identical live TTF reuses the GPU atlas";
+    if (!CaesuraTest::isGpuChildProcess(env)) {
+        CHECK(CaesuraTest::runGpuChildProcess(env,name)==ERROR_SUCCESS);
+        return;
+    }
+    CaesuraTest::HiddenSdlWindow window(128,64);
+    REQUIRE(window);
+    BgfxRenderDevice device;
+    REQUIRE(device.setPreferredBackend("dx11"));
+    REQUIRE(device.init(window.nativeHandle(),128,64));
+    {
+        TextRenderer text;
+        REQUIRE(text.init(&device));
+        std::ifstream input("assets/fonts/NotoSansCJKsc-Regular.otf",std::ios::binary);
+        REQUIRE(input.good());
+        std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),{}};
+        // Inert trailing padding allows two valid fonts of equal length with
+        // different source bytes at the very same virtual path.
+        bytes.push_back(0);
+        FontRestoreState request{true,FontId::TTF,"assets/reopen.otf",24};
+        auto activate=[&]() {
+            auto ticket=TextRenderer::prepareFontState(request,bytes.data(),bytes.size());
+            REQUIRE(ticket != nullptr);
+            REQUIRE(text.applyFontState(std::move(ticket)));
+            REQUIRE(bgfx::isValid(text.fontTexture()));
+            return text.fontTexture().idx;
+        };
+        const auto initial=activate();
+        text.renderText(10,"A 保存",0,0,TextColor::White());
+        bgfx::frame();
+        text.onFrameAdvanced();
+        CHECK(activate()==initial);
+        CHECK_FALSE(TextRenderer::prepareFontState(request,bytes.data(),3));
+        CHECK(text.fontTexture().idx==initial);
+        bytes.back()=1;
+        const auto edited=activate();
+        CHECK(edited!=initial);
+        request.pixelSize=28;
+        const auto resized=activate();
+        CHECK(resized!=edited);
+        request.assetPath="assets/alternate.otf";
+        const auto other=activate();
+        CHECK(other!=resized);
+        CHECK(text.captureFontState().assetPath==request.assetPath);
+        CHECK(activate()==other);
+        text.clearFontState();
+        CHECK_FALSE(bgfx::isValid(text.fontTexture()));
+        activate();
+        text.onDeviceLost();
+        CHECK_FALSE(bgfx::isValid(text.fontTexture()));
+        text.onDeviceRestored();
+        CHECK(bgfx::isValid(text.fontTexture()));
+        CHECK(text.captureFontState().pixelSize==28);
+        text.shutdown();
+    }
+    device.shutdown();
+}
+
+TEST_CASE("U27 font restore: reselection starts with full capacity and protects queued draws") {
+    constexpr wchar_t env[]=L"CAESURA_FONT_RESEED_CHILD";
+    constexpr wchar_t name[]=L"U27 font restore: reselection starts with full capacity and protects queued draws";
+    if (!CaesuraTest::isGpuChildProcess(env)) {
+        CHECK(CaesuraTest::runGpuChildProcess(env,name)==ERROR_SUCCESS);
+        return;
+    }
+    CaesuraTest::HiddenSdlWindow window(128,64);
+    REQUIRE(window);
+    BgfxRenderDevice device;
+    REQUIRE(device.setPreferredBackend("dx11"));
+    REQUIRE(device.init(window.nativeHandle(),128,64));
+    {
+        TextRenderer text;
+        REQUIRE(text.init(&device));
+        std::ifstream input("assets/fonts/NotoSansCJKsc-Regular.otf",std::ios::binary);
+        REQUIRE(input.good());
+        const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(input),{}};
+        auto activate=[&](float size) {
+            auto ticket=TextRenderer::prepareFontState({true,FontId::TTF,"assets/live.otf",size},
+                                                        bytes.data(),bytes.size());
+            REQUIRE(ticket != nullptr);
+            REQUIRE(text.applyFontState(std::move(ticket)));
+            return text.fontTexture().idx;
+        };
+        const auto advance=[&]() { bgfx::frame(); text.onFrameAdvanced(); };
+        const auto read=[&]() {
+            advance();
+            return readFontTexture(text.fontTexture(),2048,2048);
+        };
+
+        const auto direct=activate(24);
+        text.renderText(10,"direct",0,0,TextColor::White());
+        advance();
+        text.renderText(10,"direct",0,0,TextColor::White());
+        const auto cached=activate(24);
+        CHECK(cached!=direct);
+        text.renderTextCached(10,"cached",0,0,TextColor::White());
+        advance();
+        const auto hits=text.cacheStats().cacheHits;
+        text.renderTextCached(10,"cached",0,0,TextColor::White());
+        REQUIRE(text.cacheStats().cacheHits==hits+1);
+        CHECK(activate(24)!=cached);
+        advance();
+
+        // Find the exact packing boundary without asking the live renderer
+        // for the first overflowing glyph. Its "full" warning is still unset.
+        using Atlas=TextRenderer::GlyphAtlas;
+        auto capacity=Atlas::create(bytes.data(),bytes.size(),256);
+        REQUIRE(capacity != nullptr);
+        std::string prefix,next;
+        for (uint32_t cp=0x4e00; cp<0x5000; ++cp) {
+            char utf8[8]{};
+            SDL_UCS4ToUTF8(cp,utf8);
+            const auto result=capacity->prepareGlyph(cp);
+            if (result==Atlas::PrepareStatus::Full) { next=utf8; break; }
+            REQUIRE(result==Atlas::PrepareStatus::Added);
+            prefix+=utf8;
+        }
+        REQUIRE_FALSE(prefix.empty());
+        REQUIRE_FALSE(next.empty());
+        capacity.reset();
+        activate(256);
+        const auto seed=read();
+        text.renderText(10,next,0,0,TextColor::White());
+        const auto expected=read();
+        REQUIRE(bool(expected!=seed));
+        text.clearFontState();
+        const auto full=activate(256);
+        text.renderText(10,prefix,0,0,TextColor::White());
+        REQUIRE(bool(read()!=seed));
+        CHECK(activate(256)==full);
+        CHECK(bool(read()==seed));
+        text.renderText(10,next,0,0,TextColor::White());
+        CHECK(bool(read()==expected));
+        text.shutdown();
+    }
+    device.shutdown();
+}
+
 TEST_CASE("U11 font restore: GPU applies snapshots and preserves the actual font through recovery") {
     constexpr wchar_t env[]=L"CAESURA_FONT_RESTORE_CHILD";
     constexpr wchar_t name[]=L"U11 font restore: GPU applies snapshots and preserves the actual font through recovery";

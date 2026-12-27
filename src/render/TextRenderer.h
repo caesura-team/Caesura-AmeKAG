@@ -129,6 +129,9 @@ public:
         float ascent=0, descent=0, lineGap=0;
         int atlasW=2048, atlasH=2048;
         int penX=1, penY=1, maxRowH=0;
+        // The packer is append-only. Include its bottom guard texel.
+        int occupiedRows() const { return penY + maxRowH + 1; }
+        bool textureBusy = false;
         uint32_t replacementCodepoint=0;
         std::unordered_map<uint32_t, GlyphMetrics> glyphs;
         std::vector<uint8_t> sourceBytes;
@@ -301,7 +304,10 @@ public:
                                   uint16_t viewId, const std::string& text,
                                   float x, float y, uint64_t submittedThrough = UINT64_MAX);
 
-    void onFrameAdvanced() { m_submittedThrough = m_cacheClock; }
+    void onFrameAdvanced() {
+        m_submittedThrough = m_cacheClock;
+        if (m_ttf) m_ttf->textureBusy = false;
+    }
 
     // -- Instrumentation (test-only observability) -------------------------
     // Counters for the batch cache. They are plain uint64 increments on the
@@ -397,6 +403,7 @@ private:
     struct PreparedFont final : public IPreparedFontState {
         FontRestoreState state;
         std::unique_ptr<TTFState> ttf;
+        bool deviceRecovery = false;
         std::vector<uint8_t> bitmapPixels;
         int atlasW=0, atlasH=0, glyphW=0, glyphH=0, atlasCols=0;
         float lineHeight=16;
