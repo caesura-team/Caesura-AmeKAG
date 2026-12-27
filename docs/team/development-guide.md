@@ -70,7 +70,9 @@ cmake --build build --config Debug --parallel
 
 合并前需要提前查看完整结果时，在 Actions 中选择 [CI](../../.github/workflows/ci.yml)，用 **Run workflow** 指定分支。手动运行与主分支运行不会被同一 PR 的新提交取消。
 
-PR 失败时先打开对应平台的日志。三个桌面任务都按 [验证配置](../../scripts/validation_profiles.json) 执行构建、C++、Lua 和 CTest，并检查发现数、失败、跳过和输入摘要。失败附件保留原始运行报告。打包相关的单元测试仍会执行，完整发行包在完整验证中生成。
+PR 失败时先打开对应平台的日志。三个桌面任务都按 [验证配置](../../scripts/validation_profiles.json) 执行构建、C++、Lua 和 CTest，并检查发现数、失败、跳过和输入摘要。失败附件保留原始运行报告。
+
+Windows 和 Linux 会在 Web 测试前生成示例剧情缓存和播放器。缺少 `cache/story/story.lua` 或 `web/dist/index.html` 时，准备步骤会失败，避免相关用例被跳过。打包功能的回归测试仍会执行，发行包只在完整验证中生成。
 
 分支保护沿用 `Verify release inputs / Verify exact release inputs`。PR 上这项检查要求开发任务成功且源码与 PR 头提交一致。完整验证时，它会核对托管作业、产物身份和下载内容。两条路径共用[平台工作流](../../.github/workflows/validate-engine.yml)和[汇总检查](../../.github/workflows/verify-release-inputs.yml)。
 

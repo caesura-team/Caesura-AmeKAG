@@ -415,9 +415,25 @@ class WorkflowContractTests(unittest.TestCase):
                     self.assertTrue(full in condition or "failure()" in condition, step["name"])
                 if full not in condition:
                     commands.append(run)
-        for module in ("editor", "web"):
-            self.assertTrue(any(module in c and "npm test" in c for c in commands))
-        self.assertTrue(any("ks_bake.lua" in c and "npm run build" in c for c in commands))
+        self.assertTrue(any("editor" in c and "npm test" in c for c in commands))
+        self.assertIn("npm --prefix web test", commands)
+
+    def test_web_suites_build_the_ignored_inputs_before_vitest(self):
+        # With a clean checkout Vitest can exit zero even when the bundle
+        # sweep, disk loader and offline resource assertions all skip.
+        for key in ("build-windows-debug", "release", "build-linux"):
+            with self.subTest(job=key):
+                commands = [step["run"] for step in self.jobs[key]["steps"]
+                            if "run" in step and "if" not in step]
+                builds = [cmd for cmd in commands if "ks_bake.lua" in cmd]
+                self.assertEqual(len(builds), 1)
+                build = builds[0]
+                self.assertIn("build/lua/$WINDOWS_CONFIG/lua.exe", build)
+                self.assertIn("scripts/ks_bake.lua --dir demo --web cache/story", build)
+                self.assertLess(build.index("ks_bake.lua"), build.index("test -s cache/story/story.lua"))
+                self.assertLess(build.index("test -s cache/story/story.lua"), build.index("npm run build"))
+                self.assertLess(build.index("npm run build"), build.index("test -s dist/index.html"))
+                self.assertLess(commands.index(build), commands.index("npm --prefix web test"))
 
     def test_pr_profile_uses_runner_python_and_only_linux_needs_xvfb(self):
         # Git Bash puts its private, hard-linked git.exe ahead of the Windows launcher.

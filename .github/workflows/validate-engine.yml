@@ -336,15 +336,22 @@ jobs:
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         npm test
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    - &web-build
+      name: Build the Web player for integration tests
+      shell: bash
+      run: |
+        set -euo pipefail
+        lua=lua5.4
+        if [[ "$RUNNER_OS" == Windows ]]; then lua="build/lua/$WINDOWS_CONFIG/lua.exe"; fi
+        "$lua" scripts/ks_bake.lua --dir demo --web cache/story
+        test -s cache/story/story.lua
+        cd web
+        npm ci --no-audit --no-fund
+        npm run build
+        test -s dist/index.html
     - &web-tests
       name: Web Player unit & integration tests (vitest)
-      shell: pwsh
-      run: |
-        Set-Location web
-        npm ci --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        npm test
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      run: npm --prefix web test
     - name: Smoke Test
       shell: pwsh
       run: |
@@ -560,10 +567,7 @@ jobs:
         xvfb-run -a -s "-screen 0 1280x720x24" bash scripts/verify_bundle_boot.sh build/CaesuraAmeKAG demo
     - *unix-golden
     - *web-index
-    - name: Build the Web player for integration tests
-      run: |
-        lua5.4 scripts/ks_bake.lua --dir demo --web cache/story
-        (cd web && npm ci --no-audit --no-fund && npm run build)
+    - *web-build
     - name: Web package hard gate (t144 design A)
       run: |
         bash scripts/package_game.sh --no-web-build tests/projects/first_vn
@@ -594,11 +598,7 @@ jobs:
         name: linux-web-audio-evidence
         path: artifacts/validation/web-audio-ci/report.json
         if-no-files-found: warn
-    - name: Web Player unit & integration tests (vitest)
-      run: |
-        cd web
-        npm test
-        cd ..
+    - *web-tests
     - name: Replay export real OpenGL CLI contract
       run: |
         xvfb-run -a -s "-screen 0 1280x720x24" python3 tests/scripts/test_replay_cli.py \
@@ -705,6 +705,7 @@ jobs:
     - *windows-golden
     - *web-index
     - *editor-tests
+    - *web-build
     - *web-tests
     - name: Build editor IDE (editor/dist ships in the package)
       shell: pwsh
