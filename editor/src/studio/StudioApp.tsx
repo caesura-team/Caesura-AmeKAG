@@ -68,6 +68,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
   minimap: boolean
 }) {
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor>()
+  const apiRef = useRef<typeof monaco>()
   const edits = useRef(operations)
   edits.current = operations
   const appearance = useSystemAppearance()
@@ -91,14 +92,17 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
   const readOnly = !!state.project?.recovery?.blocked || state.busy || !!state.switchRequest ||
     (!focused && state.active !== path) || !!active.draft || !!active.conflict
   const text = displaySource(active.text)
-  const model = readOnly ? editorRef.current?.getModel() : undefined
-  // The React wrapper calls setValue unconditionally on a read-only update.
-  // Avoid flushing the shared undo stack for edits that Monaco already applied.
-  const synced = model && !model.isDisposed() && model.uri.path === '/' + sessionId + '/' + path && model.getValue() === text
+  const uri = modelUri(sessionId, path)
+  // On a tab switch getModel() still points at the outgoing editor model.
+  // The wrapper attaches the destination before applying a read-only value,
+  // and even an identical setValue would discard that model's undo history.
+  const api = readOnly ? apiRef.current : undefined
+  const model = api?.editor.getModel(api.Uri.parse(uri))
+  const synced = model && !model.isDisposed() && model.getValue() === text
   return (
     <Editor
       height="100%"
-      path={modelUri(sessionId, path)}
+      path={uri}
       language={path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua'}
       keepCurrentModel
       saveViewState={false}
@@ -117,6 +121,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           editor.setModel(pending)
         }
         editorRef.current = editor
+        apiRef.current = monacoInstance
         const releaseViews = bindPaneViews(editor)
         const disposeSession = bindEditorSession(editor, workspace, sessionId, () => selected.current, group === 1)
         const cursor = editor.onDidChangeCursorPosition((event) => { if (selected.current) onPosition(event.position) })
@@ -135,7 +140,10 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           cursor.dispose()
           model.dispose()
           language?.dispose()
-          if (editorRef.current === editor) editorRef.current = undefined
+          if (editorRef.current === editor) {
+            editorRef.current = undefined
+            apiRef.current = undefined
+          }
           debuggerBindings?.dispose()
           if (bindings.current === debuggerBindings) bindings.current = undefined
         })

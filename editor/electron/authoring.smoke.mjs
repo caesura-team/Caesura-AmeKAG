@@ -424,13 +424,29 @@ export async function verifyAuthoring({ project, filename, evidenceDirectory, wi
     await until(() => evaluate('document.querySelectorAll(".studio-tab [aria-label=未保存]").length === 2'), 'two unsaved tabs')
     assert.equal(await readFile(target, 'utf8'), closed)
     assert.equal(await readFile(filename, 'utf8'), before)
-    await click('.studio-tab [title="story.ks"]')
-    await shown('.studio-editor', '明信片')
-    await click('.studio-editor .view-line')
-    await shortcut('Z')
-    await shown('.studio-editor', '旧信')
-    await shortcut('Z', true)
-    await shown('.studio-editor', '明信片')
+    // The replacement can open a previously closed chapter while its draft
+    // is being written. Verify each model's own undo stack before saving.
+    await wait('.studio-tab [title="关闭标签"]:enabled')
+    for (const [file, marker] of [[chapter, '另一封'], ['story.ks', '🎬']]) {
+      const active = '.studio-tab[data-active="true"] [title="' + file + '"]'
+      await click('.studio-tab [title="' + file + '"]')
+      await wait(active)
+      await shown('.studio-status', file)
+      await shown('.studio-editor', marker)
+      await shown('.studio-editor', '明信片')
+      await click('.studio-editor .view-line')
+      await wait('.studio-editor .monaco-editor:focus-within')
+      await shortcut('Z')
+      await shown('.studio-editor', '旧信')
+      await until(() => evaluate('document.querySelectorAll(".studio-tab [aria-label=未保存]").length === 1 && ' +
+        '!document.querySelector(".studio-tab[data-active=true] [aria-label=未保存]")'), 'only the other tab is dirty after undo in ' + file)
+      await shortcut('Z', true)
+      await shown('.studio-editor', '明信片')
+      await until(() => evaluate('document.querySelectorAll(".studio-tab [aria-label=未保存]").length === 2'), 'redo in ' + file)
+      assert.equal(await readFile(target, 'utf8'), closed)
+      assert.equal(await readFile(filename, 'utf8'), before)
+      console.log('Verified independent undo and redo before Save All:', file)
+    }
     await shortcut('S', true)
     await until(async () => (await readFile(target, 'utf8')) === updated(closed) &&
       (await readFile(filename, 'utf8')) === updated(before), 'both exact saved buffers')

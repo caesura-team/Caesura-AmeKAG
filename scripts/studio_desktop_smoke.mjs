@@ -113,6 +113,10 @@ async function runStudio(name, action, binary, forceExit, settings) {
   ], { stdio: ['ignore', 'pipe', 'pipe'] })
   let logs = ''
   let socket
+  // Keep the action failure first even if capturing the failed page, shutting
+  // down with unsaved edits or writing the final log also fails.
+  const failures = []
+  const recordFailure = error => { failures.push(error) }
   studio.stdout.setEncoding('utf8').on('data', chunk => { logs += chunk })
   studio.stderr.setEncoding('utf8').on('data', chunk => { logs += chunk })
   const exited = new Promise((resolve, reject) => {
@@ -182,11 +186,12 @@ async function runStudio(name, action, binary, forceExit, settings) {
       await action({ call, evaluate, pid: studio.pid })
     } catch (error) {
       const pageText = await evaluate('document.body?.innerText').catch(() => null)
-      await writeFile(path.join(evidenceDirectory, name + '-failure.txt'), pageText || '(empty document)')
+      await writeFile(path.join(evidenceDirectory, name + '-failure.txt'), pageText || '(empty document)').catch(recordFailure)
       throw error
     } finally {
-      const screenshot = await call('Page.captureScreenshot', { format: 'png' })
-      await writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(screenshot.data, 'base64'))
+      await call('Page.captureScreenshot', { format: 'png' })
+        .then(({ data }) => writeFile(path.join(evidenceDirectory, name + '.png'), Buffer.from(data, 'base64')))
+        .catch(recordFailure)
     }
     if (forceExit) {
       assert.equal(studio.kill('SIGKILL'), true, 'Abruptly terminate the owned Studio process')
@@ -201,24 +206,29 @@ async function runStudio(name, action, binary, forceExit, settings) {
     } else {
       assert.equal(outcome, 0, 'Studio exited cleanly')
     }
+  } catch (error) {
+    failures.unshift(error)
   } finally {
-    socket?.close()
-    if (name === 'workbench-launch') {
-      studio.stdout.destroy()
-      studio.stderr.destroy()
-    }
-    if (studio.exitCode === null && studio.signalCode === null) studio.kill()
     try {
+      socket?.close()
+      if (name === 'workbench-launch') {
+        studio.stdout.destroy()
+        studio.stderr.destroy()
+      }
+      if (studio.exitCode === null && studio.signalCode === null) studio.kill()
       const closed = await Promise.race([exited.then(() => true, () => true), pause(7000, false, { ref: false })])
       if (!closed) {
         studio.stdout.destroy()
         studio.stderr.destroy()
         throw new Error('Studio output pipes did not close after termination')
       }
-    } finally {
-      await writeFile(path.join(evidenceDirectory, name + '.log'), logs)
+    } catch (error) {
+      recordFailure(error)
     }
+    await writeFile(path.join(evidenceDirectory, name + '.log'), logs).catch(recordFailure)
   }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length) throw new AggregateError(failures, name + ' failed: ' + failures[0].message, { cause: failures[0] })
 }
 
 async function appendSource({ call, evaluate }, text) {
