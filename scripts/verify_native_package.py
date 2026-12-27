@@ -21,7 +21,7 @@ import stat
 import struct
 from urllib.parse import unquote, urlsplit
 
-from package_verification import inspect_inventory, PackageVerificationError
+from package_verification import check_native_runtime_paths, inspect_inventory, PackageVerificationError
 from macho_dependencies import inspect_package_closure
 from cubism_assets import shader_paths
 
@@ -202,6 +202,7 @@ def inspect_native_package(package_root: str | Path, platform: str, required: di
         report["package_root"] = str(package)
         report["inventory_before_sha256"] = before["sha256"]
         records = {item["path"]: item for item in before["entries"]}
+        check_native_runtime_paths(path for path, item in records.items() if item["type"] != "directory")
 
         def file(relative, *, binary=False):
             relative = _relative(relative)

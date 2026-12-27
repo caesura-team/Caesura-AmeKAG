@@ -157,6 +157,22 @@ class NativePackageContract(unittest.TestCase):
         if offender:
             self.assertIn(offender, json.dumps(report["errors"], ensure_ascii=False))
 
+    def test_vendored_archives_do_not_belong_to_the_native_runtime(self):
+        for name in ("lib/freetype.lib", "lib/SoLoud.LIB", "lib/zstd_static.lib",
+                     "lib64/libsoloud.a", "lib/x86_64-linux-gnu/libzstd.a", "lib/libfreetype.a"):
+            with self.subTest(name=name):
+                archive = self.package / name
+                archive.parent.mkdir(parents=True, exist_ok=True)
+                archive.write_bytes(b"!<arch>\n")
+                self.assert_failed(self.check_package(), name)
+                self.assertEqual(archive.read_bytes(), b"!<arch>\n")
+                archive.unlink()
+        for name in ("lib/libfreetype.so.6", "lib64/libsoloud.dylib", "assets/freetype.lib"):
+            path = self.package / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"outside the static archive rule")
+        self.assertTrue(self.check_package()["passed"])
+
     def test_windows_identity_is_static_only_and_does_not_mutate_input(self):
         report = self.check_package()
         self.assertTrue(report["passed"], report)

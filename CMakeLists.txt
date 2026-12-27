@@ -162,6 +162,23 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/external/bgfx/bgfx ${CMAKE_BINARY_DIR}/bgfx
 add_subdirectory(${CMAKE_SOURCE_DIR}/external/soloud/contrib ${CMAKE_BINARY_DIR}/soloud)
 add_subdirectory(${CMAKE_SOURCE_DIR}/external/lua ${CMAKE_BINARY_DIR}/lua)
 
+# Keep static link dependencies in the build graph, but do not inherit
+# their standalone SDK installs. Object archives can contain build paths.
+# Windows shared builds need the DLL beside the executable, without the
+# import library. Leave POSIX shared libraries and Apple frameworks alone.
+function(caesura_runtime_dependency target subdirectory)
+    get_target_property(kind "${target}" TYPE)
+    if(WIN32 AND kind STREQUAL "SHARED_LIBRARY")
+        install(TARGETS "${target}" RUNTIME DESTINATION . COMPONENT CaesuraRuntimeDependencies)
+    elseif(NOT kind STREQUAL "STATIC_LIBRARY")
+        return()
+    endif()
+    set_property(DIRECTORY "${CMAKE_BINARY_DIR}/${subdirectory}" PROPERTY EXCLUDE_FROM_ALL TRUE)
+endfunction()
+caesura_runtime_dependency(freetype freetype)
+caesura_runtime_dependency(libzstd_static zstd)
+caesura_runtime_dependency(soloud soloud)
+
 # -- ed25519 (public-domain Ed25519 implementation) -------------------------
 set(ED25519_SOURCES
     external/ed25519/fe.c
@@ -670,6 +687,9 @@ install(DIRECTORY web-editor/dist/ DESTINATION web-editor/dist)
 # the release/ci packaging jobs run `npm run build` in editor/ before cpack.
 install(DIRECTORY editor/dist/ DESTINATION editor/dist OPTIONAL)
 install(FILES README.md CHANGELOG.md LICENSE DESTINATION . OPTIONAL)
+install(FILES external/freetype/LICENSE.TXT external/freetype/docs/FTL.TXT DESTINATION licenses/FreeType)
+install(FILES external/soloud/LICENSE DESTINATION licenses/SoLoud)
+install(FILES external/zstd/LICENSE DESTINATION licenses/zstd)
 if(WIN32 AND CAESURA_FFMPEG_FOUND AND FFMPEG_BIN_DIR)
     install(FILES "${CMAKE_SOURCE_DIR}/external/ffmpeg/LICENSE.txt" DESTINATION licenses/FFmpeg OPTIONAL)
 endif()

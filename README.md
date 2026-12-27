@@ -131,6 +131,9 @@ python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --c
 
 ## 许可证
 
+原生发行包的 `licenses/` 目录保留 FreeType、SoLoud 和 zstd 的许可文本。
+Portions of this software are copyright © 1996–2024 The FreeType Project (www.freetype.org). All rights reserved.
+
 Caesura 全项目的自有代码、文档、示例与素材采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，涵盖引擎、Studio、Web、移动端、扩展和工具。SPDX 标识为 `LicenseRef-MITNC-1.0`。复制或再分发时请保留版权和许可声明，并遵守第 2 条对 Anthropic, PBC 及其他所列主体的限制。第三方组件和素材沿用各自的许可证。
 
 **许可变更声明**（2026-12-21）

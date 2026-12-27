@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The default engine and Studio packages leave third-party development archives and local build paths out of the runtime. Packaging checks flag stale archives in a reused installation.
 - Studio 0.2.1 keeps a chapter closed when its recovery draft cannot be read. Retry reads both the script and the draft before editing resumes.
 - Studio now recognizes a working title menu in a running preview. Waiting on the title screen no longer triggers a startup timeout or runs the opening scene early.
 - Turning a page leaves timed waits, movement and scrolling credits to the frame clock. An unfinished credit roll can no longer be saved as a checkpoint.

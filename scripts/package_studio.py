@@ -515,6 +515,11 @@ def check_windows_crt(executable, target):
 
 
 def check_inputs(engine, python, node, target):
+    from package_verification import check_native_runtime_paths
+    # cmake --install does not remove old files. Reject a reused prefix
+    # before copying it, and apply the same check to the packaged engine.
+    check_native_runtime_paths(path.relative_to(engine).as_posix() for path in engine.rglob("*")
+                               if path.suffix.casefold() in {".lib", ".a"} and not path.is_dir())
     for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
                     "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
                     "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",

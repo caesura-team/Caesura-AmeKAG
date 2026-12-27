@@ -760,6 +760,22 @@ class StudioPackagingDriverTests(unittest.TestCase):
             fat.write_bytes(header)
             self.assertFalse(matches_target(fat, target))
 
+    def test_refuse_stale_native_install_without_removing_author_files(self):
+        target = host_target("win32", "AMD64")
+        with tempfile.TemporaryDirectory() as temporary:
+            engine, python = self.studio_inputs(Path(temporary), target)
+            check_inputs(engine, python, None, target)
+            for name in ("lib/zstd_static.lib", "lib64/libsoloud.a", "Lib/FreeType.LIB"):
+                with self.subTest(name=name):
+                    archive = engine / name
+                    archive.parent.mkdir(parents=True, exist_ok=True)
+                    archive.write_bytes(b"!<arch>\n")
+                    with self.assertRaisesRegex(ValueError, "fresh install"):
+                        check_inputs(engine, python, None, target)
+                    self.assertEqual(archive.read_bytes(), b"!<arch>\n")
+                    archive.unlink()
+            check_inputs(engine, python, None, target)
+
     def test_windows_engine_and_lua_require_redistributables_beside_the_executables(self):
         target = host_target("win32", "AMD64")
         with tempfile.TemporaryDirectory() as temporary:

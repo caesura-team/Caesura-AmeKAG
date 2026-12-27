@@ -444,8 +444,13 @@ ls -la && ./CaesuraAmeKAG.exe --frames 60   # --frames = deterministic GPU smoke
 > - Two benign `[WARN] HotReload scan failed: ... "assets/script/"` lines appear because
 >   `assets/script/` is a dev-only dir not shipped in the ZIP — not a missing-resource failure.
 >
-> The ZIP also bundles vendored dependency trees (`include/`, `lib/`, `cmake/` for
-> freetype/soloud/zstd) and a `scripts/__pycache__/` — expected CPack artifacts, not errors.
+> Use an empty installation directory for each candidate. Installing over a
+> previous build can leave old files in place. The default native package
+> links FreeType, SoLoud and zstd statically and keeps their notices under
+> `licenses/`. The libraries, headers and build metadata for developing
+> those dependencies stay in the build or source tree. Studio and the native
+> package verifier reject leftover static archives in the runtime library
+> directories. Keep the old installation intact and select a fresh prefix.
 
 ### 5.1 Automated stranger-path check (`verify_release_package.sh`)
 

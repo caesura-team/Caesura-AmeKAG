@@ -47,6 +47,14 @@ MAX_BYTES = 64 * 1024**3
 MAX_LINK_BYTES = 64 * 1024
 
 
+def check_native_runtime_paths(relative_paths):
+    """Catch stale development archives in an otherwise valid runtime install."""
+    for relative in relative_paths:
+        if re.fullmatch(r"lib(?:64)?/(?:[^/]+/)*(?:lib)?(?:freetype|soloud|zstd)(?:_static)?d?\.(?:lib|a)",
+                        relative, re.IGNORECASE):
+            raise ValueError(f"Vendored development archive in runtime: {relative}. Use a fresh install directory.")
+
+
 class PackageVerificationError(RuntimeError):
     def __init__(self, message: str, report: dict | None = None):
         super().__init__(message)
