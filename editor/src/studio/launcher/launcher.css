@@ -160,6 +160,28 @@
 .studio-check-dialog footer span { margin-right: auto; color: var(--fg-dim); font-size: 12px; }
 .studio-app .studio-check-dialog footer button { padding: 6px 11px; border-radius: 7px; }
 .studio-check-dialog footer button svg { width: 15px; height: 15px; }
+.studio-mcp .studio-check-head > div { min-width: 0; }
+.studio-mcp .studio-check-head p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.studio-mcp-options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.studio-mcp-options label { display: grid; gap: 6px; min-width: 0; }
+.studio-mcp-options select, .studio-app .studio-mcp textarea {
+  border: 1px solid var(--control-border); background: var(--bg-input); color: var(--fg);
+  min-width: 0; width: 100%; border-radius: 7px; padding: 7px 9px;
+}
+.studio-mcp-access { margin: 9px 0 16px; font-size: 12px; color: var(--fg-dim); line-height: 1.55; }
+.studio-mcp-access[data-write=true] { color: var(--warning); }
+.studio-mcp-format { margin-bottom: 7px; }
+.studio-app .studio-mcp textarea {
+  height: clamp(95px, 24vh, 218px); min-height: 76px; resize: vertical;
+  font: 12px/1.55 Menlo, Consolas, 'Liberation Mono', monospace; overflow-wrap: anywhere;
+}
+@media (max-width: 410px) {
+  .studio-mcp-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@media (max-height: 460px) {
+  .studio-mcp .studio-check-head, .studio-mcp footer { padding-block: 10px; }
+  .studio-mcp-access { margin-block: 5px 9px; }
+}
 @media (max-width: 540px) {
   .studio-check-dialog { padding-inline: 15px; }
   .studio-check-dialog footer span { width: 100%; }

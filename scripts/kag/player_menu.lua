@@ -33,7 +33,7 @@ local function destinations(ctx,endings)
     local rows={}
     local function add(path,name)
         if safe_scene(ctx,path) then
-            rows[#rows+1]={label=name or path:match("([^/]+)%.ks$"),action="play",value=path}
+            rows[#rows+1]={label=name or path:match("([^/]+)%.[^.]+$"),action="play",value=path}
         end
     end
     if endings then

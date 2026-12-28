@@ -15,7 +15,7 @@ await mkdir(evidence)
 const root = path.join(evidence, 'fixed-project')
 await mkdir(root)
 await writeFile(path.join(root, 'caesura.project.json'), '{"name":"Studio preview benchmark"}')
-const project = { root, entry: 'story.ks', projectId: createHash('sha256').update(root).digest('hex') }
+const project = { root, entry: 'story.Ksn', projectId: createHash('sha256').update(root).digest('hex') }
 const tasks = new StudioGameTasks(engine, python, path.join(evidence, 'preview'))
 const durationMs = []
 let warmReuses = 0
@@ -29,7 +29,7 @@ try {
     const frame = await tasks.capturePreview(project)
     const elapsed = performance.now() - start
     assert.equal(frame.revision, createHash('sha256').update(source).digest('hex'))
-    assert.ok(frame.png.length && frame.scene.endsWith('/story.ks'))
+    assert.ok(frame.png.length && frame.scene.endsWith('/story.Ksn'))
     if (take >= 3) {
       durationMs.push(Number(elapsed.toFixed(2)))
       if (frame.reusedPreview) warmReuses++

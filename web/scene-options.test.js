@@ -9,6 +9,15 @@ import { describe, it, expect } from 'vitest'
 import { classifyScene, buildSceneOptions, GROUP_LABELS } from './scene-options.js'
 
 describe('classifyScene — taxonomy', () => {
+  it('groups KAG Neo scene files without changing the spelling of their keys', () => {
+    const demos = ['showcase.Ksn', 'nested/galgame_demo.Ksn', 'sma_demo.KSN', 'galgame.ksn']
+    const items = buildSceneOptions([...demos, 'nested/教程.Ksn', 'showcase.Ksn.bak', 'showcase.ks'])
+    expect(items.find(row => row.group === 'demo').options.map(item => item.value))
+      .toEqual([...demos, 'showcase.ks'].sort())
+    expect(items.find(row => row.group === 'other').options.map(item => item.value))
+      .toEqual(['nested/教程.Ksn', 'showcase.Ksn.bak'])
+  })
+
   it('groups any basename with the tutorial_ prefix into the tutorial group', () => {
     expect(classifyScene('tutorial_01_hello.ks')).toBe('tutorial')
     expect(classifyScene('tutorial_a_b_c.ks')).toBe('tutorial')

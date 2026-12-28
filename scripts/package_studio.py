@@ -23,8 +23,8 @@ if __name__ == "__main__" and sys.flags.isolated:
 TOOLCHAIN_SCHEMA = 1
 STUDIO_PROTOCOL = 1
 TOOLCHAIN_FILE = "STUDIO-TOOLCHAIN.json"
-SCRIPT_TYPES = (".py", ".lua", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt", ".java")
-TEMPLATE_TYPES = (".json", ".lua", ".ks", ".png")
+SCRIPT_TYPES = (".py", ".lua", ".Ksn", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt", ".java")
+TEMPLATE_TYPES = (".json", ".lua", ".Ksn", ".ks", ".png")
 
 
 @dataclass(frozen=True)
@@ -521,6 +521,7 @@ def check_inputs(engine, python, node, target):
     check_native_runtime_paths(path.relative_to(engine).as_posix() for path in engine.rglob("*")
                                if path.suffix.casefold() in {".lib", ".a"} and not path.is_dir())
     for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                    "scripts/studio_ksn.py", "scripts/caesura_mcp.py",
                     "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
                     "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
                     "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
@@ -540,7 +541,7 @@ def check_inputs(engine, python, node, target):
         require_file(engine / reading)
     # Match the three templates offered by GameTasks.createProject, even in native-only packages.
     for template in ("blank", "basic", "showcase"):
-        for name in ("caesura.project.json", "entry.lua", "story.ks"):
+        for name in ("caesura.project.json", "entry.lua", "story.Ksn"):
             require_file(engine / "tools/project_templates" / template / name)
     license_file(engine, "LICENSE", "LICENSE.txt")
     if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):

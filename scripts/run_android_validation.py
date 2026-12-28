@@ -531,7 +531,9 @@ def _stage(value, source, native, tc, dep, work):
         if name in project_exact or name.startswith(('android/app/src/main/java/', 'android/app/src/main/res/', 'android/app/libs/')):
             copy_file(name, name[len('android/'):])
         destination = None
-        if name.startswith('scripts/') and name.endswith('.lua'):
+        if name == 'LICENSE':
+            destination = 'app/src/main/assets/game/LICENSE'
+        elif name.startswith('scripts/') and name.endswith('.lua'):
             destination = 'app/src/main/assets/game/' + name
         elif name.startswith(('assets/', 'fonts/', 'lang/')):
             destination = 'app/src/main/assets/game/' + name
@@ -545,7 +547,7 @@ def _stage(value, source, native, tc, dep, work):
     need(count == 1, 'Expected one entry_script declaration')
     config.write_text(text, encoding='utf-8', newline='')
     stage_files[config.relative_to(stage).as_posix()].update(sha256=_sha256_file(config), transform='select-first-vn-entry-v1')
-    for required in ('scripts/kag/init.lua', 'demo/first_vn/entry.lua'):
+    for required in ('LICENSE', 'scripts/kag/init.lua', 'demo/first_vn/entry.lua'):
         need((stage / 'app/src/main/assets/game' / required).is_file(), 'Required runtime asset missing')
     for name, selected in (('libCaesuraAmeKAG.so', native['library']), ('libSDL3.so', lock(_covered(tc['components']['sdl'], 'lib/libSDL3.so')))):
         package._elf(Path(selected['path']))

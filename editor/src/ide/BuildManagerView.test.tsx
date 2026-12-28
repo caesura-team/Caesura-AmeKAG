@@ -52,7 +52,7 @@ describe('BuildManagerView (component)', () => {
     expect(
       (screen.getByLabelText('Web package story path') as HTMLInputElement)
         .value,
-    ).toBe('demo/example_game/story.ks')
+    ).toBe('demo/example_game/story.Ksn')
     expect(
       (screen.getByLabelText('Web package output name') as HTMLInputElement)
         .value,
@@ -227,7 +227,7 @@ describe('BuildManagerView (component)', () => {
     expect(screen.getByText('connected')).toBeTruthy()
     expect(
       (screen.getByLabelText('Run story path') as HTMLInputElement).value,
-    ).toBe('demo/example_game/story.ks')
+    ).toBe('demo/example_game/story.Ksn')
   })
 
   it('RUN disables the controls and shows the honest hint when the engine is disconnected', () => {

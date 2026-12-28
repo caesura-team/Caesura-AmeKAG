@@ -24,7 +24,7 @@
 //   Browser lookup: --browser <path> verbatim; chrome|edge -> built-in table
 //   (Windows / Linux / macOS); CHROME_BIN is tried first for chrome only.
 //   CI=1 adds --no-sandbox --disable-dev-shm-usage for hosted runners.
-//   node scripts/web_browser_smoke.mjs --root dist/example_game --scene story.ks
+//   node scripts/web_browser_smoke.mjs --root dist/example_game --scene story.Ksn
 //   node scripts/web_browser_smoke.mjs --root dist/example_game --unlock
 //
 // Output: JSON result on stdout; screenshot at build/web-smoke/smoke.png.
@@ -72,6 +72,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.lua': 'text/plain; charset=utf-8',
   '.ks': 'text/plain; charset=utf-8',
+  '.ksn': 'text/plain; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -400,7 +401,7 @@ async function main() {
     record('layout: background layer fills the stage', layout && layout.bgFull === true, JSON.stringify(layout))
 
     // 4b. --cjk mode: CJK / font / packaged-asset verification (plan W3).
-    // Drives the dedicated demo/cjk_smoke.ks page by page and asserts the
+    // Drives the dedicated demo/cjk_smoke.Ksn page by page and asserts the
     // REAL rendered text (Chinese / Japanese / English / mixed punctuation),
     // the shipped @font-face font load, the packaged font asset URL and the
     // fallback path (unknown face -> system stack still renders).

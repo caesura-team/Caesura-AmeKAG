@@ -4,9 +4,9 @@ name: Web Pages input dry-run
   workflow_dispatch:
     inputs:
       game:
-        description: Source game directory or .ks file to validate for Pages
+        description: Source game directory or .Ksn file to validate for Pages
         required: false
-        default: demo/galgame_demo.ks
+        default: demo/galgame_demo.Ksn
         type: string
       actions:
         description: Optional repository-relative UI actions JSON for a save point

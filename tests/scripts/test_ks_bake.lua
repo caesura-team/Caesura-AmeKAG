@@ -155,6 +155,21 @@ check("8b: listKsFiles runs", okList == true, listed)
 local joined = okList and type(listed) == "table" and table.concat(listed, "|") or tostring(listed)
 check("8c: listKsFiles is sorted, '/'-separated, relative and skips non-.ks",
       joined == DIR_FIX .. "/m.ks|" .. DIR_FIX .. "/sub/a.ks|" .. DIR_FIX .. "/z.ks", joined)
+do
+    local nested = DIR_FIX .. "/sub/Act.Ksn"
+    local chapter = assert(io.open(nested, "wb"))
+    chapter:write("*start\n[end]\n")
+    chapter:close()
+    check("KAG Neo and legacy scenes in one directory", #bake.listKsFiles(DIR_FIX) == 4)
+    local baked, file = bake.bakeScene(nested, OUT)
+    check("KAG Neo cache is a separate bytecode file", baked and file == "cache/ksc/tmp_bake_dir_sub_Act.ksc", file)
+    local cache_name = compiler.scene_cache_name
+    check("Windows cache lookup preserves stem", cache_name and cache_name("Dir\\Act.Ksn") == "Dir_Act.ksc")
+    local chapter_data = flow.load_scene(nested)
+    check("KAG Neo baked scene loads", chapter_data and chapter_data.labels.start == 1)
+    if baked then os.remove(file) end
+    os.remove(nested)
+end
 
 check("8d: ensureDir exported", type(bake.ensureDir) == "function")
 local NESTED = "tmp/bake_nested/x/y"

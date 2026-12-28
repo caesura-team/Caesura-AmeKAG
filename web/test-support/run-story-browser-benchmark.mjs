@@ -16,7 +16,7 @@ export const requiredSources = ['web/bridge.js', 'web/dom-renderer.js', 'web/ada
   'web/package-lock.json', 'web/scripts-index.json', 'web/perf-baseline.test.js',
   'web/test-support/story-browser-benchmark.js', 'web/test-support/run-story-browser-benchmark.mjs',
   'web/node_modules/wasmoon/dist/index.js', 'web/node_modules/wasmoon/dist/glue.wasm',
-  'web/node_modules/wasmoon/package.json', 'demo/example_game/story.ks', 'demo/caesura.project.json',
+  'web/node_modules/wasmoon/package.json', 'demo/example_game/story.Ksn', 'demo/caesura.project.json',
   'tests/scripts/run_story_browser_benchmark.py', 'scripts/validation_process.py']
 
 export function viteFsPath(path) {
@@ -120,7 +120,7 @@ export function browserFailureSummary(report) {
 
 function sourceManifest() {
   const files = new Set([join(web,'package-lock.json'), join(web,'scripts-index.json'),join(web,'perf-baseline.test.js'),
-    join(root,'demo/example_game/story.ks'), join(root,'demo/caesura.project.json'),
+    join(root,'demo/example_game/story.Ksn'), join(root,'demo/caesura.project.json'),
     join(here,'story-browser-benchmark.js'), fileURLToPath(import.meta.url),
     join(web,'node_modules/wasmoon/dist/glue.wasm'), join(web,'node_modules/wasmoon/dist/index.js'), join(web,'node_modules/wasmoon/package.json'),
     join(root,'tests/scripts/run_story_browser_benchmark.py'),join(root,'scripts/validation_process.py')])
@@ -295,7 +295,7 @@ async function run() {
           const path=decodeURIComponent(new URL(request.url,'http://local').pathname)
           let file, type='application/octet-stream'
           if(path==='/__story__/'){response.setHeader('content-type','text/html');response.end('<!doctype html><meta charset="utf-8"><script type="module" src="/test-support/story-browser-benchmark.js"></script>');return}
-          if(path==='/__story__/story.ks'){file=join(root,'demo/example_game/story.ks');type='text/plain'}
+          if(path==='/__story__/story.Ksn'){file=join(root,'demo/example_game/story.Ksn');type='text/plain'}
           else if(path==='/__story__/project.json'){file=join(root,'demo/caesura.project.json');type='application/json'}
           else if(path==='/__story__/glue.wasm'){file=join(web,'node_modules/wasmoon/dist/glue.wasm');type='application/wasm'}
           else if(path==='/scripts/index.json'){file=join(web,'scripts-index.json');type='application/json'}

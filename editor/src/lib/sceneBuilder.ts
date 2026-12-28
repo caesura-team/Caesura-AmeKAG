@@ -1,6 +1,6 @@
 // Scene Builder — pure helpers for visual scene construction.
 //
-// Generates KAG .ks statement lines from builder intents (background, sprite,
+// Generates KAG .Ksn statement lines from builder intents (background, sprite,
 // dialogue, page break) and exposes the static demo asset manifest that the
 // Scene Builder panel renders. Kept free of DOM/store so these can be unit
 // tested in isolation and reused by both the panel and future drag-drop.

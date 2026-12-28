@@ -132,9 +132,9 @@ note "Step 4: project open (entry.lua + created-story contract check)"
 O_RC=0
 [ -f "$NEW_PROJ/entry.lua" ] || { note "  entry.lua missing in created project"; O_RC=1; }
 if [ "$O_RC" -eq 0 ]; then
-    "$LUA" scripts/ks_check.lua "$NEW_PROJ/story.ks" >/dev/null 2>&1 || O_RC=1
+    "$LUA" scripts/ks_check.lua "$NEW_PROJ/story.Ksn" >/dev/null 2>&1 || O_RC=1
 fi
-[ "$O_RC" -eq 0 ] && note "  entry.lua present, created story.ks passes contracts"
+[ "$O_RC" -eq 0 ] && note "  entry.lua present, created story.Ksn passes contracts"
 check "project open: entry.lua + created story ks_check clean" "$O_RC"
 
 # ---- 5. Script validation (zero violations AND zero warnings) ---------------

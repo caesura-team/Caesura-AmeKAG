@@ -109,7 +109,7 @@ class TestErrorPaths(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             rc, out = run_cli("build", td)
         self.assertEqual(rc, 1, out)
-        self.assertIn("No .ks scenes", out)
+        self.assertIn("No .Ksn scenes", out)
         self.assertNotIn("Traceback", out)
 
     @unittest.skipIf(ENGINE is None, "no engine binary: caesura build resolves the "
@@ -240,7 +240,7 @@ class TestAssetScanner(unittest.TestCase):
         self.assertEqual(refs, ["assets/bg/x.png", "assets/fg/y.png", "assets/mov/z.mp4"])
 
     def test_runtime_computed_paths_are_not_reported_as_missing(self):
-        """A macro-parameter path (demo/example_game/story.ks:16) is not static."""
+        """A macro-parameter path (demo/example_game/story.Ksn:16) is not static."""
         with tempfile.TemporaryDirectory() as td:
             s = Path(td) / "a.ks"
             s.write_text('[bg storage="assets/bg/%bg%"]\n'
@@ -293,8 +293,8 @@ class TestCreateCommand(unittest.TestCase):
                              "showcase fallback must work from a non-repo CWD\n" + joined)
             self.assertNotIn("Traceback", joined)
             created = workdir / "myproj"
-            self.assertTrue((created / "story.ks").is_file(),
-                            "myproj/story.ks missing:\n" +
+            self.assertTrue((created / "story.Ksn").is_file(),
+                            "myproj/story.Ksn missing:\n" +
                             "\n".join(sorted(p.name for p in created.iterdir()))
                             if created.exists() else "myproj was not created")
 
@@ -351,6 +351,7 @@ class TestPrecompileEvidence(unittest.TestCase):
             root = Path(td)
             install = root / "installed"
             shutil.copytree(ROOT / "scripts", install / "scripts")
+            shutil.copy2(ROOT / "LICENSE", install / "LICENSE")
             for group in caesura_build.ENGINE_REQUIRED_ASSETS:
                 shutil.copytree(ROOT / "assets" / group, install / "assets" / group)
             project = root / "draft"
@@ -410,7 +411,7 @@ end
             self.assertEqual(info["precompile"]["status"], "partial", info)
             self.assertEqual(info["precompile"]["scene_count"], 0, info)
             self.assertEqual(len(info["precompile_failures"]), len(info["scenes"]), info)
-            self.assertTrue((out / "projects/basic/story.ks").is_file())
+            self.assertTrue((out / "projects/basic/story.Ksn").is_file())
             self.assertEqual(list((out / "cache/ksc").glob("*.ksc")), [])
 
     def test_incompatible_written_cache_refuses_package_and_cleans_output(self):
@@ -489,11 +490,11 @@ end
             self.assertEqual(info["precompiled_scenes"], [], info)
             self.assertEqual(info["precompile"]["status"], "partial", info)
             self.assertEqual(len(info["precompile_failures"]), len(info["scenes"]), info)
-            self.assertTrue((out / "projects/basic/story.ks").is_file())
+            self.assertTrue((out / "projects/basic/story.Ksn").is_file())
             self.assertTrue(list((out / "cache/ksc").glob("*.ksc")))
 
     def test_stdout_success_without_verifying_inputs_is_not_precompile_evidence(self):
-        prefix = 'print("PRECOMPILE-OK projects/basic/story.ks tokens=999")\nos.exit(0)\n'
+        prefix = 'print("PRECOMPILE-OK projects/basic/story.Ksn tokens=999")\nos.exit(0)\n'
         with tempfile.TemporaryDirectory() as td:
             rc, log, out = self._build_with_lua_prefix(Path(td), prefix)
             self.assertEqual(rc, 0, log)
@@ -557,11 +558,27 @@ class TestGameOnlyBuild(unittest.TestCase):
         fonts = list((self.out / "assets" / "fonts").glob("*.otf"))
         self.assertTrue(fonts, "packaged assets/fonts is empty")
         self.assertTrue((self.out / "assets" / "lang").is_dir())
+        self.assertEqual((self.out / "assets/licenses/Caesura.txt").read_bytes(), (ROOT / "LICENSE").read_bytes())
+
+    def test_reserved_engine_license_cannot_overwrite_author_assets(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            game = root / "example"
+            reserved = game / "assets/LICENSES/caesura.Txt"
+            reserved.parent.mkdir(parents=True)
+            reserved.write_bytes(b"original content")
+            (game / "story.Ksn").write_bytes(b"*start\n[end]\n")
+            output = root / "player"
+            rc, message = run_cli("build", game, "--out", output, "--engine", ENGINE)
+            self.assertNotEqual(rc, 0)
+            self.assertIn("assets/licenses/Caesura.txt", message)
+            self.assertFalse(output.exists())
+            self.assertEqual(reserved.read_bytes(), b"original content")
 
     def test_game_lives_under_the_sandbox_allowlisted_root(self):
         # scripts/sandbox.lua:314-316 allowlists projects/ for post-lockdown
         # io.open; a game outside it cannot cross-scene [jump].
-        self.assertTrue((self.out / "projects" / "basic" / "story.ks").is_file())
+        self.assertTrue((self.out / "projects" / "basic" / "story.Ksn").is_file())
 
     def test_runtime_config_points_at_the_generated_boot_shim(self):
         cfg = (self.out / "scripts" / "config.lua").read_bytes()
@@ -581,13 +598,13 @@ class TestGameOnlyBuild(unittest.TestCase):
         self.assertEqual(info["assets_missing"], [], info)
         self.assertGreater(info["asset_refs"], 0)
         for ref in caesura_build.scan_asset_refs(
-                sorted((self.out / "projects" / "basic").rglob("*.ks"))):
+                sorted((self.out / "projects" / "basic").rglob("*.Ksn"))):
             self.assertTrue((self.out / ref).is_file(), "missing packaged asset: %s" % ref)
 
     def test_scenes_are_precompiled_into_the_ksc_cache(self):
         # A cold compile of a large scene blows the 20,000,000-instruction
         # startup budget (src/script/vm/LuaManager.cpp:63) -- reproduced with
-        # demo/example_game/story.ks, which only booted once cache/ksc existed.
+        # demo/example_game/story.Ksn, which only booted once cache/ksc existed.
         info = json.loads((self.out / "BUILD-INFO.json").read_text(encoding="utf-8"))
         self.assertEqual(info["precompile_failures"], [], info)
         cached = list((self.out / "cache" / "ksc").glob("*.ksc"))
@@ -605,7 +622,7 @@ class TestGameOnlyBuild(unittest.TestCase):
     def test_no_developer_tooling_shipped(self):
         for tool in ("macos_launch_services.swift", "validation/inspect_web_bundle.lua", "test_demo/main.lua",
                      "ks_bake.lua", "ks_check.lua", "studio_asset_references.lua", "studio_scene_outline.lua",
-                     "studio_semantics.lua", "schema_doc.lua", "dev/hotreload.lua", "demo_story.ks"):
+                     "studio_semantics.lua", "schema_doc.lua", "dev/hotreload.lua", "demo_story.Ksn", "demo_story.ks"):
             self.assertFalse((self.out / "scripts" / tool).exists(), tool)
         self.assertTrue((self.out / "scripts/studio_preview_layers.lua").is_file())
         stray = [p.name for p in (self.out / "scripts").rglob("*")
@@ -924,10 +941,12 @@ class TestDesktopPackage(unittest.TestCase):
         self.assertTrue(zips, self.log)
         with zipfile.ZipFile(zips[0]) as zf:
             names = zf.namelist()
+            notice, = (n for n in names if n.endswith("/assets/licenses/Caesura.txt"))
+            self.assertEqual(zf.read(notice), (ROOT / "LICENSE").read_bytes())
         tops = {n.split("/")[0] for n in names}
         self.assertEqual(len(tops), 1, tops)              # never unzips into CWD
         self.assertTrue(any(n.endswith(caesura_build._exe_name()) for n in names))
-        self.assertTrue(any("projects/basic/story.ks" in n for n in names))
+        self.assertTrue(any("projects/basic/story.Ksn" in n for n in names))
         self.assertTrue(any("assets/fonts/" in n for n in names))
 
 

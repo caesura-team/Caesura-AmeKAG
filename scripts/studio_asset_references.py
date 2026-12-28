@@ -51,7 +51,7 @@ def _state(project, old, new):
     files = {}
     total = 0
     for path in sorted(_source_files(project)):
-        if path.suffix.lower() not in (".lua", ".ks"):
+        if path.suffix.lower() not in (".lua", ".ksn", ".ks"):
             continue
         data = _read(path)
         total += len(data)
@@ -78,7 +78,7 @@ def _starter_entry(path, content):
 
 def _review(project, asset, files, *, allow_starter=False):
     unproven = [{"path": path, "reason": "author_lua_may_reference_asset"}
-                for path, data in files.items() if not path.lower().endswith(".ks")
+                for path, data in files.items() if not path.lower().endswith((".ksn", ".ks"))
                 and not (allow_starter and _starter_entry(path, data))]
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("LUA_INIT", "LUA_PATH", "LUA_CPATH"))}
@@ -87,7 +87,7 @@ def _review(project, asset, files, *, allow_starter=False):
         input_file, output_file = scratch / "request.json", scratch / "report.json"
         scenes = []
         for index, (name, data) in enumerate(files.items()):
-            if not name.lower().endswith(".ks"):
+            if not name.lower().endswith((".ksn", ".ks")):
                 continue
             try:
                 data.decode("utf-8")

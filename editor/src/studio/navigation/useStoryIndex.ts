@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SemanticIndex, type IndexView, type Stats } from '../../../professional/semantic-index.mjs'
 import { request, type StudioBridge, type StudioWorkspace } from '../bridge'
@@ -12,7 +13,7 @@ export function useStoryIndex(bridge:StudioBridge, project:StudioWorkspace|null,
   const supported = !!(bridge.cancelIndex && bridge.languageQuery)
   const index = useMemo(() => new SemanticIndex(), [bridge, session])
   const [refreshId, refresh] = useState(0)
-  const stamp = JSON.stringify(files.filter(f => /\.ks$/i.test(f.saved.path)).map(f =>
+  const stamp = JSON.stringify(files.filter(f => isKagFile(f.saved.path)).map(f =>
     [f.saved.path, f.version, !!f.draft, !!f.conflict, !!f.checkingDisk]))
   const job = useMemo(() => ({project,stamp,refresh:refreshId}), [project,stamp,refreshId])
   const last = useRef<Job>()

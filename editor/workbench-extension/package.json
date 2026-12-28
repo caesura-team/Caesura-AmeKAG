@@ -61,7 +61,7 @@
       {
         "id": "caesura-kag",
         "aliases": ["Caesura KAG", "KAG Neo-Genesis"],
-        "extensions": [".ks"],
+        "extensions": [".Ksn", ".ks"],
         "configuration": "./language-configuration.json"
       }
     ],

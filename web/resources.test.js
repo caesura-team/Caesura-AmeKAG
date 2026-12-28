@@ -44,6 +44,10 @@ it.skipIf(!hasDist)('production offline inventory binds the emitted worker and e
   expect(worker.toString()).toContain('const REQUIRE_OFFLINE_MANIFEST = true;')
   expect(digest(worker)).toBe(manifest.worker_sha256)
   expect(manifest.resources.some(item => /web-assets\/index-.*\.js$/.test(item.url))).toBe(true)
+  const license = readFileSync(join(root, 'LICENSE'))
+  expect(readFileSync(join(DIST, 'web-assets', 'licenses', 'Caesura.txt'))).toEqual(license)
+  expect(manifest.resources.find(item => item.url === './web-assets/licenses/Caesura.txt')?.sha256)
+    .toBe(digest(license))
   for (const item of manifest.resources) {
     const bytes = readFileSync(join(DIST, decodeURIComponent(item.url)))
     expect(bytes.length, item.url).toBe(item.bytes)
@@ -55,7 +59,7 @@ describe('web player resource layout', () => {
   // Committed / repo-tracked inputs: always asserted, no artifact needed.
   it('serves the scripts index, demo scenes and shared assets', () => {
     expect(existsSync(join(here, 'scripts-index.json'))).toBe(true)
-    expect(existsSync(join(root, 'demo', 'galgame_demo.ks'))).toBe(true)
+    expect(existsSync(join(root, 'demo', 'galgame_demo.Ksn'))).toBe(true)
     expect(existsSync(join(root, 'assets', 'bg', 'classroom.png'))).toBe(true)
   })
 
@@ -64,9 +68,9 @@ describe('web player resource layout', () => {
     () => {
       expect(existsSync(ROOT_STORY)).toBe(true)
       const story = readFileSync(ROOT_STORY, 'utf8')
-      expect(story.includes('galgame_demo.ks')).toBe(true)
-      expect(story.includes('full_pipeline_demo.ks')).toBe(true)
-      expect(story.includes('sma_demo.ks')).toBe(true)
+      expect(story.includes('galgame_demo.Ksn')).toBe(true)
+      expect(story.includes('full_pipeline_demo.Ksn')).toBe(true)
+      expect(story.includes('sma_demo.Ksn')).toBe(true)
       expect(story.includes('classroom.png')).toBe(true)
       expect(story.includes('daily.wav')).toBe(true)
     },
@@ -122,7 +126,7 @@ describe('web player resource layout', () => {
       expect(Object.keys(runtime).sort()).toEqual(playerScripts.map(file => file.slice(0, -4).replaceAll('/', '.')).sort())
       expect(existsSync(join(DIST, 'scripts', 'ks_bake.lua'))).toBe(false)
       expect(existsSync(join(DIST, 'scripts', 'studio_semantics.lua'))).toBe(false)
-      expect(existsSync(join(DIST, 'demo', 'tutorial', 'tutorial_01_hello.ks'))).toBe(true)
+      expect(existsSync(join(DIST, 'demo', 'tutorial', 'tutorial_01_hello.Ksn'))).toBe(true)
       // vite.config.js RUNTIME_DIRS copies 'cache/story' unconditionally, so a
       // dist that exists without the story bundle IS a broken build — assert it
       // instead of skipping past it (that was the silent-failure hole).
@@ -146,8 +150,8 @@ describe('web player resource layout', () => {
     () => {
       expect(existsSync(DIST_STORY)).toBe(true)
       const story = readFileSync(DIST_STORY, 'utf8')
-      expect(story.includes('tutorial_01_hello.ks')).toBe(true)
-      expect(story.includes('tutorial_06_effects.ks')).toBe(true)
+      expect(story.includes('tutorial_01_hello.Ksn')).toBe(true)
+      expect(story.includes('tutorial_06_effects.Ksn')).toBe(true)
     },
   )
 })

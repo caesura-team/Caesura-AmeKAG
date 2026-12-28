@@ -277,11 +277,11 @@ jobs:
         if-no-files-found: error
       if: *full-run
     - &windows-scenes
-      name: Static contract check (.ks scenes)
+      name: Static contract check (.Ksn scenes)
       shell: pwsh
       run: |
         $lua = (Resolve-Path "build/lua/$env:WINDOWS_CONFIG/lua.exe").Path
-        & $lua scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+        & $lua scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     - name: Expo validation driver unit tests
       shell: pwsh

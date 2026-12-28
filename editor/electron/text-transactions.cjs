@@ -32,7 +32,7 @@ async function hasPendingTransaction(root) {
 
 function validPath(relative) {
   return typeof relative === 'string' && relative.isWellFormed() && Buffer.byteLength(relative) <= 4096 &&
-    /\.(ks|lua)$/iu.test(relative) && !/[\\:\u0000-\u001f]/u.test(relative) &&
+    /\.(ksn?|lua)$/iu.test(relative) && !/[\\:\u0000-\u001f]/u.test(relative) &&
     relative.split('/').every(part => part && !part.startsWith('.'))
 }
 
@@ -45,7 +45,7 @@ function snapshot(changes) {
     const { path: relative, text, expectedRevision } = change || {}
     if (!validPath(relative)) {
       if (!change) throw invalid()
-      throw studioError('INVALID_PATH', '请选择工程内普通的 .ks 或 .lua 文件。')
+      throw studioError('INVALID_PATH', '请选择工程内普通的 .Ksn 或 .lua 文件。')
     }
     if (seen.has(relative) || typeof text !== 'string' || !text.isWellFormed() || text.includes('\0') ||
         typeof expectedRevision !== 'string' || !hex.test(expectedRevision)) throw invalid()

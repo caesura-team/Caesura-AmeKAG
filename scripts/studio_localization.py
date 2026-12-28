@@ -211,7 +211,7 @@ def _sources(project):
     state = {}
     total = 0
     for source in sorted(_source_files(project)):
-        if source.suffix.lower() != ".ks":
+        if source.suffix.lower() not in (".ksn", ".ks"):
             continue
         data = _read(source)
         total += len(data)

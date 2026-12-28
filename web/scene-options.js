@@ -6,13 +6,12 @@ const GROUP_DEMO = 'demo'
 const GROUP_TUTORIAL = 'tutorial'
 const GROUP_OTHER = 'other'
 
-/** Classify a scene key (basename like 'galgame_demo.ks') into a group.
- *  tutorial_*  -> tutorial; *_demo.ks / showcase.ks -> demo; else other. */
+/** Classify by basename without changing the case of the delivered scene key. */
 export function classifyScene(key) {
   if (typeof key !== 'string') return GROUP_OTHER
   const base = key.split(/[/\\]/).pop() || key
   if (base.startsWith('tutorial_')) return GROUP_TUTORIAL
-  if (base.endsWith('_demo.ks') || base === 'showcase.ks' || base === 'galgame.ks') return GROUP_DEMO
+  if (/(?:_demo|^showcase|^galgame)\.[Kk][Ss][Nn]?$/.test(base)) return GROUP_DEMO
   return GROUP_OTHER
 }
 

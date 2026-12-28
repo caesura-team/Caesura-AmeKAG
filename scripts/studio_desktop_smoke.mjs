@@ -16,7 +16,7 @@ if (upgradeIndex >= 0 && !upgradeFrom) throw new Error('--upgrade-from needs an 
 const checks = [
   '--visual', '--canvas', '--assets', '--timeline', '--graph', '--legacy-roundtrip',
   '--recovery', '--linux-export-dialog', '--linux-cjk-font', '--workbench', '--workbench-launch', '--integrated',
-  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks', '--composition', '--launcher',
+  '--language', '--authoring', '--inline', '--win-terminal', '--split', '--tasks', '--composition', '--launcher', '--mcp',
 ]
 if (!app || !evidence || modes.some(mode => !checks.includes(mode))) {
   throw new Error('Usage: studio_desktop_smoke.mjs <packaged Studio executable> <new evidence folder> ' +
@@ -31,13 +31,15 @@ if (modes.includes('--linux-cjk-font') && process.platform !== 'linux') {
 }
 const executable = path.resolve(app)
 const evidenceDirectory = path.resolve(evidence)
-const project = path.join(evidenceDirectory, '我的短篇 工程')
+const selected = path.join(evidenceDirectory, '我的短篇 工程')
+let project = selected
 await mkdir(evidenceDirectory)
 await mkdir(project)
 await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '我的短篇 工程' }))
 const original = '\uFEFF*start\r\n[ch name="旁白" text="纸上有一封信。"]\r\n[p]\r\n'
 const inserted = '[ch name="旁白" text="从 Studio 保存后的台词 🌙"]\r\n'
-const filename = path.join(project, 'story.ks')
+const legacyFile = path.join(selected, 'story.ks')
+let filename = upgradeFrom ? legacyFile : path.join(project, 'story.Ksn')
 await writeFile(filename, original)
 const profile = path.join(evidenceDirectory, 'profile')
 
@@ -362,9 +364,92 @@ if (!checkRecovery || upgradeFrom) {
   await withStudio('reopen', verifySavedDialogue)
   if (upgradeFrom) {
     await withStudio('rollback', verifySavedDialogue, path.resolve(upgradeFrom))
-    console.log('The prior and new installed payloads both reopened the same unchanged project and profile.')
+    // The previous release only understands .ks. The new one must open a
+    // separate .Ksn copy, including after interruption and rollback.
+    project = selected + '-Ksn'
+    filename = path.join(project, 'story.Ksn')
+    assert.equal(await readFile(legacyFile, 'utf8'), original + inserted)
+    assert.equal(await readFile(filename, 'utf8'), original + inserted)
+    assert.equal(JSON.parse(await readFile(path.join(project, 'caesura.project.json'), 'utf8')).entry, 'story.Ksn')
+    assert.deepEqual((await readdir(evidenceDirectory)).filter(name => name.startsWith(path.basename(selected) + '-')), [path.basename(project)])
+    console.log('The previous application reopened the unchanged original. The new application opened its migrated .Ksn copy.')
   }
   console.log('Studio package completed real Monaco edit, save and reopen in', evidenceDirectory)
+}
+
+if (modes.includes('--mcp')) {
+  const { studioUI } = await import('../editor/electron/authoring.smoke.mjs')
+  await withStudio('agent-config', async ui => {
+    const { call, evaluate } = ui
+    const { shortcut, key, wait, shown, capture } = studioUI(ui, until, evidenceDirectory)
+    await shortcut('P', true)
+    await wait('.studio-quick-field input')
+    await call('Input.insertText', { text: 'MCP' })
+    await shown('.studio-quick [aria-selected="true"]', 'MCP')
+    await key('Enter', 'Enter', 13)
+    await wait('.studio-mcp[open]')
+    const settings = '.studio-mcp-options select'
+    const clients = await evaluate('Array.from(document.querySelector("' + settings + '").options, o => o.value)')
+    assert.deepEqual(clients, ['codex', 'cursor', 'vscode', 'claude', 'gemini', 'opencode', 'opencode-v1',
+      'cline', 'roo', 'windsurf', 'json'])
+    const choose = async (which, value) => evaluate('(() => {const el=document.querySelectorAll("' + settings + '")[' +
+      which + ']; el.value=' + JSON.stringify(value) + '; el.dispatchEvent(new Event("change",{bubbles:true}));})()')
+    let previous
+    let program
+    async function config(client, write = false) {
+      const text = await until(async () => {
+        const current = await evaluate('document.querySelector(".studio-mcp textarea")?.value')
+        return current && current !== previous ? current : null
+      }, 'configuration for ' + client)
+      previous = text
+      const mode = await evaluate('document.querySelectorAll("' + settings + '")[1].value')
+      assert.equal(mode, write ? 'write' : 'read')
+      let command, args
+      if (client === 'codex') {
+        const lines = text.trim().split(/\r?\n/)
+        assert.equal(lines[0], '[mcp_servers.caesura]')
+        command = JSON.parse(lines[1].split(' = ').slice(1).join(' = '))
+        args = JSON.parse(lines[2].split(' = ').slice(1).join(' = '))
+      } else {
+        const parsed = JSON.parse(text)
+        if (client.startsWith('opencode')) {
+          const servers = client === 'opencode' ? parsed.mcp.servers : parsed.mcp
+          ;[command, ...args] = servers.caesura.command
+        } else {
+          const servers = client === 'vscode' ? parsed.servers : parsed.mcpServers
+          ;({ command, args } = servers.caesura)
+        }
+      }
+      assert.ok(path.isAbsolute(command))
+      assert.match(path.basename(command), /^CaesuraAmeKAG(?:\.exe)?$/)
+      assert.equal(path.basename(path.dirname(command)), 'engine')
+      assert.ok((await stat(command)).isFile())
+      assert.equal(program ?? command, command)
+      program = command
+      assert.equal(args[0], '--mcp')
+      assert.equal(path.relative(project, args[1]), '')
+      assert.deepEqual(args.slice(2), write ? ['--write'] : [])
+    }
+    await config('codex')
+    await capture('agent-config-read')
+    await choose(1, 'write')
+    await config('codex', true)
+    await capture('agent-config-write')
+    for (const client of clients.slice(1)) {
+      // Several JSON clients produce byte-identical snippets. Switch through
+      // Codex to ensure the awaited response always belongs to the new client.
+      if (client !== 'cursor') {
+        await choose(0, 'codex')
+        await config('codex')
+      }
+      await choose(0, client)
+      await config(client)
+    }
+    await key('Escape', 'Escape', 27)
+    await until(() => evaluate('!document.querySelector(".studio-mcp")'), 'the MCP dialog to close')
+    assert.equal(await readFile(filename, 'utf8'), original + inserted)
+    console.log('Verified 11 agent configurations, exact engine and project paths, read-only default and permission reset.')
+  })
 }
 
 if (modes.includes('--launcher')) {
@@ -391,14 +476,17 @@ if (checkRecovery) {
     await appendSource(context, draftLine)
     await until(async () => {
       try {
-        const [projectId] = await readdir(drafts)
-        if (!projectId) return false
-        const projectDrafts = path.join(drafts, projectId)
-        const journal = (await readdir(projectDrafts)).find(name => name.endsWith('.json'))
-        if (!journal) return false
-        draftFile = path.join(projectDrafts, journal)
-        const { path: relative, text } = JSON.parse(await readFile(draftFile, 'utf8'))
-        return relative === 'story.ks' && text === draftText
+        const journal = createHash('sha256').update('story.Ksn').digest('hex') + '.json'
+        for (const projectId of await readdir(drafts)) {
+          const dir = path.join(drafts, projectId)
+          if (!(await readdir(dir)).includes(journal)) continue
+          const candidate = path.join(dir, journal)
+          const draft = JSON.parse(await readFile(candidate, 'utf8'))
+          if (draft.path !== 'story.Ksn' || draft.text !== draftText) continue
+          draftFile = candidate
+          return true
+        }
+        return false
       } catch (error) {
         if (error.code === 'ENOENT') return false
         throw error
@@ -470,7 +558,7 @@ if (checkRecovery) {
   if (process.platform === 'win32') {
     // Lock the second draft *after* project inventory, when opening a chapter
     // can fail independently of the project-level recovery check.
-    const chapter = '第二章.ks'
+    const chapter = '第二章.Ksn'
     const chapterFile = path.join(project, chapter)
     const openChapter = `document.querySelector('.studio-tree-open[title="${chapter}"]')`
     const activeChapter = `document.querySelector('.studio-tree-open[aria-current="page"]')?.title`
@@ -497,7 +585,7 @@ if (checkRecovery) {
         await evaluate(`${openChapter}.click()`)
         await until(() => evaluate('!!document.querySelector(".studio-message[role=alert]")'), 'the read failure')
         assert.equal(await evaluate(`Boolean(${button('重试读取')})`), true, 'Retry must reload the unread draft')
-        assert.equal(await evaluate(activeChapter), 'story.ks')
+        assert.equal(await evaluate(activeChapter), 'story.Ksn')
         const image = await call('Page.captureScreenshot', {format:'png'})
         await writeFile(path.join(evidenceDirectory, 'draft-lock-blocked.png'), Buffer.from(image.data, 'base64'))
       }, {file:journal, exclusive:true})
@@ -537,11 +625,11 @@ if (modes.includes('--workbench-launch')) {
       }
       return false
     }, 'the workbench opening the selected local project')
-    await writeFile(path.join(project, 'new-chapter.ks'), '*next\n[end]\n')
+    await writeFile(path.join(project, 'new-chapter.Ksn'), '*next\n[end]\n')
     await writeFile(filename, '*start\n[ch text="从专业工作区保存"]\n[end]\n')
     await evaluate('window.dispatchEvent(new Event("focus"))')
     await until(() => evaluate(`Array.from(document.querySelectorAll('.studio-tree-open')).some(file =>
-      file.title === 'new-chapter.ks') && Array.from(document.querySelectorAll('.monaco-editor .view-line')).some(
+      file.title === 'new-chapter.Ksn') && Array.from(document.querySelectorAll('.monaco-editor .view-line')).some(
         line => line.textContent.includes('从专业工作区保存'))`), 'external chapter and saved dialogue refresh')
     console.log('Studio launched Code-OSS for the selected project using the packaged entry point.')
   })
@@ -592,8 +680,8 @@ if (modes.includes('--workbench')) {
   // Other modes can leave a debug fixture with comments above *start.
   // This test explicitly opens story:1 and checks that exact line.
   await writeFile(filename, original + inserted)
-  const chapter = '篇章/chapter02.ks'
-  const unopened = '篇章/chapter03.ks'
+  const chapter = '篇章/chapter02.Ksn'
+  const unopened = '篇章/chapter03.Ksn'
   const chapterText = '*turn\r\n[ch text="展开旧地图"]\r\n[end]\r\n'
   const searchNeedle = '旧书钥匙🌙'
   await mkdir(path.join(project, '篇章'))
@@ -619,7 +707,7 @@ if (modes.includes('--workbench')) {
     await press(call, 'p', 'KeyP', 80, modifier)
     await until(() => evaluate(`document.activeElement === ${paletteInput}`), 'quick open focus')
     await call('Input.insertText', { text: 'chpt2:2' })
-    await until(() => evaluate('document.querySelector(".studio-quick [aria-selected=true]")?.innerText.includes("chapter02.ks")'), 'the fuzzy match')
+    await until(() => evaluate('document.querySelector(".studio-quick [aria-selected=true]")?.innerText.includes("chapter02.Ksn")'), 'the fuzzy match')
     await capture(call, 'workbench-quick-open')
     await press(call, 'Enter', 'Enter', 13)
     await until(() => atEditorLine(evaluate, '展开旧地图'), 'quick open at line 2')
@@ -1017,7 +1105,7 @@ if (modes.includes('--legacy-roundtrip')) {
   const manuscript = target => [...prefix, `  [jump target="${target}"]`, ...suffix].join('\r\n')
   const initial = manuscript('*left')
   const expected = manuscript('*right')
-  await writeFile(path.join(evidenceDirectory, 'legacy-before.ks'), initial)
+  await writeFile(path.join(evidenceDirectory, 'legacy-before.Ksn'), initial)
   await verifyGraphRetarget('legacy-graph', initial, expected, true)
   await withStudio('legacy-cold-reopen', async ({ evaluate }) => {
     await until(() => evaluate(`Array.from(document.querySelectorAll(".monaco-editor .view-line")).some(
@@ -1143,3 +1231,5 @@ if (modes.includes('--linux-cjk-font')) {
   })
   console.log('Studio rendered toolbar, project heading and Monaco Chinese glyphs using the bundled CJK font.')
 }
+
+if (upgradeFrom) assert.equal(await readFile(legacyFile, 'utf8'), original + inserted, 'The legacy project must remain unchanged')

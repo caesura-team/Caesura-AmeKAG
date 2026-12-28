@@ -17,7 +17,7 @@ assert.ok([engine,python,node,output].every(value => value && path.isAbsolute(va
 const professional = override ?? fileURLToPath(new URL('../editor/professional',import.meta.url))
 const executable = path.join(engine,process.platform === 'win32' ? 'CaesuraAmeKAG.exe' : 'CaesuraAmeKAG')
 const root = path.join(output,'岔路')
-const file = path.join(root,'story.ks')
+const file = path.join(root,'story.Ksn')
 const image = path.join(root,'assets/fg/girl_uniform.png')
 const source = [
   '*start','[set var=f.branch value=0]','[select]','[sel target=*left text="森林"]','[sel target=*right text="城市"]',
@@ -30,7 +30,7 @@ await mkdir(output)
 await mkdir(path.dirname(image),{recursive:true})
 await copyFile(new URL('../assets/fg/girl_uniform.png',import.meta.url),image)
 await writeFile(file,source)
-await writeFile(path.join(root,'caesura.project.json'),JSON.stringify({name:'岔路',entry:'story.ks'}))
+await writeFile(path.join(root,'caesura.project.json'),JSON.stringify({name:'岔路',entry:'story.Ksn'}))
 const events = [], cache = path.join(output,'cache')
 const tasks = new StudioGameTasks(engine,python,cache,node,executable)
 const projects = new StudioProjects(path.join(output,'profile'),dir => new WorkspaceWorker(
@@ -41,7 +41,7 @@ const tools = new StudioTools({professional,projects,tasks:()=>tasks,publish:eve
 const audit = {schema:1,ok:false}
 try {
   const {sessionId:id} = await projects.open(root)
-  const entry = await projects.read(id,'story.ks')
+  const entry = await projects.read(id,'story.Ksn')
   let run = randomUUID()
   const config = {stopOnEntry:false,breakOnError:true,revisions:[{path:entry.path,revision:entry.revision}],
     breakpoints:[5,6,11,12,13,18].map(line => ({path:entry.path,line})),trace:{seed:733,maxBytes:1048576,profile:true}}

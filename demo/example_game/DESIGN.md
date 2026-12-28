@@ -3,7 +3,7 @@
 ### Caesura (AmeKAG) 引擎示例游戏 — 设计文档（DESIGN）
 
 > 版本：v1.0　|　日期：2026-08-16　|　用途：《AmeKAG 示例作品》（引擎「最强形态」验证作品 + 生态种子）
-> 本文档只描述**设计与结构**，不包含 .ks 脚本本体——脚本在后续轮次按本设计逐一填充。
+> 本文档只描述**设计与结构**，不包含 .Ksn 脚本本体——脚本在后续轮次按本设计逐一填充。
 > 目标：15–20 分钟完整可玩的中型 VN，展示引擎全部能力（118 命令 / 79 能力基线）。
 
 ---
@@ -21,8 +21,8 @@
 | **场景数** | **6 个主场景 + 1 个结局分叉段 + credits**（共 8 个流程节点） |
 | **结局** | **3 个**：真结局（归零）、好结局（同行）、普通结局（守约），均有 [ending] 解锁 |
 | **主线长度** | 单局约 15–18 分钟；含 2 个存档点、2 次玩家选择、1 次计时选择、1 段 SMA 小游戏融合 |
-| **复用基础** | 复用 demo/example_game/ 现有 story.ks 模式（ch/select/ending/scroll）；
-　　　　　复用 demo/assets 全部现有 PNG + 音频；SMA 复用 demo/sma_demo.ks 驱动模式 |
+| **复用基础** | 复用 demo/example_game/ 现有 story.Ksn 模式（ch/select/ending/scroll）；
+　　　　　复用 demo/assets 全部现有 PNG + 音频；SMA 复用 demo/sma_demo.Ksn 驱动模式 |
 
 ---
 
@@ -59,7 +59,7 @@
 ## 3. 场景流程表（场景 → 关键命令 → 分支/结局）
 
 > 图例：[cmd] = 该场景**必须展示的关键命令**（标注「新增」= 相对现有 demo 的补强面）。
-> 主事件流用 *label 标签；所有剧本落在最终 .ks 的 8 个流程节点。
+> 主事件流用 *label 标签；所有剧本落在最终 .Ksn 的 8 个流程节点。
 
 ### 场景 0 — 标题/开场（约 0.5 分）
 - **目的**：冷启动、建立基调、演示系统 UI 首屏。
@@ -166,7 +166,7 @@
 - [x] **字典文件**：默认 assets/lang/zh.lua；加 en.lua 完整行级译文（后续补；本设计只保证 zh 英文混排可用）
 
 ### 4.5 小游戏（SMA 融合）
-- [x] **SMA 骨架机制作**：[sma_play] [sma_anim] [sma_variant] [sma_ik] [sma_stop]（场景 5 信使幻象；复用 demo/sma_demo.ks 与 demo/sma_demo_driver.lua 模式）
+- [x] **SMA 骨架机制作**：[sma_play] [sma_anim] [sma_variant] [sma_ik] [sma_stop]（场景 5 信使幻象；复用 demo/sma_demo.Ksn 与 demo/sma_demo_driver.lua 模式）
 - [ ] **（可选扩展）**：若轮次余量足，可把「对准阁楼天线投出信」做成 2-bone IK 拖拽计时小游戏（[sma_ik] + [until] 判定）；缺资源则记录为占位、演出退化为纯等待。
 
 ### 4.6 系统 / 混合脚本
@@ -226,20 +226,20 @@
 
 ---
 
-## 7. 文件结构规划（供后续轮次填充 .ks）
+## 7. 文件结构规划（供后续轮次填充 .Ksn）
 
 ```
 demo/example_game/
 ├── DESIGN.md                 # 本文档
 ├── README.md                 #（更新：指向新作品，列出三结局与能力清单）
 ├── entry.lua                 #（复用/增强：history/toast/Ctrl-skip/A-auto + example_game 回调）
-├── story.ks                  #（主体；或按场景拆 multi-scene：ch0.ks … ch7.ks + entry 切场景）
+├── story.Ksn                  #（主体；或按场景拆 multi-scene：ch0.Ksn … ch7.Ksn + entry 切场景）
 └── sma_minigame/             #（可选：SMA 融合驱动，复用 sma_demo_driver 模式）
 ```
 
-- **场景组织建议**：单文件 story.ks 体积可控（<1000 行）时保持单文件最简；若需跨场景 [call]/[jump] 演示，可拆 scene_*.ks（引擎支持跨场景跳转，round 97-99 已加固预算与循环栈）。
+- **场景组织建议**：单文件 story.Ksn 体积可控（<1000 行）时保持单文件最简；若需跨场景 [call]/[jump] 演示，可拆 scene_*.Ksn（引擎支持跨场景跳转，round 97-99 已加固预算与循环栈）。
 - **启动方式**：`lua demo/example_game/entry.lua`（与现状一致），运行路径可从仓库根或 build 输出目录。
-- **校验**：每轮 `lua scripts/ks_check.lua demo/example_game/<file>.ks`（契约静态校验）零警告 + ks_bake 编译 + Web 播放器跑通。
+- **校验**：每轮 `lua scripts/ks_check.lua demo/example_game/<file>.Ksn`（契约静态校验）零警告 + ks_bake 编译 + Web 播放器跑通。
 
 ---
 
@@ -248,6 +248,6 @@ demo/example_game/
 1. 单局可完整从标题 → 至少一条路线 → 对应结局 → credits，约 15–18 分。
 2. 三条路线 / 三结局全部可达且 [ending] 各解锁一次。
 3. 第 4 节能力清单全项均有**可观测落点**（不是文档承诺、是实际命令执行）。
-4. demo/example_game/*.ks 通过 ks_check 静态契约校验（零警告）+ Web 播放器零错误。
+4. demo/example_game/*.Ksn 通过 ks_check 静态契约校验（零警告）+ Web 播放器零错误。
 5. assets 全部复用 repo 现有，或新增资产以「设计占位」标注、缺图时走安全降级。
 

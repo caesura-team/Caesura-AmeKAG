@@ -1,5 +1,5 @@
 ; ===========================================================================
-;  Caesura (AmeKAG) — demo_tutorial.ks
+;  Caesura (AmeKAG) — demo_tutorial.Ksn
 ;  语言教程配套场景：逐能力演示 KAG Neo-Genesis 特性。
 ;  对应文档：docs/guides/kag-language-tour.md
 ;  验证：tests/scripts/test_tutorial_scene.lua（确定性执行 + 状态断言）

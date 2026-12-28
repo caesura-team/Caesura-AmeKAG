@@ -47,6 +47,19 @@ check(m1.jumps[1].target == "*next", "Jump target matches *next")
 check(#m1.endings == 1, "Ending count equals 1")
 check(m1.endings[1].name == "happy_end", "Ending name matches happy_end")
 
+do
+    local model = semantic.parse('[jump target="Act/夏天.Ksn::*harbor"]\n'
+        .. '[call target="Next.Ksn"]\n[sel text="Old" target="assets/script/Old.ks::*intro"]', "story.Ksn")
+    check(model.jumps[1].target == "Act/夏天.Ksn::*harbor", "Qualified chapter keeps its path and case")
+    check(model.calls[1].target == "Next.Ksn", "KAG Neo call is not a local label")
+    check(model.choices[1].target == "assets/script/Old.ks::*intro", "Qualified legacy choices still resolve")
+    local storage = semantic.parse('[jump storage="Next.Ksn"]\n[call storage="chapter.Ksn::*start"]\n'
+        .. '[button text="Read" storage="assets/script/Act.Ksn"]', "story.Ksn")
+    check(storage.jumps[1].target == "Next.Ksn", "Storage jumps resolve as scenes")
+    check(storage.calls[1].target == "chapter.Ksn::*start", "Storage calls retain anchors")
+    check(storage.choices[1].target == "assets/script/Act.Ksn", "Storage choices retain the runtime root")
+end
+
 -- 2. Choice branching and Select block
 local ks2 = [[
 *start

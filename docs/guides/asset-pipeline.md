@@ -185,7 +185,7 @@ assets/                              # 游戏根（相对游戏根解析，从�
 │       ├── character_name.moc3
 │       ├── character_name.model3.json
 │       ├── textures/  motions/  expressions/
-├── script/                          # .ks 场景（migration 专用，见 kag3-migration.md）
+├── script/                          # .Ksn 场景（migration 专用，见 kag3-migration.md）
 ├── sma/                             # SMA 骨骼动画 JSON
 └── video/                           # 视频（FFmpeg 支持任意容器，如 .mp4/.mkv/.webm）
     ├── opening.mp4   # H.264
@@ -209,7 +209,7 @@ assets/                              # 游戏根（相对游戏根解析，从�
 | `assets/fonts/` | otf, ttf | — | `<Family>-<Weight>.ext` |
 | `assets/video/` | mp4/mkv/webm（FFmpeg）/ mpg（pl_mpeg） | 720p/1080p | `opening.mp4` 等 |
 | `assets/lang/` | lua（i18n 语言表） | — | `<code>.lua`（zh/en/ja） |
-| `assets/script/` | ks | — | `scene.ks`（跨场景跳转以 assets/script/ 为根） |
+| `assets/script/` | ks | — | `scene.Ksn`（跨场景跳转以 assets/script/ 为根） |
 | `assets/sma/` | json | — | `skeleton.json` |
 | `assets/live2d/` | moc3 + model3.json + png | — | `<name>/` 目录组织 |
 
@@ -244,7 +244,7 @@ Lua 侧管理缓存与占位纹理回退。
 
 ; 预加载音频 / 场景
 [preload type="audio" path="audio/bgm_01.mp3"]
-[preload type="scene" path="act2.ks"]
+[preload type="scene" path="act2.Ksn"]
 ```
 
 - `type` — `texture` / `audio` / `scene`
@@ -256,9 +256,9 @@ Lua 侧管理缓存与占位纹理回退。
 
 ### 6.3 场景加载（跨场景跳转）
 
-- 场景文件固定位于 `assets/script/*.ks`（scheduler 的 `is_safe_scene_path` 要求
-  `^assets/script/` 前缀 + `.ks` 后缀，禁止 `..` 穿越）——跨场景 `[jump]`/`[call]`/`[link]`
-  只解析 `assets/script/<target>.ks`。
+- 场景文件固定位于 `assets/script/*.Ksn`（scheduler 的 `is_safe_scene_path` 要求
+  `^assets/script/` 前缀 + `.Ksn` 后缀，禁止 `..` 穿越）——跨场景 `[jump]`/`[call]`/`[link]`
+  只解析 `assets/script/<target>.Ksn`。
 - 场景资源（背景/立绘/音频）的 `storage=` 与场景文件位置无关，相对游戏根解析。
 
 ---

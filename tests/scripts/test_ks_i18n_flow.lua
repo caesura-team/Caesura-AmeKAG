@@ -171,6 +171,44 @@ check("flow e2e: per-line fully translated", e2eMiss.missing == 0)
 local e2eKeyMiss = ks.find_key_missing(e2e_dir, filled)
 check("flow e2e: {key} refs fully resolved", e2eKeyMiss.missing == 0)
 
+do
+    local converted = tmpdir .. "/converted"
+    mkdirs(converted)
+    local file = assert(io.open(converted .. "/scene.Ksn", "wb"))
+    file:write('[ch text="Hello {greeting}"]\n[ch text="the captain rowed away"]\n')
+    file:close()
+    local body, total, scenes, kept = ks.build_template(converted, filled)
+    check("flow migration: discover the converted chapter", total == 2 and scenes == 1
+        and body:find("scene.Ksn:", 1, true) and #ks.collect_key_refs(converted) == 1)
+    check("flow migration: keep matching old translations on update", kept == 2
+        and body:find("船頭は漕ぎ去った。", 1, true) and ks.find_missing(converted, filled).missing == 0)
+    check("flow migration: converted runtime looks up original hash and path",
+        i18n.localize("the captain rowed away", "scene.Ksn") == "船頭は漕ぎ去った。")
+    check("flow migration: another chapter cannot borrow the translation",
+        i18n.localize("the captain rowed away", "other.Ksn") == "the captain rowed away")
+    local current = i18n.line_key("scene.Ksn","the captain rowed away")
+    filled.lines[current] = "current"
+    check("flow migration: new translation wins", i18n.localize("the captain rowed away", "scene.Ksn") == "current")
+    filled.lines[current] = nil
+    filled.__studio_portable_lines = {[lineKey2]=1}
+    check("flow migration: existing portable line resolves from packaged path",
+        i18n.localize("the captain rowed away", "projects/Game/scene.Ksn") == "船頭は漕ぎ去った。")
+    filled.__studio_portable_lines = nil
+    check("flow migration: unrelated project-relative key is not portable",
+        i18n.localize("the captain rowed away", "projects/Game/scene.Ksn") == "the captain rowed away")
+    local original_key = "projects/Game/" .. lineKey2
+    filled.lines[original_key] = "translated in Game"
+    check("flow migration: renamed sibling keeps its own project key",
+        i18n.localize("the captain rowed away", "projects/Game-Ksn/scene.Ksn") == "translated in Game")
+    check("flow migration: renamed sibling cannot borrow another project key",
+        i18n.localize("the captain rowed away", "projects/Different-Ksn/scene.Ksn") == "the captain rowed away")
+    filled.lines[current] = "updated"
+    filled.__studio_portable_lines = {[current]=1}
+    check("flow migration: new portable translation takes precedence over an old alias",
+        i18n.localize("the captain rowed away", "projects/Game-Ksn/scene.Ksn") == "updated")
+    filled.lines[original_key], filled.lines[current], filled.__studio_portable_lines = nil, nil, nil
+end
+
 -- ---------------------------------------------------------------------------
 -- 5. plural-variant {key}: a referenced plural table resolves both forms
 -- ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ export async function verifyIntegrated({ project, filename, evidenceDirectory, w
   ]
   const text = '\uFEFF' + lines.map((line, i) => line + (i % 3 ? '\r\n' : '\n')).join('')
   await writeFile(filename, text)
-  await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '夏日来信', entry: 'story.ks' }))
+  await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '夏日来信', entry: 'story.Ksn' }))
   for (const asset of ['bg/classroom.png', 'fg/girl_uniform.png']) {
     await mkdir(path.join(project, 'assets', path.dirname(asset)), { recursive: true })
     await copyFile(new URL('../../assets/' + asset, import.meta.url), path.join(project, 'assets', asset))
@@ -158,8 +158,8 @@ export async function verifyIntegrated({ project, filename, evidenceDirectory, w
 export async function verifyLanguage({ project, filename, evidenceDirectory, withStudio, until, saveDocument }) {
   const directory = path.join(project, 'assets/script')
   await mkdir(directory, { recursive: true })
-  await writeFile(path.join(directory, 'next.ks'), '*next\n[ch text="另一章"]\n[end]\n')
-  const source = '\uFEFF; 同窗 🎬\r\n*start\n[set f.score 3]\r\n[call target=*reward]\n[call target=next.ks]\r\n[call target=*reward][end]\n*reward\r\n[ch text="奖励！"]\n[return]\r\n'
+  await writeFile(path.join(directory, 'next.Ksn'), '*next\n[ch text="另一章"]\n[end]\n')
+  const source = '\uFEFF; 同窗 🎬\r\n*start\n[set f.score 3]\r\n[call target=*reward]\n[call target=next.Ksn]\r\n[call target=*reward][end]\n*reward\r\n[ch text="奖励！"]\n[return]\r\n'
   await writeFile(filename, source)
   await withStudio('native-language', async ({ call, evaluate }) => {
     const ctrl = process.platform === 'darwin' ? 4 : 2
@@ -220,7 +220,7 @@ export async function verifyLanguage({ project, filename, evidenceDirectory, wit
     await until(() => has('[data-issues="0"]'), 'diagnostics cleared')
     await go(5, 16)
     await key('F12', 'F12', 123)
-    await until(() => evaluate(`document.querySelector('.studio-status')?.innerText.includes('assets/script/next.ks') &&
+    await until(() => evaluate(`document.querySelector('.studio-status')?.innerText.includes('assets/script/next.Ksn') &&
       document.querySelector('.studio-editor')?.innerText.includes('另一章')`), 'cross-file definition opened in another tab')
     assert.equal(await readFile(filename, 'utf8'), source.replaceAll('*reward', '*bonus'))
     console.log('Studio completed native language navigation, rename, references, completions, diagnostics and Unicode save.')

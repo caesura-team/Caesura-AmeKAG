@@ -101,8 +101,8 @@ NASSET="$(find "$DIST/assets" -type f 2>/dev/null | head -1 | wc -l | tr -d ' ')
 STORY="$DIST/cache/story/story.lua"
 [ -f "$STORY" ]                     && ok "cache/story/story.lua present" || bad "cache/story/story.lua present" "missing $STORY"
 KS=()
-while IFS= read -r k; do KS+=("$k"); done < <(find "$DIST/demo" -type f -name '*.ks' 2>/dev/null | LC_ALL=C sort)
-[ "${#KS[@]}" -ge 1 ]               && ok "demo/<game>/*.ks >= 1 (${#KS[@]})" || bad "demo/<game>/*.ks >= 1" "no scenes under $DIST/demo"
+while IFS= read -r k; do KS+=("$k"); done < <(find "$DIST/demo" -type f \( -iname '*.ksn' -o -iname '*.ks' \) 2>/dev/null | LC_ALL=C sort)
+[ "${#KS[@]}" -ge 1 ]               && ok "demo/<game>/*.Ksn or legacy .ks >= 1 (${#KS[@]})" || bad "demo/<game>/*.Ksn or legacy .ks >= 1" "no scenes under $DIST/demo"
 MANIFEST="$DIST/MANIFEST.txt"
 [ -f "$MANIFEST" ]                  && ok "MANIFEST.txt present"      || bad "MANIFEST.txt present" "missing $MANIFEST"
 

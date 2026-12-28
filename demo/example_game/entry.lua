@@ -6,7 +6,7 @@
 --   build/lua/Debug/lua.exe demo/example_game/entry.lua   (checkout)
 --   external/lua/lua.exe demo/example_game/entry.lua      (release package)
 --
--- The entry script boots the KAG runner against story.ks, wires the
+-- The entry script boots the KAG runner against story.Ksn, wires the
 -- standard UI overlays (history / toast), and shows how Lua and KAG
 -- scripts interoperate (kag.jump / kag.save_game from Lua).
 
@@ -79,22 +79,22 @@ end
 local story_path = nil
 -- Packaged builds: the boot shim (scripts/caesura_build.py BOOT_TEMPLATE)
 -- publishes the authoritative entry scene; prefer it over sibling/legacy
--- candidates so `caesura build --entry <other.ks>` keeps its contract.
+-- candidates so `caesura build --entry <other.Ksn>` keeps its contract.
 if type(_G.CAESURA_STORY_PATH) == "string" and _G.CAESURA_STORY_PATH ~= "" then
     story_path = _G.CAESURA_STORY_PATH
-elseif script_dir and file_exists(script_dir .. "/story.ks") then
-    story_path = script_dir .. "/story.ks"
+elseif script_dir and file_exists(script_dir .. "/story.Ksn") then
+    story_path = script_dir .. "/story.Ksn"
 end
 for _, p in ipairs({
-    "demo/example_game/story.ks",
-    "example_game/story.ks",
-    "../demo/example_game/story.ks",
+    "demo/example_game/story.Ksn",
+    "example_game/story.Ksn",
+    "../demo/example_game/story.Ksn",
 }) do
     if not story_path and file_exists(p) then story_path = p; break end
 end
 
 if not story_path then
-    print("[ExampleGame] FATAL: cannot find story.ks (run from repo root or build/tests/Debug)")
+    print("[ExampleGame] FATAL: cannot find story.Ksn (run from repo root or build/tests/Debug)")
     return
 end
 

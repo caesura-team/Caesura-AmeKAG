@@ -19,7 +19,7 @@ Caesura 通过 [`scripts/kag/semantic.lua`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%
 
 ```mermaid
 flowchart TD
-    ks["KAG 剧本源文件 (.ks)"] --> tokenizer["LPeg Tokenizer 引擎\n(scripts/tokenizer.lua)"]
+    ks["KAG 剧本源文件 (.Ksn)"] --> tokenizer["LPeg Tokenizer 引擎\n(scripts/tokenizer.lua)"]
     tokenizer --> ast["统一语义 AST 模型\n(scripts/kag/semantic.lua)"]
     
     ast --> flow["剧本流向图 (Story Flow)\n• Mermaid 流程图\n• JSON 拓扑结构\n• 断链与死分支诊断"]
@@ -55,7 +55,7 @@ flowchart TD
 
 ```bash
 # 语法
-lua scripts/kag_semantic.lua <command> <input.ks|dir> [options]
+lua scripts/kag_semantic.lua <command> <input.Ksn|dir> [options]
 
 # 子命令
 # 1. flow   - 生成剧本大纲流向图与分支拓扑
@@ -93,7 +93,7 @@ lua scripts/kag_semantic.lua i18n demo/example_game/ --format po --lang zh -o as
 #### ③ `json` (或 `ast`) — 导出 AST 语义模型
 ```bash
 # 将单场景解析为标准 AST JSON
-lua scripts/kag_semantic.lua json demo/example_game/story.ks -o tmp/story_ast.json
+lua scripts/kag_semantic.lua json demo/example_game/story.Ksn -o tmp/story_ast.json
 ```
 
 #### ④ `lint` — 静态契约与可达性检查
@@ -129,8 +129,8 @@ python scripts/generate_story_flow.py demo/example_game/ --format mermaid --lint
 
 ```mermaid
 flowchart TD
-    subgraph story_ks ["story.ks"]
-        _entry_(["Start: story.ks"])
+    subgraph story_ks ["story.Ksn"]
+        _entry_(["Start: story.Ksn"])
         scene3["scene3 (L120)"]
         probe["probe (L132)"]
         poke["poke (L138)"]
@@ -158,13 +158,13 @@ flowchart TD
 
 因为 i18n 提取器与 Story Flow 共享同一份 AST，所有的待翻译内容不仅涵盖对白，还与剧本作用域、标签、分支选项完全对齐：
 1. **多命令全面覆盖**：自动提取 `[ch text="..."]`、`[text content="..."]`、`[sel text="..."]`、`[button text="..."]`、`[notify msg="..."]`、`[toast msg="..."]`、`[caption title="..."]`、`[dialog message="..."]` 及裸文本块；
-2. **确定性 Key 生成**：采用 `<scene>:<scope>:<kind>:L<line>:<content_hash>` 命名规范（例如 `story.ks:scene3:ch:L125:a1b2c3`），即使多次提取或场景微调也能保证 Key 的绝对幂等性与一致性。
+2. **确定性 Key 生成**：采用 `<scene>:<scope>:<kind>:L<line>:<content_hash>` 命名规范（例如 `story.Ksn:scene3:ch:L125:a1b2c3`），即使多次提取或场景微调也能保证 Key 的绝对幂等性与一致性。
 
 ### 4.2 完整工作流生命周期
 
 ```mermaid
 flowchart LR
-    ks[".ks 剧本源文件"] -->|kag_semantic.lua i18n\n或 extract_i18n.py| table["CSV / PO 翻译模板"]
+    ks[".Ksn 剧本源文件"] -->|kag_semantic.lua i18n\n或 extract_i18n.py| table["CSV / PO 翻译模板"]
     table -->|译者翻译 / 本地化平台| trans["完成翻译的 CSV / PO"]
     trans -->|import_i18n.py| runtime["assets/i18n/<lang>.json 字典"]
     runtime -->|lint_i18n.py| audit["100% 覆盖率门禁 (CI)"]
@@ -187,7 +187,7 @@ lua scripts/kag_semantic.lua i18n demo/example_game/ --format po --lang zh -o tm
 导出的 CSV 结构示例：
 ```csv
 Key,File,Line,Col,Speaker,Kind,SourceText,Translation_zh,Translation_en,Translation_ja
-story.ks:scene3:ch:L125:8f2a1b,story.ks,125,1,Mio,ch,今天的天气真好。,今天的天气真好。,It is a nice day.,今日はいい天気ですね。
+story.Ksn:scene3:ch:L125:8f2a1b,story.Ksn,125,1,Mio,ch,今天的天气真好。,今天的天气真好。,It is a nice day.,今日はいい天気ですね。
 ```
 
 #### 步骤 2：编译与导入运行时字典 ([`scripts/import_i18n.py`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/scripts/import_i18n.py))

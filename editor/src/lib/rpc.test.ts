@@ -687,6 +687,15 @@ describe('EngineClient project routes (Project Manager, Sprint 2)', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/project/list')
   })
 
+  it('reads the engine-selected .Ksn entry as plain text without an evaluation expression', async () => {
+    const entry = {ok:true, entry:'assets/script/第一章.Ksn', text:'\uFEFF*start\r\n[end]\r\n'}
+    const fetchMock = mockFetch(200, entry)
+    const client = new EngineClient('/api', fetchMock)
+    expect(await client.projectEntry('projects/day-Ksn')).toEqual(entry)
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/project/entry?path=projects%2Fday-Ksn')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('projectCreate() POSTs JSON {template,name} to /project/create', async () => {
     const fetchMock = mockFetch(200, { ok: true, path: 'projects/demo' })
     const client = new EngineClient('/api', fetchMock)

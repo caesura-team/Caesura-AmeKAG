@@ -15,9 +15,9 @@ if (inputs.length !== 4) {
 const [engine, python, node, evidence] = inputs.map(value => path.resolve(value))
 const root = path.join(evidence, '两条街的故事')
 const output = path.join(evidence, '导出')
-const scene = path.join(root, 'story.ks')
+const scene = path.join(root, 'story.Ksn')
 const original = '*start\n[ch name="旁白" text="沿着河走。"]\n[p]\n[end]\n'
-const project = { root, entry: 'story.ks', sessionId: 'session' }
+const project = { root, entry: 'story.Ksn', sessionId: 'session' }
 await mkdir(evidence)
 await mkdir(root)
 await mkdir(output)
@@ -54,7 +54,7 @@ async function verifiedArchive(target, name) {
 async function controlledExport(name, allowPhase) {
   const child = spawn(python, [
     '-I', '-B', '-u', '-X', 'utf8', path.join(engine, 'scripts/studio_export.py'),
-    '--project', root, '--entry', 'story.ks', '--target', 'windows', '--output', output,
+    '--project', root, '--entry', 'story.Ksn', '--target', 'windows', '--output', output,
     '--engine', path.join(engine, 'CaesuraAmeKAG.exe'),
   ], {
     cwd: engine,

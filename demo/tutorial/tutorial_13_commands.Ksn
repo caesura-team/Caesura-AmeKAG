@@ -144,7 +144,7 @@
 ; [preload type="texture" path="..."] 提前把资源缓存进内存，供后续使用。
 ; type 可选 texture/audio/scene（默认 texture），wait 可同步/异步（默认 true）。
 ; 注意：显式写 type=/wait= 目前会触发 kag/schema.coerce 对 choices（数组形）
-; 的已知校验缺陷（已知 round-71 gotcha，full_story.ks 同样命中）；因此这里
+; 的已知校验缺陷（已知 round-71 gotcha，full_story.Ksn 同样命中）；因此这里
 ; 省略 type 使用默认 texture、省略 wait 使用默认同步 true，语义不变。
 [preload path="assets/bg/hana.png"]
 [ch name="Narrator" text="已 [preload] 预加载 assets/bg/hana.png（下一个背景）。"]

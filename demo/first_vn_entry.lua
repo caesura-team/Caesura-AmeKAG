@@ -9,12 +9,14 @@ local function file_exists(path)
 end
 
 local demo_path = nil
-for _, p in ipairs({"first_vn/story.ks", "demo/first_vn/story.ks", "tests/projects/first_vn/story.ks", "../tests/projects/first_vn/story.ks"}) do
-    if file_exists(p) then demo_path = p; break end
+for _, folder in ipairs({"first_vn", "demo/first_vn", "tests/projects/first_vn", "../tests/projects/first_vn"}) do
+    local chapter, legacy = folder .. "/story.Ksn", folder .. "/story.ks"
+    if file_exists(chapter) then demo_path = chapter; break end
+    if file_exists(legacy) then demo_path = legacy; break end
 end
 
 if not demo_path then
-    print("[FirstVN] FATAL: Cannot find first_vn/story.ks")
+    print("[FirstVN] FATAL: Cannot find first_vn/story.Ksn or legacy story.ks")
     return
 end
 

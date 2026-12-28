@@ -45,7 +45,7 @@ async function fixture(t, edit = () => {}) {
     node: { version: 'v22.23.2', sha256: await write(at('toolchain/node/bin/node'), binary) },
     runtime: await files('engine', ['libSDL3.so.0', 'external/lua/libhost.so.0', 'assets/fonts/NotoSansCJKsc-Regular.otf',
       'assets/icon-512.png','cmake/macos/CaesuraFinder.dsstore']),
-    scripts: await files('engine/scripts', ['caesura.py', 'caesura_build.py', 'studio_export.py',
+    scripts: await files('engine/scripts', ['caesura.py', 'caesura_build.py', 'studio_export.py', 'studio_ksn.py', 'caesura_mcp.py',
       'studio_text_transaction.py','studio_game_identity.py','studio_timeline.lua',
       'studio_player_distribution.py','studio_player_icons.py','studio_player_update.py','studio_player_signature.mjs',
       'package_verification.py','player_payload.json',
@@ -58,7 +58,7 @@ async function fixture(t, edit = () => {}) {
       'studio_asset_references.py', 'studio_asset_references.lua', 'web_capability_profile.mjs']),
     templates: await files('engine/tools/project_templates', ['manifest.json', 'basic/assets/bg/station.png',
       ...['basic', 'blank', 'showcase'].flatMap(name =>
-        ['entry.lua', 'story.ks', 'caesura.project.json'].map(file => name + '/' + file))]),
+        ['entry.lua', 'story.Ksn', 'caesura.project.json'].map(file => name + '/' + file))]),
     web, webProfileSha256: web['web/dist/capabilities-build.json'],
     professional: await files('professional', ['language.cjs', 'session.cjs', 'debug-expression.cjs',
       'debug-model.cjs', 'debug-visual.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
@@ -130,7 +130,7 @@ test('Lua checks read their own dependencies on each request without erasing ful
   const ok = await run()
   for (const name of ['engine/CaesuraAmeKAG', 'engine/libSDL3.so.0', 'toolchain/node/bin/node',
     'toolchain/python/bin/python3', 'engine/scripts/studio_export.py', 'engine/scripts/package_game.mjs',
-    'engine/tools/project_templates/basic/story.ks', 'engine/web/dist/index.html', 'studio-pty/terminal-worker.cjs']) {
+    'engine/tools/project_templates/basic/story.Ksn', 'engine/web/dist/index.html', 'studio-pty/terminal-worker.cjs']) {
     await fs.unlink(at(name))
   }
   const full = await run()
@@ -166,7 +166,7 @@ test('component failures keep unrelated tools available and never include filena
   const { run, at } = await fixture(t)
   for (const [file, component, impacted] of [
     ['engine/scripts/kag/init.lua', 'scripts', ['native', 'web', 'debug']],
-    ['engine/tools/project_templates/basic/story.ks', 'templates', ['native', 'debug']],
+    ['engine/tools/project_templates/basic/story.Ksn', 'templates', ['native', 'debug']],
     ['engine/tools/project_templates/basic/assets/bg/station.png', 'templates', ['native', 'debug']],
     ['engine/web/dist/web-assets/app.js', 'web', ['web']],
     ['toolchain/python/lib/python3.12/os.py', 'python', ['native', 'web', 'debug']],

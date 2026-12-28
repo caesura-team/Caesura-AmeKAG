@@ -1,12 +1,14 @@
-import type { StudioResult } from './bridge'
+import { useState } from 'react'
+import { request, type StudioBridge, type StudioResult, type StudioWorkspace } from './bridge'
 
 export type RunAction = 'preview' | 'export-windows' | 'export-web'
-export type RecoveryAction = 'open' | 'create' | 'duplicate' | 'refresh' | RunAction
+export type RecoveryAction = 'open' | 'import' | 'create' | 'duplicate' | 'refresh' | RunAction
 type Failure = Extract<StudioResult<never>, { ok: false }>['error']
 export type OperationIssue = Failure & { action: RecoveryAction; location?: string }
 
 const labels: Record<RecoveryAction, [string, string]> = {
   open: ['无法打开工程', '重新选择工程'],
+  import: ['未能导入 .ks 剧本', '重新选择剧本'],
   refresh: ['工程暂时无法运行', '重新检查工程'],
   create: ['未能新建工程', '重新选择模板'],
   duplicate: ['未能复制工程', '重试复制'],
@@ -21,7 +23,19 @@ function explanation({ code, message, action }: OperationIssue) {
     return '发现上次素材导入的恢复文件。请先备份工程和恢复文件，核对原素材后再导出。'
   }
   switch (code) {
+    case 'KSN_INVALID':
+      return '无法安全转换这个剧本。请核对编码和目录结构。多章节作品请使用“打开工程”选择整个目录。'
+    case 'KSN_CONFLICT':
+      return '转换后有同名剧本。原件已保留，请先区分这些文件名并核对章节引用。'
+    case 'TEXT_RECOVERY_REQUIRED':
+      return '旧工程有未完成的保存操作。请先用原版本和原用户配置恢复文稿，再打开工程。'
+    case 'LOCATION_CHANGED':
+      return '保存位置已变化，请核对原件和副本目录后重试。'
+    case 'PROJECT_EXISTS':
+      if (action === 'import' || action === 'open') return '同级的 -Ksn 副本目录被占用。没有覆盖文件，请先核对该目录。'
+      break
     case 'PROJECT_CHANGED':
+      if (action === 'import') return '原稿或导入位置已变化。请先检查现有副本，再重新选择剧本。'
       if (action === 'open') return '工程位置或剧本内容与原记录不一致。请先核对目录和原稿。'
       return '磁盘上的工程入口已经改变。请重新读取工程清单并确认入口。'
     case 'DRAFT_EXISTS':
@@ -40,7 +54,7 @@ function explanation({ code, message, action }: OperationIssue) {
     case 'TOOLS_NOT_FOUND':
       return '缺少随附的创作工具。请检查安装目录中的 toolchain 和 engine 文件夹，恢复完整安装后重试。'
     case 'INVALID_PROJECT':
-      return '请先在工程中创建 .ks 剧本，或打开包含入口剧本的工程。'
+      return '请先在工程中创建 .Ksn 剧本，或打开包含入口剧本的工程。'
     case 'INVALID_OUTPUT':
       return '请选择工程和 Studio 安装目录之外的可写文件夹。'
     case 'OUTPUT_NOT_WRITABLE':
@@ -60,7 +74,27 @@ function explanation({ code, message, action }: OperationIssue) {
   if (exporting) return '请展开错误详情，检查工程入口、素材和输出目录后再试。'
   if (action === 'preview') return '请检查入口剧本与引用的素材。可从「问题检查」定位出错的文件。'
   if (action === 'open') return '请检查工程目录和随附引擎能否正常读取，再重新选择工程。'
+  if (action === 'import') return '请检查剧本能否读取，以及是否可以在同一目录创建 .Ksn 工程。'
   return '请检查模板和写入权限，选择一个尚不存在的工程目录。'
+}
+
+export function ImportNotice({ project, bridge }: { project: StudioWorkspace; bridge: StudioBridge }) {
+  const [hidden, setHidden] = useState(false)
+  const [error, setError] = useState('')
+  if (hidden || !project.imported) return null
+  const { source, draftCount, draftRemainder } = project.imported
+  async function reveal() {
+    const result = await request(() => bridge.revealOriginalDrafts!(project.sessionId))
+    if (!result.ok) setError('无法打开草稿目录，请核对 Studio 用户配置。')
+  }
+  return <div className="studio-message studio-import-notice" role="status">
+    <span title={source}>已打开 .Ksn 工程副本，原件已保留。{draftCount > 0 && '原工程另有 ' + draftCount + ' 份草稿未带入。'}
+      {draftRemainder && '原工程内还有未完成的草稿文件。'}</span>
+    {(draftCount > 0 || draftRemainder) && bridge.revealOriginalDrafts &&
+      <button type="button" onClick={() => void reveal()}>查看原工程草稿</button>}
+    {error && <span role="alert">{error}</span>}
+    <button type="button" onClick={() => setHidden(true)}>关闭提示</button>
+  </div>
 }
 
 export function RecoveryNotice({ issue, disabled, onRetry, onDismiss }: {

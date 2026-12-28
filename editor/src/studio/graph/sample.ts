@@ -2,9 +2,9 @@
 // corresponding Lua token; no test parser infers navigation from the source.
 import { SemanticIndex, type Edge, type Semantics } from '../../../professional/semantic-index.mjs'
 
-export const station = 'assets/script/main.ks'
-export const east = 'assets/script/东方 线.ks'
-export const west = 'assets/script/west.ks'
+export const station = 'assets/script/main.Ksn'
+export const east = 'assets/script/东方 线.Ksn'
+export const west = 'assets/script/west.Ksn'
 type Row = [string,string,string?,string?,string?,string?]
 export function sampleDocuments() {
   const chapters = new Map<string, { source:string; data:Semantics }>()
@@ -40,8 +40,8 @@ export function sampleDocuments() {
     chapters.set(path,{source,data})
   }
   chapter(station, [['label','*start','start'],['select','[select]'],
-    ['sel','[sel target="assets/script/东方 线.ks::*beach" text="看海" cond=\'f.open\']','beach',east,'看海','f.open'],
-    ['sel','[sel target=assets/script/west.ks::*home caption="回家"]','home',west,'回家'],
+    ['sel','[sel target="assets/script/东方 线.Ksn::*beach" text="看海" cond=\'f.open\']','beach',east,'看海','f.open'],
+    ['sel','[sel target=assets/script/west.Ksn::*home caption="回家"]','home',west,'回家'],
     ['endselect','[endselect]'],['end','[end]']])
   chapter(east,[['label','*beach','beach'],['end','[end]'],['label','*bay','bay'],['end','[end]']])
   chapter(west,[['label','*home','home'],['end','[end]'],['label','*night','night'],['end','[end]'],

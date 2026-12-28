@@ -1,6 +1,6 @@
 -- test_sma_demo.lua — SMA demo showcase tests (round 19): the demo driver
 -- (demo/sma_demo_driver.lua) runs against a mock binding + mock backend,
--- exercising the exact sequence demo/sma_entry.lua + sma_demo.ks perform
+-- exercising the exact sequence demo/sma_entry.lua + sma_demo.Ksn perform
 -- on a real GPU. Asset loading runs through the validator (validate=true).
 local passed, failed = 0, 0
 local function check(name, cond)
@@ -56,7 +56,7 @@ check("demo: runtime texture injected", actor and actor.texId == 7)
 check("demo: multi-part meshes created", _G.sma.created == 5)  -- 5 parts
 
 -- ---------------------------------------------------------------------------
--- 3. Script sequence (mirrors sma_demo.ks command stages).
+-- 3. Script sequence (mirrors sma_demo.Ksn command stages).
 -- ---------------------------------------------------------------------------
 local stages = driver.run_script(ctx)
 check("demo: all stages run", #stages == 4
@@ -91,9 +91,9 @@ check("demo: missing asset -> nil", driver.load_asset() == nil)
 driver.asset_path = saved
 
 -- ---------------------------------------------------------------------------
--- 5. Script integrity: sma_demo.ks drives the same stages via commands.
+-- 5. Script integrity: sma_demo.Ksn drives the same stages via commands.
 -- ---------------------------------------------------------------------------
-local f = io.open("demo/sma_demo.ks", "r")
+local f = io.open("demo/sma_demo.Ksn", "r")
 local ksText = f and f:read("*a") or ""
 if f then f:close() end
 check("demo: ks script exists", #ksText > 0)

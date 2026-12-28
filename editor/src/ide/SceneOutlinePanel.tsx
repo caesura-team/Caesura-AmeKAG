@@ -1,15 +1,16 @@
 // G4 editor — scene outline panel (second increment).
 //
 // Store-wired wrapper around the presentational <SceneOutline />. Reads the
-// active document from the editor store and, when it is a .ks script, renders
+// active document from the editor store and, when it is a .Ksn script, renders
 // the outline. Clicking a *label heading navigates the editor: it pushes a
 // reveal request into the store (consumed by EditorArea) and directly reveals
 // the line in the mounted Monaco editor, matching the SceneTree click path.
 //
-// For a non-.ks active doc (or no doc) it shows the library empty state, so
+// For a non-.Ksn active doc (or no doc) it shows the library empty state, so
 // this panel can be dropped into the explorer sidebar alongside SceneTree
 // without disturbing non-script assets.
 
+import { isKagFile } from '../lib/kagFiles'
 import { useMemo } from 'react'
 import { useEditor } from '../store'
 import { SceneOutline } from './SceneOutline'
@@ -20,9 +21,9 @@ import { tokenToOutlineLine, sceneMatchesDoc } from '../lib/enginePosition'
 import { useEnginePosition } from './useEnginePosition'
 import type { EngineClient } from '../lib/rpc'
 
-/** Is the given doc path a .ks script? */
+/** Is the given doc path a .Ksn script? */
 function isKsPath(path: string): boolean {
-  return path.toLowerCase().endsWith('.ks')
+  return isKagFile(path)
 }
 
 interface SceneOutlinePanelProps {
@@ -46,7 +47,7 @@ export function SceneOutlinePanel({ client }: SceneOutlinePanelProps) {
   // engineToken). Guarded: no polling when disconnected / no client.
   useEnginePosition({ client, enabled: engineConnected })
 
-  // Recompute only when the active .ks doc's identity or content changes.
+  // Recompute only when the active .Ksn doc's identity or content changes.
   const active = useMemo(() => {
     const doc = docs.find((d) => d.path === activePath) ?? null
     if (!doc || !isKsPath(doc.path)) return null
@@ -88,7 +89,7 @@ export function SceneOutlinePanel({ client }: SceneOutlinePanelProps) {
     return (
       <div className="sidebar-pane">
         <div className="panel-title">Scene Outline</div>
-        <div className="explorer-empty">Open a .ks script to see its outline</div>
+        <div className="explorer-empty">Open a .Ksn script to see its outline</div>
       </div>
     )
   }

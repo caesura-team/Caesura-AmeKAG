@@ -935,7 +935,7 @@ private:
                    "return ok and 'ok' or 'runner-not-ready'";
         } else if (op.action == "reloadScene") {
             // Scene hot reload (editor workflow): re-parse the given (or
-            // current) .ks through kag_runner.reload_scene -- preserves
+            // current) .Ksn or .ks through kag_runner.reload_scene -- preserves
             // game state and remaps the execution position.
             code = "local kr = require('kag_runner'); "
                    "local ok, r = kr.reload_scene("
@@ -1358,6 +1358,24 @@ extern "C" int main(int argc, char* argv[]) {
     // from any working directory with zero side effects).
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
+        if (a == "--mcp") {
+            const bool writable = argc == 4 && std::string_view(argv[3]) == "--write";
+            std::filesystem::path root;
+            if (i != 1 || (argc != 3 && !writable) || !commandLinePath(argc, argv, i, "--mcp", root)) {
+                fprintf(stderr, "[main] Use --mcp <absolute-project-directory> [--write].\n");
+                return 1;
+            }
+            // Author helpers must come from the engine, never the client's cwd.
+            std::filesystem::path tools;
+            if (const char* base = SDL_GetBasePath()) {
+                const std::string utf8(base);
+                tools = std::filesystem::path(std::u8string_view(
+                    reinterpret_cast<const char8_t*>(utf8.data()), utf8.size())).lexically_normal();
+                if (tools.filename().empty()) tools = tools.parent_path();
+            }
+            auto crypto = Caesura::createCryptoEngine();
+            return Caesura::rpc::service::runMcpWorkspace(root, tools, *crypto, CAESURA_VERSION, writable);
+        }
         if (a == "--studio-workspace") {
             if (argc != 3 || i != 1) {
                 fprintf(stderr, "[main] ERROR: --studio-workspace requires one absolute project directory.\n");
@@ -1397,6 +1415,7 @@ extern "C" int main(int argc, char* argv[]) {
             printf("  --editor              run the HTTP editor server (127.0.0.1:9876, hidden GPU window)\n");
             printf("  --editor-stdio        run the stdin/stdout JSON-RPC editor transport\n");
             printf("  --studio-preview-stdio  boot the packaged game with a hidden renderer and stdio controls\n");
+            printf("  --mcp <dir> [--write]   serve one absolute project over MCP stdio (read-only by default)\n");
             printf("  --studio-workspace <dir> serve the selected author project on stdin/stdout\n");
             printf("  --editor-insecure     disable the default-deny editor auth gate (loud warning; use at your own risk)\n");
             printf("  --backend <name>      GPU backend override (opengl|vulkan|dx11|dx12|metal|webgpu)\n");

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { isKagFile } from '../lib/kagFiles'
 import type { EngineClient } from '../lib/rpc'
 import { useEditor } from '../store'
 
@@ -30,22 +31,12 @@ const LANGUAGES: { id: string; label: string }[] = [
 
 /**
  * Resolve the story document path for a project directory. Projects are
- * created from templates that carry a story.ks (preferred) or entry.lua.
+ * created from templates that carry a story.Ksn (preferred) or entry.lua.
  */
-export function storyPathFor(projectPath: string): string {
-  return projectPath.replace(/\/+$/, '') + '/story.ks'
-}
-
-/** Read a project's story.ks through the engine's sandboxed script reader. */
-async function readStory(client: EngineClient, path: string): Promise<string> {
-  try {
-    const content = (await client.inspect(
-      '__editor_read_script(' + JSON.stringify(path) + ')',
-    )) as string
-    return typeof content === 'string' ? content : ''
-  } catch {
-    return ''
-  }
+export function storyPathFor(projectPath: string, entry = 'story.Ksn'): string {
+  if (!/\.(?:ksn|lua)$/i.test(entry) || /[\\:\u0000-\u001f]/.test(entry) ||
+    entry.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid project entry')
+  return projectPath.replace(/\/+$/, '') + '/' + entry
 }
 
 export function ProjectManagerView({ client }: Props) {
@@ -82,17 +73,51 @@ export function ProjectManagerView({ client }: Props) {
     refresh()
   }, [refresh])
 
+  const opening = useRef(false)
   const openProject = async (p: { path: string; name: string }) => {
-    addRecentProject(p.path, p.name)
-    const story = storyPathFor(p.path)
-    const content = await readStory(client, story)
-    openDoc({
-      path: story,
-      name: story.split('/').pop() ?? story,
-      language: 'kag',
-      content,
-      dirty: false,
-    })
+    if (opening.current) return
+    opening.current = true
+    setError('')
+    setMsg('')
+    try {
+      // Recents store a location only. Check the current entry and legacy
+      // flag before opening any file, even when the list has not yet loaded.
+      const listed = await client.projectList()
+      const location = p.path.replace(/\\/g, '/').replace(/\/+$/, '')
+      const current = listed.find(item => item.name === p.name && item.path === 'projects/' + p.name &&
+        (location === item.path || location.endsWith('/' + item.path)))
+      if (!current) throw new Error('The project is no longer available at this location.')
+      let { name, path: root, entry } = current
+      if (current.legacyKs) {
+        // Allow existing, listed Unicode folders without widening the New/Import form.
+        if (!name || name.trim() !== name || /[\\/:\u0000-\u001f]/.test(name) || name === '.' || name === '..') {
+          throw new Error('Invalid legacy project name')
+        }
+        name += '-Ksn'
+        const reply = await client.projectImport(root, name)
+        if (!reply.ok) throw new Error(reply.error ?? 'Unable to convert the project')
+        root = 'projects/' + name
+        entry = reply.entry
+        setMsg('Converted to ' + name + '. The original project is unchanged.')
+        void loadProjects()
+      }
+      const opened = await client.projectEntry(root)
+      if (!opened.ok || !opened.entry || typeof opened.text !== 'string') throw new Error('Unable to open the entry script')
+      if (entry && entry !== opened.entry) throw new Error('The project entry changed. Please open the project again.')
+      const story = storyPathFor(root, opened.entry)
+      addRecentProject(root, name)
+      openDoc({
+        path: story,
+        name: story.split('/').pop() ?? story,
+        language: isKagFile(story) ? 'kag' : 'lua',
+        content: opened.text,
+        dirty: false,
+      })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      opening.current = false
+    }
   }
 
   const handleCreate = async () => {
@@ -161,10 +186,7 @@ export function ProjectManagerView({ client }: Props) {
         setError(reply.error ?? 'Import failed')
         return
       }
-      // Normalize Windows separators so the recent entry matches
-      // the forward-slash paths used across the editor.
-      const importedPath = (reply.path ?? 'projects/' + trimmed).replace(/\\/g, '/')
-      addRecentProject(importedPath, trimmed)
+      addRecentProject('projects/' + trimmed, trimmed)
       setMsg(`Imported ${trimmed}`)
       setImportSrc('')
       setImportName('')

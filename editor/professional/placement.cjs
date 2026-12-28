@@ -82,7 +82,7 @@ async function placementSource(session, files, actor, signal) {
   const file = files.get(scene)
   if (!file || !files.has(actor.scene) || (scene !== file.name && !scene.startsWith('assets/script/'))) throw stale()
   const relative = file.name.split('/').slice(2).join('/')
-  if (!/\.ks$/i.test(relative)) throw stale()
+  if (!/\.ksn?$/i.test(relative)) throw stale()
   if (path.relative(file.path, path.join(session.root, relative)) ||
       (scene !== file.name && scene !== relative)) throw stale()
   const game = await fs.realpath(session.game)

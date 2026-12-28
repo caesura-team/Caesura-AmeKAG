@@ -53,6 +53,9 @@ contextBridge.exposeInMainWorld('caesuraStudio', {
   duplicateRecent: projectId => ipcRenderer.invoke('studio:duplicate-recent', projectId),
   relocateRecent: projectId => ipcRenderer.invoke('studio:relocate-recent', projectId),
   openProject: () => ipcRenderer.invoke('studio:open-project'),
+  importScript: () => ipcRenderer.invoke('studio:import-script'),
+  mcpConfig: (id, client, writable) => ipcRenderer.invoke('studio:mcp-config', id, client, writable),
+  revealOriginalDrafts: id => ipcRenderer.invoke('studio:original-drafts', id),
   refreshProject: sessionId => ipcRenderer.invoke('studio:refresh-project', sessionId),
   onCloseRequested: callback => {
     const listener = () => callback()

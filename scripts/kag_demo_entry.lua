@@ -1,6 +1,6 @@
 -- =============================================================================
 --  Caesura (AmeKAG) — kag_demo_entry.lua
---  KAG demo entry point. Loads and runs a .ks script via the KAG runner,
+--  KAG demo entry point. Loads and runs a .Ksn script via the KAG runner,
 --  wiring the coroutine bridge into the engine's per-frame callbacks.
 --
 --  To activate: change config.entry_script = "kag_demo_entry.lua" in config.lua
@@ -60,7 +60,7 @@ local layers = require("layers")
 local title_co = nil
 
 -- Start the demo story
-kag_runner.start("scripts/demo_story.ks")
+kag_runner.start("scripts/demo_story.Ksn")
 
 -- ── Engine update callback (called each frame by C++ Engine::run) ────────────
 
@@ -212,7 +212,7 @@ function engine_update(dt)
             title_co = nil
             if action == "new" then
                 local ctx = _G._CAESURA_CTX
-                if ctx then kag_runner.start("scripts/demo_story.ks") end
+                if ctx then kag_runner.start("scripts/demo_story.Ksn") end
             elseif action == "replay" then
                 local ctx = _G._CAESURA_CTX
                 if ctx then ctx._pendingJump = { scene = replay } end
@@ -253,4 +253,4 @@ function _KAG_onClick()
     kag_runner.on_click()
 end
 
-print("[KAG Demo] Entry loaded — running demo_story.ks")
+print("[KAG Demo] Entry loaded — running demo_story.Ksn")

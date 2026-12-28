@@ -19,8 +19,8 @@
 
 ```text
 <template>/
-├── story.ks    # KAG Neo-Genesis 剧本
-├── entry.lua   # kag_runner 启动入口（指向本模板 story.ks）
+├── story.Ksn    # KAG Neo-Genesis 剧本
+├── entry.lua   # kag_runner 启动入口（指向本模板 story.Ksn）
 ├── assets/     # 可引用共享资产池（复制进项目使用）
 └── README.md   # 模板使用说明
 ```
@@ -43,7 +43,7 @@ cd mygame && lua entry.lua    # 从仓库根或项目目录运行
 
 每个模板必须通过：
 
-- `lua scripts/ks_check.lua tools/project_templates/<t>/story.ks`（零错误）
+- `lua scripts/ks_check.lua tools/project_templates/<t>/story.Ksn`（零错误）
 - `SAMPLE_STORY="tools/project_templates/<t>/story.ks" lua tests/scripts/sample_game_headless.lua`（跑到 [end]）
 
 `verify_golden_vn.sh` 已覆盖 golden_vn；模板本身由 headless_http_smoke 的 create 流程隐式验证。

@@ -1,5 +1,5 @@
 ; ============================================================================
-;  demo/sma_demo.ks — SMA (skeletal mesh animation) showcase.
+;  demo/sma_demo.Ksn — SMA (skeletal mesh animation) showcase.
 ;  Run via demo/sma_entry.lua. The actor is spawned by the entry (solid
 ;  texture injected at runtime; the repo ships no binary PNG assets);
 ;  this script drives the animation sequence with KAG commands.

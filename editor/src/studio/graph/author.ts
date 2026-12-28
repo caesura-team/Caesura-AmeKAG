@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import type { Edge, IndexedFile, IndexView, Span } from '../../../professional/semantic-index.mjs'
 import { coordinates, targetEdit } from '../navigation/catalog'
 import type { SourceProposal } from '../navigation/proposal'
@@ -73,7 +74,7 @@ function insert(file:IndexedFile, offset:number, statement:string) {
  * runtime commands prepend assets/script/; never guess from the basename. */
 export function reference(from:Scene, to:Scene, kind:Edge['kind']) {
   if (to.label && to.path === from.path && kind !== 'link') return to.label
-  if (!to.path.endsWith('.ks') || /[$%*\\:\u0000-\u001f"]/.test(to.path) ||
+  if (!isKagFile(to.path) || /[$%*\\:\u0000-\u001f"]/.test(to.path) ||
       to.path.includes('..') || to.path.split('/').some(part => !part || part === '.')) throw stale()
   if (kind === 'choice' ? !/^(assets\/scripts?|scripts|demo|tests\/scripts|tests\/projects|projects)\//.test(to.path)
     : !to.path.startsWith('assets/script/')) throw new Error('跨章目标请放到 assets/script/ 目录。')

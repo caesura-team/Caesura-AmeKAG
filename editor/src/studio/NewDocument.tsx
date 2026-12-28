@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import { documentStem, kagExtension } from '../lib/kagFiles'
 import type { StudioWorkspace } from './bridge'
 
 const templates = {
-  chapter: { label: '剧情章节', ext: '.ks', text: '*start\n[ch text="新的章节。"]\n[return]\n' },
-  scene: { label: '空白剧本', ext: '.ks', text: '*start\n' },
+  chapter: { label: '剧情章节', ext: kagExtension, text: '*start\n[ch text="新的章节。"]\n[return]\n' },
+  scene: { label: '空白剧本', ext: kagExtension, text: '*start\n' },
   lua: { label: 'Lua 模块', ext: '.lua', text: 'local M = {}\n\nreturn M\n' },
 }
 type Template = keyof typeof templates
@@ -24,7 +25,7 @@ export function NewDocument({ project, busy, create, close }: {
     }
   }
   const suffix = templates[kind].ext
-  const leaf = name.trim().replace(/\.(?:ks|lua)$/i, '') + suffix
+  const leaf = documentStem(name) + suffix
   const relative = folder ? folder + '/' + leaf : leaf
   async function submit() {
     if (busy) return

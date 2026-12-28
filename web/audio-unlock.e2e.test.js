@@ -117,7 +117,7 @@ beforeAll(async () => {
   // Pin the auto-started scene to the audio tutorial: the W1 contract needs
   // a scene that deterministically issues [playbgm]/[playse]/[playvoice] at
   // boot (the bundle's scene ordering is not part of the contract).
-  try { window.history.replaceState(null, '', '?scene=tutorial/tutorial_04_audio.ks') } catch { /* jsdom fallback */ }
+  try { window.history.replaceState(null, '', '?scene=tutorial/tutorial_04_audio.Ksn') } catch { /* jsdom fallback */ }
   globalThis.__CAESURA_WASM_FILE__ = wasmFile
   // CI checkouts never carry cache/story/story.lua (gitignored), so the boot
   // takes the bundle-missing path; the demo fallback is DEV_MODE-gated

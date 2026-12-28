@@ -124,7 +124,7 @@ beforeAll(async () => {
     globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 16)
   }
   await import('./main.mjs')
-  // The module auto-runs galgame_demo.ks; wait for it to park on a [p].
+  // The module auto-runs galgame_demo.Ksn; wait for it to park on a [p].
   await waitFor(() => /^parked: /i.test(statusText()), 'initial scene parks', 150000)
 }, 180000)
 
@@ -132,8 +132,8 @@ beforeAll(async () => {
 // parked cursor (main.mjs reads #scene.value on Run/Advance).
 const pickDemoScene = () => {
   const sel = $('scene')
-  if (sel.value !== 'galgame_demo.ks') {
-    sel.value = 'galgame_demo.ks'
+  if (sel.value !== 'galgame_demo.Ksn') {
+    sel.value = 'galgame_demo.Ksn'
     sel.dispatchEvent(new Event('change', { bubbles: true }))
   }
 }
@@ -174,7 +174,7 @@ describe('main.mjs E2E (real DOM + real wasmoon)', () => {
     // the save handler is async; poll for the slot appearing in the list
     await waitFor(() => Number($('saves-count').textContent) > 0, 'save slot listed', 30000)
     expect($('saves-count').textContent).toBe('1')
-    expect($('saves').textContent).toContain('galgame_demo.ks')
+    expect($('saves').textContent).toContain('galgame_demo.Ksn')
 
     // click the Load button rendered in the save row
     const loadBtn = document.querySelector('#saves .save-entry button')

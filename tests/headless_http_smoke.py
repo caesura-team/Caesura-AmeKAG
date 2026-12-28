@@ -273,19 +273,19 @@ def main():
     # wrapped to a positive int (line 1) via unchecked get<int>(), silently
     # setting a wrong breakpoint.
     st, resp = request("/api/debug/setBreakpoint",
-                       data=json.dumps({"source": "demo_story.ks", "line": 0}).encode())
+                       data=json.dumps({"source": "demo_story.Ksn", "line": 0}).encode())
     check("setBreakpoint-line0-rejected", st == 400, "%s %s" % (st, resp))
     st, resp = request("/api/debug/setBreakpoint",
-                       data=json.dumps({"source": "demo_story.ks",
+                       data=json.dumps({"source": "demo_story.Ksn",
                                         "line": 4294967297}).encode())
     check("setBreakpoint-overflow-rejected", st == 400, "%s %s" % (st, resp))
 
     st, resp = request("/api/debug/setBreakpoint",
-                       data=json.dumps({"source": "demo_story.ks", "line": 10}).encode())
+                       data=json.dumps({"source": "demo_story.Ksn", "line": 10}).encode())
     check("setBreakpoint", st == 200 and resp.get("status") == "ok", "%s %s" % (st, resp))
 
     st, resp = request("/api/debug/removeBreakpoint",
-                       data=json.dumps({"source": "demo_story.ks", "line": 10}).encode())
+                       data=json.dumps({"source": "demo_story.Ksn", "line": 10}).encode())
     check("removeBreakpoint", st == 200 and resp.get("status") == "ok", "%s %s" % (st, resp))
 
     st, resp = request("/api/debug/clearBreakpoints", data=b"")
@@ -520,7 +520,7 @@ def main():
     _import_root = os.path.join(_repo_root_for_import(), "tmp")
     os.makedirs(_import_root, exist_ok=True)
     src_tmp = tempfile.mkdtemp(prefix="caesura_import_", dir=_import_root)
-    with open(os.path.join(src_tmp, "story.ks"), "w", encoding="utf-8") as f:
+    with open(os.path.join(src_tmp, "story.ks"), "w", encoding="utf-8", newline="") as f:
         f.write("; imported by headless_http_smoke\n[p]")
     empty_tmp = tempfile.mkdtemp(prefix="caesura_empty_", dir=_import_root)
     iname = "smoke_import_" + uuid.uuid4().hex
@@ -530,6 +530,14 @@ def main():
           st == 200 and resp.get("ok") is True
           and str(resp.get("path","")).endswith(iname),
           "%s %s" % (st, resp))
+
+    check("project-import-entry", resp.get("entry") == "story.Ksn", str(resp))
+    st, scene = request("/api/project/entry?path=projects/" + iname)
+    check("project-entry-converted",
+          st == 200 and scene.get("entry") == "story.Ksn" and scene.get("text") == "; imported by headless_http_smoke\n[p]",
+          str(scene))
+    st, _ = request("/api/project/entry?path=projects/../" + iname)
+    check("project-entry-traversal", st == 400, str(st))
 
     # Invalid destination name -> 400.
     st, resp = request("/api/project/import",
@@ -657,7 +665,7 @@ def main():
         # Inspect only this invocation's output, never a prior smoke package.
         _pkg_name = "smoke_pkg_" + uuid.uuid4().hex
         st, resp = request("/api/package/web",
-                           data=json.dumps({"storyPath": "demo/example_game/story.ks",
+                           data=json.dumps({"storyPath": "demo/example_game/story.Ksn",
                                             "outName": _pkg_name}).encode(),
                            timeout=300)
         check("package-web-ok", st == 200 and resp.get("ok") is True

@@ -269,10 +269,10 @@ describe('KAG_COMMANDS re-export contract', () => {
 // 3. IDEMPOTENT registration under a Monaco mock.
 // ============================================================================
 describe('registerKagLanguage (Monaco wiring & idempotency)', () => {
-  it('installs the kag language once with the .ks extension', () => {
+  it('installs the kag language once with both .Ksn and legacy .ks extensions', () => {
     registerKagLanguage();
     expect(langs.register).toHaveBeenCalledTimes(1);
-    expect(langs.register).toHaveBeenCalledWith({ id: 'kag', extensions: ['.ks'] });
+    expect(langs.register).toHaveBeenCalledWith({ id: 'kag', extensions: ['.Ksn', '.ks'] });
     expect(configs).toHaveLength(1);
     expect(langConfigs).toHaveLength(1);
     expect(langs.setMonarchTokensProvider.mock.calls[0][0]).toBe('kag');

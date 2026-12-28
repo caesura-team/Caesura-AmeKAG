@@ -23,7 +23,8 @@ end
 local tokenizer = require("tokenizer")
 local schema = require("kag.schema")
 local exprLang = require("kag.expr")
-local normalize_params = require("kag.compiler").normalize_params
+local compiler = require("kag.compiler")
+local normalize_params = compiler.normalize_params
 
 -- Pre-load known command modules so contracts are registered
 pcall(require, "kag.commands.text")
@@ -103,9 +104,15 @@ local TRANSLATABLE_PARAMS = {
 -- -----------------------------------------------------------------------------
 -- Core Semantic Analysis
 -- -----------------------------------------------------------------------------
+local function navigation_target(value)
+    if type(value) ~= "string" or value == "" then return "" end
+    if value:sub(1,1) == "*" or compiler.split_scene_target(value) then return value end
+    return "*" .. value
+end
+
 function semantic.parse(ks_text, filename)
     require('kag') -- normalize against the same complete contracts as execution
-    filename = filename or "unnamed.ks"
+    filename = filename or "unnamed.Ksn"
     local scene_basename = filename:match("([^/\\]+)$") or filename
     local line_mapper = build_line_index(ks_text)
     
@@ -231,11 +238,8 @@ function semantic.parse(ks_text, filename)
             
             -- 1. Control Flow & Story Topology
             if cmd == "jump" or cmd == "goto" then
-                local tgt = node.params.target or node.params.label or node.params[1] or ""
-                if tgt ~= "" and tgt:sub(1,1) ~= "*" and not tgt:find("%.ks$") then
-                    tgt = "*" .. tgt
-                end
                 local storage = node.params.storage or node.params.file
+                local tgt = navigation_target(node.params.target or node.params.label or storage or node.params[1])
                 local cond = node.params.cond or node.params.exp
                 
                 node.target = tgt
@@ -255,11 +259,8 @@ function semantic.parse(ks_text, filename)
                 }
                 
             elseif cmd == "call" then
-                local tgt = node.params.target or node.params.label or node.params[1] or ""
-                if tgt ~= "" and tgt:sub(1,1) ~= "*" and not tgt:find("%.ks$") then
-                    tgt = "*" .. tgt
-                end
                 local storage = node.params.storage
+                local tgt = navigation_target(node.params.target or storage or node.params.label or node.params[1])
                 
                 node.target = tgt
                 node.storage = storage
@@ -293,10 +294,8 @@ function semantic.parse(ks_text, filename)
                 end
                 
             elseif cmd == "sel" or cmd == "button" or cmd == "link" then
-                local tgt = node.params.target or node.params.label or node.params.jump or node.params[1] or ""
-                if tgt ~= "" and tgt:sub(1,1) ~= "*" and not tgt:find("%.ks$") then
-                    tgt = "*" .. tgt
-                end
+                local tgt = navigation_target(node.params.target or node.params.storage
+                    or node.params.label or node.params.jump or node.params[1])
                 local txt = node.params.text or node.params.label or node.params.title or "Choice"
                 
                 node.target = tgt

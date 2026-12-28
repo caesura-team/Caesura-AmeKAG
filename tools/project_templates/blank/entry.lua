@@ -1,6 +1,6 @@
 -- Caesura (AmeKAG) — New Project Template entry point.
 --
--- Boots the KAG runner against story.ks, exactly like demo/example_game/
+-- Boots the KAG runner against story.Ksn, exactly like demo/example_game/
 -- entry.lua but with the absolute minimum wiring. Copy this file into your
 -- own project and adjust the story path once you rename/move things.
 --
@@ -78,22 +78,22 @@ end
 local story_path = nil
 -- Packaged builds: the boot shim (scripts/caesura_build.py BOOT_TEMPLATE)
 -- publishes the authoritative entry scene; prefer it over sibling/legacy
--- candidates so `caesura build --entry <other.ks>` keeps its contract.
+-- candidates so `caesura build --entry <other.Ksn>` keeps its contract.
 if type(_G.CAESURA_STORY_PATH) == "string" and _G.CAESURA_STORY_PATH ~= "" then
     story_path = _G.CAESURA_STORY_PATH
-elseif script_dir and file_exists(script_dir .. "/story.ks") then
-    story_path = script_dir .. "/story.ks"
+elseif script_dir and file_exists(script_dir .. "/story.Ksn") then
+    story_path = script_dir .. "/story.Ksn"
 end
 for _, p in ipairs({
-    "tools/project_templates/blank/story.ks",
-    "blank/story.ks",
-    "../tools/project_templates/blank/story.ks",
+    "tools/project_templates/blank/story.Ksn",
+    "blank/story.Ksn",
+    "../tools/project_templates/blank/story.Ksn",
 }) do
     if not story_path and file_exists(p) then story_path = p; break end
 end
 
 if not story_path then
-    print("[Template] FATAL: cannot find story.ks (run from repo root or build/tests/Debug)")
+    print("[Template] FATAL: cannot find story.Ksn (run from repo root or build/tests/Debug)")
     return
 end
 

@@ -1,3 +1,4 @@
+import { isKagFile } from '../lib/kagFiles'
 import { useCallback, useEffect, useState } from 'react'
 import type { AssetEntry, EngineClient } from '../lib/rpc'
 import { filterByType, type AssetTypeFilter } from '../lib/assetFilter'
@@ -8,7 +9,7 @@ interface Props {
 }
 
 function langFor(path: string): string {
-  return path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua'
+  return isKagFile(path) ? 'kag' : 'lua'
 }
 
 /** Deterministic palette keyed by asset kind for the thumbnail placeholder. */
@@ -154,7 +155,7 @@ export function ExplorerView({ client }: Props) {
       )}
 
       <section className="explorer-section">
-        <div className="explorer-section-title">SCRIPTS (.ks)</div>
+        <div className="explorer-section-title">SCRIPTS (.Ksn)</div>
         {scripts.map((a) => (
           <div
             key={a.path}

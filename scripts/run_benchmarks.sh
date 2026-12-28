@@ -20,7 +20,7 @@
 #                             handle alloc/free (cap 128) <2s; 9600-token scene
 #                             parse/run <10s each; 500-page backlog heap growth
 #                             <4096KB; 3000-line (~400KB) translate <10s.
-#   test_benchmark.lua        Throughput: 2000-line .ks tokenizer.parse <3s +
+#   test_benchmark.lua        Throughput: 2000-line .Ksn tokenizer.parse <3s +
 #                             mock scheduler dispatch progress; total <3s.
 #   test_bench_dispatch.lua   Scheduler hot loop: 2000 compiled [ch] dispatch
 #                             count exact + parse/compile/run pipeline <10s;
@@ -30,14 +30,14 @@
 #                             (real ratio ~300x); finds last label.
 #
 # With --web (vitest + jsdom + wasmoon; local-only, not part of CI):
-#   web/perf-baseline.test.js Web player baseline (round 109): story.ks frame
+#   web/perf-baseline.test.js Web player baseline (round 109): story.Ksn frame
 #                             throughput >1.3 frames/ms, token >0.15 tok/ms,
 #                             Lua heap growth <1024KB; synthetic 1000-line
 #                             >2.5 frames/ms, heap <2048KB; 2000-vs-1000-line
 #                             wall clock <2.5x (scale linearity).
-#   web/perf-bundle.test.js   ks_bake bundle path vs raw .ks source path:
+#   web/perf-bundle.test.js   ks_bake bundle path vs raw .Ksn source path:
 #                             bundle >= 0.8x token throughput (<=20% slower)
-#                             on tiny / real story.ks / 1000+ cmd scenes.
+#                             on tiny / real story.Ksn / 1000+ cmd scenes.
 #
 # Usage:
 #   bash scripts/run_benchmarks.sh          # 5 Lua suites (default gate)
@@ -126,7 +126,7 @@ run_suite "test_label_bench.lua" "label index vs linear scan" \
 if [ "$RUN_WEB" -eq 1 ]; then
   run_suite "perf-baseline.test.js" "web player frames/token/heap" \
     bash -c "cd web && npx vitest run perf-baseline.test.js"
-  run_suite "perf-bundle.test.js" "bundle vs .ks source throughput" \
+  run_suite "perf-bundle.test.js" "bundle vs .Ksn source throughput" \
     bash -c "cd web && npx vitest run perf-bundle.test.js"
 fi
 

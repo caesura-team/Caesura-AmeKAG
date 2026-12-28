@@ -37,7 +37,7 @@
       均有运行时执行覆盖（README / engine-capability-matrix.md S2v）。
       验证命令（静态契约 0 violations + 专项运行时套件）：
       ```bash
-      external/lua/lua.exe scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+      external/lua/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
       external/lua/lua.exe tests/scripts/run_lua_tests.lua   # 主套件（含契约/表达式专项）
       ```
 - [ ] **save migration pass** — 旧版本存档能被当前版本读入并迁移。
@@ -120,7 +120,7 @@ tests/headless_rpc_smoke.py 与 tests/headless_http_smoke.py 覆盖（21/21）�
 
 ## 5. Sample Gate
 
-官方示例游戏（demo/example_game/story.ks）必须完整运行、全结局可达、存档与本地化可用。
+官方示例游戏（demo/example_game/story.Ksn）必须完整运行、全结局可达、存档与本地化可用。
 由 scripts/verify_sample_game.sh 端到端验证（5/5 检查），headless 驱动为
 tests/scripts/sample_game_headless.lua。
 
@@ -151,7 +151,7 @@ tests/scripts/sample_game_headless.lua。
 - [ ] **getting started verified** — docs/guides/getting-started.md 从克隆到 Demo 可跑。
 - [ ] **tutorial verified** — demo/tutorial/ 16 场教程场景契约检测通过：
       ```bash
-      external/lua/lua.exe scripts/ks_check.lua demo/tutorial/*.ks
+      external/lua/lua.exe scripts/ks_check.lua demo/tutorial/*.Ksn
       ```
 - [ ] **packaging guide verified** — docs/guides/carc-packaging.md 与 release-process.md §4–5
       的打包/解包/冒烟步骤按文档可复现。
@@ -171,7 +171,7 @@ transitions / particles / video 占位 / animated-sprite / layer fades / 表达�
       契约检测 lua scripts/ks_check.lua tests/projects/golden_vn/story.ks）。
 
 > 当前状态：golden_vn 的 story.ks + entry.lua 已就位；**verify_golden_vn.sh 门禁脚本待实现**
-> （见 story.ks 头部 Gate 行）—— 其实现是 Phase0 稳定性收尾的一项(P1)。
+> （见 story.Ksn 头部 Gate 行）—— 其实现是 Phase0 稳定性收尾的一项(P1)。
 
 ### Golden Save：跨版本迁移
 
@@ -197,7 +197,7 @@ transitions / particles / video 占位 / animated-sprite / layer fades / 表达�
 # Runtime
 cd build/tests/Release && ./CaesuraTests.exe && cd ../../..
 external/lua/lua.exe tests/scripts/run_lua_tests.lua
-external/lua/lua.exe scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+external/lua/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
 
 # Sample
 bash scripts/verify_sample_game.sh            # 5/5
@@ -208,7 +208,7 @@ cd build && cpack -C Release -G ZIP && cd ..
 unzip -l build/CaesuraAmeKAG-*.zip
 
 # Docs / freshness
-external/lua/lua.exe scripts/ks_check.lua demo/tutorial/*.ks
+external/lua/lua.exe scripts/ks_check.lua demo/tutorial/*.Ksn
 node web/gen-index.mjs --check
 python scripts/count_coupling.py --ci
 ```

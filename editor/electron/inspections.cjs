@@ -27,7 +27,7 @@ const examples = [
   ['builtin.trailing', '行尾空白', { kind: 'trailingSpace' }, '行尾有空格或制表符。'],
 ].map(([id, name, check, message]) => ({
   schema: 1, id, name, api: { min: 1, max: 1 }, capabilities: ['document.text.read'],
-  extensions: ['.ks', '.lua'], check, message, severity: 'info',
+  extensions: ['.Ksn', '.ks', '.lua'], check, message, severity: 'info',
 }))
 
 function need(condition, code = 'INVALID_REQUEST', message = '检查请求无效，请重新打开只读检查。') {
@@ -46,8 +46,8 @@ function normalizeRule(value) {
     return deny('CAPABILITY')
   }
   if (!exact(value, ['schema', 'id', 'name', 'api', 'capabilities', 'extensions', 'check', 'message', 'severity']) ||
-      !Array.isArray(extensions) || !extensions.length || extensions.length > 2 ||
-      new Set(extensions).size !== extensions.length || !extensions.every(ext => ext === '.ks' || ext === '.lua') ||
+      !Array.isArray(extensions) || !extensions.length || extensions.length > 3 ||
+      new Set(extensions).size !== extensions.length || !extensions.every(ext => ['.ks', '.Ksn', '.lua'].includes(ext)) ||
       !['info', 'warning', 'error'].includes(severity) || !plain(message, 300)) return deny('UNSUPPORTED_RULE')
 
   const literal = exact(check, ['kind', 'value']) && check.kind === 'literal' && plain(check.value, 256)
@@ -157,11 +157,11 @@ function snapshot(workspace, command) {
   need(exact(command, ['action', 'path', 'text']))
   const name = command.path
   need(plain(name, 4096) && !/[\\:]/u.test(name) && !name.split('/').some(p => !p || p === '.' || p === '..') &&
-    /\.(ks|lua)$/iu.test(name) && workspace.documents.includes(name), 'INVALID_PATH', '请选择当前工程内的剧本或 Lua 文稿。')
+    /\.(ksn?|lua)$/iu.test(name) && workspace.documents.includes(name), 'INVALID_PATH', '请选择当前工程内的剧本或 Lua 文稿。')
   need(typeof command.text === 'string' && command.text.isWellFormed() && !command.text.includes('\0'))
   need(Buffer.byteLength(command.text) <= 2 * 1024 * 1024, 'TOO_LARGE', '检查支持 2 MiB 以内的单份文稿。')
   const text = command.text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
-  return { path: name, text, extension: path.extname(name).toLowerCase() }
+  return { path: name, text, extension: /\.ksn$/i.test(name) ? '.Ksn' : path.extname(name).toLowerCase() }
 }
 
 function diagnostics(document, manifest, reply, limit) {

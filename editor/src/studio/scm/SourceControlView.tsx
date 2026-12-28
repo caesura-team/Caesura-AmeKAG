@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import { useEffect, useRef, useState } from 'react'
 import { request, type StudioBridge, type StudioWorkspace } from '../bridge'
 import type { Change, Inspection, ScmRequest, ScmStatus } from './types'
@@ -138,7 +139,7 @@ export function SourceControlView({ project, bridge, busy, dirtyPaths, onNavigat
             {path !== name && <small>{path.slice(0, -name.length - 1)}</small>}
           </button>
           <span className="scm-flag" title={labels.get(status)}>{item.conflict ? '冲突' : status}</span>
-          {bridge.languageQuery && /\.ks$/i.test(path) && <button type="button" disabled={locked}
+          {bridge.languageQuery && isKagFile(path) && <button type="button" disabled={locked}
             aria-label={'按场景查看' + title + ' ' + path}
             onClick={() => void run({ action:'scenes',path,staged,revision })}>场景</button>}
           <button type="button" className="scm-add" aria-label={action + ' ' + path}

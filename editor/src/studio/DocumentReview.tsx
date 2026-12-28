@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { documentStem, isKagFile, kagExtension } from '../lib/kagFiles'
 import type { StudioDocument, StudioDraft } from './bridge'
 import { displaySource } from './sourceText'
 
@@ -58,10 +59,10 @@ function SaveCopy({ original, disabled, save, close }: {
   close: () => void
 }) {
   const folder = original.slice(0, original.lastIndexOf('/') + 1)
-  const suffix = original.slice(original.lastIndexOf('.'))
-  const [name, setName] = useState(original.slice(folder.length, -suffix.length) + '_副本')
+  const suffix = isKagFile(original) ? kagExtension : original.slice(original.lastIndexOf('.'))
+  const [name, setName] = useState(original.slice(folder.length, original.lastIndexOf('.')) + '_副本')
   const [error, setError] = useState('')
-  const stem = name.trim().replace(/\.(ks|lua)$/i, '')
+  const stem = documentStem(name)
   const path = folder + stem + suffix
   async function submit() {
     if (disabled) return

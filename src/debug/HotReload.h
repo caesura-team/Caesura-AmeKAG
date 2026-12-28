@@ -1,6 +1,6 @@
 ﻿// ===========================================================================
 //  Caesura (AmeKAG) -- HotReload.h
-//  Phase 8.1: File monitoring + coroutine rebuild for .ks/.lua scripts.
+//  Phase 8.1: File monitoring + coroutine rebuild for .Ksn, legacy .ks and .lua scripts.
 //  Engine-owned file monitor, called per-frame in Engine::run().
 // ===========================================================================
 

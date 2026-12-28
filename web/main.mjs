@@ -1,6 +1,6 @@
 // Caesura Web Player entry — loads scripts via fetch, runs scenes in
 // wasmoon. Prefers the pre-baked story bundle (ks_bake --web) for
-// zero-parse scene starts; falls back to raw .ks sources.
+// zero-parse scene starts; falls back to raw .Ksn sources.
 import { createTouchChoices, fitPlayerStage } from './stage-layout.js'
 import { attachUiTheme, confirmSlotDelete } from './ui-theme.js'
 import { createPlayer, manualSlot } from './bridge.js'
@@ -247,7 +247,7 @@ const syncTextures = () => {
 // (scripts/web_browser_smoke.mjs serves dist/ over 127.0.0.1) live on
 // loopback, so "localhost means dev" would re-hide the failure in exactly
 // the environment whose job is to catch it. An explicit flag cannot be
-// inherited by accident, and a dev who really wants the raw .ks list adds
+// inherited by accident, and a dev who really wants the raw .Ksn list adds
 // ?dev=1 to the URL.
 const DEV_MODE = (() => {
   try {
@@ -358,12 +358,12 @@ function populateScenePicker(scenes) {
   }
 }
 
-// When the bundle is unavailable, offer raw .ks files from /demo (flat list).
+// When the bundle is unavailable, offer raw .Ksn files from /demo (flat list).
 const FALLBACK_SCENES = [
-  'galgame_demo.ks', 'full_pipeline_demo.ks', 'sma_demo.ks', 'showcase.ks',
-  'tutorial/tutorial_01_hello.ks', 'tutorial/tutorial_02_text.ks',
-  'tutorial/tutorial_03_layers.ks', 'tutorial/tutorial_04_audio.ks',
-  'tutorial/tutorial_05_branching.ks', 'tutorial/tutorial_06_effects.ks',
+  'galgame_demo.Ksn', 'full_pipeline_demo.Ksn', 'sma_demo.Ksn', 'showcase.Ksn',
+  'tutorial/tutorial_01_hello.Ksn', 'tutorial/tutorial_02_text.Ksn',
+  'tutorial/tutorial_03_layers.Ksn', 'tutorial/tutorial_04_audio.Ksn',
+  'tutorial/tutorial_05_branching.Ksn', 'tutorial/tutorial_06_effects.Ksn',
 ]
 
 function populateFallbackScenes() {
@@ -425,7 +425,7 @@ async function runScene(name, { initialTitle=false, fromMenu=false }={}) {
   if (storyBundle && storyBundle.scenes[name]) {
     out = await player.runFromBundle(storyBundle, name, runOpts)
   } else if (storyBundleError && !DEV_MODE) {
-    // No bundle + production: the raw-.ks path would quietly play demo
+    // No bundle + production: the raw-.Ksn path would quietly play demo
     // content in place of the packaged game. Refuse, visibly.
     reportBootFailure('cannot run scene without a story bundle', name, BAKE_HINT)
     statusEl.textContent = 'FAILED: story bundle missing'
@@ -773,15 +773,15 @@ const frame = () => {
 }
 requestAnimationFrame(frame)
 
-// Default scene: URL ?scene=<name> wins, else the FIRST scene of the
-// loaded story bundle, else the demo fallback -- a packaged game must boot
-// without any manual bundle edits (Validation-Release task book §9).
+// An explicit request and the packaged entry take priority. In older bundles
+// prefer the KAG Neo root story, then keep the original first-key fallback.
 const requestedScene = new URLSearchParams(location.search).get('scene')
 const initialScene =
     requestedScene
     ?? storyBundle?.entry
+    ?? (Object.hasOwn(storyBundle?.scenes ?? {}, 'story.Ksn') ? 'story.Ksn' : null)
     ?? (storyBundle ? Object.keys(storyBundle.scenes)[0] : null)
-    ?? (DEV_MODE ? 'galgame_demo.ks' : null)
+    ?? (DEV_MODE ? 'galgame_demo.Ksn' : null)
 if (initialScene) {
   document.getElementById('scene').value = initialScene
   void runScene(initialScene,{initialTitle:!requestedScene && !DEV_MODE})

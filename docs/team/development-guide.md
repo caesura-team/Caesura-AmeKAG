@@ -120,7 +120,8 @@ C++ 测试列表在 [tests/CMakeLists.txt](../../tests/CMakeLists.txt)，测试�
 ```powershell
 python scripts/caesura.py doctor
 python scripts/caesura.py create my_vn --template basic
-python scripts/caesura.py check my_vn/story.ks
+python scripts/caesura.py check my_vn/story.Ksn
+python scripts/caesura.py mcp --project my_vn --engine build/Debug/CaesuraAmeKAG.exe --config codex
 python scripts/caesura.py flow my_vn --lint --format mermaid
 python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --config Debug
 python scripts/caesura.py package my_vn --target windows --engine build/Debug/CaesuraAmeKAG.exe

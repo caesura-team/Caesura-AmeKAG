@@ -36,7 +36,7 @@ function location(value,n) {
     integer(value.line,1,2097152) && integer(value.column,1,2097152) && hash(value.revision) &&
     typeof value.command==='string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(value.command) &&
     typeof value.path==='string' && value.path.isWellFormed() && Buffer.byteLength(value.path)<=4096 &&
-    /\.ks$/i.test(value.path) && value.path.split('/').every(s=>s && s!=='.' && s!=='..' && !/[\\:\x00-\x1f\x7f]/.test(s))
+    /\.ksn?$/i.test(value.path) && value.path.split('/').every(s=>s && s!=='.' && s!=='..' && !/[\\:\x00-\x1f\x7f]/.test(s))
 }
 
 // Studio writes JSON.stringify with optional indentation. The round trip

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Studio creates KAG Neo scripts with the exact `.Ksn` suffix. Opening a legacy `.ks` project creates a separate converted copy and preserves the original. The CLI supports `import-ks` for a project or one file.
+- The engine serves a local MCP workspace with `--mcp`. Agents can inspect saved scripts and assets, check a project and explore routes. Revision-checked edits require `--write`.
+- Desktop and mobile game exports carry the engine license in `assets/licenses/Caesura.txt`.
+
 ### Fixed
 
 - The Web packer now lets Node finish writing output and shut down normally after a successful export. This avoids forcing an exit after the completion message.

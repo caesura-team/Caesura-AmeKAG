@@ -71,11 +71,25 @@ cmake --build build --config Debug --parallel
 
 ```powershell
 python scripts/caesura.py create my_vn --template basic
-python scripts/caesura.py check my_vn/story.ks
+python scripts/caesura.py check my_vn/story.Ksn
 python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --config Debug
 ```
 
 随后从生成的 `dist/my_vn-game/` 目录启动 `CaesuraAmeKAG.exe`。`caesura build` 使用已有引擎二进制组装游戏目录；需要 ZIP 时运行 `python scripts/caesura.py package my_vn --target windows --engine build/Debug/CaesuraAmeKAG.exe`。具体操作与验证边界见[开发指南](docs/team/development-guide.md)。
+
+## 从旧工程继续创作
+
+KAG Neo 剧本使用 `.Ksn`，新建工程的入口为 `story.Ksn`。在 Studio 中打开含有旧 `.ks` 的工程，会在旁边生成并打开 `原工程名-Ksn`。原件保留。也可以在启动中心选择 **导入 .ks 剧本**，或运行 `python scripts/caesura.py import-ks "旧工程"`。同名冲突会停止转换。KAG3 专用语法的转换范围见[导入指南](docs/guides/kag3-import.md)。
+
+## 连接 AI 开发工具
+
+在 Studio 的命令面板里搜索 **MCP**，或在 SDK 根目录运行以下命令，复制当前工程的只读连接配置。
+
+```powershell
+python scripts/caesura.py mcp --project my_vn --config codex
+```
+
+引擎提供本地 stdio 接口，支持搜索、场景导航、素材清单、诊断和分支演练。写入需要单独启用，并核对剧本版本。[Agent 接入指南](docs/guides/engine-mcp.md)列出了 Codex、Claude Code、VS Code、Cursor、Gemini CLI 和其他客户端的配置。
 
 ## 教程与示例
 

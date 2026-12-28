@@ -1,7 +1,7 @@
 import { SemanticIndex, type CastLine, type Param, type Semantics } from '../../../professional/semantic-index.mjs'
 import type { StudioAsset } from '../bridge'
 
-export const entry = 'assets/script/story.ks', route = 'assets/script/route.ks'
+export const entry = 'assets/script/story.Ksn', route = 'assets/script/route.Ksn'
 export const media:StudioAsset[] = [
   {path:'assets/fg/day.png',kind:'fg',name:'day.png'}, {path:'assets/fg/夜 色.png',kind:'fg',name:'夜 色.png'},
   {path:'assets/voice/a.wav',kind:'voice',name:'a.wav'}, {path:'assets/voice/b.wav',kind:'voice',name:'b.wav'},

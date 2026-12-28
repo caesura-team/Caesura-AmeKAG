@@ -1,8 +1,8 @@
 # Caesura (AmeKAG) — Packaging UX: 一键打包指南
 
-> 内容作者视角：从「写好 .ks」到「可分发产物」只需要一条命令。
+> 内容作者视角：从「写好 .Ksn」到「可分发产物」只需要一条命令。
 >
-> `bash scripts/package_game.sh <你的游戏目录 或 .ks>`
+> `bash scripts/package_game.sh <你的游戏目录 或 .Ksn>`
 
 打包产物是 **静态 Web 播放器站点**（无后端、无需额外运行时），可上传到任何静态托管：
 **itch.io** / **GitHub Pages** / **Netlify** / **S3 / 任意对象存储**，或本地 `python -m http.server`。
@@ -12,11 +12,11 @@
 ## 1. 工作流总览
 
 ```
-写 .ks --> bash scripts/package_game.sh <game> --> dist/<game>/ (可分发静态站)
+写 .Ksn --> bash scripts/package_game.sh <game> --> dist/<game>/ (可分发静态站)
                  |                                          |
                  +-- ks_check 契约校验（失败即停）          +-- cache/story/story.lua(编译好的剧本包)
                  +-- ks_bake --web 生成 story bundle        +-- index.html + web-assets(播放器壳)
-                 +-- 复制 web 播放器 + 运行时 + 资产         +-- demo/<game>/*.ks(兜底源码)
+                 +-- 复制 web 播放器 + 运行时 + 资产         +-- demo/<game>/*.Ksn(兜底源码)
                  +-- 输出 MANIFEST.txt（文件树+大小）        +-- assets/(游戏资产)
                                                              +-- scripts/(引擎运行时)
 ```
@@ -32,11 +32,11 @@ bash scripts/package_game.sh
 # 或显式指定
 bash scripts/package_game.sh demo/example_game
 
-# 打包目录里的全部 .ks
+# 打包目录里的全部 .Ksn
 bash scripts/package_game.sh demo/tutorial
 
 # 打包单个场景
-bash scripts/package_game.sh my_game/scene.ks
+bash scripts/package_game.sh my_game/scene.Ksn
 ```
 
 产物在 `dist/<game>/`，例如 `dist/example_game/`。
@@ -66,8 +66,8 @@ python -m http.server 8080
 1. **启用 Pages**：仓库 *Settings → Pages*，Source 选 **GitHub Actions**
    （不是分支部署；写入权限由 workflow 的 `permissions: pages: write` 声明，无需另开）。
 2. **触发发布**：仓库 *Actions → "Deploy Web Player (GitHub Pages)" → Run workflow*。
-   - `game` 输入可选，缺省 `demo/galgame_demo.ks`；填一个 demo 目录（如
-     `demo/example_game`）或单个 `.ks`（如 `demo/sma_demo.ks`）。
+   - `game` 输入可选，缺省 `demo/galgame_demo.Ksn`；填一个 demo 目录（如
+     `demo/example_game`）或单个 `.Ksn`（如 `demo/sma_demo.Ksn`）。
    - 产物通过 `package_game.sh` 组装，**只含该 game 的 story bundle**
      （`cache/story/story.lua` + `demo/<game>/`），不会夹带整个 demo 集。
 3. **访问站点**：部署完成后在 job 的 *Environment: github-pages* 里拿
@@ -101,7 +101,7 @@ gh release create vX.Y.Z build/CaesuraAmeKAG-*-Windows-AMD64.zip --title "..." \
 
 | 选项 | 默认 | 作用 |
 |---|---|---|
-| 位置参数 | `demo/example_game` | 游戏目录（收集其下全部 .ks）或单个 .ks 路径 |
+| 位置参数 | `demo/example_game` | 游戏目录（收集其下全部 .Ksn）或单个 .Ksn 路径 |
 | `--out <dir>` | `dist/<game-name>` | 产物目录 |
 | `--assets <dir>` | `assets` | 随包分发的资产根（仓库共享资产池） |
 | `--no-web-build` | 自动构建 | 复用已有 web/dist，跳过 vite 重建 |
@@ -111,7 +111,7 @@ gh release create vX.Y.Z build/CaesuraAmeKAG-*-Windows-AMD64.zip --title "..." \
 示例：
 
 ```bash
-bash scripts/package_game.sh --assets my_game/assets --entry opening.ks demo/example_game
+bash scripts/package_game.sh --assets my_game/assets --entry opening.Ksn demo/example_game
 bash scripts/package_game.sh --no-web-build demo/tutorial
 ```
 
@@ -119,7 +119,7 @@ bash scripts/package_game.sh --no-web-build demo/tutorial
 
 | 阶段 | 命令 | 说明 |
 |---|---|---|
-| 1. 契约校验 | ks_check.lua | 每个 .ks 通过 KAG Neo-Genesis 命令契约；任一失败即停 |
+| 1. 契约校验 | ks_check.lua | 每个 .Ksn 通过 KAG Neo-Genesis 命令契约；任一失败即停 |
 | 2. 剧本预编译 | ks_bake.lua --web | 把场景编译成 cache/story/story.lua（播放器零解析零编译直接跑） |
 | 3. 组装 | - | 复制 web/dist（index.html + web-assets）+ scripts/ + 资产 + 场景源码 |
 | 4. 清单 | - | 生成 MANIFEST.txt：时间、场景数、逐文件大小、总大小 |
@@ -139,7 +139,7 @@ dist/example_game/
 ├── index.html                  # 播放器壳（4.8 KB，加载 web-assets 并启动）
 ├── web-assets/                 # vite 构建的播放器运行时（JS 包）
 ├── cache/story/story.lua       # ★ 预编译剧本 bundle（播放器零解析零编译直接跑）
-├── demo/<game>/*.ks            # 场景源码（兜底/调试用，与 bundle 内容一致）
+├── demo/<game>/*.Ksn            # 场景源码（兜底/调试用，与 bundle 内容一致）
 ├── assets/                     # 游戏资产（默认拷贝仓库共享池 / --assets 指定）
 ├── scripts/                    # 引擎 Lua 运行时（scheduler/kag 命令处理器等）
 └── MANIFEST.txt                # 文件树 + 逐文件大小 + 总大小（判断裁减依据）
@@ -152,14 +152,14 @@ dist/example_game/
 - **资产默认整包带走**：不传 `--assets` 时打包共享 assets/ 池（省心但大，
   示例游戏 ~34 MiB，大头是 16 MB Noto 字体 + 12 MB daily.wav）。
   `MANIFEST.txt` 末尾 `total KB` 让你判断是否值得 `--assets` 指向精简目录。
-- **场景入口**：播放器默认场景是 `galgame_demo.ks`（仓库主 demo）；你的场景
+- **场景入口**：播放器默认场景是 `galgame_demo.Ksn`（仓库主 demo）；你的场景
   在页面下拉框里选。要自定义默认入口，见 `--entry` 选项（写入 MANIFEST 标注）。
 
 ### 6.6 发布前检查清单（Web 站）
 
 | # | 检查 | 命令 / 方法 |
 |---|------|-------------|
-| 1 | ks_check 契约校验通过 | `external/lua/lua.exe scripts/ks_check.lua <your>.ks` → 0 violations |
+| 1 | ks_check 契约校验通过 | `external/lua/lua.exe scripts/ks_check.lua <your>.Ksn` → 0 violations |
 | 2 | 打包成功 | `bash scripts/package_game.sh <game>` → exit 0 + MANIFEST 生成 |
 | 3 | 本地 HTTP 冒烟 | `cd dist/<game> && python -m http.server 8080` → 页面能 Run 到 [end] |
 | 4 | 体积评估 | 看 MANIFEST.txt 末尾 total KB；>50 MiB 考虑 `--assets` 精简 |
@@ -176,9 +176,9 @@ dist/example_game/
 ## 8. 常见问题
 
 **Q：为什么产物里没有我新建的 scene？**
-A：确认该 .ks 在传入输入下（`find <dir> -name '*.ks'`），且 ks_check 通过。脚本只打包输入范围内的场景。
+A：确认该 .Ksn 在传入输入下（`find <dir> -name '*.Ksn'`），且 ks_check 通过。脚本只打包输入范围内的场景。
 
-**Q：播放器默认跑的是 galgame_demo.ks，不是我的游戏。**
+**Q：播放器默认跑的是 galgame_demo.Ksn，不是我的游戏。**
 A：这是播放器启动的默认场景名；在打包产物的下拉框里选你自己的场景再点 Run 即可。`--entry` 会在清单里标注入口场景。
 
 **Q：web/dist 没有 / 构建失败？**

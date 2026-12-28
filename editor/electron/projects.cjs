@@ -43,6 +43,10 @@ function verifyWorkspace(info) {
   }
 }
 
+function needsKsn(info) {
+  return info.documents.some(file => /\.ksn?$/i.test(file) && !file.endsWith('.Ksn'))
+}
+
 function verifyText(text) {
   if (typeof text !== 'string' || !text.isWellFormed()) {
     throw studioError('INVALID_UTF8', 'The document contains invalid text.')
@@ -112,7 +116,7 @@ function relatedDrafts(related,owner,documents) {
   }
   for (const name of related) {
     verifyPath(name)
-    if (!/\.(ks|lua)$/i.test(name) || (documents && !documents.includes(name))) {
+    if (!/\.(ksn?|lua)$/i.test(name) || (documents && !documents.includes(name))) {
       throw studioError('INVALID_PATH','关联草稿包含未登记的工程文稿。')
     }
   }
@@ -188,12 +192,13 @@ async function bindDrafts(folder, drafts, folderId, publish) {
 }
 
 class StudioProjects {
-  constructor(userData, createWorker, retire = async () => {}, confirmLegacyDrafts, transactions) {
+  constructor(userData, createWorker, retire = async () => {}, confirmLegacyDrafts, transactions, importKs) {
     this.userData = userData
     this.createWorker = createWorker
     this.retire = retire
     this.confirmLegacyDrafts = confirmLegacyDrafts
     this.transactions = transactions
+    this.importKs = importKs
     this.active = null
     this.disposed = false
     this.transitions = Promise.resolve()
@@ -212,14 +217,103 @@ class StudioProjects {
     return this.runTransition(() => this.openDirectory(selectedRoot))
   }
 
-  async openPublished(root, folderId) {
+  async importScript(selected) {
+    if (selected === null) return null
+    if (typeof selected !== 'string' || !path.isAbsolute(selected) || path.extname(selected).toLowerCase() !== '.ks') {
+      throw studioError('INVALID_PATH', '请选择一个 .ks 剧本。')
+    }
     return this.runTransition(async () => {
-      const folder = await directory(root)
-      if (!folderId || folder.folderId !== folderId) {
-        throw studioError('CREATED_NOT_OPENED', '刚创建的工程位置发生了变化，请先核对原件。')
-      }
-      return this.openDirectory(root, folder)
+      const source = await directory(path.dirname(selected))
+      const file = path.basename(selected)
+      const stat = await fs.lstat(path.join(source.root, file))
+      if (!stat.isFile() || stat.nlink !== 1) throw studioError('KSN_INVALID', '请选择普通的 .ks 剧本文件。')
+      return this.openImported(source, { file })
     })
+  }
+
+  async legacySource(folder) {
+    const probe = await this.createWorker(folder.root)
+    try {
+      const info = await probe.request('workspace.info')
+      verifyWorkspace(info)
+      await directory(folder.root, folder)
+      return needsKsn(info)
+    } finally { await probe.close() }
+  }
+
+  async copySaved(source, destination, verify, duplicate) {
+    return this.runTransition(async () => {
+      await this.ensureFreshCopyDestination(destination)
+      await directory(source.root, source)
+      if (this.importKs && await this.legacySource(source)) {
+        return this.openImported(source, { destination, verify })
+      }
+      const result = await duplicate(source, destination, await verify())
+      await verify()
+      await directory(source.root, source)
+      return this.openPublishedDirectory(destination, result.folderId)
+    })
+  }
+
+  // The importer publishes a new sibling without editing the source. An
+  // existing sibling is usable only after the importer verifies its origin.
+  // Stay in the same serialized transition until the new workspace is open.
+  async openImported(folder, options = {}) {
+    const { file, previous, destination } = options
+    if (!this.importKs || !folder.folderId) throw changed('无法核对导入来源。')
+    const source = file ? path.join(folder.root, file) : folder.root
+    const parent = await directory(path.dirname(destination ?? source))
+    const stem = file ? path.parse(file).name : path.basename(source)
+    if (!stem || !parent.folderId) throw changed('无法核对工程保存位置。')
+    const target = destination ?? path.join(parent.root, stem + '-Ksn')
+    const prior = await fs.lstat(target).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (prior && (destination || !prior.isDirectory())) throw studioError('PROJECT_EXISTS', '副本位置被占用，原件已保留。')
+    const existing = prior ? await directory(target) : undefined
+    if (!existing && !destination) await this.ensureFreshCopyDestination(target)
+    await this.profileWrites
+    const owner = previous ?? folder
+    const originalDrafts = this.draftDirectory(owner.projectId)
+    const retained = {}
+    const drafts = await inspectDrafts(originalDrafts, owner.folderId, retained)
+    const draftCount = drafts.filter(draft => !file || draft.path === file).length
+    const verify = async () => {
+      if (this.disposed) throw studioError('STALE_SESSION', 'Studio 正在关闭。')
+      if (options.verify && await options.verify() !== parent.folderId) throw changed('目标位置发生了变化。')
+      await directory(folder.root, folder)
+      await directory(parent.root, parent)
+      if (await hasPendingTransaction(folder.root)) {
+        throw studioError('TEXT_RECOVERY_REQUIRED', '原工程有未完成的保存操作，请先使用原版本恢复。')
+      }
+    }
+    await verify()
+    const result = await this.importKs({ root: source, folderId: folder.folderId }, target, parent.folderId, !!destination)
+    await verify()
+    const created = await directory(target)
+    if (created.root !== target || !created.folderId || created.folderId !== result?.folderId ||
+        (existing && created.folderId !== existing.folderId)) throw changed('转换后的工程目录发生了变化。')
+    return this.openDirectory(target, created, undefined, { source, draftCount, originalDrafts, ...retained })
+  }
+
+  async originalDrafts(sessionId) {
+    const folder = this.require(sessionId).originalDrafts
+    if (!folder) throw studioError('NOT_FOUND', '没有可查看的原工程草稿。')
+    await verifyDraftDirectory(folder)
+    this.require(sessionId)
+    return folder
+  }
+
+  async openPublished(root, folderId) {
+    return this.runTransition(() => this.openPublishedDirectory(root, folderId))
+  }
+
+  async openPublishedDirectory(root, folderId) {
+    const folder = await directory(root)
+    if (!folderId || folder.folderId !== folderId) {
+      throw studioError('CREATED_NOT_OPENED', '刚创建的工程位置发生了变化，请先核对原件。')
+    }
+    return this.openDirectory(root, folder)
   }
 
   get recentFile() {
@@ -328,11 +422,16 @@ class StudioProjects {
     return { name, entry, entryRevision, drafts }
   }
 
-  async openDirectory(selectedRoot, expected, relocation) {
+  async openDirectory(selectedRoot, expected, relocation, imported) {
     const folder = await directory(selectedRoot, expected)
     const { root, projectId } = folder
     const notices = {}
     if (await hasPendingTransaction(root)) {
+      // A recovery can write into the selected folder. Never perform one on
+      // a legacy source just to obtain a copy.
+      if (this.importKs && await this.legacySource(folder)) {
+        throw studioError('TEXT_RECOVERY_REQUIRED', '旧工程有未完成的保存操作，请先用原版本恢复。')
+      }
       try {
         if (!this.transactions) throw studioError('TEXT_RECOVERY_REQUIRED', '请使用原来的 Studio 安装和用户配置重新打开。')
         const receipt = await this.transactions.recover(folder)
@@ -348,6 +447,10 @@ class StudioProjects {
     try {
       let info = await worker.request('workspace.info')
       verifyWorkspace(info)
+      const convert = this.importKs && needsKsn(info)
+      if (imported && (convert || !info.documents.some(file => file.endsWith('.Ksn')))) {
+        throw studioError('KSN_INVALID', '未找到完整的 .Ksn 副本，原工程未修改。')
+      }
       let approved
       const previous = relocation?.previous
       const destination = this.draftDirectory(projectId)
@@ -355,11 +458,21 @@ class StudioProjects {
         approved = await this.reviewMove(previous, folder, worker, info)
         const confirmed = await relocation.confirm({
           name: previous.name, oldRoot: previous.root, newRoot: root,
+          ...(convert && { convert: true }),
           draftCount: approved.drafts.length,
           verified: Boolean(previous.entryRevision && previous.folderId && approved.drafts.every(row => row.folderId)),
         })
         if (confirmed !== true || this.disposed) return null
+        if (convert) {
+          const latest = await worker.request('workspace.info')
+          verifyWorkspace(latest)
+          if (!isDeepStrictEqual(await this.reviewMove(previous, folder, worker, latest), approved)) {
+            throw changed('工程或草稿在确认期间发生变化。')
+          }
+          return await this.openImported(folder, { previous })
+        }
       } else {
+        if (convert) return await this.openImported(folder)
         await this.profileWrites
         const drafts = await inspectDrafts(destination, folder.folderId, notices)
         const legacy = drafts.filter(row => !row.folderId)
@@ -411,13 +524,16 @@ class StudioProjects {
           () => writeJson(this.recentFile, [project, ...remaining].slice(0, maxRecent)))
         workspace = {
           root, projectId, name: info.name, sessionId: randomUUID(), entry: info.entry, documents: info.documents,
+          ...(imported && { imported: { source: imported.source, draftCount: imported.draftCount,
+            ...(imported.draftRemainder && { draftRemainder: true }) } }),
           ...(info.compatibility && { compatibility: info.compatibility }), ...notices,
         }
         if (previous && approved.drafts.length) {
           await moveDrafts(this.draftDirectory(previous.projectId), destination, publish)
         } else await publish()
         old = this.active
-        this.active = { workspace, worker, entryRevision, folder }
+        this.active = { workspace, worker, entryRevision, folder,
+          ...((imported?.draftCount || imported?.draftRemainder) && { originalDrafts: imported.originalDrafts }) }
       })
     } finally {
       if (this.active?.worker !== worker) await worker.close()
@@ -517,7 +633,7 @@ class StudioProjects {
     verifyPath(relative)
     verifyText(text)
     if (typeof preserveEntry !== 'boolean') throw studioError('INVALID_REQUEST', 'Invalid copy option.')
-    if (!/\.(?:ks|lua)$/i.test(relative)) throw studioError('INVALID_PATH', '请选择 .ks 或 .lua 文件。')
+    if (!/\.(?:ksn?|lua)$/i.test(relative)) throw studioError('INVALID_PATH', '请选择 .Ksn 或 .lua 文件。')
     return this.runTransition(async () => {
       const active = this.require(sessionId)
       const draft = await this.loadDraft(sessionId, relative)
@@ -525,7 +641,7 @@ class StudioProjects {
       const guard = preserveEntry ? { expectedEntry: active.workspace.entry } : {}
       const result = await this.requestDocument(sessionId, 'document.create', { path: relative, text, ...guard })
       // The engine owns manifest precedence and entry selection. Creating
-      // story.ks can replace a Lua or nested fallback immediately.
+      // story.Ksn can replace a Lua or nested fallback immediately.
       try {
         const workspace = await this.refresh(sessionId)
         if (!workspace.documents.includes(relative)) throw studioError('PROJECT_CHANGED', '工程目录已更改。')

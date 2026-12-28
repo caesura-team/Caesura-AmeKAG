@@ -55,9 +55,9 @@ Lua工具脚本由真正的Lua解释器运行：源码构建使用`build/lua/Deb
    （5 模板 + manifest.json）、`external/lua/lua.exe`（Lua 解释器）、`demo/`（示例）、
    引擎 exe 与 DLL——无需克隆/构建。
 2. **创建项目**：`python scripts/caesura.py create my_vn --template basic`
-   （从包内 `tools/project_templates/basic` 复制，产出 `story.ks` 两场景双分支 +
+   （从包内 `tools/project_templates/basic` 复制，产出 `story.Ksn` 两场景双分支 +
    `caesura.project.json` + `entry.lua`；模板按 CLI 脚本自身位置解析，任意 CWD 成立）。
-3. **编辑**：任意文本编辑器改 `my_vn/story.ks`（`[bg]`/`[ch]`/`[sel]` 语法见
+3. **编辑**：任意文本编辑器改 `my_vn/story.Ksn`（`[bg]`/`[ch]`/`[sel]` 语法见
    [KAG 语言教程](kag-language-tour.md)）。带 `editor/dist/` 的发布包也提供 React/Monaco IDE，
    包括 Project Manager 和 Build Manager。默认 `--editor` 启动单文件调试面板（见下）。
 4. **运行**：`python scripts/caesura.py build my_vn -o dist/my_vn-game` →
@@ -81,12 +81,12 @@ Lua工具脚本由真正的Lua解释器运行：源码构建使用`build/lua/Deb
    模板按 CLI 自身位置解析，仓库根或解压的发布包内均可）。
 3. **编辑**：同路径 A。
 4. **运行**：从仓库根 `./build/Debug/CaesuraAmeKAG.exe`；静态校验
-   `build/lua/Debug/lua.exe scripts/ks_check.lua my_vn/story.ks`；无 GPU 逻辑验证：
+   `build/lua/Debug/lua.exe scripts/ks_check.lua my_vn/story.Ksn`；无 GPU 逻辑验证：
    `SAMPLE_STORY=my_vn/story.ks build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua`
    （输出 `RESULT DONE:<帧数>`，退出码 0）。**`kag_runner.lua` 是模块不是入口脚本，
    不能 `lua scripts/kag_runner.lua <scene>` 直跑**（裸 lua 缺 `scripts/` 的
    package.path，且无人驱动帧循环）；`my_vn/entry.lua` 已自带入口自定位
-   （P0-1 修复），可 `lua my_vn/entry.lua` 做逻辑冒烟（加载 `my_vn/story.ks`、
+   （P0-1 修复），可 `lua my_vn/entry.lua` 做逻辑冒烟（加载 `my_vn/story.Ksn`、
    启动 KAG Runner 后退出）。
 5. **打包**：`python scripts/caesura.py build my_vn -o dist/my_vn-game`（同路径 A 的
    game-only 目录；实测 `--frames 60` 退出码 0、Runner 正常启动）；Web 站
@@ -346,14 +346,14 @@ Windows 和 Linux 当前源码构建的便携引擎与导出游戏会优先使�
 ./build/CaesuraAmeKAG
 ```
 
-你会看到一个窗口渲染 KAG 默认 demo（`demo/galgame_demo.ks`），日志打印
+你会看到一个窗口渲染 KAG 默认 demo（`demo/galgame_demo.Ksn`），日志打印
 `[Engine]` 各子系统注册行。关闭窗口即可退出。**Esc** 的作用由剧情脚本决定。
 
 要让原生游戏从标题页开始，在游戏的 `scripts/config.lua` 中设置入口和开场场景。
 
 ```lua
 config.entry_script = "title_demo_entry.lua"
-config.title_story = "demo/galgame_demo.ks"
+config.title_story = "demo/galgame_demo.Ksn"
 ```
 
 标题页可开始新游戏、读取已有手动存档和打开设置。自动存档存在时会显示「继续」。剧情结束后会回到标题页，可浏览本次会话已解锁的结局并重玩对应场景。
@@ -440,13 +440,13 @@ build/lua/Debug/lua.exe tests/scripts/run_orphan_tests.lua   # 孤儿套件（�
 > 创建全局 mock 的测试（如 test_tween / test_layout_cmds）必须在孤儿套件里
 > 以独立子进程运行，否则会互相污染。
 
-### 4.3 静态契约校验（.ks 场景）
+### 4.3 静态契约校验（.Ksn 场景）
 
 ```bash
 # 校验单个场景（引擎+Web 双端在跑的脚本契约）
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn
 # 校验全部 16 个教程
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/tutorial/*.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/tutorial/*.Ksn
 # 预期：OK — all scenes pass contract checks（0 violations）
 ```
 
@@ -463,10 +463,10 @@ node web/gen-index.mjs --check    # 三平台 CI 都跑；改过 scripts/*.lua �
 
 ### 5.1 写剧本
 
-创建 `my_first_scene.ks`：
+创建 `my_first_scene.Ksn`：
 
 ```kag
-; my_first_scene.ks — Your first KAG scene
+; my_first_scene.Ksn — Your first KAG scene
 
 *start
 [bg storage="bg/school.png"]
@@ -496,7 +496,7 @@ node web/gen-index.mjs --check    # 三平台 CI 都跑；改过 scripts/*.lua �
 
 ```bash
 # 1) 静态契约校验（推荐每次都跑）
-build/lua/Debug/lua.exe scripts/ks_check.lua my_first_scene.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua my_first_scene.Ksn
 
 # 2) 用 headless 驱动把剧本跑到 [end]（无 GPU 也能验证逻辑）
 #    ——注意不能 `lua scripts/kag_runner.lua <scene>` 直跑：kag_runner.lua 是模块，
@@ -505,8 +505,8 @@ build/lua/Debug/lua.exe scripts/ks_check.lua my_first_scene.ks
 SAMPLE_STORY=my_first_scene.ks build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua
 #    预期输出尾部：RESULT DONE:<帧数>（退出码 0；FRAME_LIMIT = 剧本卡死）
 
-# 3) 在引擎里跑：把 .ks 放进 scripts/ 或 demo/，从引擎入口引用；
-#    或直接改 demo/example_game/story.ks 的剧情（§7 模板法）
+# 3) 在引擎里跑：把 .Ksn 放进 scripts/ 或 demo/，从引擎入口引用；
+#    或直接改 demo/example_game/story.Ksn 的剧情（§7 模板法）
 ```
 
 ### 5.3 从模板起步（推荐路线）
@@ -516,8 +516,8 @@ SAMPLE_STORY=my_first_scene.ks build/lua/Debug/lua.exe tests/scripts/sample_game
 - **项目模板** `demo/template/`：两场景 + 一次选择的最小骨架。
   ```bash
   cp -r demo/template my_game
-  # 改 my_game/story.ks → lua my_game/entry.lua（逻辑冒烟：入口自带 package.path
-  #   自定位，加载 my_game/story.ks（优先同目录）并启动 KAG Runner 后退出；
+  # 改 my_game/story.Ksn → lua my_game/entry.lua（逻辑冒烟：入口自带 package.path
+  #   自定位，加载 my_game/story.Ksn（优先同目录）并启动 KAG Runner 后退出；
   #   要开窗口用引擎：./build/Debug/CaesuraAmeKAG.exe）
   # 全链路校验：bash scripts/verify_template.sh
   # 打包：bash scripts/package_game.sh --out dist/my_game --assets my_assets my_game
@@ -534,7 +534,7 @@ SAMPLE_STORY=my_first_scene.ks build/lua/Debug/lua.exe tests/scripts/sample_game
 每个独立可跑、逐行注释、引擎 + Web 双验证）。运行方式：
 
 ```bash
-for f in demo/tutorial/tutorial_*.ks; do
+for f in demo/tutorial/tutorial_*.Ksn; do
   build/lua/Debug/lua.exe scripts/ks_check.lua "$f"
 done
 ```
@@ -543,14 +543,14 @@ done
 
 ## 6. Web 播放器（可选）
 
-`web/` 是纯前端的 KAG 播放器（wasmoon Lua VM + vite），直接在浏览器跑 `.ks`，
+`web/` 是纯前端的 KAG 播放器（wasmoon Lua VM + vite），直接在浏览器跑 `.Ksn`，
 **无需构建 C++ 引擎**：
 
 ```bash
 cd web
 npm ci                 # 首次装依赖
 npm run dev:web        # 开发服务器 http://127.0.0.1:5174
-# 打开页面 → 场景下拉框选你的 .ks → Run
+# 打开页面 → 场景下拉框选你的 .Ksn → Run
 ```
 
 生产构建与测试：
@@ -697,16 +697,16 @@ A: `node web/gen-index.mjs` 重生成 `web/scripts-index.json` 并提交。
 
 - [ ] KAG 示例游戏：`build/lua/Debug/lua.exe demo/example_game/entry.lua`（发布包内用
       `external/lua/lua.exe`；入口已自带 package.path 自定位）
-      → 打印 `[ExampleGame] Loading: demo/example_game/story.ks` + `[KAG Runner] Started: ...`
+      → 打印 `[ExampleGame] Loading: demo/example_game/story.Ksn` + `[KAG Runner] Started: ...`
 - [ ] 打开 KAG 语言向导剧本：`build/lua/Debug/lua.exe scripts/kag_demo_entry.lua`
-      （加载 `scripts/demo_story.ks` 并启动 Runner；无引擎时无窗口/无帧循环——逻辑冒烟级）
-- [ ] 脚本契约校验：`build/lua/Debug/lua.exe scripts/ks_check.lua demo/example_game/story.ks` → 0 violations
+      （加载 `scripts/demo_story.Ksn` 并启动 Runner；无引擎时无窗口/无帧循环——逻辑冒烟级）
+- [ ] 脚本契约校验：`build/lua/Debug/lua.exe scripts/ks_check.lua demo/example_game/story.Ksn` → 0 violations
 - [ ] Web 播放器：`cd web && npm run dev:web` → 打开 http://127.0.0.1:5174 能跑剧本/看到画面
 
 ### 4. KAG3 导入器烟测（可选）
 
 - [ ] 转换+检查：`lua scripts/kag3_import.lua --strict <scene.ks>` → 退出码 0（干净）
-- [ ] 转换输出：`lua scripts/kag3_import.lua -o out/ <scene.ks>` 生成 `<name>.imported.ks`
+- [ ] 转换输出：`lua scripts/kag3_import.lua -o out/ <scene.ks>` 生成 `<name>.Ksn`
 - [ ] CARC 提取导入：`lua scripts/kag3_import.lua --carc game.carc --path assets/script/main.ks`
       （依赖 `bin/Debug/carc_pack.exe`，见 [carc-packaging](../guides/carc-packaging.md)）
 - [ ] 导入器回归：`build/lua/Debug/lua.exe tests/scripts/test_kag3_import.lua` → 全绿（99 check）
@@ -732,7 +732,7 @@ A: `node web/gen-index.mjs` 重生成 `web/scripts-index.json` 并提交。
 - [命令契约](../../docs/api/command-contracts.md) — 134 命令权威参考（`lua scripts/schema_doc.lua` 生成）
 - [Lua 模块 API](../../docs/api/lua-modules.md) — Lua 绑定 API
 - [资源管线](asset-pipeline.md) — 资产格式支持矩阵 + 目录规范
-- [一键打包](packaging-ux.md) — 从 .ks 到可分发 Web 站的单条命令
+- [一键打包](packaging-ux.md) — 从 .Ksn 到可分发 Web 站的单条命令
 - [目标能力与作品声明](target-capabilities.md) — 必需/可选能力、CSS 近似接受和可复核的打包结果
 - [桌面发布](release-process.md) — Release + CPack + GitHub Release 全流程
 - [首次贡献](../../CONTRIBUTING.md) — 参与开发的流程与门禁

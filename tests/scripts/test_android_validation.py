@@ -86,7 +86,7 @@ class AndroidDriverTests(unittest.TestCase):
         for args in (['init', '-q'], ['config', 'core.autocrlf', 'false'], ['config', 'user.name', 'fixture'], ['config', 'user.email', 'fixture@example.invalid']):
             subprocess.run([self.git, *args], cwd=self.repo, check=True, capture_output=True)
         files = {'CMakeLists.txt': 'project(CaesuraAmeKAG VERSION 1.0.1 LANGUAGES C CXX)\n',
-                 '.gitignore': '*.ignored\n', 'src/main.cpp': '// fixture\n', 'scripts/config.lua': 'config.entry_script = "../demo/entry.lua"\n',
+                 'LICENSE': 'example engine notice\n', '.gitignore': '*.ignored\n', 'src/main.cpp': '// fixture\n', 'scripts/config.lua': 'config.entry_script = "../demo/entry.lua"\n',
                  'scripts/kag/init.lua': 'return true\n', 'assets/fonts/test.ttf': 'fixture font',
                  'tests/projects/first_vn/entry.lua': 'return true\n', 'android/app/src/main/assets/stale.txt': 'stale',
                  'android/app/src/main/AndroidManifest.xml': '<manifest/>', 'android/app/src/main/java/Main.java': '// fixture',
@@ -342,6 +342,8 @@ class AndroidDriverTests(unittest.TestCase):
         self.assertEqual(result['private_cleanup'], 'COMPLETE')
         self.assertFalse((self.work / 'private-signing').exists())
         self.assertFalse((self.work / 'android-stage/app/src/main/assets/stale.txt').exists())
+        self.assertEqual((self.work / 'android-stage/app/src/main/assets/game/LICENSE').read_bytes(),
+                         (self.repo / 'LICENSE').read_bytes())
         gradle = next(args for name, args, env in self.calls if name == 'gradle')
         self.assertIn('--offline', gradle); self.assertIn('--dependency-verification', gradle)
         self.assertFalse(any(arg.startswith('-PcaesuraCiCentralMirror') for arg in gradle))

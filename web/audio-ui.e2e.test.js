@@ -26,7 +26,7 @@ import { dirname, join } from 'node:path'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const wasmFile = join(here, 'node_modules', 'wasmoon', 'dist', 'glue.wasm')
-const AUDIO_TUTORIAL = 'tutorial/tutorial_04_audio.ks'
+const AUDIO_TUTORIAL = 'tutorial/tutorial_04_audio.Ksn'
 const NATURAL_END_SCENE = 'u20-natural-voice.ks'
 let holdNaturalEnds = false
 const EM = String.fromCharCode(0x2014) // — (no-audio placeholder)
@@ -179,7 +179,7 @@ function setSlider(id, value) {
 function sliderValue(id) { return Number($(id).value) }
 
 // Resolve a scene to the actual <option> value the picker offers. The book
-// bundle keys scenes by bare name (e.g. 'tutorial_04_audio.ks'); when the
+// bundle keys scenes by bare name (e.g. 'tutorial_04_audio.Ksn'); when the
 // bundle is unavailable the fallback list uses 'tutorial/<name>'. Pick
 // whichever form exists so the select actually selects it.
 function pickSceneValue(name) {
@@ -189,7 +189,7 @@ function pickSceneValue(name) {
     if (opt.value === name || opt.value === bare) return opt.value
   }
   // Neither form is an option (defensive): keep a stable value by appending one.
-  return 'tutorial_04_audio.ks'
+  return 'tutorial_04_audio.Ksn'
 }
 
 // Pick a scene and Run it, waiting for it to park on a [p] (WAIT:).
@@ -230,7 +230,7 @@ beforeAll(async () => {
     globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 16)
   }
   await import('./main.mjs')
-  // The module auto-runs galgame_demo.ks; wait for it to park on a [p].
+  // The module auto-runs galgame_demo.Ksn; wait for it to park on a [p].
   await waitFor(() => /^parked: /i.test(statusText()), 'initial scene parks', 150000)
   // Anchor sliders at defaults so the per-bus tests start from a known point.
   setSlider('settings-bgm', 1)

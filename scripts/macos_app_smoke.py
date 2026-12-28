@@ -61,8 +61,8 @@ def _launch_log(text, installed, home, audio_output):
         _require(len(values) == 1 and Path(values[0]) == expected, f"Unexpected {marker}: {values}")
     for name in ("scripts/config.lua", "scripts/kag/init.lua", "scripts/../demo/entry.lua"):
         _require(f"[Lua] Loading script: {name}" in text.splitlines(), f"Missing Lua startup: {name}")
-    for marker in ("[BgfxRenderDevice] Renderer: Metal (", "[Demo Entry] Loading: demo/galgame_demo.ks",
-                   "[KAG Runner] Started: demo/galgame_demo.ks", "Caesura (AmeKAG) shut down cleanly."):
+    for marker in ("[BgfxRenderDevice] Renderer: Metal (", "[Demo Entry] Loading: demo/galgame_demo.Ksn",
+                   "[KAG Runner] Started: demo/galgame_demo.Ksn", "Caesura (AmeKAG) shut down cleanly."):
         _require(marker in text, f"Missing app boot evidence: {marker}")
     # Loaded-default-font is DEBUG_INFO only. Release still logs the fallback.
     for marker in ("[Lua] Error loading", "Failed to load KAG init", "[Demo Entry] FATAL",
@@ -95,7 +95,7 @@ def run_app_smoke(app: Path, attempt: Path, *, audio_output: str) -> dict:
         engine = installed / EXECUTABLE
         report["engine_sha256"] = _sha256_file(engine)
         for name in ("scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua",
-                     "demo/galgame_demo.ks", FONT):
+                     "demo/galgame_demo.Ksn", FONT):
             path = installed / CONTENT / name
             _require(path.is_file() and path.stat().st_size and path.resolve(strict=True) == path,
                      f"Missing, empty or redirected application resource: {name}")

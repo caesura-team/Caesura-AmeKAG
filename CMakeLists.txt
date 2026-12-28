@@ -692,6 +692,7 @@ install(DIRECTORY web-editor/dist/ DESTINATION web-editor/dist)
 # the release/ci packaging jobs run `npm run build` in editor/ before cpack.
 install(DIRECTORY editor/dist/ DESTINATION editor/dist OPTIONAL)
 install(FILES README.md CHANGELOG.md LICENSE DESTINATION . OPTIONAL)
+install(FILES docs/guides/engine-mcp.md DESTINATION docs/guides)
 install(FILES external/freetype/LICENSE.TXT external/freetype/docs/FTL.TXT DESTINATION licenses/FreeType)
 install(FILES external/soloud/LICENSE DESTINATION licenses/SoLoud)
 install(FILES external/zstd/LICENSE DESTINATION licenses/zstd)

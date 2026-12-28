@@ -380,7 +380,8 @@ def _inspect_bundle(root: Path, lua: Path, manifest: dict, package_modules: dict
         module_files[name] = path
     demo = root / "demo" / manifest["game"]
     _need(demo.is_dir(), "Missing package demo template directory: demo/" + manifest["game"])
-    scene_paths = sorted(p.relative_to(root).as_posix() for p in demo.rglob("*.ks") if p.is_file())
+    scene_paths = sorted(p.relative_to(root).as_posix() for p in demo.rglob("*")
+                         if p.suffix.lower() in (".ksn", ".ks") and p.is_file())
     _need(scene_paths and len(scene_paths) <= 2000, "Missing or excessive package demo scenes")
     request = {"module_count": len(module_sources), "paths": scene_paths,
                "entry": manifest["fields"]["entry scene"], "instruction_limit": instruction_limit}

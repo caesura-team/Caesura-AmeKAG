@@ -197,14 +197,14 @@ build/lua/Debug/lua.exe tests/scripts/run_orphan_tests.lua   # expect: 0 failed 
 python scripts/count_coupling.py --ci
 ```
 
-### 2.5 Static contract check (.ks scenes)
+### 2.5 Static contract check (.Ksn scenes)
 Every demo scene must pass the declarative KAG command contracts before
 testing (the same gate CI enforces before its test steps):
 ```bash
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
 # expect: OK — all scenes pass contract checks
 # also sweep the per-capability tutorial series (16 scenes, tutorial_01..16):
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/tutorial/*.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/tutorial/*.Ksn
 ```
 
 ### 2.6 Doc / index freshness (generated artifacts)
@@ -475,7 +475,7 @@ bash scripts/verify_release_package.sh build/CaesuraAmeKAG-1.0.1-Windows-AMD64.z
 
 | Group | Asserts |
 |-------|---------|
-| contents | executable, `web-editor/dist/index.html`, `editor/dist/index.html` + at least one `editor/dist/assets/*.js` chunk (Studio IDE sentinels — the ~700B Vite index.html is no byte-floor target, the asset chunk is the stub guard), `scripts/`, `assets/`, `demo/` (non-empty, anchored on `demo/cjk_smoke.ks` — ProjectContext.looksLikeEngineRoot needs scripts+demo), `tools/project_templates/` (all 5 templates), `external/lua/lua[.exe]` (bundled interpreter), packaged SDL3 dylib relocatability (macOS hard gate: `otool -D` LC_ID_DYLIB and the engine's SDL3 load items via `otool -L` must be `@rpath/`/`@loader_path/` — an absolute brew-style install path pins the package to the build host; note-pass where otool or a packaged dylib is absent) |
+| contents | executable, `web-editor/dist/index.html`, `editor/dist/index.html` + at least one `editor/dist/assets/*.js` chunk (Studio IDE sentinels — the ~700B Vite index.html is no byte-floor target, the asset chunk is the stub guard), `scripts/`, `assets/`, `demo/` (non-empty, anchored on `demo/cjk_smoke.Ksn` — ProjectContext.looksLikeEngineRoot needs scripts+demo), `tools/project_templates/` (all 5 templates), `external/lua/lua[.exe]` (bundled interpreter), packaged SDL3 dylib relocatability (macOS hard gate: `otool -D` LC_ID_DYLIB and the engine's SDL3 load items via `otool -L` must be `@rpath/`/`@loader_path/` — an absolute brew-style install path pins the package to the build host; note-pass where otool or a packaged dylib is absent) |
 | serving | the process survives in the extracted folder, `GET /` **with** the token returns **200 and the editor HTML**, no `web-editor/dist not found` in the log, `/api/ping` answers ok |
 | auth | unauthenticated `GET /` is **401** — the gate must stay closed; the script never relaxes auth to turn a run green |
 | token discovery | with no `CAESURA_EDITOR_TOKEN`, the engine writes `.caesura-editor-token` beside the executable, prints it on stderr, and that token really opens the editor |
@@ -686,7 +686,7 @@ cd build/tests/Debug && ./CaesuraTests.exe && cd ../../..
 # (a Release-gate may also run the Release tests: cd build/tests/Release && ./CaesuraTests.exe)
 build/lua/Debug/lua.exe tests/scripts/run_lua_tests.lua
 python scripts/count_coupling.py --ci
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
 node web/gen-index.mjs --check
 
 # changelog + package

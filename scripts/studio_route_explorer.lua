@@ -17,7 +17,7 @@ local function exact(value, fields)
     for key in pairs(value) do assert(fields[key]) end
 end
 local function path_ok(path)
-    if type(path) ~= "string" or #path > 4096 or not path:match("%.ks$") or
+    if type(path) ~= "string" or #path > 4096 or not path:match(compiler.scene_suffix) or
         path:find("[\\:%c]") or path:sub(1,1) == "/" or path:find("//",1,true) then return false end
     for name in path:gmatch("[^/]+") do if name == "." or name == ".." then return false end end
     return true

@@ -1,7 +1,7 @@
 import { luaLiteralValue } from './lua-value.js'
 // G5 path-B web player — wasmoon bridge.
 // Loads the pure-Lua KAG stack + the REAL kag command table, wires the
-// AdapterCore as the binding surface, and runs .ks scenes.
+// AdapterCore as the binding surface, and runs KAG Neo scenes.
 import { Lua } from 'wasmoon'
 import { AdapterCore, LAYER_TYPE } from './adapter-core.js'
 import { DomRenderer } from './dom-renderer.js'
@@ -615,12 +615,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         return {tokens=tokens, labels=tokens._compiled and tokens._compiled.labels or {}, path=path}
       end
       function prepared_flow.is_restore_scene(path)
-        if type(path) ~= 'string' or #path == 0 or #path > 4096
-          or path:sub(1,1) == '/' or path:find('..',1,true) or not path:match('%.ks$') then return false end
-        for index = 1, #path do
-          local byte = path:byte(index)
-          if byte < 32 or byte == 58 or byte == 92 then return false end
-        end
+        if not require('kag.compiler').is_scene_path(path) or #path > 4096 then return false end
         local available = rawget(_G, '__HAS_RESTORE_SCENE')
         return type(available) == 'function' and available(path) == true
       end
@@ -922,13 +917,12 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         return cur
       } catch { return false }
     },
-    /** Run a .ks source; resolves with final ctx.token_index. */
     /** Current scene coroutine state (persisted across advances). */
     _co: null,
     _ctx: null,
     /** Start a scene; resolves DONE:n/m or WAIT:idx (parked at [p]). */
     /** Source and bundle entry points share the native runner lifecycle. */
-    async runScene(ksSrc, sceneName = 'scene.ks', opts = {}) {
+    async runScene(ksSrc, sceneName = 'scene.Ksn', opts = {}) {
       return drive(this, 'source', sceneName, opts, { ...opts.sceneSources, [sceneName]: ksSrc })
     },
     async runFromBundle(bundle, sceneKey, opts = {}) {
@@ -936,7 +930,8 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       if (!bundle?.scenes?.[sceneKey]) return 'ERR:scene-not-in-bundle:' + String(sceneKey)
       const entry = typeof bundle.entry === 'string' && Object.hasOwn(bundle.scenes,bundle.entry)
         ? bundle.entry : sceneKey
-      return drive(this, 'bundle', sceneKey, {...opts,projectEntry:entry}, opts.sceneSources ?? {}, bundle.scenes)
+      return drive(this, 'bundle', sceneKey, { ...opts, projectEntry: entry, scenePaths: bundle.scene_paths },
+        opts.sceneSources ?? {}, bundle.scenes)
     },
     get isDriving() { return driving },
     get isWaitingForAudio() { return audioWaiting && !disposed },
@@ -1059,7 +1054,14 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         reviewedLoad = {slot:number, raw}
       }
       try {
-        return await drive(this, 'load', '', { ...opts, slot: number, autoClick: opts.autoClick ?? true }, opts.sceneSources, opts.bundle?.scenes)
+        const { bundle, sceneSources, ...settings } = opts
+        // A direct load may have no live owner or still own a legacy session.
+        // Only the delivered bundle may select the new project's entry.
+        const projectEntry = typeof bundle?.entry === 'string' && Object.hasOwn(bundle.scenes ?? {}, bundle.entry)
+          ? bundle.entry : undefined
+        return await drive(this, 'load', '', { ...settings, projectEntry, scenePaths: bundle?.scene_paths,
+          slot: number, autoClick: opts.autoClick ?? true },
+          sceneSources, bundle?.scenes)
       } finally { reviewedLoad = undefined }
     },
     /** Snapshot the real Lua layer tree (Layers.snapshot) for rendering. */

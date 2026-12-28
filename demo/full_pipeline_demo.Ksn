@@ -1,5 +1,5 @@
 ; =============================================================================
-;  Caesura (AmeKAG) - full_pipeline_demo.ks
+;  Caesura (AmeKAG) - full_pipeline_demo.Ksn
 ;  Full-pipeline demo: exercises every KAG subsystem in one playable scene.
 ;  Coverage: layers, text/ruby, audio (bgm/se/voice), flow control (if/jump),
 ;  eval/iscript, choices, save/load, transitions, vfx, waits.

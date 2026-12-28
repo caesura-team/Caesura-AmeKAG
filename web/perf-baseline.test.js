@@ -249,9 +249,9 @@ describe('web player performance baseline (round 109)', () => {
     finally { renderer?.destroy(); stage?.remove(); restoreCanvas?.() }
   })
 
-  it('story.ks main path: frame throughput + completes clean', async () => {
-    const src = sourceFor('story.ks')
-    expect(src, 'demo/example_game/story.ks should exist').toBeTruthy()
+  it('story.Ksn main path: frame throughput + completes clean', async () => {
+    const src = sourceFor('story.Ksn')
+    expect(src, 'demo/example_game/story.Ksn should exist').toBeTruthy()
     let python
     const candidates = process.env.PYTHON ? [process.env.PYTHON]
       : process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']
@@ -272,16 +272,16 @@ describe('web player performance baseline (round 109)', () => {
       samples:samples.map(sample=>({out:sample.out,wallMs:sample.wallMs,frames:sample.frames,
         renderedFrames:sample.renderedFrames,tokensPerMs:sample.tokensPerMs,
         audioBefore:sample.audioBefore,audioAfter:sample.audioAfter,audioAvailable:sample.audioAvailable}))})+'\n')
-    const r = medianRun(samples, 'story.ks')
-    assertThroughput(r, 'story.ks', 0.8, 0.08)
+    const r = medianRun(samples, 'story.Ksn')
+    assertThroughput(r, 'story.Ksn', 0.8, 0.08)
   }, 120000)
 
-  it('story.ks Lua heap growth stays bounded (< 1024 KB)', async () => {
+  it('story.Ksn Lua heap growth stays bounded (< 1024 KB)', async () => {
     // The throughput case now owns a browser VM. Keep this shared jsdom VM's
     // heap measurement warm as before, rather than accidentally measuring boot.
-    await benchmarkRun(player, sourceFor('story.ks'), 'story.ks')
-    const r = await benchmarkRun(player, sourceFor('story.ks'), 'story.ks-mem')
-    expect(r.memGrowthKB, 'story.ks heap growth < 1024 KB (got ' + r.memGrowthKB.toFixed(1) + ' KB)').toBeLessThan(1024)
+    await benchmarkRun(player, sourceFor('story.Ksn'), 'story.Ksn')
+    const r = await benchmarkRun(player, sourceFor('story.Ksn'), 'story.Ksn-mem')
+    expect(r.memGrowthKB, 'story.Ksn heap growth < 1024 KB (got ' + r.memGrowthKB.toFixed(1) + ' KB)').toBeLessThan(1024)
   }, 120000)
 
   it('synthetic 1000-line scene: frame throughput + correctness (3000 tokens)', async () => {

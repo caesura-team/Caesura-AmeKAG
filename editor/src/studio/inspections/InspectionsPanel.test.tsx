@@ -26,6 +26,17 @@ function setup(check:(command:InspectionCommand) => Promise<InspectionReport>) {
   return {inspect,props,view}
 }
 
+it('允许在 KAG Neo 剧本运行只匹配 .Ksn 的文稿规则', async () => {
+  const {inspect,props,view} = setup(async () => ({...initial, rules:[{...rule, extensions:['.Ksn']}]}))
+  const chapter = {...doc, path:'章节.Ksn'}
+  view.rerender(<InspectionsPanel {...props} document={chapter} />)
+  await screen.findByText(rule.name)
+  const run = screen.getByRole('button',{name:'检查当前稿'}) as HTMLButtonElement
+  expect(run.disabled).toBe(false)
+  fireEvent.click(run)
+  await waitFor(() => expect(inspect).toHaveBeenCalledWith('one', {action:'run',...chapter}))
+})
+
 it('检查当前未保存稿并按 UTF-16 列定位，内容改变后清除旧定位', async () => {
   const {inspect,props,view} = setup(async cmd => cmd.action === 'run' ? report : initial)
   await screen.findByText(rule.name)

@@ -32,8 +32,21 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       resume = function(_, co, value) return __resume_web_scene(co, value) end,
     })
 
-    local function provider(sources, bundle)
+    local function provider(sources, bundle, paths)
       sources = __copy_web_scenes(sources)
+      -- Unique chapter filenames have short baked keys. Only resolve extra
+      -- paths explicitly shipped by the project, never guess from a slot.
+      if bundle and type(paths) == 'table' then
+        local original = bundle
+        bundle = __copy_web_scenes(original)
+        for path,key in pairs(paths) do
+          if type(key)=='string' and original[key] and not original[path]
+            and require('kag.compiler').is_scene_path(path)
+            and path:sub(-#key-1)=='/'..key then
+            bundle[path]=original[key]
+          end
+        end
+      end
       local function find(name)
         return __find_web_scene(bundle, name), __find_web_scene(sources, name)
       end
@@ -328,12 +341,12 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       elseif mode == 'load' or not advance then
         local old_loader, old_has = __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE
         if sources ~= nil or bundle ~= nil then
-          __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = provider(sources, bundle)
+          __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = provider(sources, bundle, opts.scenePaths)
         end
         local ok, reason
         if mode == 'load' then
           local prepared
-          prepared, reason = require('kag.commands.save').prepare_load({slot=opts.slot})
+          prepared, reason = require('kag.commands.save').prepare_load({slot=opts.slot}, opts.projectEntry)
           if prepared then
             ok, reason = runner.restore_candidate(owner, prepared)
             if not ok then require('kag.presentation').discard(prepared._presentation) end

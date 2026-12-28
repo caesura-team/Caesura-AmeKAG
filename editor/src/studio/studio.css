@@ -258,6 +258,7 @@
 .studio-message, .studio-review { padding: 8px 16px; border-bottom: 1px solid var(--border); }
 .studio-review p { margin: 0 0 8px; }
 .studio-message { display: flex; align-items: center; gap: 10px; }
+.studio-import-notice { flex-wrap: wrap; }
 .studio-recovery, .studio-empty-project {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
   background: var(--bg-panel); border-bottom: 1px solid var(--border); padding: 10px 16px;

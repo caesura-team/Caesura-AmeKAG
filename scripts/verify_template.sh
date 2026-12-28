@@ -7,7 +7,7 @@
 #  zero errors", not any specific wording. Reuses the generic headless driver.
 #
 #  Steps
-#   1. ks_check  — static contract check of story.ks (goal: zero warnings)
+#   1. ks_check  — static contract check of story.Ksn (goal: zero warnings)
 #   2. headless  — kag_runner drives the whole script to [end] (DONE)
 #   3. branches  — reachability probe for the two choice routes
 #                   (forest_path / city_lights) that funnel into *credits
@@ -47,7 +47,7 @@ if [ -z "$LUA" ] || [ ! -e "$LUA" ]; then
     echo "[verify-template] FATAL: no Lua interpreter (probed: external/lua/lua[.exe], build/lua/{Release,Debug,RelWithDebInfo,MinSizeRel}/lua[.exe], build/lua/lua[.exe], PATH lua5.4/lua)"; exit 1
 fi
 
-STORY="${TEMPLATE_STORY:-demo/template/story.ks}"
+STORY="${TEMPLATE_STORY:-demo/template/story.Ksn}"
 BRANCHES="${TEMPLATE_BRANCHES:-forest city}"
 DRIVER="tests/scripts/sample_game_headless.lua"
 FRAME_BUDGET="${TEMPLATE_FRAMES:-200000}"

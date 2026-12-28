@@ -1389,7 +1389,7 @@ void EditorServer::serverLoop(int port) {
             res.set_content("{\"error\":\"Request body must be valid JSON\"}", "application/json"); res.status = 400; return;
         }
         if (!body.is_object()) { res.set_content("{\"error\":\"Request body must be a JSON object\"}", "application/json"); res.status = 400; return; }
-        std::string storyPath = "demo/example_game/story.ks";
+        std::string storyPath = "demo/example_game/story.Ksn";
         std::string rawOutName;
         if (body.contains("storyPath") && body["storyPath"].is_string()) {
             const std::string v = body["storyPath"].get<std::string>();
@@ -1504,6 +1504,13 @@ void EditorServer::serverLoop(int port) {
         auto body = nlohmann::json::object();
         try { body = nlohmann::json::parse(req.body); } catch (...) { }
         const auto r = projects.importProject(body.value("srcPath", std::string()), body.value("name", std::string()));
+        res.status = r.status;
+        res.set_content(r.body.dump(-1, ' ', false,
+                                     nlohmann::json::error_handler_t::replace),
+                        "application/json");
+    });
+    svr.Get("/api/project/entry", [&projects](const httplib::Request& req, httplib::Response& res) {
+        const auto r = projects.entry(req.get_param_value("path"));
         res.status = r.status;
         res.set_content(r.body.dump(-1, ' ', false,
                                      nlohmann::json::error_handler_t::replace),

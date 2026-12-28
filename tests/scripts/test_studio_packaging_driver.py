@@ -78,6 +78,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
         engine = resources / "engine"
         python = resources / "toolchain/python"
         for name in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                     "scripts/studio_ksn.py", "scripts/caesura_mcp.py",
                      "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
                      "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
                      "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
@@ -118,7 +119,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                          "scripts/kag_runner.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua", "scripts/sandbox.lua"]
                 paths.extend(f"tools/project_templates/{template}/{name}"
                              for template in ("blank", "basic", "showcase")
-                             for name in ("caesura.project.json", "entry.lua", "story.ks"))
+                             for name in ("caesura.project.json", "entry.lua", "story.Ksn"))
                 paths.append("tools/project_templates/basic/assets/bg/station.png")
                 for name in paths:
                     with self.subTest(missing=name):
@@ -276,7 +277,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             resources, engine, python, expected = self.packaged_tools(output, target)
             self.seal_payload(resources, target, expected)
             for name in ("scripts/studio_export.py", "scripts/kag/init.lua",
-                         "tools/project_templates/basic/story.ks", "libSDL3.so.1",
+                         "tools/project_templates/basic/story.Ksn", "libSDL3.so.1",
                          "tools/project_templates/basic/assets/bg/station.png"):
                 with self.subTest(component=name), patch("package_studio.subprocess.run") as launch:
                     path = engine / name
@@ -345,7 +346,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "studio_export.py"):
                 verify_payload(Path(temporary), target, expected, True)
             for name in ("scripts/caesura_build.py", "scripts/studio_export.py", "scripts/kag/init.lua",
-                         "tools/project_templates/basic/story.ks"):
+                         "tools/project_templates/basic/story.Ksn"):
                 with self.subTest(file=name):
                     source = engine / name
                     original = source.read_bytes()

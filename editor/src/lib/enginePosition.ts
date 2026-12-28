@@ -5,7 +5,7 @@
 // /api/eval route (EngineClient.evalRaw), reusing the sandbox-whitelisted
 // _CAESURA_CTX global that kag_runner.lua anchors at the running ctx
 // (rawset(_G,'_CAESURA_CTX',ctx); scripts/kag_runner.lua). The ctx carries
-// ctx.current_scene (the scene path, e.g. "assets/script/main.ks") and
+// ctx.current_scene (the scene path, e.g. "assets/script/main.Ksn") and
 // ctx.token_index (the scheduler's 1-based token index).
 //
 // The engine reply is self-describing so a probe can never throw:
@@ -70,7 +70,7 @@ export function parsePositionProbe(result: string): EnginePosition | null {
 /**
  * True when the engine scene path corresponds to an open document path.
  * Exact normalized match wins, then a basename match (strips directory and a
- * trailing .ks), so "assets/script/main.ks" matches an open doc at either the
+ * trailing .Ksn or .ks), so "assets/script/main.Ksn" matches an open doc at either the
  * same full path or the bare basename. Returns false on empty inputs.
  */
 export function sceneMatchesDoc(scene: string, docPath: string): boolean {
@@ -81,7 +81,7 @@ export function sceneMatchesDoc(scene: string, docPath: string): boolean {
   if (s === d) return true
   const baseOf = (p: string) => {
     const base = p.split('/').pop() ?? ''
-    const noExt = base.replace(/\.ks$/i, '')
+    const noExt = base.replace(/\.ksn?$/i, '')
     return noExt !== base ? noExt.toLowerCase() : base.toLowerCase()
   }
   const sb = baseOf(s)

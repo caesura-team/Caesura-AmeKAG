@@ -1,3 +1,4 @@
+import { isKagFile } from '../lib/kagFiles'
 import Editor from '@monaco-editor/react'
 import type * as monaco from 'monaco-editor'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -13,12 +14,13 @@ import { useKagDebugger, type Debugger, type Panel } from './debug/useKagDebugge
 import { displaySource } from './sourceText'
 import { EngineFrameView } from './EngineFrameView'
 import { ExportProgress } from './ExportProgress'
-import { RecoveryNotice } from './RecoveryNotice'
+import { ImportNotice, RecoveryNotice } from './RecoveryNotice'
 import { DocumentReview } from './DocumentReview'
 import { StartCenter } from './launcher/StartCenter'
 import { useSystemAppearance } from './appearance'
 import { NewProject } from './launcher/NewProject'
 import { ToolDialog, useToolCheck } from './launcher/ToolCheck'
+import { McpDialog } from './launcher/McpDialog'
 import { ToolLabel } from './ToolLabel'
 import { bindEditorSession, bindPaneViews } from './editorSession'
 import { ProblemsView } from './ProblemsView'
@@ -103,7 +105,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
     <Editor
       height="100%"
       path={uri}
-      language={path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua'}
+      language={isKagFile(path) ? 'kag' : 'lua'}
       keepCurrentModel
       saveViewState={false}
       value={synced ? undefined : text}
@@ -117,7 +119,7 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
           const target = file.saved.path
           const uri = monacoInstance.Uri.parse(modelUri(sessionId, target))
           const pending = monacoInstance.editor.getModel(uri) ?? monacoInstance.editor.createModel(
-            displaySource(file.text), target.toLowerCase().endsWith('.ks') ? 'kag' : 'lua', uri)
+            displaySource(file.text), isKagFile(target) ? 'kag' : 'lua', uri)
           editor.setModel(pending)
         }
         editorRef.current = editor
@@ -165,12 +167,12 @@ function StudioEditor({ workspace, active, group, focused, sessionId, bridge, de
         readOnly,
         // A late word suggestion must not replace the last line when a
         // writer presses Enter. KAG suggestions remain available via Tab.
-        ...(path.toLowerCase().endsWith('.ks')
+        ...(isKagFile(path)
           ? {acceptSuggestionOnEnter:'off' as const,wordBasedSuggestions:'off' as const}
           : {acceptSuggestionOnEnter:'on' as const,wordBasedSuggestions:'matchingDocuments' as const}),
         fontFamily: "'Caesura Studio CJK', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace",
         fontSize: 15,
-        glyphMargin: debug.supported && path.toLowerCase().endsWith('.ks'),
+        glyphMargin: debug.supported && isKagFile(path),
         lineNumbersMinChars: 3,
         padding: { top: 9 },
         fixedOverflowWidgets: true,
@@ -188,6 +190,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const workspace = useStudioWorkspace(bridge)
   const tools = useToolCheck(bridge)
   const [inspecting, setInspecting] = useState(false)
+  const [mcpSession, setMcpSession] = useState<string>()
   const { state, active, dirty, save, saveAll } = workspace
   const documentPath = active?.saved.path
   const hasDirty = state.files.some(dirty)
@@ -284,10 +287,14 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     setInspecting(true)
     void tools.inspect(true)
   }
+  const connect = project && bridge.mcpConfig && !busy ? () => {
+    setInspecting(false)
+    setMcpSession(project.sessionId)
+  } : undefined
   const issue = typeof state.error === 'object' ? state.error : undefined
   const retry = issue?.action
   const canRetry = !busy && !!retry && {
-    open: canOpen, create: canCreate, duplicate: canCreate, refresh: true,
+    open: canOpen, import: canCreate, create: canCreate, duplicate: canCreate, refresh: true,
     preview: canPreview && !previewActive, 'export-web': canExportWeb, 'export-windows': canPreview,
   }[retry]
   const inspectTools = tools.inspect
@@ -300,10 +307,10 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
     if (!canRetry) return
     if (retry === 'refresh') void workspace.refreshInventory()
     else if (retry === 'create') setCreating(true)
-    else if (retry === 'open' || retry === 'duplicate') workspace.askProjectAction(retry)
+    else if (retry === 'open' || retry === 'duplicate' || retry === 'import') workspace.askProjectAction(retry)
     else if (retry) void workspace.runProject(retry)
   }
-  const isKag = !!documentPath?.toLowerCase().endsWith('.ks')
+  const isKag = isKagFile(documentPath)
   const hasSymbols = !!bridge.sceneBoundaries && isKag
   const hasComposer = hasSymbols && !debug.started
   // Compact mode changes only what fits on screen. Restoring the window
@@ -443,9 +450,12 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
   const commands: StudioCommand[] = [
     { id: 'open', label: '打开工程', group: '工程', disabled: busy || !canOpen, run: () => workspace.askProjectAction('open') },
   ]
+  if (bridge.importScript) commands.push({ id: 'import-script', label: '导入 .ks 剧本', group: '工程',
+    disabled: busy || !canCreate, run: () => workspace.askProjectAction('import') })
   if (bridge.createProject) commands.push({ id: 'new', label: '新建工程', group: '工程', disabled: busy || !canCreate,
     run: () => { workspace.dismissError(); setCreating(true) } })
   if (bridge.toolReport) commands.push({ id: 'inspect', label: '工具体检', group: 'Studio', run: checkTools })
+  if (connect) commands.push({ id: 'mcp', label: '连接 AI 助手 · MCP', group: '工程', run: connect })
   if (bridge.openGuide) commands.push({ id: 'help', label: '帮助', group: 'Studio', run: () => void workspace.openGuide() })
   if (project) {
     if (edits.undo) commands.push({ id:'undo-group',label:'撤销整组',group:'编辑',disabled:edits.disabled,run:() => edits.replay('undo') })
@@ -678,6 +688,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
         </div>
       )}
       {!showBuild && exportProgress}
+      {project?.imported && <ImportNotice key={project.sessionId} project={project} bridge={bridge} />}
       {project?.recovery && <div className="studio-message studio-warning" role={project.recovery.blocked ? 'alert' : 'status'}>
         {project.recovery.blocked && <strong>只读恢复</strong>} {project.recovery.message}
       </div>}
@@ -710,7 +721,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       {issue && !(creating && issue.action === 'create') && <RecoveryNotice issue={issue} onRetry={retryOperation} onDismiss={workspace.dismissError}
         disabled={!canRetry} />}
       {project && !project.documents.length && !issue && <section className="studio-message studio-empty-project" role="status">
-        <span>此文件夹中没有剧本。请选择包含 .ks 剧本的工程目录，或在当前目录新建剧本。</span>
+        <span>此文件夹中没有剧本。请选择包含 .Ksn 剧本的工程目录，或在当前目录新建剧本。</span>
         <button type="button" disabled={busy} onClick={() => workspace.askProjectAction('open')}>重新选择工程</button>
       </section>}
       {state.draftError && (
@@ -838,7 +849,7 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
                 <div className="studio-status-items">
                   {position && <button type="button" onClick={() => openQuick('line')} disabled={fileBlocked}
                     title={`${modifier}G`}>行 {position.lineNumber}，列 {position.column}</button>}
-                  <span>{documentPath?.toLowerCase().endsWith('.ks') ? 'KAG' : 'Lua'}</span>
+                  <span>{isKag ? 'KAG Neo' : 'Lua'}</span>
                   <span role="status">{state.composing ? '输入法选词中' : active.saving ? '正在保存' : dirty(active) ? '尚未保存' : '已保存'}</span>
                 </div>
               )}
@@ -879,7 +890,9 @@ export function StudioApp({ bridge }: { bridge: StudioBridge }) {
       )}
 
       <DebugDialogs debug={debug} />
-      {inspecting && <ToolDialog tools={tools} bridge={bridge} close={() => setInspecting(false)} />}
+      {inspecting && <ToolDialog tools={tools} bridge={bridge} close={() => setInspecting(false)} connect={connect} />}
+      {project && project.sessionId === mcpSession && bridge.mcpConfig &&
+        <McpDialog key={mcpSession} bridge={bridge} project={project} close={() => setMcpSession(undefined)} />}
       {newScript && project && <NewDocument project={project} busy={busy} close={() => setNewScript(false)}
         create={async (name, text) => {
           await workspace.createDocument(name, text)

@@ -9,7 +9,7 @@ const invalid = () => failure('INVALID_LANGUAGE_INPUT', '请选择当前工程�
 const unavailable = () => failure('LANGUAGE_UNAVAILABLE', '无法读取 KAG 语言分析结果。')
 
 function validFile(name) {
-  return typeof name === 'string' && /\.ks$/i.test(name) &&
+  return typeof name === 'string' && /\.ksn?$/i.test(name) &&
     name.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\:\u0000-\u001f]/.test(part))
 }
 

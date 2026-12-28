@@ -69,10 +69,7 @@ local flow_commands = {
 -- family as SaveCommands._safeScenePath; kept local to avoid a
 -- dependency cycle (scheduler is the bottom of the stack).
 local function is_safe_scene_path(path)
-    if type(path) ~= "string" or #path == 0 then return false end
-    if path:find("..", 1, true) then return false end
-    if path:find("^assets/script/") ~= 1 then return false end
-    return path:find("%.ks$") ~= nil
+    return compiler.is_scene_path(path) and path:find("^assets/script/") == 1
 end
 
 local function scene_target(target)

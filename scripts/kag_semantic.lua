@@ -3,10 +3,10 @@
 --  Unified KAG Semantic Layer CLI Tool
 --
 --  Usage:
---    lua scripts/kag_semantic.lua json <scene.ks> [-o output.json]
---    lua scripts/kag_semantic.lua flow <scene.ks|dir> [--format mermaid|json] [--lint] [-o output.md]
---    lua scripts/kag_semantic.lua i18n <scene.ks|dir> [--format csv|po] [--lang zh] [-o output.csv]
---    lua scripts/kag_semantic.lua lint <scene.ks|dir>
+--    lua scripts/kag_semantic.lua json <scene.Ksn> [-o output.json]
+--    lua scripts/kag_semantic.lua flow <scene.Ksn|dir> [--format mermaid|json] [--lint] [-o output.md]
+--    lua scripts/kag_semantic.lua i18n <scene.Ksn|dir> [--format csv|po] [--lang zh] [-o output.csv]
+--    lua scripts/kag_semantic.lua lint <scene.Ksn|dir>
 -- =============================================================================
 
 local BS = string.char(92)
@@ -18,45 +18,14 @@ end
 local semantic = require("kag.semantic")
 
 local function get_ks_files(input_path)
-    local files = {}
-    local f = io.open(input_path, "r")
-    if f then
-        f:close()
-        files[1] = input_path
-        return files
+    if input_path:match(require("kag.compiler").scene_suffix) then
+        local file <close> = io.open(input_path, "rb")
+        if file and file:read(0) then return { input_path } end
+        if file and file:seek("end") == 0 then return { input_path } end
     end
-    
-    -- Strip trailing slashes
-    local clean_dir = input_path:gsub("[/\\]+$", "")
-    
-    -- Check common relative files first
-    local common_subfiles = { "story.ks", "story_lastletter.ks", "stress.ks", "showcase.ks", "galgame_demo.ks" }
-    for _, sf in ipairs(common_subfiles) do
-        local test_path = clean_dir .. "/" .. sf
-        local tf = io.open(test_path, "r")
-        if tf then
-            tf:close()
-            files[#files + 1] = test_path
-        end
-    end
-    
-    if #files == 0 then
-        -- POSIX / git-bash find with forward slashes
-        local norm_dir = clean_dir:gsub("\\", "/")
-        local p = io.popen('git ls-files "' .. norm_dir .. '/*.ks" 2>nul || dir /b /s "' .. clean_dir .. '\\*.ks" 2>nul')
-        if p then
-            for line in p:lines() do
-                local clean = line:match("^%s*(.-)%s*$")
-                if clean and clean:find("%.ks$") then
-                    files[#files + 1] = clean
-                end
-            end
-            p:close()
-        end
-    end
-    
-    table.sort(files)
-    return files
+    -- Use the same discovery order as the baker, including nested, untracked
+    -- and legacy chapters. On POSIX, io.open alone also succeeds for folders.
+    return require("ks_bake").listKsFiles(input_path)
 end
 
 local function print_help()
@@ -64,12 +33,12 @@ local function print_help()
 Caesura (AmeKAG) — KAG Unified Semantic CLI
 
 Commands:
-  json <input.ks> [-o out.json]          Export full AST / Semantic Model as JSON
-  flow <input.ks|dir> [--format mermaid|json] [--lint] [-o out.md]
+  json <input.Ksn> [-o out.json]          Export full AST / Semantic Model as JSON
+  flow <input.Ksn|dir> [--format mermaid|json] [--lint] [-o out.md]
                                          Generate Story Flow Graph & Branching Topology
-  i18n <input.ks|dir> [--format csv|po] [--lang zh] [-o out.csv]
+  i18n <input.Ksn|dir> [--format csv|po] [--lang zh] [-o out.csv]
                                          Extract translatable strings from AST
-  lint <input.ks|dir>                    Run full semantic contract & reachability lint
+  lint <input.Ksn|dir>                    Run full semantic contract & reachability lint
 ]])
 end
 
@@ -116,7 +85,7 @@ end
 
 local files = get_ks_files(input_target)
 if #files == 0 then
-    io.stderr:write("Error: no .ks files found matching: " .. input_target .. "\n")
+    io.stderr:write("Error: no .Ksn or legacy .ks files found matching: " .. input_target .. "\n")
     os.exit(1)
 end
 

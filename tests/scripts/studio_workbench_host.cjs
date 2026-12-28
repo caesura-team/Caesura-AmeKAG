@@ -36,7 +36,7 @@ exports.run = async function run() {
     for (const command of extension.packageJSON.contributes.commands) {
       assert.ok(commands.includes(command.command), command.command)
     }
-    const story = await vscode.workspace.openTextDocument(path.join(root, 'story.ks'))
+    const story = await vscode.workspace.openTextDocument(path.join(root, 'story.Ksn'))
     assert.equal(story.languageId, 'caesura-kag')
     if (restricted) {
       assert.equal(await vscode.commands.executeCommand('caesura.studio.debugKag'), undefined)
@@ -78,7 +78,7 @@ exports.run = async function run() {
     const repository = await waitFor(() => api.repositories.find(repo => path.relative(root, repo.rootUri.fsPath) === ''), 'Git root')
     await repository.status()
     assert.ok(repository.state.untrackedChanges.concat(repository.state.workingTreeChanges).some(
-      change => path.basename(change.uri.fsPath) === 'story.ks'))
+      change => path.basename(change.uri.fsPath) === 'story.Ksn'))
     result.checks.push('Git sees project changes')
 
     for (const target of ['Native', 'Web']) {
@@ -216,7 +216,7 @@ async function verifyVisual(folder, story, result) {
     await act(first, 'breakpoint', cue.key)
     await waitFor(() => vscode.debug.breakpoints.some(b => b.location?.range.start.line === 11), 'visual breakpoint')
     result.checks.push('node, track and actor navigate to source without resuming, visual breakpoint')
-    await assert.rejects(act(first, 'reveal', '../story.ks'))
+    await assert.rejects(act(first, 'reveal', '../story.Ksn'))
     await assert.rejects(act(first, 'adjust', actor.key, { x: 90, opacity: 300 }))
     assert.equal((await visual()).actors[0].x, 360)
     await act(first, 'adjust', actor.key, { x: 480, y: 85, z: 4, opacity: 183 })
@@ -307,7 +307,7 @@ async function verifyDebugger(folder, story, result) {
   const breakpoint = (uri, line) => new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line - 1, 0)))
   const call = breakpoint(story.uri, 6)
   const after = breakpoint(story.uri, 10)
-  const other = vscode.Uri.joinPath(folder.uri, 'assets', 'script', 'other.ks')
+  const other = vscode.Uri.joinPath(folder.uri, 'assets', 'script', 'other.Ksn')
   const nested = breakpoint(other, 2)
   const request = (command, args = {}) => session.customRequest(command, { threadId: 1, ...args })
   const frameAt = async (reason, line, file = story.uri) => {
@@ -501,7 +501,7 @@ async function verifyAdvanced(folder, story, result) {
     const [error] = await at('exception', 8)
     const detail = await request('exceptionInfo')
     assert.match(detail.description, /积分不符/)
-    assert.match(detail.description, /story\.ks:8\b/)
+    assert.match(detail.description, /story\.Ksn:8\b/)
     assert.equal(await evaluate(error, 'f.score'), '3')
     await request('stepBack')
     const [retry] = await at('step', 8)

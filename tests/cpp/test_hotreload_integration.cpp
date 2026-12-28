@@ -140,7 +140,7 @@ TEST_CASE("HotReload isolates optional roots and reports UTF-8 paths to Lua") {
     SUBCASE("a missing middle root does not hide new KAG files with Unicode names") {
         reload.addWatchRoot(utf8(chapters));
         reload.addWatchRoot(utf8(mods));
-        expected = mods / u8"支线 🌙.ks";
+        expected = mods / u8"支线 🌙.Ksn";
         std::ofstream(expected) << "[end]\n";
     }
     SUBCASE("a newly created watch root contributes scenes without restarting") {

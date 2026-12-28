@@ -1,5 +1,7 @@
 # Caesura (AmeKAG) 文档导航 — 按用户任务查找
 
+[连接 AI 开发工具](guides/engine-mcp.md) · [导入 .ks 与编辑 .Ksn](guides/studio-getting-started.md#打开旧剧本)
+
 > 本页是**任务中心化导航层**：以「你想完成什么」组织文档入口，而不是按源码模块组织（产品化总任务书 §13）。它只做导航，不搬移任何文件。
 > 按类型划分的权威文档分类见 [AGENTS.md §12](../AGENTS.md)；本页与其冲突时以 AGENTS.md 为准。
 >
@@ -36,7 +38,7 @@
   1. [guides/kag-language-tour.md](guides/kag-language-tour.md) — §7 选择分支（速览语法与完整示例）
   2. [api/command-contracts.md](api/command-contracts.md) — `[select]`（`[sel]` 别名）、`[button]` 的声明式参数契约（123 命令权威参考）
   3. [api/kag-expression-language.md](api/kag-expression-language.md) — 条件表达式：`[if]` / `[switch exp=...]` / `${}` 插值
-- **可运行样例**：[demo/tutorial/tutorial_05_branching.ks](../demo/tutorial/tutorial_05_branching.ks)、[demo/tutorial/tutorial_11_switch.ks](../demo/tutorial/tutorial_11_switch.ks)
+- **可运行样例**：[demo/tutorial/tutorial_05_branching.Ksn](../demo/tutorial/tutorial_05_branching.Ksn)、[demo/tutorial/tutorial_11_switch.Ksn](../demo/tutorial/tutorial_11_switch.Ksn)
 - **预计耗时**：20 分钟。
 - **当前状态**：已验证（契约测试 + 教程双端校验覆盖）。
 

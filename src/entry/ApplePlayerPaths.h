@@ -115,7 +115,7 @@ inline std::filesystem::path macApplicationContent(const std::filesystem::path& 
                             content / "demo", content / "assets", content / "assets/fonts"}) {
         detail::requireAppleDirectory(dir);
     }
-    for (const char* name : {"scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua", "demo/galgame_demo.ks",
+    for (const char* name : {"scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua", "demo/galgame_demo.Ksn",
                              "assets/fonts/NotoSansCJKsc-Regular.otf"}) {
         detail::requireAppleResource(content / name);
     }

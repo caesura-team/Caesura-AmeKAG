@@ -15,14 +15,14 @@
 
 ```bash
 lua tools/project_templates/blank/entry.lua
-lua scripts/ks_check.lua tools/project_templates/blank/story.ks   # 静态契约校验（目标：零警告）
+lua scripts/ks_check.lua tools/project_templates/blank/story.Ksn   # 静态契约校验（目标：零警告）
 ```
 
 游戏窗口弹出、显示一句占位对白并结束，说明引擎从头到尾都通——这正是"白板"的用途。
 
 ### 2. 写你的故事
 
-编辑 `story.ks`。它只有一个 `*start` 场景：
+编辑 `story.Ksn`。它只有一个 `*start` 场景：
 
 - 把两句占位 `[ch]` 换成**你自己的开场对白**；
 - 需要背景/立绘/音乐/音效时，按需加 `[bg]` / `[fg]` / `[playbgm]` / `[playse]` / `[playvoice]`；
@@ -43,8 +43,8 @@ lua scripts/ks_check.lua tools/project_templates/blank/story.ks   # 静态契约
 ```
 tools/project_templates/blank/
 ├── README.md     # 本文档
-├── entry.lua     # KAG runner 启动入口（kag_runner.start(".../blank/story.ks")）
-├── story.ks      # 单场景空骨架：一句开场 + 一个占位 [ch] + [end]
+├── entry.lua     # KAG runner 启动入口（kag_runner.start(".../blank/story.Ksn")）
+├── story.Ksn      # 单场景空骨架：一句开场 + 一个占位 [ch] + [end]
 └── assets/       # 资产骨架占位（bg | fg | bgm | se | voice）
 ```
 

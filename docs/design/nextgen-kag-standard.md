@@ -34,7 +34,7 @@ Schema.define("playbgm", {
 - 类型：`number` / `boolean` / `string`
 - 约束：`default` / `min` / `max` / `choices` / `required`
 - 调度：scheduler 在 dispatch 前统一 `Schema.coerce`（类型转换+钳制+校验）
-- 报错：`cmd [pt]@scene.ks:42: param 'speed' expects a number, got "abc"`
+- 报错：`cmd [pt]@scene.Ksn:42: param 'speed' expects a number, got "abc"`
 - 增量：未迁移命令透传（行为不变），命令逐个迁移
 
 ## 三、防挂防护（无限执行防护）

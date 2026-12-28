@@ -10,7 +10,7 @@
 ;  hot-switch · nvl · trans · save · conditionals · flash · scroll · ending.
 ;
 ;  Run:   lua tools/project_templates/showcase/entry.lua
-;  Check: lua scripts/ks_check.lua tools/project_templates/showcase/story.ks
+;  Check: lua scripts/ks_check.lua tools/project_templates/showcase/story.Ksn
 ; =============================================================================
 
 [font face="default" size=22]

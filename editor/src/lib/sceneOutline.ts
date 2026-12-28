@@ -1,6 +1,6 @@
 // G4 editor — scene outline parser (first increment).
 //
-// Reads a .ks scene document and produces a structured outline: *labels as
+// Reads a .Ksn scene document and produces a structured outline: *labels as
 // section headings, [command ...] tags as command rows (command name + key
 // params), and bare text lines as content. Unlike the flat scene-element
 // stream used by SceneTree/TimelineView, this parser *keeps* text lines
@@ -47,7 +47,7 @@ function matchCommand(trimmed: string): OutlineItem | null {
   return { kind: 'command', line: 0, cmd, params: parseTagParams(body) }
 }
 
-/** Parse a .ks document into a flat listed sequence of outline items
+/** Parse a .Ksn document into a flat listed sequence of outline items
  *  (labels, commands with trimmed key params, and text content lines).
  *  Pure; tolerant of empty/whitespace/comment-only sources (yields []). */
 export function parseSceneOutline(source: string): OutlineItem[] {

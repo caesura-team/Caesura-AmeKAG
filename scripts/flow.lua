@@ -50,7 +50,7 @@ function flow.load_scene(path, prepare_only)
     -- Cache path: compiled bytecode lives in cache/ksc/ (never next to
     -- the source, so scene asset directories stay clean). The cache key
     -- is the resolved path with separators and extension sanitized.
-    local kscPath = "cache/ksc/" .. resolved:gsub("[/\\]+", "_"):gsub("%.ks$", ".ksc")
+    local kscPath = "cache/ksc/" .. compiler.scene_cache_name(resolved)
     local tokens = nil
     local template_data = nil
     local srcHash = nil
@@ -118,6 +118,14 @@ end
 -- replace the cache entry used by the still-running session.
 function flow.prepare_scene(path)
     return flow.load_scene(path, true)
+end
+
+-- A native allowlisted path may still be missing after project migration.
+-- Probe the exact source (including mods) before changing a saved identity;
+-- a present but broken file must fail its normal parse, never be bypassed.
+function flow.has_scene(path)
+    local file <close> = io.open(require("mods").resolve_scene(path), "rb")
+    return file ~= nil
 end
 
 -- ── flow.reload_scene(path) — force reload (for hot reload) ──────────────────

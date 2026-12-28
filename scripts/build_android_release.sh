@@ -163,17 +163,8 @@ if [[ "$SO_FILE" != "$JNILIBS_DIR/libCaesuraAmeKAG.so" ]]; then
     cmp "$SO_FILE" "$JNILIBS_DIR/libCaesuraAmeKAG.so"
 fi
 
-ASSETS_GAME_DIR="$REPO_ROOT/android/app/src/main/assets/game"
-if [[ -d "$REPO_ROOT/scripts" && -d "$REPO_ROOT/assets" ]]; then
-    echo "--- Staging game assets & scripts ---"
-    rm -rf "$ASSETS_GAME_DIR"
-    mkdir -p "$ASSETS_GAME_DIR/demo"
-    cp -r "$REPO_ROOT/scripts" "$ASSETS_GAME_DIR/scripts"
-    cp -r "$REPO_ROOT/assets" "$ASSETS_GAME_DIR/assets"
-    if [[ -d "$REPO_ROOT/tests/projects/first_vn" ]]; then
-        cp -r "$REPO_ROOT/tests/projects/first_vn" "$ASSETS_GAME_DIR/demo/first_vn"
-    fi
-fi
+# Gradle stages the current player resources from cmake/PlayerResources.txt.
+# Keep the checked-in Android sample and author files untouched.
 
 # -----------------------------------------------------------------------------
 # 3. Locate or Prepare Gradle

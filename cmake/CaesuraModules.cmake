@@ -315,6 +315,8 @@ caesura_add_module(Rpc
     src/rpc/OwnerRpcQueue.cpp
     src/rpc/StdioRpcOutput.cpp
     src/rpc/EditorServer.cpp
+    src/rpc/services/AuthorTool.cpp
+    src/rpc/services/McpServer.cpp
     src/rpc/services/ProjectService.cpp
     src/rpc/services/StudioWorkspace.cpp
     src/rpc/services/PackagingService.cpp
@@ -385,6 +387,7 @@ target_link_libraries(CaesuraArchive PRIVATE
     CaesuraResourceApi libzstd_static ed25519 CaesuraSystemDependencies
 )
 target_link_libraries(CaesuraAudio PRIVATE CaesuraDi soloud)
+target_link_libraries(CaesuraRpc PRIVATE SDL3::SDL3)
 target_link_libraries(CaesuraDebug PRIVATE lua bgfx SDL3::SDL3)
 target_link_libraries(CaesuraInput PRIVATE SDL3::SDL3)
 target_link_libraries(CaesuraJob PRIVATE CaesuraDi CaesuraSystemDependencies)

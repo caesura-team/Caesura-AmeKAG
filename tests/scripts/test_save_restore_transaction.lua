@@ -144,6 +144,80 @@ do
         check("first inline restore resumes reward once and returns caller", false)
     end
     runner.stop()
+    -- A converted project retains the save slot. The host, not the slot,
+    -- supplies the new entry, including when no new runner has started yet.
+    local new_caller = caller:gsub("%.ks$", ".Ksn")
+    local new_callee = callee:gsub("%.ks$", ".Ksn")
+    sources[new_caller] = sources[caller]:gsub("%.ks%]", ".Ksn]")
+    sources[new_callee] = sources[callee]
+    sources[caller], sources[callee] = nil, nil
+    flow.is_restore_scene = function(path) return sources[path] ~= nil end
+    local record = slots[30]
+    record.seen_scenes = {[caller]={1}, [callee]={2}}
+    record.seen_endings = {ending={scene=callee,name="chapter.ks"}}
+    record.backlog = {{scene=callee,text="chapter.ks"}}
+    local next_owner = save.prepare_load({slot=30}, new_caller)
+    check("converted project resumes legacy save and stack", next_owner
+        and next_owner.current_scene == new_callee and next_owner.currentScene == new_callee
+        and next_owner.call_stack[1].scene == new_caller and next_owner._resume_index == 2)
+    check("converted save keeps visited chapters and leaves strings unchanged", next_owner
+        and next_owner.seen_scenes[new_callee][2] and next_owner.seen_scenes[new_caller][1]
+        and next_owner.seen_endings.ending.scene == new_callee and next_owner.seen_endings.ending.name == "chapter.ks"
+        and next_owner.backlog[1].scene == new_callee and next_owner.backlog[1].text == "chapter.ks")
+    if next_owner then require("kag.presentation").discard(next_owner._presentation) end
+    check("legacy slot bytes remain under the old path", record.scene_path == callee and record.call_stack[1].scene == caller)
+    sources[callee], sources[new_callee] = sources[new_callee], nil
+    local mixed = save.prepare_load({slot=30}, new_caller)
+    check("mixed bundle still loads its real legacy child", mixed and mixed.current_scene == callee
+        and mixed.call_stack[1].scene == new_caller and mixed.seen_scenes[callee][2]
+        and mixed.backlog[1].scene == callee)
+    if mixed then require("kag.presentation").discard(mixed._presentation) end
+    sources[new_callee], sources[callee] = sources[callee], nil
+    check("invalid host entry cannot force migration", not save.prepare_load({slot=30}, "../bad.Ksn"))
+    sources[new_callee] = "[save slot=30]\n[wait time=1000]\n[return]"
+    record.wait_snapshot = {scene=callee,token_index=2,remaining_ms=321}
+    local waiting = save.prepare_load({slot=30},new_caller)
+    check("restored wait keeps remaining time at converted cursor", waiting and waiting._restoredWait
+        and waiting._restoredWait.scene == new_callee and waiting._restoredWait.remaining_ms == 321)
+    if waiting then require("kag.presentation").discard(waiting._presentation) end
+    record.wait_snapshot.scene = new_callee
+    check("migration does not repair a mismatched legacy wait scene", not save.prepare_load({slot=30},new_caller))
+    record.wait_snapshot = nil
+    local blocked = copy(record)
+    blocked.scene_path = "assets/script/../bad.ks"
+    check("rebased path must pass current reader policy", not pcall(require("kag.save_state").prepare,
+        blocked, flow.is_restore_scene, flow.prepare_scene, new_caller))
+    -- Studio opens old projects from a sibling directory named <leaf>-Ksn.
+    -- A packaged native player retains that directory in its scene paths.
+    local old_root, root = "projects/夏天 1/", "projects/夏天 1-Ksn/"
+    local entry, nested = root .. "story.Ksn", root .. "part/letter.Ksn"
+    local legacy = copy(record)
+    legacy.scene_path = old_root .. "part/letter.ks"
+    legacy.call_stack[1].scene = old_root .. "story.ks"
+    legacy.wait_snapshot = {scene=legacy.scene_path,token_index=2,remaining_ms=150}
+    legacy.seen_scenes = {[legacy.scene_path]={2}}
+    legacy.seen_endings = {first={scene=legacy.scene_path}}
+    legacy.backlog = {{scene=legacy.scene_path, text="letter.ks"}, {scene="projects/Other/part/letter.ks"}}
+    legacy.text_snapshot = {state={page_src={{kind="ch",scene=legacy.scene_path,src="letter.ks"}}}}
+    slots[32] = legacy
+    sources[entry], sources[nested] = sources[new_caller], sources[new_callee]
+    sources["projects/Other/part/letter.Ksn"] = sources[nested]
+    local renamed = save.prepare_load({slot=32},entry)
+    check("sibling import remaps only the matching project root", renamed and renamed.current_scene == nested
+        and renamed._restoredWait.scene == nested and renamed.call_stack[1].scene == entry
+        and renamed.seen_scenes[nested][2] and renamed.seen_endings.first.scene == nested)
+    check("renamed history and page retain literal text and unrelated paths", renamed
+        and renamed.backlog[1].scene == nested and renamed.backlog[1].text == "letter.ks"
+        and renamed.backlog[2].scene == "projects/Other/part/letter.ks"
+        and renamed.text_snapshot.state.page_src[1].scene == nested
+        and renamed.text_snapshot.state.page_src[1].src == "letter.ks")
+    if renamed then require("kag.presentation").discard(renamed._presentation) end
+    check("converted restore never changes the legacy slot", legacy.scene_path == old_root .. "part/letter.ks"
+        and legacy.call_stack[1].scene == old_root .. "story.ks")
+    legacy.wait_snapshot = nil
+    legacy.scene_path = "projects/Other/part/letter.ks"
+    check("unrelated project cannot be rebased", not save.prepare_load({slot=32},entry))
+    slots[32] = nil
     flow.load_scene, flow.prepare_scene, flow.is_restore_scene = original_load, original_prepare, original_policy
     slots[29], slots[30] = nil, nil
 end

@@ -180,7 +180,7 @@ export function TimelineView() {
     return (
       <div className="sidebar-pane">
         <div className="panel-title">Timeline</div>
-        <div className="explorer-empty">Open a .ks script to see its timeline</div>
+        <div className="explorer-empty">Open a .Ksn script to see its timeline</div>
       </div>
     )
   }

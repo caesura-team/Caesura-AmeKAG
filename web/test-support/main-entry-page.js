@@ -8,7 +8,7 @@ import { installCanvasHost } from './canvas-host.js'
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const root = resolve(web, '..')
-export const entryKey = 'nested/入口.ks'
+export const entryKey = 'nested/入口.Ksn'
 
 // One real main.mjs session per isolated test file. The fixture itself is
 // compiled by the production tokenizer/compiler in Wasmoon, not handwritten

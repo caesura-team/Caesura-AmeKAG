@@ -135,7 +135,7 @@ elseif method == "index" then
                 local at = value:find(target, 1, true)
                 if at and target:match("^%*[%a_][%w_]*$") then
                     entries[#entries+1] = {kind="reference", name=target:sub(2), offset=span.offset+at-1}
-                elseif at and target:match("%.ks$") and not target:find("..", 1, true)
+                elseif at and target:lower():match("%.ksn?$") and not target:find("..", 1, true)
                     and not target:find("[$%%&%*\\:%c]") and not target:match("^/") then
                     entries[#entries+1] = {kind="file", name=target, offset=span.offset+at-2}
                 else

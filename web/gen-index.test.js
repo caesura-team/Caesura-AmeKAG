@@ -50,6 +50,7 @@ describe('buildIndex (fixture scripts tree)', () => {
       'good.lua',
       'backend.lua.bak',
       'story.ks',
+      'story.Ksn',
       'count_coupling.py',
       'build.sh',
       '.hidden.lua',

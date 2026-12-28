@@ -157,6 +157,28 @@ it('explains a degraded capability, rechecks in place and exports only through a
   expect(report.mock.calls).toEqual([[false], [true], [true]])
 })
 
+it('offers MCP through tool checks after opening a project, without adding a toolbar action', async () => {
+  const config = vi.fn(async () => ok('codex config'))
+  start({mcpConfig:config})
+  await screen.findByText('1.2.1')
+  click('工具体检')
+  const initial = screen.getByRole('dialog',{name:'工具体检'})
+  await waitFor(() => expect(within(initial).getAllByText('可用')).toHaveLength(6))
+  expect(within(initial).queryByRole('button',{name:/连接 AI/})).toBeNull()
+  fireEvent.keyDown(initial,{key:'Escape'})
+  expect(button('打开工程').hasAttribute('disabled')).toBe(false)
+  click('打开工程')
+  await screen.findByDisplayValue('欢迎上车')
+  expect(screen.queryByRole('button',{name:/连接 AI/})).toBeNull()
+  click('工具体检')
+  await waitFor(() => expect(button('连接 AI 助手 · MCP').hasAttribute('disabled')).toBe(false))
+  expect(config).not.toHaveBeenCalled()
+  click('连接 AI 助手 · MCP')
+  await screen.findByDisplayValue('codex config')
+  expect(config).toHaveBeenCalledWith(opened.sessionId,'codex',false)
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+})
+
 it('keeps writing and native preview available when Node or Git is absent', async () => {
   start({ toolReport: async () => ok(damaged) })
   await screen.findByText('1.2.1')

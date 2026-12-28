@@ -8,6 +8,13 @@ import type { TerminalBridge } from './terminal'
 
 export type StudioResult<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
 
+export const mcpClients = {
+  codex: 'Codex', cursor: 'Cursor', vscode: 'VS Code', claude: 'Claude', gemini: 'Gemini CLI',
+  opencode: 'OpenCode', 'opencode-v1': 'OpenCode v1', cline: 'Cline', roo: 'Roo Code',
+  windsurf: 'Windsurf', json: '通用 JSON',
+}
+export type McpClient = keyof typeof mcpClients
+
 export interface StudioRecentProject {
   projectId: string
   name: string
@@ -34,6 +41,7 @@ export interface StudioWorkspace extends StudioRecentProject {
   entry: string
   documents: string[]
   draftRemainder?: boolean
+  imported?: { source: string; draftCount: number; draftRemainder?: boolean }
   recovery?: { blocked:boolean; message:string }
   compatibility?: { entryMode: 'explicit' | 'inferred' | 'unmanaged'; version: string }
 }
@@ -290,6 +298,9 @@ export interface StudioBridge extends TerminalBridge {
   confirmWindowClose?(): Promise<StudioResult<unknown>>
   initialProject?(): Promise<StudioResult<StudioWorkspace | null>>
   openProject(): Promise<StudioResult<StudioWorkspace | null>>
+  importScript?(): Promise<StudioResult<StudioWorkspace | null>>
+  mcpConfig?(sessionId: string, client: McpClient, writable: boolean): Promise<StudioResult<string>>
+  revealOriginalDrafts?(sessionId: string): Promise<StudioResult<null>>
   refreshProject?(sessionId: string): Promise<StudioResult<StudioWorkspace>>
   reopenProject(projectId: string): Promise<StudioResult<StudioWorkspace | null>>
   recentProjects(): Promise<StudioResult<StudioRecentProject[]>>

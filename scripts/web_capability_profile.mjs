@@ -208,7 +208,7 @@ export function webCatalogSha256() {
   }
   return catalogSha256
 }
-function playerFiles(root) {
+function playerFiles(root, sourceRoot) {
   checkResourceTrees(root)
   regularFile(join(root, 'index.html'))
   const files = { 'index.html': hash(join(root, 'index.html')) }
@@ -232,6 +232,15 @@ function playerFiles(root) {
   }
   walk(join(root, 'web-assets'))
   walk(join(root, 'scripts'))
+  // A previous build and its inventory can agree even after a license update.
+  // Bind the shipped notice to the checkout or installed engine supplying it.
+  const license = join(sourceRoot, 'LICENSE')
+  if (lstatSync(license, { throwIfNoEntry: false })) {
+    regularFile(license)
+    if (files['web-assets/licenses/Caesura.txt'] !== hash(license)) {
+      throw new Error('Web player license differs from the project LICENSE; rebuild the player')
+    }
+  }
   for (const file of ['sw.js', 'manifest.webmanifest']) {
     if (existsSync(join(root, file))) { regularFile(join(root, file)); files[file] = hash(join(root, file)) }
   }
@@ -247,7 +256,7 @@ function playerFiles(root) {
 export function createWebCapabilityProfile(root, { sourceFiles, sourceRoot = ROOT } = {}) {
   verifyWebSourceFiles(sourceFiles, sourceRoot)
   return { schema: 1, target: 'web', platform: 'browser', scope: 'build',
-    catalog_sha256: webCatalogSha256(), compiled: {}, source_files: sorted(sourceFiles), bundle_files: playerFiles(root) }
+    catalog_sha256: webCatalogSha256(), compiled: {}, source_files: sorted(sourceFiles), bundle_files: playerFiles(root, sourceRoot) }
 }
 
 export function verifyWebCapabilityProfile(root, profile, { sourceRoot = ROOT } = {}) {
@@ -258,7 +267,7 @@ export function verifyWebCapabilityProfile(root, profile, { sourceRoot = ROOT } 
     throw new Error('Web player capability profile does not match this runtime catalog; rebuild the player')
   }
   verifyWebSourceFiles(profile.source_files, sourceRoot)
-  equalFiles(profile.bundle_files, playerFiles(root), 'Web player after capability profiling')
+  equalFiles(profile.bundle_files, playerFiles(root, sourceRoot), 'Web player after capability profiling')
   const verified = Object.freeze({ schema: 1, target: 'web', platform: 'browser', scope: 'build',
     catalog_sha256: profile.catalog_sha256, compiled: Object.freeze({}),
     source_files: Object.freeze(sorted(profile.source_files)), bundle_files: Object.freeze(sorted(profile.bundle_files)) })
@@ -276,7 +285,7 @@ function checkedCopyFiles(root, verifiedBuildProfile, { indexHtml, scriptsIndex,
       expected[file] = hashBytes(bytes)
     }
   }
-  const actual = playerFiles(root)
+  const actual = playerFiles(root, sourceRoot)
   equalFiles(expected, actual, 'Copied Web player')
   return actual
 }

@@ -113,7 +113,7 @@ function(caesura_apple_player target)
     # lets it copy into the real product, track edits and sign the finished app.
     # A checkout may contain private or generated files. Only package the
     # checked-in manifest, including when building from a source archive.
-    set(manifest "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ApplePlayerResources.txt")
+    set(manifest "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/PlayerResources.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
     file(STRINGS "${manifest}" player_files ENCODING UTF-8)
     foreach(file IN LISTS player_files)

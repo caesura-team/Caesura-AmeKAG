@@ -53,7 +53,7 @@ static bool requireModule(lua_State* L, const char* name) {
 }
 
 static std::string readDemoScript() {
-    std::ifstream f("scripts/demo_story.ks", std::ios::binary);
+    std::ifstream f("scripts/demo_story.Ksn", std::ios::binary);
     if (!f.is_open()) return "";
     std::stringstream ss;
     ss << f.rdbuf();
@@ -149,14 +149,14 @@ TEST_CASE("Demo E2E: scheduler dispatches 10 lines and stops at [end]") {
     CHECK(r == LUA_OK);
 }
 
-TEST_CASE("Demo E2E: demo_story.ks dispatches dialogue through EOF") {
+TEST_CASE("Demo E2E: demo_story.Ksn dispatches dialogue through EOF") {
     auto lm = initDemoLua();
     REQUIRE(lm != nullptr);
     lua_State* L = lm->state();
     installDemoDriver(L);
 
     const std::string script = readDemoScript();
-    INFO("Required fixture: scripts/demo_story.ks (test executable working directory)");
+    INFO("Required fixture: scripts/demo_story.Ksn (test executable working directory)");
     REQUIRE(!script.empty());
 
     const char* code = R"lua(
@@ -186,21 +186,21 @@ TEST_CASE("Demo E2E: demo_story.ks dispatches dialogue through EOF") {
 }
 
 static std::string readFullPipelineDemo() {
-    std::ifstream f("demo/full_pipeline_demo.ks", std::ios::binary);
+    std::ifstream f("demo/full_pipeline_demo.Ksn", std::ios::binary);
     if (!f.is_open()) return "";
     std::stringstream ss;
     ss << f.rdbuf();
     return ss.str();
 }
 
-TEST_CASE("Demo E2E: full_pipeline_demo.ks parses the complete command surface") {
+TEST_CASE("Demo E2E: full_pipeline_demo.Ksn parses the complete command surface") {
     auto lm = initDemoLua();
     REQUIRE(lm != nullptr);
     lua_State* L = lm->state();
     REQUIRE(requireModule(L, "tokenizer"));
 
     const std::string script = readFullPipelineDemo();
-    INFO("Required fixture: demo/full_pipeline_demo.ks (test executable working directory)");
+    INFO("Required fixture: demo/full_pipeline_demo.Ksn (test executable working directory)");
     REQUIRE(!script.empty());
 
     const char* code =
@@ -223,13 +223,13 @@ TEST_CASE("Demo E2E: full_pipeline_demo.ks parses the complete command surface")
     }
     CHECK(r == LUA_OK);
 }
-TEST_CASE("Demo E2E: full_pipeline_demo.ks drives to [end] with stub handlers") {
+TEST_CASE("Demo E2E: full_pipeline_demo.Ksn drives to [end] with stub handlers") {
     auto lm = initDemoLua();
     REQUIRE(lm != nullptr);
     lua_State* L = lm->state();
 
     const std::string script = readFullPipelineDemo();
-    INFO("Required fixture: demo/full_pipeline_demo.ks (test executable working directory)");
+    INFO("Required fixture: demo/full_pipeline_demo.Ksn (test executable working directory)");
     REQUIRE(!script.empty());
 
     installDemoDriver(L);
@@ -271,9 +271,9 @@ TEST_CASE("Demo E2E: full_pipeline_demo.ks drives to [end] with stub handlers") 
 TEST_CASE("Demo E2E: original entry forwards real runner callbacks without GPU") {
     const char* entry = nullptr;
     const char* scene = nullptr;
-    SUBCASE("galgame positive") { entry="demo/entry.lua"; scene="demo/galgame_demo.ks"; }
-    SUBCASE("full pipeline original") { entry="demo/entry_full.lua"; scene="demo/full_pipeline_demo.ks"; }
-    SUBCASE("template original") { entry="demo/template/entry.lua"; scene="demo/template/story.ks"; }
+    SUBCASE("galgame positive") { entry="demo/entry.lua"; scene="demo/galgame_demo.Ksn"; }
+    SUBCASE("full pipeline original") { entry="demo/entry_full.lua"; scene="demo/full_pipeline_demo.Ksn"; }
+    SUBCASE("template original") { entry="demo/template/entry.lua"; scene="demo/template/story.Ksn"; }
     REQUIRE(entry != nullptr);
     REQUIRE(BackendRegistry::instance().getRenderDevice() == nullptr);
     // Read the actual source entry and its real relative assets. Restore CWD
@@ -309,7 +309,7 @@ TEST_CASE("Demo E2E: original entry forwards real runner callbacks without GPU")
 TEST_CASE("Demo E2E: full pipeline actual parsed choices resolve both distinct routes") {
     auto lm=initDemoLua(); REQUIRE(lm != nullptr);
     auto* L=lm->state();
-    std::ifstream source(std::filesystem::path(CAESURA_SOURCE_DIR)/"demo/full_pipeline_demo.ks", std::ios::binary);
+    std::ifstream source(std::filesystem::path(CAESURA_SOURCE_DIR)/"demo/full_pipeline_demo.Ksn", std::ios::binary);
     REQUIRE(source.is_open());
     std::stringstream contents; contents << source.rdbuf();
     const auto script=contents.str(); REQUIRE(!script.empty());
@@ -319,7 +319,7 @@ TEST_CASE("Demo E2E: full pipeline actual parsed choices resolve both distinct r
         assert(tokens._compiled,'real compiler normalization required before runner lookup')
         local text=require('kag.commands.text')
         local runner=require('kag_runner')
-        local ctx={tokens=tokens,current_scene='demo/full_pipeline_demo.ks',f={},sf={},tf={}}
+        local ctx={tokens=tokens,current_scene='demo/full_pipeline_demo.Ksn',f={},sf={},tf={}}
         local labels={}
         for i,t in ipairs(tokens) do
             if t[1]=='label' then labels[t[2].name]=i end

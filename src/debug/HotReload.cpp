@@ -1,6 +1,6 @@
 // ===========================================================================
 //  Caesura (AmeKAG) -- HotReload.cpp
-//  Phase 8.1: File monitoring + coroutine rebuild for .ks/.lua scripts.
+//  Phase 8.1: File monitoring + coroutine rebuild for .Ksn, legacy .ks and .lua scripts.
 // ===========================================================================
 
 extern "C" {
@@ -72,14 +72,17 @@ std::error_code visitScripts(const std::string& root, Visitor&& visit) {
         const fs::path dir(std::u8string(root.begin(), root.end()));
         fs::recursive_directory_iterator it(dir, ec), end;
         for (; !ec && it != end; it.increment(ec)) {
-            const auto ext = it->path().extension();
-            if (ext != ".ks" && ext != ".lua") continue;
+            auto ext = it->path().extension().u8string();
+            for (auto& ch : ext) {
+                if (ch >= u8'A' && ch <= u8'Z') ch += u8'a' - u8'A';
+            }
+            if (ext != u8".ksn" && ext != u8".ks" && ext != u8".lua") continue;
             std::error_code status;
             if (!it->is_regular_file(status)) continue;
             const auto time = it->last_write_time(status);
             if (status) continue;
             const auto bytes = it->path().generic_u8string();
-            visit(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), time);
+            visit(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), time, ext != u8".lua");
         }
     } catch (const fs::filesystem_error& error) {
         return error.code();
@@ -90,7 +93,7 @@ std::error_code visitScripts(const std::string& root, Visitor&& visit) {
 } // namespace
 
 void HotReload::baselineDirectory(const std::string& root) {
-    const auto ec = visitScripts(root, [&](std::string path, Clock time) {
+    const auto ec = visitScripts(root, [&](std::string path, Clock time, bool) {
         m_fileTimes.try_emplace(std::move(path), time);
     });
     if (ec && (root == m_scriptDir || ec != std::errc::no_such_file_or_directory)) {
@@ -211,12 +214,12 @@ bool HotReload::checkAndReload() {
         // A restored revision can have an earlier timestamp. Any Lua change
         // still takes priority over a simultaneous scene-only reload.
         for (const auto& root : m_watchRoots) {
-            visitScripts(root, [&](const std::string& path, Clock time) {
+            visitScripts(root, [&](const std::string& path, Clock time, bool scene) {
                 auto [entry, added] = m_fileTimes.try_emplace(path, time);
                 if (!added && entry->second == time) return;
                 entry->second = time;
                 changed = true;
-                if (path.ends_with(".ks")) changedKs.push_back(path);
+                if (scene) changedKs.push_back(path);
                 else changedLua = true;
                 DEBUG_INFO(SubSys::Dbg, ErrCode::Ok,
                            "HotReload: change detected in %s", path.c_str());
@@ -233,7 +236,7 @@ bool HotReload::checkAndReload() {
     }
 
     // -- Surgical .ks reload -------------------------------------------------
-    // A scene file (.ks) changed and NO .lua changed: live re-parse the
+    // A scene file (.Ksn or .ks) changed and NO .lua changed: live re-parse the
     // scene through kag_runner.reload_scene (mods-aware, cache-busting,
     // position remapped, game state preserved) instead of the nuclear
     // reset. The runner's Lua hook reports success/failure; a failure

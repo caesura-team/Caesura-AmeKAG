@@ -12,12 +12,12 @@ await mkdir(evidence)
 const root = path.join(evidence, '翻译协作 作品')
 await mkdir(path.join(root, 'assets', 'lang'), { recursive: true })
 await writeFile(path.join(root, 'caesura.project.json'), '{"name":"翻译协作"}')
-await writeFile(path.join(root, 'story.ks'), '*start\n[i18n language=ja]\n[ch text="Hello {greeting}"]\n[p]\n[end]\n')
+await writeFile(path.join(root, 'story.Ksn'), '*start\n[i18n language=ja]\n[ch text="Hello {greeting}"]\n[p]\n[end]\n')
 const locale = path.join(root, 'assets', 'lang', 'ja.lua')
 const initial = 'return { greeting = "友達", lines = {} }\n'
 await writeFile(locale, initial)
 
-const project = { root, entry: 'story.ks', projectId: createHash('sha256').update(root).digest('hex') }
+const project = { root, entry: 'story.Ksn', projectId: createHash('sha256').update(root).digest('hex') }
 const tasks = new StudioGameTasks(engine, python, path.join(evidence, '本地预览'), node)
 const csv = path.join(evidence, '译员交接.csv')
 try {

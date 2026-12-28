@@ -17,9 +17,9 @@
 > 详细迁移流程（xp3 解包 → tlg → png → 音频 → `kag3_import --strict` → 资产路径重写 → 验证）
 > 见 `docs/guides/kag3-migration.md`。清单外 KAG3 标签不保证原样运行——按 Neo-Genesis 语义迁移。
 
-## story.ks 怎么用
+## story.Ksn 怎么用
 
-`story.ks` 是一个完整的迁移风格示例，覆盖四类语法：
+`story.Ksn` 是一个完整的迁移风格示例，覆盖四类语法：
 
 ```kag
 ; 旧式赋值 + %var% 插值
@@ -43,7 +43,7 @@
 tools/project_templates/kag3/
 ├── README.md     # 本文档
 ├── entry.lua     # KAG runner 启动入口
-├── story.ks      # KAG3 兼容风格示例（%var% / [elsif] / [goto] / 裸位置参数）
+├── story.Ksn      # KAG3 兼容风格示例（%var% / [elsif] / [goto] / 裸位置参数）
 └── assets/       # 资产骨架占位
 ```
 

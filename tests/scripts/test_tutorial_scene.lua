@@ -1,5 +1,5 @@
 -- test_tutorial_scene.lua — P2-8: tutorial scene runs deterministically.
--- Executes scripts/demo_tutorial.ks through the scheduler (mock kag) and
+-- Executes scripts/demo_tutorial.Ksn through the scheduler (mock kag) and
 -- asserts the flow/state outcomes: if/while/for, macros, call/return,
 -- choices, Lua mix, save/history.
 package.path = "scripts/?.lua;scripts/kag/?.lua;" .. package.path
@@ -25,9 +25,9 @@ local fileutil = require("fileutil")  -- for reading the scene robustly
 -- load the tutorial scene source (locate under scripts/ or build copy)
 local function loadScene()
     local paths = {
-        "scripts/demo_tutorial.ks",
-        "demo_tutorial.ks",
-        "scripts/tests/demo_tutorial.ks",
+        "scripts/demo_tutorial.Ksn",
+        "demo_tutorial.Ksn",
+        "scripts/tests/demo_tutorial.Ksn",
     }
     for _, p in ipairs(paths) do
         local f = io.open(p, "r")
@@ -43,7 +43,7 @@ end
 local src = loadScene()
 check("tutorial scene found", src ~= nil)
 if not src then
-    print("TUTORIAL SCENE TESTS: cannot locate demo_tutorial.ks")
+    print("TUTORIAL SCENE TESTS: cannot locate demo_tutorial.Ksn")
     os.exit(1)
 end
 

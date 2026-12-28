@@ -17,7 +17,7 @@ Caesura 是一个开源的跨平台视觉小说 / 文字冒险引擎：**C++20 +
 
 当前项目方向为**底层优先、Studio 暂停**，以[当前计划](../plans/README.md)为准。新作者可从引擎示例和 CLI 入手；已有编辑器界面与 RPC 的存在，不代表完整 Studio 创作流程已经验收。
 
-引擎自带一个 **16 步教程路径**（`demo/tutorial/tutorial_01_hello.ks` → `tutorial_16_tween.ks`）
+引擎自带一个 **16 步教程路径**（`demo/tutorial/tutorial_01_hello.Ksn` → `tutorial_16_tween.Ksn`）
 和一个**完整示例游戏《单程回信》**（`demo/example_game/`），新人可以照猫画虎。
 
 ---
@@ -72,30 +72,30 @@ example_game（完整示例游戏，照着改剧情）
 
 | 步骤 | 文件 | 学习内容 |
 |------|------|----------|
-| 01 | demo/tutorial/tutorial_01_hello.ks | 最小剧本结构：[ch] / [p] / [end] |
-| 02 | demo/tutorial/tutorial_02_text.ks | 文本与排版：字体 / 字号 / 打字速度 / 说话人 / 等待 / 滚动 |
-| 03 | demo/tutorial/tutorial_03_layers.ks | 图层系统：背景 / 前景 / 立绘 / 位置 / 动画 / 清层 |
-| 04 | demo/tutorial/tutorial_04_audio.ks | 三总线音频：BGM / SE / Voice / 音量 / 淡入淡出 / 交叉淡化 |
-| 05 | demo/tutorial/tutorial_05_branching.ks | 变量与流程：赋值 / 条件分支 / 标签跳转 |
-| 06 | demo/tutorial/tutorial_06_effects.ks | 特效与转场：闪白 / 震动 / 溶解 / 结局解锁 |
-| 07 | demo/tutorial/tutorial_07_saveload.ks | 存档 / 读档：槽位 / 结果分支（Web 优雅降级） |
-| 08 | demo/tutorial/tutorial_08_system_ui.ks | 系统 UI：画廊 / 音乐室 / 历史 / 章节选择 / 解锁 |
-| 09 | demo/tutorial/tutorial_09_interpolation.ks | 文本插值与表达式：$tbl.key / %key% / 表达式插值 |
-| 10 | demo/tutorial/tutorial_10_loops.ks | 循环控制：for / while + eval 递减 |
-| 11 | demo/tutorial/tutorial_11_switch.ks | 多路分支：switch / case / default（KAG3 兼容） |
-| 12 | demo/tutorial/tutorial_12_expr_combo.ks | 表达式组合实战：三元 / 空合并 / 循环 + 插值 |
-| 13 | demo/tutorial/tutorial_13_commands.ks | KAG3 兼容命令实战：打字速度 / 算术链 / 立绘移动 / 通知 / 调色 |
-| 14 | demo/tutorial/tutorial_14_flow_timing.ks | 计时与流程：wait / delay / 混合跳转 / i18n 热切换 |
-| 15 | demo/tutorial/tutorial_15_expr_deep.ks | 高级表达式：嵌套三元 / 多参函数 / 空合并 / 作用域前缀 |
-| 16 | demo/tutorial/tutorial_16_tween.ks | 声明式补间 [tween]：属性插值 / 缓动 / 非阻塞 |
+| 01 | demo/tutorial/tutorial_01_hello.Ksn | 最小剧本结构：[ch] / [p] / [end] |
+| 02 | demo/tutorial/tutorial_02_text.Ksn | 文本与排版：字体 / 字号 / 打字速度 / 说话人 / 等待 / 滚动 |
+| 03 | demo/tutorial/tutorial_03_layers.Ksn | 图层系统：背景 / 前景 / 立绘 / 位置 / 动画 / 清层 |
+| 04 | demo/tutorial/tutorial_04_audio.Ksn | 三总线音频：BGM / SE / Voice / 音量 / 淡入淡出 / 交叉淡化 |
+| 05 | demo/tutorial/tutorial_05_branching.Ksn | 变量与流程：赋值 / 条件分支 / 标签跳转 |
+| 06 | demo/tutorial/tutorial_06_effects.Ksn | 特效与转场：闪白 / 震动 / 溶解 / 结局解锁 |
+| 07 | demo/tutorial/tutorial_07_saveload.Ksn | 存档 / 读档：槽位 / 结果分支（Web 优雅降级） |
+| 08 | demo/tutorial/tutorial_08_system_ui.Ksn | 系统 UI：画廊 / 音乐室 / 历史 / 章节选择 / 解锁 |
+| 09 | demo/tutorial/tutorial_09_interpolation.Ksn | 文本插值与表达式：$tbl.key / %key% / 表达式插值 |
+| 10 | demo/tutorial/tutorial_10_loops.Ksn | 循环控制：for / while + eval 递减 |
+| 11 | demo/tutorial/tutorial_11_switch.Ksn | 多路分支：switch / case / default（KAG3 兼容） |
+| 12 | demo/tutorial/tutorial_12_expr_combo.Ksn | 表达式组合实战：三元 / 空合并 / 循环 + 插值 |
+| 13 | demo/tutorial/tutorial_13_commands.Ksn | KAG3 兼容命令实战：打字速度 / 算术链 / 立绘移动 / 通知 / 调色 |
+| 14 | demo/tutorial/tutorial_14_flow_timing.Ksn | 计时与流程：wait / delay / 混合跳转 / i18n 热切换 |
+| 15 | demo/tutorial/tutorial_15_expr_deep.Ksn | 高级表达式：嵌套三元 / 多参函数 / 空合并 / 作用域前缀 |
+| 16 | demo/tutorial/tutorial_16_tween.Ksn | 声明式补间 [tween]：属性插值 / 缓动 / 非阻塞 |
 
 > ⚠️ 教程 16 依赖 [tween] 命令（round 106 起）。若 ks_check 将其判为未知命令，说明模块尚未登记进 `kag/init.lua`，见 [sample-library.md](sample-library.md) 的当前状态标注。
 
 运行方式（仓库根）：
 ```powershell
-python scripts/caesura.py check demo/tutorial/tutorial_01_hello.ks
+python scripts/caesura.py check demo/tutorial/tutorial_01_hello.Ksn
 # 或全部教程一起校验
-Get-ChildItem -LiteralPath 'demo/tutorial' -Filter 'tutorial_*.ks' | ForEach-Object {
+Get-ChildItem -LiteralPath 'demo/tutorial' -Filter 'tutorial_*.Ksn' | ForEach-Object {
     python scripts/caesura.py check $_.FullName
     if ($LASTEXITCODE -ne 0) { throw "教程契约检查失败：$($_.Name)" }
 }
@@ -106,10 +106,10 @@ Get-ChildItem -LiteralPath 'demo/tutorial' -Filter 'tutorial_*.ks' | ForEach-Obj
 引擎自带成品示例 **《单程回信》（The One-Way Reply）**：现代校园 · 温情悬疑 · 短篇多结局，约 15–18 分钟，演示三结局 + 玩家选择 + 信任差分 + i18n 双语 + SMA 骨骼动画 + 双存档点。
 
 - [demo/example_game/DESIGN.md](../../demo/example_game/DESIGN.md) —— 完整设计文档（世界观 / 角色 / 流程 / 能力展示清单）
-- [demo/example_game/README.md](../../demo/example_game/README.md) —— 快速上手（修改剧本 story.ks）
+- [demo/example_game/README.md](../../demo/example_game/README.md) —— 快速上手（修改剧本 story.Ksn）
 - 组装：`python scripts/caesura.py build demo/example_game --engine build/Debug/CaesuraAmeKAG.exe --config Debug`；引擎构建完成后，从该命令生成的游戏目录启动二进制。普通 Lua 解释器不能代替原生渲染和音频宿主。
 
-**把它当成模板**：改 `story.ks` 的剧情、换 `assets/` 下的立绘与 BGM，就是你的第一个游戏原型。
+**把它当成模板**：改 `story.Ksn` 的剧情、换 `assets/` 下的立绘与 BGM，就是你的第一个游戏原型。
 
 ### 第 4 步 — 深入引擎文档
 
@@ -138,7 +138,7 @@ Get-ChildItem -LiteralPath 'demo/tutorial' -Filter 'tutorial_*.ks' | ForEach-Obj
 # 在仓库根，通过 Python CLI 调用现有 Node 打包器
 python scripts/caesura.py package demo/example_game --target web
 # 或直接打包一个剧本
-node scripts/package_game.mjs my_game/scene.ks --out dist/my_game-web
+node scripts/package_game.mjs my_game/scene.Ksn --out dist/my_game-web
 ```
 
 产物路径以命令输出为准；分享前检查实际生成的站点和目标浏览器运行情况。打包成功不等于浏览器验收或托管发布完成。

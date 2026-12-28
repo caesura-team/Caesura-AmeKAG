@@ -67,7 +67,7 @@ class WebPackageContract(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
-    def fixture(self, name="最终 Web 包", *, boundaries=False, author_marker=None):
+    def fixture(self, name="最终 Web 包", *, boundaries=False, author_marker=None, suffix=".ks"):
         package = self.root / name
         package.mkdir()
         for source in (ROOT / "scripts").rglob("*.lua"):
@@ -89,7 +89,7 @@ class WebPackageContract(unittest.TestCase):
         if author_marker:
             body = "io.open('" + author_marker.as_posix() + "','w'):write('AUTHOR EXECUTED')"
             sources[0] = '[iscript]\n' + body + '\n[endscript]\n' + sources[0]
-        keys = ["章节 一/同名.ks", "章节 二/同名.ks"]
+        keys = ["章节 一/同名" + suffix, "章节 二/同名" + suffix]
         request = {"paths": keys, "sources": sources, "capabilities": capabilities}
         baked = subprocess.run([str(self.lua), "-E", "-e", BAKE_FIXTURE], cwd=ROOT,
                                input=json.dumps(request, ensure_ascii=False).encode("utf-8"),
@@ -169,6 +169,20 @@ class WebPackageContract(unittest.TestCase):
         self.assertEqual(set(result["bundle"]["scene_keys"]), {"章节 一/同名.ks", "章节 二/同名.ks"})
         self.assertIn(self.asset, result["bundle"]["dependencies"]["static"])
         self.assertEqual(result["tools"]["lua"]["role"], "host_validation_tool")
+
+    def test_kag_neo_bundle_keeps_the_real_case_of_both_nested_scene_names(self):
+        package = self.fixture(suffix=".Ksn")
+        result = self.inspect(package)
+        self.assertEqual(result["status"], "STATIC_PASS", result)
+        self.assertEqual(result["bundle"]["entry"], "章节 一/同名.Ksn")
+        self.assertEqual(set(result["bundle"]["scene_keys"]), {"章节 一/同名.Ksn", "章节 二/同名.Ksn"})
+        # Deliberately mismatch the filename even on a case-insensitive host.
+        scene = package / "demo/fixture 中文/章节 二/同名.Ksn"
+        renamed = scene.with_name("temporary-name")
+        scene.rename(renamed)
+        renamed.rename(scene.with_suffix(".ksn"))
+        self.manifest(package)
+        self.assert_failed(package)
 
     def test_each_required_resource_is_checked_at_its_actual_path(self):
         names = ["web-assets/glue.wasm", "web-assets/main.js", "web-assets/initial.js",

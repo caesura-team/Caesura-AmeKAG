@@ -24,8 +24,8 @@ stdout 打摘要表，完整日志写入 `tmp/bench-latest.txt`；任一失败�
 | `tests/scripts/test_benchmark.lua` | 吞吐：2000 行 .ks tokenizer.parse + mock 调度器派发进度 | parse <3s；总计 <3s |
 | `tests/scripts/test_bench_dispatch.lua` | 调度器热循环：2000 条编译后 `[ch]` 派发计数精确 + parse/compile/run 管线；分支/jump 流序 | 管线总计 <10s（tokens/sec 仅打印） |
 | `tests/scripts/test_label_bench.lua` | 标签索引：1500 标签建索引 + 3000 次查找；索引查找 ≤ 线性扫描（真实比值 ~300x） | indexed ≤ linear + 0.01s |
-| `web/perf-baseline.test.js`（`--web`） | web 播放器基线（round 109，wasmoon/jsdom）：story.ks 帧吞吐 / token 吞吐 / Lua 堆增长；合成 1000 行帧吞吐 / 堆；2000 vs 1000 行规模化线性 | >1.3 frames/ms；>0.15 tok/ms；<1024KB；>2.5 frames/ms；<2048KB；wall <2.5x |
-| `web/perf-bundle.test.js`（`--web`） | ks_bake bundle 路径 vs 原始 .ks 源路径吞吐（tiny / 真实 story.ks / 1000+ 命令） | bundle ≥ 0.8x token 吞吐（≤20% 慢） |
+| `web/perf-baseline.test.js`（`--web`） | web 播放器基线（round 109，wasmoon/jsdom）：story.Ksn 帧吞吐 / token 吞吐 / Lua 堆增长；合成 1000 行帧吞吐 / 堆；2000 vs 1000 行规模化线性 | >1.3 frames/ms；>0.15 tok/ms；<1024KB；>2.5 frames/ms；<2048KB；wall <2.5x |
+| `web/perf-bundle.test.js`（`--web`） | ks_bake bundle 路径 vs 原始 .Ksn 源路径吞吐（tiny / 真实 story.Ksn / 1000+ 命令） | bundle ≥ 0.8x token 吞吐（≤20% 慢） |
 
 ## Baseline 记录位置
 

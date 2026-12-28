@@ -22,12 +22,12 @@ await mkdir(output)
 const root = path.join(output, '夏日 · 调试')
 const caches = path.join(output, 'cache')
 await mkdir(root)
-await writeFile(path.join(root, 'caesura.project.json'), JSON.stringify({ name: '夏日', entry: 'story.ks' }))
+await writeFile(path.join(root, 'caesura.project.json'), JSON.stringify({ name: '夏日', entry: 'story.Ksn' }))
 const text = '\uFEFF; 未改写 🎬\r\n*start\n[set f.score 1]\r\n' +
   '[csp name="夏音" layer=front x=210 y=40 storage="assets/fg/girl_uniform.png"]\r\n' +
-  '[call target=award.ks]\n[ch text="领取奖励"]\r\n[assert exp="f.score == 9" msg="积分不符"]\n[end]\r\n'
-const file = path.join(root, 'story.ks')
-const second = 'assets/script/award.ks'
+  '[call target=award.Ksn]\n[ch text="领取奖励"]\r\n[assert exp="f.score == 9" msg="积分不符"]\n[end]\r\n'
+const file = path.join(root, 'story.Ksn')
+const second = 'assets/script/award.Ksn'
 await writeFile(file, text)
 await mkdir(path.join(root, 'assets/script'), { recursive: true })
 await mkdir(path.join(root, 'assets/fg'), { recursive: true })
@@ -46,12 +46,12 @@ const receipt = { checks }
 try {
   const project = await projects.open(root)
   const id = project.sessionId
-  const doc = await projects.read(id, 'story.ks')
+  const doc = await projects.read(id, 'story.Ksn')
   assert.equal(doc.text, text)
   const query = async (method, text, column) => tools.language(id, { path: doc.path, method, text, column })
   assert.ok((await query('completion', '[c')).items.some(item => item.label === 'ch'))
   assert.match((await query('hover', '[ch text="夏"]', 2)).hover.title, /ch/i)
-  assert.ok((await query('index', doc.text)).locations.some(item => item.kind === 'file' && item.name === 'award.ks'))
+  assert.ok((await query('index', doc.text)).locations.some(item => item.kind === 'file' && item.name === 'award.Ksn'))
   assert.ok(!(await query('diagnostics', doc.text)).issues.some(issue => /missing required param/.test(issue.message)))
   assert.ok((await query('diagnostics', '[eval exp="f.n = ("]')).issues.length > 0)
   checks.push('built-in completion, hover, file definition, live diagnostics')
@@ -86,7 +86,7 @@ try {
       return event
     }
   }
-  async function stop(line, reason, name = 'story.ks') {
+  async function stop(line, reason, name = 'story.Ksn') {
     const event = await take('stopped')
     pauseId = event.pauseId
     assert.equal(event.reason, reason)

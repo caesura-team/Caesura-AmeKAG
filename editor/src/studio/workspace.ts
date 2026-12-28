@@ -19,7 +19,7 @@ export interface OpenDocument {
   checkingDisk?: boolean
 }
 
-type ProjectAction = 'open' | 'close' | 'window-close' | 'duplicate'
+type ProjectAction = 'open' | 'import' | 'close' | 'window-close' | 'duplicate'
   | { template: StudioTemplate; input?: StudioCreation; opening?: Opening; created?: () => void }
   | (StudioRecentProject & { recentAction?: 'duplicate' | 'relocate' })
 
@@ -733,6 +733,7 @@ export function useStudioWorkspace(bridge: StudioBridge) {
       }
       const result = await request(() => {
         if (action === 'open') return bridge.openProject()
+        if (action === 'import') return bridge.importScript!()
         if (action === 'duplicate' && project) return bridge.duplicateProject!(project.sessionId)
         if (action === 'duplicate') return Promise.resolve({ ok: true as const, value: null })
         if ('projectId' in action) {
@@ -751,7 +752,8 @@ export function useStudioWorkspace(bridge: StudioBridge) {
         const recent = typeof action === 'object' && 'projectId' in action ? action : undefined
         const issue: OperationIssue = {
           ...result.error, location: recent?.root,
-          action: action === 'duplicate' ? 'duplicate' : typeof action === 'object' && 'template' in action ? 'create' : 'open',
+          action: action === 'duplicate' || action === 'import' ? action :
+            typeof action === 'object' && 'template' in action ? 'create' : 'open',
         }
         update((current) => ({ ...current, error: recent && 'recentAction' in recent ? result.error.message : issue }))
       }

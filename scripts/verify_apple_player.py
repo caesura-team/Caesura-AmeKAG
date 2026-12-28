@@ -6,7 +6,7 @@ import plistlib
 import sys
 
 
-RESOURCE_MANIFEST = Path(__file__).resolve().parents[1] / "cmake/ApplePlayerResources.txt"
+RESOURCE_MANIFEST = Path(__file__).resolve().parents[1] / "cmake/PlayerResources.txt"
 
 
 def verify(app: Path, ios: bool) -> None:
@@ -60,8 +60,8 @@ def verify(app: Path, ios: bool) -> None:
     if unexpected:
         raise ValueError("Unlisted player resources: " + ", ".join(sorted(unexpected)))
     missing.extend(sorted(expected_resources - actual_resources))
-    for name in ("scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua", "scripts/layers.lua",
-                 "demo/entry.lua", "demo/galgame_demo.ks", "assets/fonts/NotoSansCJKsc-Regular.otf",
+    for name in ("LICENSE", "scripts/config.lua", "scripts/kag/init.lua", "scripts/kag_runner.lua", "scripts/layers.lua",
+                 "demo/entry.lua", "demo/galgame_demo.Ksn", "assets/fonts/NotoSansCJKsc-Regular.otf",
                  "assets/bg/classroom.png", "assets/bg/hana.png", "assets/bgm/daily.wav",
                  "assets/fg/girl_uniform.png", "assets/se/click.wav", "assets/voice/line01.wav"):
         path = resources / name

@@ -21,6 +21,22 @@ def digest(text):
 
 
 class StudioWorkspaceTest(unittest.TestCase):
+    def test_neo_scripts_are_writable_and_preferred_without_relabelling_legacy_documents(self):
+        (self.root / "caesura.project.json").unlink()
+        (self.root / "story.Ksn").write_bytes(self.text.encode())
+        info, opened, saved, added = self.requests(
+            ("workspace.info", {}),
+            ("document.read", {"path": "story.Ksn"}),
+            ("document.save", {"path": "story.Ksn", "text": self.text + "[end]", "expectedRevision": digest(self.text)}),
+            ("document.create", {"path": "scenes/夏天.Ksn", "text": "*start", "expectedEntry": "story.Ksn"}))
+        self.assertEqual(info["result"]["entry"], "story.Ksn")
+        self.assertIn("story.ks", info["result"]["documents"])
+        self.assertEqual(opened["result"]["text"], self.text)
+        self.assertEqual(saved["result"]["revision"], digest(self.text + "[end]"))
+        self.assertIn("result", added)
+        self.assertEqual((self.root / "scenes/夏天.Ksn").read_bytes(), b"*start")
+        self.assertEqual((self.root / "story.ks").read_bytes(), b"")
+
     def test_compatibility_metadata_tracks_entry_precedence_without_migrating_the_original(self):
         manifest = self.root / "caesura.project.json"
         for data, status, version, entry in (

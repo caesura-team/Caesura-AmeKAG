@@ -1,5 +1,5 @@
 -- test_example_game.lua — example game structural regression tests
--- Verifies demo/example_game/story.ks stays valid: tokenizes, all jump
+-- Verifies demo/example_game/story.Ksn stays valid: tokenizes, all jump
 -- targets resolve, macro definitions intact, choices reachable, and the
 -- compiled stream carries the full label index.
 --
@@ -17,7 +17,7 @@ end
 local tokenizer = require("tokenizer")
 local compiler = require("kag.compiler")
 
-local PATH = "demo/example_game/story.ks"
+local PATH = "demo/example_game/story.Ksn"
 local f = io.open(PATH, "r")
 if not f then
     print("FAIL cannot open " .. PATH)
@@ -28,7 +28,7 @@ f:close()
 
 -- 1. tokenizes cleanly (record format)
 local toks = tokenizer.parse(src)
-check("story.ks tokenizes", type(toks) == "table" and #toks > 100)
+check("story.Ksn tokenizes", type(toks) == "table" and #toks > 100)
 
 -- 2. macro definition present (scene_intro) -- record format check
 local macro_found = false

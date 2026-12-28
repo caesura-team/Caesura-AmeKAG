@@ -36,7 +36,7 @@ class FinderBundleTests(unittest.TestCase):
         self.base = Path(temp.name).resolve()
         self.stage = self.base / "DragNDrop" / BUILD["archive_basename"]
         for name in ("CaesuraAmeKAG", "external/lua/lua", "scripts/config.lua", "scripts/kag/init.lua",
-                     "assets/fonts/NotoSansCJKsc-Regular.otf", "demo/entry.lua", "demo/galgame_demo.ks",
+                     "assets/fonts/NotoSansCJKsc-Regular.otf", "demo/entry.lua", "demo/galgame_demo.Ksn",
                      "tools/project_templates/manifest.json",
                      "web-editor/dist/index.html", "assets/icon-512.png", "projects/.gitkeep"):
             put(self.stage, name, name.encode())
@@ -110,8 +110,8 @@ class FinderBundleTests(unittest.TestCase):
         self.assertEqual(inspect_inventory(self.stage), before)
 
     def test_an_empty_first_scene_cannot_ship(self):
-        put(self.stage, "demo/galgame_demo.ks", b"")
-        with self.assertRaisesRegex(ValueError, "galgame_demo.ks"):
+        put(self.stage, "demo/galgame_demo.Ksn", b"")
+        with self.assertRaisesRegex(ValueError, "galgame_demo.Ksn"):
             self.build()
 
     def test_undeclared_binary_cannot_be_hidden_in_the_bundle(self):

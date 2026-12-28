@@ -61,7 +61,7 @@ local imp = require("kag3_import")
 -- ---------------------------------------------------------------------------
 -- Helper: convert -> parse -> compile -> run, then return the ctx + backlog.
 -- ---------------------------------------------------------------------------
-local function run_scene(scene, seedVars)
+local function run_scene(scene, seedVars, load_chapter)
     local tmp = os.tmpname() .. ".ks"
     local f = io.open(tmp, "w")
     f:write(scene)
@@ -72,9 +72,9 @@ local function run_scene(scene, seedVars)
     if tokens then tokens = compiler.compile(tokens) end
     local ctx = {
         f = {}, tf = {}, sf = {}, mp = {}, lf = {},
-        current_scene = "e2e.ks", token_index = 1, stop_flag = false,
+        current_scene = "e2e.Ksn", token_index = 1, stop_flag = false,
         layers = {}, backlog = {}, active_operations = {},
-        macros = {}, call_stack = {}, load_tokens = function() end,
+        macros = {}, call_stack = {}, load_tokens = load_chapter or function() end,
     }
     if seedVars then
         for k, v in pairs(seedVars) do ctx.f[k] = v end
@@ -306,6 +306,21 @@ do
         rr.rep.output:find("[emb exp=\"f.hp + 2\"]", 1, true) ~= nil, rr.rep.output)
 end
 -- ---------------------------------------------------------------------------
+do
+    local reached
+    local function load_chapter(path)
+        reached = path
+        local tokens = tokenizer.parse('[add name=f.total value=99]\n*door\n[add name=f.total value=3]\n[return]')
+        compiler.compile(tokens)
+        return tokens, tokens._compiled.labels
+    end
+    local result = run_scene('[call storage="Act One.ks" target=*door]\n[add var=f.total value=2]\n[end]',
+        {total=0}, load_chapter)
+    check("e2e: storage+target opens the converted chapter", reached == "assets/script/Act One.Ksn", reached)
+    check("e2e: qualified call skips prelude and returns", result.ctx.f.total == 5
+        and result.ctx.current_scene == "e2e.Ksn" and #result.ctx.call_stack == 0, result.ctx.f.total)
+end
+
 if failed > 0 then
     print(string.format("KAG3 IMPORT E2E: %d passed, %d FAILED", passed, failed))
     os.exit(1)

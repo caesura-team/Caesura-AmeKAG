@@ -89,6 +89,34 @@ android {
     }
 }
 
+// A regular checkout shares the source-controlled player manifest with
+// Apple builds. Only generated build output is synchronized, so an outdated
+// copy under src/main/assets cannot mask the checkout's current .Ksn scripts.
+// The validation driver supplies a separate, already locked fixture tree.
+if (!controlled) {
+    def checkout = rootProject.projectDir.parentFile
+    def manifest = new File(checkout, 'cmake/PlayerResources.txt')
+    def paths = manifest.readLines('UTF-8')
+    if (!paths.contains('LICENSE') || !paths.contains('demo/galgame_demo.Ksn')) {
+        throw new GradleException('Missing engine license or KAG Neo entry')
+    }
+    def generated = layout.buildDirectory.dir('generated/caesura/assets')
+    def stagePlayer = tasks.register('stageCaesuraPlayer', Sync) {
+        inputs.file(manifest)
+        paths.each { name ->
+            def source = new File(checkout, name)
+            if (!source.isFile() || !source.canonicalFile.toPath().startsWith(checkout.canonicalFile.toPath())
+                    || source.canonicalFile != source.absoluteFile) {
+                throw new GradleException("Missing or redirected player input: $name")
+            }
+        }
+        from(checkout) { include paths }
+        into(generated.map { it.dir('game') })
+    }
+    android.sourceSets.main.assets.setSrcDirs([generated])
+    tasks.named('preBuild').configure { dependsOn stagePlayer }
+}
+
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
 }

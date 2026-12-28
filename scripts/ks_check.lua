@@ -1,5 +1,5 @@
--- ks_check.lua — static .ks contract checker (KAG Neo-Genesis tool)
--- Usage: lua scripts/ks_check.lua <scene.ks> [more.ks ...]
+-- ks_check.lua — static .Ksn and legacy .ks contract checker (KAG Neo-Genesis tool)
+-- Usage: lua scripts/ks_check.lua <scene.Ksn> [more.Ksn ...]
 -- Tokenizes each scene, runs every migrated command's contract over its
 -- params, and reports contract violations with scene:line locations.
 -- Exit code 0 = clean, 1 = violations found (CI gate).
@@ -13,6 +13,7 @@ local here = (arg and arg[0] and arg[0]:match("(.*[/" .. BS .. "])")) or "script
 package.path = here .. "?.lua;" .. package.path
 
 local tokenizer = require("tokenizer")
+local compiler = require("kag.compiler")
 local schema = require("kag.schema")
 
 -- register every command module so all contracts load
@@ -23,7 +24,7 @@ require("kag.commands.transition")
 require("kag.commands.layer")
 require("kag.commands.vfx")
 require("kag.commands.video")
-require("kag.commands.save")
+local safe_choice = require("kag.commands.save")._safeScenePath
 require("kag.commands.tween")
 require("kag")
 require("kag.quickmenu")
@@ -73,28 +74,24 @@ local function warn_scene(scene, line, msg, code)
     print(string.format("[WARN] %s:%d: %s", scene, line, msg))
 end
 
--- Cross-scene [call]/[jump]/[link] resolution: the scheduler loads a
--- non-* target as assets/script/<target>.ks, so any scene a scene can reach
--- lives as a *.ks sibling in the same directory. Build a scene-basename
--- registry by listing that directory (lfs > popen dir/ls), and resolve
--- targets against it. Listing is environment-dependent, so this degrades to
--- an empty list on failure -- callers gate on "saw the current scene" to
--- stay false-positive-free (see scene_discovery).
+-- A stand-alone lint pass can also inspect a directory of imported scripts
+-- before they are moved to assets/script/. Keep this fallback non-recursive.
 local function list_ks_files(dir)
     local files = {}
     local lfsok, lfs = pcall(require, "lfs")
     if lfsok and lfs and lfs.dir then
-        local ok, iter = pcall(lfs.dir, dir)
+        local ok, iter, state = pcall(lfs.dir, dir)
         if ok and iter then
-            for fname in iter do
-                if fname:find("%.ks$") then files[#files + 1] = fname end
+            for fname in iter, state do
+                if fname:find(compiler.scene_suffix) then files[#files + 1] = fname end
             end
             if #files > 0 then return files end
         end
     end
     local isWin = package.config:sub(1, 1) == "\\"
-    local cmd = isWin and ('dir /b "' .. dir .. '" 2>nul')
-        or ('ls "' .. dir .. '" 2>/dev/null')
+    if dir:find("%c") or (isWin and dir:find('["%%!]')) then return files end
+    local cmd = isWin and ('dir /b /a-d "' .. dir:gsub("/", "\\") .. '" 2>nul')
+        or ("ls -1 -- '" .. dir:gsub("'", "'\\''") .. "' 2>/dev/null")
     local ok, result = pcall(function()
         local f = io.popen(cmd)
         if not f then return nil end
@@ -105,7 +102,7 @@ local function list_ks_files(dir)
     if ok and result then
         for fname in result:gmatch("[^\r\n]+") do
             local trimmed = fname:match("^%s*(.-)%s*$")
-            if trimmed and trimmed:find("%.ks$") then
+            if trimmed and trimmed:find(compiler.scene_suffix) then
                 files[#files + 1] = trimmed
             end
         end
@@ -199,7 +196,102 @@ local function collect_studio_scene(path, text, tokens, lineOf)
     end
 end
 
-local function checkScene(path, capabilitySession)
+-- A complete Studio inventory must not probe the filesystem. For a plain
+-- CLI run, discover other chapters under the caller's assets/script/ once
+-- per project. Never interpolate a script operand into an OS command.
+local function chapter_index(paths, manifest, complete)
+    local files, roots, listed, targets, pending = {}, {}, {}, {}, {}
+    local function normalized(path)
+        return (path:gsub("\\", "/"):gsub("^%./", ""))
+    end
+    local function script_parts(path)
+        local prefix, child = ("/" .. path):match("^(.-/)assets/script/(.+)$")
+        if prefix then return prefix:sub(2), child end
+    end
+    if manifest then
+        local prefix = normalized(manifest):match("^(.*)caesura%.project%.json$")
+        if prefix then roots[prefix] = true end
+    end
+    for _, path in ipairs(paths) do
+        local file = normalized(path)
+        files[file] = true
+        local root = script_parts(file)
+        if root then roots[root] = true end
+    end
+    local function project(path)
+        local folder = normalized(path):match("^(.*[/])") or ""
+        local prefix = folder
+        while prefix and not roots[prefix] do
+            prefix = prefix:match("^(.*[/])[^/]+/$")
+        end
+        return prefix or (roots[""] and "" or folder)
+    end
+    local function destination(path, file, choice)
+        local base = project(path)
+        local child = choice and file or "assets/script/" .. file
+        return base .. child, base
+    end
+    local index = {complete=complete}
+    function index.resolve(path, file, label, choice, siblings)
+        local target, root = destination(path, file, choice)
+        if not complete and not files[target] and not listed[root] then
+            listed[root] = true
+            local chapters = require("ks_bake").listKsFiles(root .. "assets/script", true)
+            for _, name in ipairs(chapters) do
+                local _, child = script_parts(name)
+                if child then
+                    roots[root] = true
+                    files[root .. "assets/script/" .. child] = true
+                end
+            end
+        end
+        -- Isolated KAG3 outputs may be checked before moving them under a
+        -- project root. Never fall back to a basename in a known project.
+        local detached = not complete and not roots[root] and not choice
+        if detached then target = root .. file end
+        if label then targets[target .. "::*" .. label] = true end
+        return files[target] or (detached and siblings[file])
+    end
+    function index.defer(path, label, line, message)
+        pending[#pending+1] = {path=path, label=label, line=line, message=message}
+    end
+    function index.finish()
+        for _, item in ipairs(pending) do
+            if not targets[normalized(item.path) .. "::*" .. item.label] then
+                warn_scene(item.path, item.line, item.message)
+            end
+        end
+    end
+    return index
+end
+
+local function navigation_target(tok)
+    local params = rawParams(tok)
+    return params.target or ((tok.cmd == "jump" or tok.cmd == "goto") and params.label)
+        or params.storage or params[1]
+end
+
+local function check_chapter(path, cmd, target, line, registry, index)
+    if type(target) ~= "string" or target:find("[$%%]") or target:match("^%s*&") then return end
+    local file, name = compiler.split_scene_target(target)
+    local choice = cmd == "button" or cmd == "sel"
+    if not file or (choice and not safe_choice(file)) then
+        local raw = target:match("^(.-)::") or target
+        if raw:match(compiler.scene_suffix) then
+            warn_scene(path, line, "[" .. cmd .. "] unsafe chapter path or invalid anchor: " .. target)
+        end
+        return
+    end
+    local known
+    if index then known = index.resolve(path, file, name, choice, registry)
+    else known = registry[file] end
+    if not known then
+        warn_scene(path, line, "[" .. cmd .. "] cross-scene target scene '" .. file
+            .. "' not found in scene directory", "KAG_MISSING_SCENE")
+    end
+end
+
+local function checkScene(path, capabilitySession, chapterIndex)
     local f = io.open(path, "r")
     if not f then
         report(path, 0, "cannot open file", "KAG_FILE_UNREADABLE")
@@ -381,12 +473,12 @@ local function checkScene(path, capabilitySession)
     -- Structural warnings (informational lint): run after contract checks.
     -- They print with a [WARN] marker and never increment `issues`, so valid
     -- scenes keep exit code 0 regardless of how many lint hints surface.
-    structuralWarnings(path, tokens, lineOf, capabilitySession and capabilitySession.sceneRegistry)
+    structuralWarnings(path, tokens, lineOf, chapterIndex)
     collect_studio_scene(path, text, tokens, lineOf)
 end
 
 -- ── Structural warnings (informational lint, NOT a CI gate) ──────────
-local NAV_CMDS = { jump = true, call = true, link = true }
+local NAV_CMDS = { jump=true, ["goto"]=true, call=true, link=true }
 -- Flow commands the scheduler dispatches BEFORE the macro registry (round-74
 -- asymmetric semantics: runtime macros override only NON-special commands,
 -- i.e. any name that reaches the scheduler's regular kag dispatch). A macro
@@ -439,15 +531,12 @@ local function macroNameOf(tok)
 end
 
 structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
-    -- (a) cross-scene [call]/[jump]/[link] resolution registry. An optional
-    --     caller-supplied registry overrides directory discovery (tests pass a
-    --     synthetic one so the check is driveable without real scene dirs);
-    --     otherwise scan the current scene's directory. ready=false => the scan
-    --     could not prove it read the directory -> skip cross-scene checks.
-    local registry, registry_ready = nil, false
-    if type(sceneRegistry) == "table" then
-        registry = sceneRegistry
-        registry_ready = true
+    -- A plain table from a tooling caller is already indexed relative to
+    -- the script root. The command-line index also tracks incoming anchors.
+    local index = sceneRegistry and sceneRegistry.resolve and sceneRegistry
+    local registry, registry_ready
+    if sceneRegistry and (not index or index.complete) then
+        registry, registry_ready = sceneRegistry, true
     else
         registry, registry_ready = scene_discovery(path)
     end
@@ -508,20 +597,12 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
         for _, tok in ipairs(tokens) do
             if tok.type == "command" and type(tok.cmd) == "string"
                 and NAV_LABEL_REF[tok.cmd] then
-                local tgt = nil
-                for _, pair in ipairs(tok.params or {}) do
-                    if type(pair) == "table" and (pair[1] == "target"
-                        or pair[1] == "label" or pair[1] == "storage"
-                        or pair[1] == "x") then
-                        tgt = pair[2]
-                    end
-                end
-                if tgt == nil and tok.params and tok.params[1] then
-                    tgt = tok.params[1][2]
-                end
+                local tgt = navigation_target(tok)
                 if type(tgt) == "string" and tgt:sub(1, 1) == "*" then
                     local nm = tgt:gsub("^*", "")
                     if nm ~= "" then reached[nm] = true end
+                elseif tok.cmd ~= "select" then
+                    check_chapter(path, tok.cmd, tgt, lineOf(tok.offset or 1), registry, index)
                 end
             end
         end
@@ -553,10 +634,11 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
             if name ~= first_label and not reached[name] then
                 local outer = preceding_outer(idx)
                 if outer == "jump" or outer == "goto" or outer == "return" then
-                    warn_scene(path, labels[name] or lineOf(tokens[idx].offset or 1),
-                        "[label *" .. name .. "] defined but never referenced "
-                            .. "by any [jump]/[call]/[link]/[goto]/[sel] in this "
-                            .. "scene, and unreachable by fall-through")
+                    local line = labels[name] or lineOf(tokens[idx].offset or 1)
+                    local message = "[label *" .. name .. "] defined but never referenced "
+                        .. "by a checked scene, and unreachable by fall-through"
+                    if index then index.defer(path, name, line, message)
+                    else warn_scene(path, line, message) end
                 end
             end
         end
@@ -660,16 +742,7 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
 
         -- (a) navigation target label existence (same-scene only)
         if NAV_CMDS[cmd] then
-            local target = nil
-            for _, pair in ipairs(tok.params or {}) do
-                if type(pair) == "table" and (pair[1] == "target"
-                    or pair[1] == "label" or pair[1] == "storage") then
-                    target = pair[2]
-                end
-            end
-            if target == nil and tok.params and tok.params[1] then
-                target = tok.params[1][2]  -- bare [jump *lab]
-            end
+            local target = navigation_target(tok)
             if type(target) == "string" and target:sub(1, 1) == "*" then
                 local name = target:gsub("^*", "")
                 if name ~= "" and not labels[name] then
@@ -684,18 +757,6 @@ structuralWarnings = function(path, tokens, lineOf, sceneRegistry)
                 if target:gsub("%s", "") == "" then
                     warn_scene(path, lineOf(tok.offset or 1),
                         "[" .. cmd .. "] empty target (missing destination scene/label)")
-                else
-                    -- (a) cross-scene *.ks reference: resolve the basename against
-                    --     the scene directory registry. Only fires in a "known
-                    --     good" scene dir and only for .ks targets -- a staged /
-                    --     expression-free non-.ks target is left alone.
-                    local tbase = target:match("([^/\\\\]+)$")
-                    if tbase and tbase:find("%.ks$") and registry_ready
-                        and not registry[tbase] then
-                        warn_scene(path, lineOf(tok.offset or 1),
-                            "[" .. cmd .. "] cross-scene target scene '" .. tbase
-                                .. "' not found in scene directory", "KAG_MISSING_SCENE")
-                    end
                 end
             end
             -- (e) an unconditional top-level [jump] makes same-level code below
@@ -876,7 +937,7 @@ if is_script and arg[1] == "--audit-defaults" then
 end
 
 if is_script and #arg == 0 then
-    print("usage: lua scripts/ks_check.lua <scene.ks> [more ...]")
+    print("usage: lua scripts/ks_check.lua <scene.Ksn> [more ...]")
     print("       lua scripts/ks_check.lua --audit-defaults")
     print("       lua scripts/ks_check.lua --target web|native --profile facts.json --project project.json [--json-output report.json] [--capabilities-only] <scenes ...>")
     os.exit(2)
@@ -912,7 +973,9 @@ if is_script then
         if options.profile or options.project or options.output or options.capabilities_only or options.studio_inventory then
             io.stderr:write("ks_check: capability options require --target\n"); os.exit(2)
         end
-        for _, path in ipairs(paths) do checkScene(path) end
+        local index = chapter_index(paths)
+        for _, path in ipairs(paths) do checkScene(path, nil, index) end
+        index.finish()
         if issues > 0 then
             print(string.format("%d contract violation(s) found", issues))
             os.exit(1)
@@ -933,18 +996,15 @@ if is_script then
         file:close()
         return json.decode(content)
     end
-    local sceneRegistry
     if options.studio_inventory then
         local inventory = read_json(options.studio_inventory)
         if #paths ~= 0 or not options.output or not json.is_array(inventory) or #inventory == 0 then
             io.stderr:write("ks_check: invalid complete Studio scene inventory\n"); os.exit(2)
         end
-        sceneRegistry = {}
         for _, path in ipairs(inventory) do
             if type(path) ~= "string" or not base_name(path) then
                 io.stderr:write("ks_check: invalid scene in Studio inventory\n"); os.exit(2)
             end
-            sceneRegistry[base_name(path)] = true
         end
         paths = inventory
         studio_report = {diagnostics=json.array(), media=json.array()}
@@ -963,9 +1023,10 @@ if is_script then
     if profile ~= nil then profile_ok, profile_reason = capabilities.validate_profile(profile) end
     local result, checked_scenes
     local function check_scenes()
-        local session = {module=capabilities, calls={}, unproven={}, capabilities_only=options.capabilities_only,
-            sceneRegistry=sceneRegistry}
-        for _, path in ipairs(paths) do checkScene(path, session) end
+        local session = {module=capabilities, calls={}, unproven={}, capabilities_only=options.capabilities_only}
+        local index = chapter_index(paths, options.project, options.studio_inventory ~= nil)
+        for _, path in ipairs(paths) do checkScene(path, session, index) end
+        index.finish()
         checked_scenes = true
         return session
     end

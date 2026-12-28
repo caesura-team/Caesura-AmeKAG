@@ -7,15 +7,16 @@
 ;  as you go. Assets referenced here live in the shared repo pool
 ;  (assets/bg|fg|bgm|se|voice) so the template runs out of the box; for a
 ;  standalone project copy assets into your own <project>/assets/ tree (see
-;  tools/project_templates/basic/assets/<category>/README.md).
+;  demo/template/assets/README.md).
 ;
-;  Run:  lua tools/project_templates/basic/entry.lua
-;  Check: lua scripts/ks_check.lua tools/project_templates/basic/story.ks
+;  Run:  lua demo/template/entry.lua
+;  Check: lua scripts/ks_check.lua demo/template/story.Ksn
 ; =============================================================================
 
 [font face="default" size=22]
 [pt speed=50]
-[textbox dock_bottom=true h=200 color="20,24,32" opacity=210 visible=true]
+[textbox x=120 y=480 w=1040 h=200 color="20,24,32" opacity=210 visible=true]
+[nameplate x=120 y=435 w=220 h=40 color="30,36,48" opacity=230 text_color="240,245,255"]
 
 ; =============================================================================
 ;  Scene 1 — Title / introduction
@@ -85,7 +86,7 @@
 
 [ch name="Narrator" text="— End of template —"]
 [p]
-[ch name="Narrator" text="Edit tools/project_templates/basic/story.ks and make it yours."]
+[ch name="Narrator" text="Edit demo/template/story.Ksn and make it yours."]
 [p]
 [wait time=800]
 [end]

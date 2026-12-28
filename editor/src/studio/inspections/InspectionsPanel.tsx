@@ -5,7 +5,7 @@ import './inspections.css'
 
 const example = JSON.stringify({
   schema: 1, id: 'story.draft', name: '检查待补对白', api: { min: 1, max: 1 },
-  capabilities: ['document.text.read'], extensions: ['.ks'],
+  capabilities: ['document.text.read'], extensions: ['.Ksn', '.ks'],
   check: { kind: 'literal', value: '待补' }, severity: 'warning', message: '请补写此句对白。',
 }, null, 2)
 
@@ -89,7 +89,7 @@ function ProjectChecks({ bridge, project, document: active, onClose, onReveal }:
   const results = !stale && report?.document && report.document.path === active?.path ? report : undefined
   const hasFault = report?.rules.some(row => row.reason)
   const possible = !!active && !!report?.enabled && report.rules.some(
-    rule => rule.enabled && rule.extensions.some(ext => active.path.toLowerCase().endsWith(ext)))
+    rule => rule.enabled && rule.extensions.some(ext => active.path.toLowerCase().endsWith(ext.toLowerCase())))
 
   function keyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key === 'Escape') {

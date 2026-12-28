@@ -50,7 +50,7 @@ public:
     fs::path outputRoot() const { return m_buildRoot / "dist"; }
     const std::string& platform() const { return m_platform; }
 
-    // Resolve a story path that is repo-relative (e.g. "demo/example_game/story.ks"
+    // Resolve a story path that is repo-relative (e.g. "demo/example_game/story.Ksn"
     // or "tests/projects/first_vn/story.ks") against the source root.
     fs::path resolveStory(const std::string& relative) const {
         return m_sourceRoot / fs::path(relative);

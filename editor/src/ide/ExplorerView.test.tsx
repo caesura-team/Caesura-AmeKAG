@@ -40,7 +40,7 @@ describe('ExplorerView (component)', () => {
     await screen.findByText('main.ks')
     expect(screen.getByText('room.png')).toBeTruthy()
     expect(screen.getByText('bgm.ogg')).toBeTruthy()
-    expect(screen.getByText('SCRIPTS (.ks)')).toBeTruthy()
+    expect(screen.getByText('SCRIPTS (.Ksn)')).toBeTruthy()
     expect(screen.getByText('IMAGES')).toBeTruthy()
     expect(screen.getByText('AUDIO')).toBeTruthy()
   })

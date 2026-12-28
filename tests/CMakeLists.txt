@@ -465,6 +465,16 @@ if(Python3_EXECUTABLE)
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:CaesuraAmeKAG>"
     )
     add_test(
+        NAME CaesuraEngineMcp
+        COMMAND ${CMAKE_COMMAND} -E env
+                "CAESURA_LUA=$<TARGET_FILE:lua_cli>"
+                "CAESURA_PYTHON=${Python3_EXECUTABLE}"
+                ${Python3_EXECUTABLE} -I -B -X utf8
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_engine_mcp.py
+                $<TARGET_FILE:CaesuraAmeKAG>
+    )
+    set_tests_properties(CaesuraEngineMcp PROPERTIES LABELS "entry;cli;rpc;mcp" TIMEOUT 120)
+    add_test(
         NAME CaesuraStudioWorkspace
         COMMAND ${Python3_EXECUTABLE}
                 ${CMAKE_CURRENT_SOURCE_DIR}/studio_workspace_smoke.py
@@ -796,6 +806,10 @@ if(Python3_EXECUTABLE)
         TIMEOUT 180
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     )
+    add_test(NAME CaesuraStudioKsnImport
+        COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_ksn.py")
+    set_tests_properties(CaesuraStudioKsnImport PROPERTIES
+        LABELS "qa;cli;studio;package" TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
     add_test(NAME CaesuraStudioProjectCreate
         COMMAND ${Python3_EXECUTABLE} -I -B -X utf8 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_studio_project_create.py")
     set_tests_properties(CaesuraStudioProjectCreate PROPERTIES

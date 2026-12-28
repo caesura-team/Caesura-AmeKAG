@@ -63,8 +63,8 @@ afterAll(async () => {
 
 describe('browser flow (jsdom + wasmoon + DOM)', () => {
   it('renders the scene into DOM and advances on clicks', async () => {
-    const ks = readFileSync(join(here, '..', 'demo', 'galgame_demo.ks'), 'utf8')
-    let out = await player.runScene(ks, 'galgame_demo.ks', { maxFrames: 50000 })
+    const ks = readFileSync(join(here, '..', 'demo', 'galgame_demo.Ksn'), 'utf8')
+    let out = await player.runScene(ks, 'galgame_demo.Ksn', { maxFrames: 50000 })
     expect(out.startsWith('WAIT:')).toBe(true)
     for (const [id, t] of player.core.textures) {
       renderer.setTextureUrl(id, '/assets/' + t.path)
@@ -88,7 +88,7 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
     expect(bgEl.style.transition).toContain('left 300ms')
     expect(bgEl.style.opacity).toBe('1') // 255 -> 1.0 normalized
 
-    out = await player.runScene(ks, 'galgame_demo.ks', { maxFrames: 200000, autoClick: true })
+    out = await player.runScene(ks, 'galgame_demo.Ksn', { maxFrames: 200000, autoClick: true })
     expect(out.startsWith('DONE:')).toBe(true)
     // map any textures the second run loaded (hana.png got a new id)
     for (const [id, t] of player.core.textures) {
@@ -160,7 +160,7 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
   // missing, which vitest reports as PASSED — a missing bundle (= the bake
   // step never ran or failed) produced a green, assertion-free result.
   it('loads a story bundle built in-process (no build artifact required)', async () => {
-    const ks = readFileSync(join(here, '..', 'demo', 'galgame_demo.ks'), 'utf8')
+    const ks = readFileSync(join(here, '..', 'demo', 'galgame_demo.Ksn'), 'utf8')
     player.lua.global.set('KS_FOR_STORY', ks)
     // Same encoder ks_bake --web uses (compiler.encode_lua_literal), so the
     // literal below is byte-shaped like a real bundle scene entry.
@@ -173,7 +173,7 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
     ].join(String.fromCharCode(10)))
     expect(typeof sceneLiteral).toBe('string')
     expect(sceneLiteral.length).toBeGreaterThan(100)
-    const story = 'return { version = 1, scenes = { ["galgame_demo.ks"] = '
+    const story = 'return { version = 1, scenes = { ["galgame_demo.Ksn"] = '
       + sceneLiteral + ' }, assets = { "assets/bg/classroom.png" } }'
     player.lua.global.set('STORY_SRC', story)
     const bundle = await player.lua.doString([
@@ -182,7 +182,7 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
     ].join(String.fromCharCode(10)))
     expect(bundle.version).toBe(1)
     expect(bundle.scenes).toBeTruthy()
-    expect(bundle.scenes['galgame_demo.ks']).toBeTruthy()
+    expect(bundle.scenes['galgame_demo.Ksn']).toBeTruthy()
     expect(bundle.assets.length).toBeGreaterThan(0)
     expect(bundle.assets.some((a) => a.includes('classroom.png'))).toBe(true)
   }, 60000)
@@ -198,7 +198,7 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
       ].join(String.fromCharCode(10)))
       expect(bundle.version).toBe(1)
       expect(bundle.scenes).toBeTruthy()
-      expect(bundle.scenes['galgame_demo.ks']).toBeTruthy()
+      expect(bundle.scenes['galgame_demo.Ksn']).toBeTruthy()
       expect(bundle.assets.length).toBeGreaterThan(0)
       expect(bundle.assets.some((a) => a.includes('classroom.png'))).toBe(true)
     },
@@ -243,37 +243,37 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
 
 
   // round 79: parameterized regression sweep — the REAL demo teaching files
-  // (01-13) + showcase.ks run through the wasmoon player to completion with
+  // (01-13) + showcase.Ksn run through the wasmoon player to completion with
   // ZERO unexpected error events; cheap per-file end states are asserted so a
   // regression in any tutorial surfaces the exact file. example_game's story
   // is included too (auto-click drives its [sel] choices down route 1 -> good end).
   const tutorialSweep = [
-    ['tutorial_01_hello.ks', 'tutorial', /你好，世界/, [], {}],
-    ['tutorial_02_text.ks', 'tutorial', /文本命令学完了/, [], {}],
-    ['tutorial_03_layers.ks', 'tutorial', /图层教程完成/, [], {}],
-    ['tutorial_04_audio.ks', 'tutorial', /音频教程完成/, [], { skipped: ['audio.play', 'audio.fade', 'audio.crossfade'] }],
+    ['tutorial_01_hello.Ksn', 'tutorial', /你好，世界/, [], {}],
+    ['tutorial_02_text.Ksn', 'tutorial', /文本命令学完了/, [], {}],
+    ['tutorial_03_layers.Ksn', 'tutorial', /图层教程完成/, [], {}],
+    ['tutorial_04_audio.Ksn', 'tutorial', /音频教程完成/, [], { skipped: ['audio.play', 'audio.fade', 'audio.crossfade'] }],
     // branching converges at *ending regardless of the random coin; exactly
     // one of 路线 A / 路线 B may render (f.luck = math.random(2)).
-    ['tutorial_05_branching.ks', 'tutorial', /分支教学完成/, [], { pathA: /路线 A/, pathB: /路线 B/ }],
-    ['tutorial_06_effects.ks', 'tutorial', /教程 06 完成/, [], {}],
+    ['tutorial_05_branching.Ksn', 'tutorial', /分支教学完成/, [], { pathA: /路线 A/, pathB: /路线 B/ }],
+    ['tutorial_06_effects.Ksn', 'tutorial', /教程 06 完成/, [], {}],
     // round 45: save/load + system-UI stubs degrade gracefully (no error)
-    ['tutorial_07_saveload.ks', 'tutorial', /存档教程完成/, [], { saveLoadOnce: true }],
-    ['tutorial_08_system_ui.ks', 'tutorial', /教程 08 完成/, [], {}],
-    ['tutorial_09_interpolation.ks', 'tutorial', /插值教程完成/, [], {}],
-    ['tutorial_10_loops.ks', 'tutorial', /循环教程完成/, [], {}],
-    ['tutorial_11_switch.ks', 'tutorial', /switch 教程完成/, [], {}],
-    ['tutorial_12_expr_combo.ks', 'tutorial', /表达式组合教程完成/, [], {}],
+    ['tutorial_07_saveload.Ksn', 'tutorial', /存档教程完成/, [], { saveLoadOnce: true }],
+    ['tutorial_08_system_ui.Ksn', 'tutorial', /教程 08 完成/, [], {}],
+    ['tutorial_09_interpolation.Ksn', 'tutorial', /插值教程完成/, [], {}],
+    ['tutorial_10_loops.Ksn', 'tutorial', /循环教程完成/, [], {}],
+    ['tutorial_11_switch.Ksn', 'tutorial', /switch 教程完成/, [], {}],
+    ['tutorial_12_expr_combo.Ksn', 'tutorial', /表达式组合教程完成/, [], {}],
     // round 71/77: [palette day/night/toggle] must fire REAL palette.set events
-    ['tutorial_13_commands.ks', 'tutorial', /KAG3 兼容命令教程完成/, [], { palette: 3 }],
+    ['tutorial_13_commands.Ksn', 'tutorial', /KAG3 兼容命令教程完成/, [], { palette: 3 }],
     // round 87/88 flow&timing: [wait]/[delay] with stop_flag alignment,
     // [goto]/[jump] mixing + loop-stack reset, [i18n] plural dictionary values
-    ['tutorial_14_flow_timing.ks', 'tutorial', /计时与流程教程完成/, [], {}],
+    ['tutorial_14_flow_timing.Ksn', 'tutorial', /计时与流程教程完成/, [], {}],
     // round 84 advanced expression: nested ternary, multi-param comma-segment
     // function calls, ?? null-coalesce, [eval] ternary assignment
-    ['tutorial_15_expr_deep.ks', 'tutorial', /高级表达式教程完成/, [], {}],
-    ['showcase.ks', '', null, 'Thanks for watching the showcase.', {}],
+    ['tutorial_15_expr_deep.Ksn', 'tutorial', /高级表达式教程完成/, [], {}],
+    ['showcase.Ksn', '', null, 'Thanks for watching the showcase.', {}],
     // auto-click resolves both [sel] blocks to option 1 -> good ending
-    ['story.ks', 'example_game', null, 'Thank you for playing. / 感谢游玩。',
+    ['story.Ksn', 'example_game', null, 'Thank you for playing. / 感谢游玩。',
       { skipped: ['audio.play', 'render.postfx.vignette', 'render.postfx.bloom', 'render.particles', 'render.blur'] }],
   ]
   it.each(tutorialSweep)('%s completes with zero unexpected error events', async (file, dir, teaching, terminal, flags) => {
@@ -282,7 +282,7 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
     player.core.events.length = 0
     player.core.backlog.length = 0
     const out = await player.runScene(ks, file, { maxFrames: 300000, autoClick: true })
-    if (file==='tutorial_07_saveload.ks' && !out.startsWith('DONE:')) {
+    if (file==='tutorial_07_saveload.Ksn' && !out.startsWith('DONE:')) {
       const state=await player.lua.doString(`
         local c=__CTXREF or {}
         return require('capability_json').encode({
@@ -470,8 +470,8 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
 
   it('runs the showcase sample (25 commands, branching, backlog)', async () => {
     player.core.backlog.length = 0 // isolate from earlier scenes
-    const ks = readFileSync(join(here, '..', 'demo', 'showcase.ks'), 'utf8')
-    const out = await player.runScene(ks, 'showcase.ks', { maxFrames: 200000, autoClick: true })
+    const ks = readFileSync(join(here, '..', 'demo', 'showcase.Ksn'), 'utf8')
+    const out = await player.runScene(ks, 'showcase.Ksn', { maxFrames: 200000, autoClick: true })
     expect(out.startsWith('DONE:')).toBe(true)
     // branching took the lucky path; [ending] unlocked the showcase ending
     const ending = player.core.events.some((e) => e.kind === 'ending.unlock')
@@ -1817,10 +1817,10 @@ describe('browser flow (jsdom + wasmoon + DOM)', () => {
 
   // -- task 4: tutorial_14 real plural demo text content
   it('round 91: tutorial_14 renders the localized {items} plural demo text', async () => {
-    const ks = readFileSync(join(here, '..', 'demo', 'tutorial', 'tutorial_14_flow_timing.ks'), 'utf8')
+    const ks = readFileSync(join(here, '..', 'demo', 'tutorial', 'tutorial_14_flow_timing.Ksn'), 'utf8')
     player.core.events.length = 0
     player.core.backlog.length = 0
-    const out = await player.runScene(ks, 'tutorial_14_flow_timing.ks', { maxFrames: 300000, autoClick: true })
+    const out = await player.runScene(ks, 'tutorial_14_flow_timing.Ksn', { maxFrames: 300000, autoClick: true })
     expect(out.startsWith('DONE:'), out).toBe(true)
     const errs = player.core.events.filter((e) => String(e.kind).includes('error'))
     expect(errs, 'tutorial_14 should have no error events').toEqual([])

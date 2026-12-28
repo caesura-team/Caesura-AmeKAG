@@ -32,7 +32,7 @@ class MacAppSmokeTests(unittest.TestCase):
         (self.engine.parent / framework.name).symlink_to("../Frameworks/libSDL3.dylib")
         self.content = self.contents / "Resources/CaesuraContent"
         for name in ("scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua",
-                     "demo/galgame_demo.ks", "assets/fonts/NotoSansCJKsc-Regular.otf"):
+                     "demo/galgame_demo.Ksn", "assets/fonts/NotoSansCJKsc-Regular.otf"):
             path = self.content / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(name.encode())
@@ -68,8 +68,8 @@ class MacAppSmokeTests(unittest.TestCase):
             "[Lua] Loading script: scripts/config.lua\n"
             "[Lua] Loading script: scripts/kag/init.lua\n"
             "[Lua] Loading script: scripts/../demo/entry.lua\n"
-            "[Demo Entry] Loading: demo/galgame_demo.ks\n"
-            "[KAG Runner] Started: demo/galgame_demo.ks\n"
+            "[Demo Entry] Loading: demo/galgame_demo.Ksn\n"
+            "[KAG Runner] Started: demo/galgame_demo.Ksn\n"
             "[BgfxRenderDevice] Renderer: Metal (non-homogeneous)\n"
             f"[Engine] Simulation clock: {clock}\n"
             f"[Audio] Output mode: {mode}; physical_device={physical}\n"

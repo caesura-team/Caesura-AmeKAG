@@ -20,7 +20,7 @@
     "toast.lua", "tokenizer.lua", "transform.lua", "transition.lua", "vfx.lua", "viewport.lua"
   ],
   "extensions": [
-    ".ks", ".lua", ".ksc", ".json", ".xml", ".csv", ".tsv", ".ini", ".toml", ".yaml", ".yml",
+    ".ksn", ".ks", ".lua", ".ksc", ".json", ".xml", ".csv", ".tsv", ".ini", ".toml", ".yaml", ".yml",
     ".txt", ".md", ".vtt", ".srt", ".ass", ".ssa", ".po", ".mo",
     ".png", ".apng", ".jpg", ".jpeg", ".jpe", ".bmp", ".tga", ".psd", ".gif", ".hdr", ".pic",
     ".pnm", ".pbm", ".pgm", ".ppm", ".webp", ".avif", ".svg", ".ico", ".icns", ".dds", ".ktx", ".ktx2",

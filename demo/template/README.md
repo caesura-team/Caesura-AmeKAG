@@ -25,15 +25,15 @@ cp -r demo/template my_game
 
 ### 2. 写你的场景
 
-`story.ks` 就是剧本本体。先跑通：
+`story.Ksn` 就是剧本本体。先跑通：
 
 ```bash
 # 从仓库根目录
 lua demo/template/entry.lua          # 打开游戏窗口跑起来
-lua scripts/ks_check.lua demo/template/story.ks   # 静态契约校验（目标：零警告）
+lua scripts/ks_check.lua demo/template/story.Ksn   # 静态契约校验（目标：零警告）
 ```
 
-改剧本就编辑 `story.ks`：加场景加标签，分支用 `[select]…[endselect]`（本模板已有示例）。
+改剧本就编辑 `story.Ksn`：加场景加标签，分支用 `[select]…[endselect]`（本模板已有示例）。
 完整的 KAG 命令参考见 `docs/api/command-contracts.md`（**123 个契约命令**，自动生成、权威）与
 `docs/guides/kag-language-tour.md`（语言速览 + 五段常用模板）。
 
@@ -44,7 +44,7 @@ lua scripts/ks_check.lua demo/template/story.ks   # 静态契约校验（目标�
 bash scripts/verify_template.sh
 
 # 只跑 headless 冒烟（跑到 [end] 即成功）
-SAMPLE_STORY="demo/template/story.ks" \
+SAMPLE_STORY="demo/template/story.Ksn" \
   external/lua/lua.exe tests/scripts/sample_game_headless.lua
 ```
 
@@ -70,7 +70,7 @@ cd dist/my_game && python -m http.server 8080
 - **网页**：dist 目录拖到任意静态托管。
 - **桌面**：`bash scripts/package_game.sh --release demo/template`（打印 CPack 交接，
   详见 `docs/guides/release-process.md`）。
-- 发布前把模板标题/占位台词换成你的作品名（`story.ks` 的 `*credits` 段）。
+- 发布前把模板标题/占位台词换成你的作品名（`story.Ksn` 的 `*credits` 段）。
 
 ---
 
@@ -80,7 +80,7 @@ cd dist/my_game && python -m http.server 8080
 demo/template/
 ├── README.md     # 本文档：五步启动指南
 ├── entry.lua     # KAG runner 启动入口（仿 demo/example_game/entry.lua）
-├── story.ks      # 最小剧本：两场景 + 一次选择 + 片尾
+├── story.Ksn      # 最小剧本：两场景 + 一次选择 + 片尾
 └── assets/       # 资产骨架占位
     ├── bg/       #   背景（背景图占位说明）
     ├── fg/       #   立绘（角色立绘占位说明）

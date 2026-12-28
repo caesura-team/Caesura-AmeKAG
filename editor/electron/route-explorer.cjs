@@ -42,7 +42,7 @@ function inventory(workspace) {
     if (!text(name,4096) || Buffer.byteLength(name)>4096 || /[\\:\x00-\x1f\x7f]/.test(name) ||
         name.split('/').some(part=>!part || part==='.' || part==='..')) throw bad()
     if (/\.lua$/i.test(name)) ignoredLua++
-    else if (/\.ks$/i.test(name)) files.push(name)
+    else if (/\.ksn?$/i.test(name)) files.push(name)
   }
   if (!files.includes(workspace.entry) || files.length!==new Set(files).size) throw bad()
   if (files.length>1024) throw studioError('ROUTES_LIMIT','本次最多可探索 1024 章，请拆分后再试。')

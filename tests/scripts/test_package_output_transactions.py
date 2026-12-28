@@ -47,7 +47,7 @@ class OutputTransactions:
         for directory in ("scripts", "config", "web"):
             shutil.copytree(ROOT / directory, cls.tool / directory,
                             ignore=shutil.ignore_patterns("node_modules", "__pycache__", "dist"))
-        for name in ("package.json", "package-lock.json", "npm-shrinkwrap.json"):
+        for name in ("LICENSE", "package.json", "package-lock.json", "npm-shrinkwrap.json"):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, cls.tool / name)
         if cls.kind in ("web", "both"):

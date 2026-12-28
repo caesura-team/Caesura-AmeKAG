@@ -124,6 +124,102 @@ async function currentI18n() {
 }
 
 describe('bundle cross-scene flow (runFromBundle + __BUNDLE_SCENES)', () => {
+  it('retains a nested KAG Neo chapter path when the baked scene key is a basename', async () => {
+    const bundle = await bakeBundle({
+      'story.Ksn': '[call target="typical/summer.Ksn::*start"]\n[set var="f.returned" value=3]\n[end]',
+      'summer.Ksn': '*start\n[ch text="Summer"]\n[p]\n[return]',
+    })
+    bundle.entry = 'story.Ksn'
+    bundle.scene_paths = {
+      'assets/script/typical/summer.Ksn': 'summer.Ksn',
+      'unrelated/other.Ksn': 'summer.Ksn', 'wrong//summer.Ksn': 'summer.Ksn',
+    }
+    expect(await player.runFromBundle(bundle, bundle.entry, { autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.lua.doString('return __CTXREF.current_scene')).toBe('assets/script/typical/summer.Ksn')
+    expect(await player.lua.doString("return require('flow').is_restore_scene('other/summer.Ksn')")).toBe(false)
+    expect(await player.lua.doString("return require('flow').is_restore_scene('unrelated/other.Ksn')")).toBe(false)
+    expect(await player.lua.doString("return require('flow').is_restore_scene('wrong//summer.Ksn')")).toBe(false)
+    expect(await player.saveCurrent(84)).toBe(true)
+    expect(await player.loadSlot(84, { bundle, autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.runFromBundle(bundle, bundle.entry,
+      { advance: true, advanceScene: bundle.entry, autoClick: true })).toMatch(/^DONE:/)
+    expect(await player.lua.doString('return __CTXREF.f.returned')).toBe(3)
+  })
+
+  it('limits KAG Neo restores to real, trusted scene paths with their original case', async () => {
+    const sources = {
+      'nested/夏天.Ksn': '[end]', 'alternate.KSN': '[end]', 'legacy.ks': '[end]',
+      '../outside.Ksn': '[end]', '/root.Ksn': '[end]', 'x.Ksn.bak': '[end]',
+      'folder/.Ksn': '[end]', './dot.Ksn': '[end]', 'chapter*.Ksn': '[end]',
+    }
+    await player.runScene('[p]\n[end]', 'story.Ksn', { sceneSources: sources })
+    await player.lua.doString("local flow=require('flow'); " +
+      "assert(flow.is_restore_scene('story.Ksn') and flow.is_restore_scene('nested/夏天.Ksn')); " +
+      "assert(flow.is_restore_scene('alternate.KSN') and flow.is_restore_scene('legacy.ks')); " +
+      "assert(not flow.is_restore_scene('story.ksn') and not flow.is_restore_scene('other/夏天.Ksn')); " +
+      "assert(not flow.is_restore_scene('../outside.Ksn') and not flow.is_restore_scene('/root.Ksn')); " +
+      "assert(not flow.is_restore_scene('x.Ksn.bak') and not flow.is_restore_scene('folder/.Ksn')); " +
+      "assert(not flow.is_restore_scene('./dot.Ksn') and not flow.is_restore_scene('chapter*.Ksn'))")
+  })
+
+  it.each(['source', 'bundle'])('saves, restores and returns from a .Ksn chapter in the %s path', async mode => {
+    const scenes = {
+      'story.Ksn': '[call target="summer.Ksn::*start"]\n[set var="f.returned" value=1]\n[end]',
+      'summer.Ksn': '*start\n[ch text="Summer"]\n[p]\n[return]',
+    }
+    const bundle = mode === 'bundle' ? { ...await bakeBundle(scenes), entry: 'story.Ksn' } : null
+    const run = opts => bundle ? player.runFromBundle(bundle, 'story.Ksn', opts)
+      : player.runScene(scenes['story.Ksn'], 'story.Ksn', { ...opts, sceneSources: scenes })
+    expect(await run({ autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.saveCurrent(82)).toBe(true)
+    const raw = localStorage.getItem('caesura.save.82')
+    expect(JSON.parse(raw).state.scene_path).toMatch(/summer\.Ksn$/)
+    const options = bundle ? { bundle } : { sceneSources: scenes }
+    expect(await player.loadSlot(82, { ...options, autoClick: false })).toMatch(/^WAIT:/)
+    expect(await run({ advance: true, advanceScene: 'story.Ksn', autoClick: true })).toMatch(/^DONE:/)
+    expect(await player.lua.doString('return __CTXREF.f.returned')).toBe(1)
+    expect(localStorage.getItem('caesura.save.82')).toBe(raw)
+  })
+
+  it('loads a legacy .ks chapter and its caller against a converted .Ksn bundle without changing the slot', async () => {
+    const bake = async ext => ({
+      ...await bakeBundle({
+        ['story.' + ext]: '[call summer.' + ext + ']\n[set var="f.returned" value=7]\n[end]',
+        ['summer.' + ext]: '[ch text="Old progress"]\n[p]\n[return]',
+      }),
+      entry: 'story.' + ext,
+    })
+    const old = await bake('ks')
+    expect(await player.runFromBundle(old, old.entry, { autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.saveCurrent(83)).toBe(true)
+    const raw = localStorage.getItem('caesura.save.83')
+    expect(JSON.parse(raw).state.scene_path).toMatch(/summer\.ks$/)
+    const converted = await bake('Ksn')
+    expect(await player.loadSlot(83, { bundle: converted, autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.lua.doString('return __CTXREF.current_scene')).toMatch(/summer\.Ksn$/)
+    expect(await player.lua.doString('return __CTXREF.call_stack[1].scene')).toBe('story.Ksn')
+    expect(await player.runFromBundle(converted, converted.entry,
+      { advance: true, advanceScene: converted.entry, autoClick: true })).toMatch(/^DONE:/)
+    expect(await player.lua.doString('return __CTXREF.f.returned')).toBe(7)
+    expect(localStorage.getItem('caesura.save.83')).toBe(raw)
+  })
+
+  it('resumes the exact legacy chapter when both spellings are still in the package', async () => {
+    const bundle = await bakeBundle({
+      'story.Ksn': '[call summer.ks]\n[end]',
+      'summer.ks': '[ch text="Old"]\n[p]\n[set var="f.selected" value=1]\n[return]',
+      'summer.Ksn': '[ch text="New"]\n[p]\n[set var="f.selected" value=2]\n[return]',
+    })
+    bundle.entry = 'story.Ksn'
+    expect(await player.runFromBundle(bundle, bundle.entry, { autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.saveCurrent(85)).toBe(true)
+    expect(await player.loadSlot(85, { bundle, autoClick: false })).toMatch(/^WAIT:/)
+    expect(await player.lua.doString('return __CTXREF.current_scene')).toBe('assets/script/summer.ks')
+    expect(await player.runFromBundle(bundle, bundle.entry,
+      { advance: true, advanceScene: bundle.entry, autoClick: true })).toMatch(/^DONE:/)
+    expect(await player.lua.doString('return __CTXREF.f.selected')).toBe(1)
+  })
+
   it('reflows a cross-chapter saved page with the current entry skin and honors explicit removal',async()=>{
     const entry='themed-project.ks'
     const opening = (title,color) => {
