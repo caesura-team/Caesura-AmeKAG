@@ -176,6 +176,7 @@ export function attachUiTheme(stage,core,choose,assets = [],player = {}) {
     if (sections[name]) {
       // Move the original controls, including their player-owned listeners
       // and slot IDs. There is exactly one settings and save state.
+      if (name === 'saves') player.refreshSlots?.()
       const host = doc.querySelector(sections[name])
       if (host) {
         const mark = doc.createComment(name)
@@ -196,10 +197,10 @@ export function attachUiTheme(stage,core,choose,assets = [],player = {}) {
       dialog.append(action('start'))
       if (atStart) {
         const latest=player.slots?.().sort((a,b) => b.savedAt-a.savedAt)[0]
-        const resume=makeButton(words[11],() => {
-          const live=player.slots().find(slot => slot.slot===latest.slot)
-          if (!live || JSON.stringify(live)!==JSON.stringify(latest)) { open('saves','title'); return }
-          doc.querySelector('[data-load-slot="'+latest.slot+'"]')?.click()
+        const resume=makeButton(words[11],async () => {
+          if (!player.resume || await player.resume(latest) === 'ERR:slot-changed') {
+            if (currentDialog?.dialog === dialog) open('saves','title')
+          }
         },!latest)
         resume.dataset.themeAction='continue'
         dialog.append(resume)
@@ -358,7 +359,7 @@ export function attachUiTheme(stage,core,choose,assets = [],player = {}) {
   }
 }
 
-export function confirmSlotDelete(row,slot,player,refresh) {
+export function confirmSlotDelete(row,slot,player,afterDelete) {
   const doc = row.ownerDocument
   const words = labels[doc.getElementById('settings-lang')?.value?.split('-')[0]] ?? labels.en
   const identity = JSON.stringify(slot)
@@ -374,9 +375,8 @@ export function confirmSlotDelete(row,slot,player,refresh) {
   cancel.onclick = () => panel.remove()
   confirm.onclick = () => {
     if (!panel.isConnected) return
-    const current = player.listSlots().find(item => item.slot === slot.slot)
-    if (current && JSON.stringify(current) === identity) player.deleteSlot(slot.slot)
-    refresh()
+    const current = player.listSlots({includeDamaged:true}).find(item => item.slot === slot.slot)
+    afterDelete(Boolean(current && JSON.stringify(current) === identity && player.deleteSlot(slot.slot, slot)))
   }
   panel.append(confirm,cancel)
   row.append(panel)

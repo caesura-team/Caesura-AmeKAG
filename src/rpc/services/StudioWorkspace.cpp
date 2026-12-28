@@ -1,4 +1,5 @@
 #include "StudioWorkspace.h"
+#include "McpServer.h"
 
 #include "../RpcServer.h"
 #include "archive/api/ICryptoEngine.h"
@@ -8,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
+#include <thread>
 #include <cstddef>
 #include <cstdio>
 #include <cstdint>
@@ -29,6 +32,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/file.h>
 #if defined(__linux__)
 #include <sys/syscall.h>
 #endif
@@ -81,7 +85,7 @@ std::string asciiLower(std::string_view text) {
 
 bool isDocument(const fs::path& path) {
     const auto extension = asciiLower(utf8(path.extension()));
-    return extension == ".ks" || extension == ".lua";
+    return extension == ".ksn" || extension == ".ks" || extension == ".lua";
 }
 
 bool isTransactionComponent(std::string_view component) {
@@ -235,6 +239,10 @@ FileKey fileKey(NativeHandle handle, bool singleLink = false) {
     throw Failure("ASSET_CHANGED", "The selected or existing asset changed. Review the conflict again.");
 }
 
+std::string keyText(FileKey key) {
+    return std::to_string(key.device) + ":" + std::to_string(key.object);
+}
+
 // Pin the workspace root and each directory used in a write. Windows handles
 // deny rename/delete while held. POSIX opens every child relative to a parent
 // descriptor and publishes with renameat on the pinned directory.
@@ -351,6 +359,20 @@ public:
 #else
         return Handle(::openat(descriptor(), leaf.c_str(),
                                O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600));
+#endif
+    }
+
+    // Keep the final document revision check and rename in a single critical
+    // section across Studio and MCP processes, without leaving lock files.
+    Handle saveMutex() const {
+#if defined(_WIN32)
+        const auto key = identity();
+        const std::wstring name = L"Local\\CaesuraStudioSave-" + std::to_wstring(key.device) +
+                                  L"-" + std::to_wstring(key.object);
+        const auto handle = CreateMutexW(nullptr, FALSE, name.c_str());
+        return Handle(handle ? handle : InvalidHandle);
+#else
+        return Handle(::openat(descriptor(), ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
 #endif
     }
 
@@ -590,6 +612,37 @@ private:
     std::vector<Handle> m_handles;
 };
 
+class SaveGuard {
+public:
+    explicit SaveGuard(const Directory& root) : m_lock(root.saveMutex()) {
+        if (m_lock) {
+#if defined(_WIN32)
+            const auto status = WaitForSingleObject(m_lock.get(), 5000);
+            if (status == WAIT_OBJECT_0 || status == WAIT_ABANDONED) return;
+#else
+            using namespace std::chrono_literals;
+            const auto deadline = std::chrono::steady_clock::now() + 5s;
+            do {
+                if (::flock(m_lock.get(), LOCK_EX | LOCK_NB) == 0) return;
+                if (errno != EWOULDBLOCK && errno != EINTR) break;
+                std::this_thread::sleep_for(10ms);
+            } while (std::chrono::steady_clock::now() < deadline);
+#endif
+        }
+        throw Failure("WRITE_FAILED", "The project is busy or does not support safe concurrent saves.");
+    }
+
+    ~SaveGuard() {
+#if defined(_WIN32)
+        ReleaseMutex(m_lock.get());
+#endif
+        // Closing the independent POSIX file description releases flock.
+    }
+
+private:
+    Handle m_lock;
+};
+
 struct FileInfo {
     std::uintmax_t size = 0;
     unsigned permissions = 0;
@@ -807,11 +860,12 @@ bool isUtf8(const std::string& text) {
 }
 
 void collectDocuments(const Directory& folder, const fs::path& relative, std::size_t depth,
-                      std::vector<std::string>& names, std::size_t& inventoryBytes) {
+                      std::vector<std::string>& names, std::size_t& inventoryBytes, bool visibleOnly = false) {
     constexpr std::size_t maxInventoryBytes = 2 * 1024 * 1024;
     folder.forEachChild([&](const fs::path& leaf, bool directory) {
         const auto name = utf8(leaf);
-        if (!isPortableComponent(name) || !isUtf8(name) || name == ".git" || name == "node_modules") {
+        if (!isPortableComponent(name) || !isUtf8(name) || name == ".git" || name == "node_modules" ||
+            (visibleOnly && name.starts_with("."))) {
             return;
         }
         if (directory) {
@@ -820,7 +874,7 @@ void collectDocuments(const Directory& folder, const fs::path& relative, std::si
             }
             try {
                 collectDocuments(Directory(folder, leaf), relative / leaf, depth + 1,
-                                 names, inventoryBytes);
+                                 names, inventoryBytes, visibleOnly);
             } catch (const Failure& error) {
                 // A linked, removed or inaccessible subdirectory can never
                 // contribute documents to this snapshot of the project tree.
@@ -853,10 +907,12 @@ std::string chooseWorkspaceEntry(const std::vector<std::string>& documents,
         }
         return *explicitEntry;
     }
+    if (hasDocument("story.Ksn")) return "story.Ksn";
     if (hasDocument("story.ks")) return "story.ks";
     std::string entry;
     for (const auto& path : documents) {
-        if (!asciiLower(path).ends_with(".ks")) continue;
+        const auto lower = asciiLower(path);
+        if (!lower.ends_with(".ksn") && !lower.ends_with(".ks")) continue;
         if (entry.empty() || std::count(path.begin(), path.end(), '/') <
                              std::count(entry.begin(), entry.end(), '/')) {
             entry = path;
@@ -949,17 +1005,17 @@ bool isUnavailablePath(const Failure& error) {
 }
 
 void collectAssets(const Directory& folder, const fs::path& relative, std::string_view kind,
-                   std::size_t depth, std::vector<Asset>& assets, std::size_t& inventoryBytes) {
+                   std::size_t depth, std::vector<Asset>& assets, std::size_t& inventoryBytes, bool visibleOnly) {
     folder.forEachChild([&](const fs::path& leaf, bool directory) {
         auto name = utf8(leaf);
-        if (!isPortableComponent(name) || !isUtf8(name)) return;
+        if (!isPortableComponent(name) || !isUtf8(name) || (visibleOnly && name.starts_with("."))) return;
         const auto localPath = relative / leaf;
         if (directory) {
             if (depth + 2 >= MaxWorkspaceDepth) {
                 throw Failure("TOO_LARGE", "The asset folder structure is too deeply nested.");
             }
             try {
-                collectAssets(Directory(folder, leaf), localPath, kind, depth + 1, assets, inventoryBytes);
+                collectAssets(Directory(folder, leaf), localPath, kind, depth + 1, assets, inventoryBytes, visibleOnly);
             } catch (const Failure& error) {
                 if (!isUnavailablePath(error)) throw;
             }
@@ -992,10 +1048,48 @@ std::size_t rangeArgument(const Json& params, const char* key, std::size_t limit
     return static_cast<std::size_t>(value);
 }
 
+struct Manifest {
+    std::string name;
+    std::optional<std::string> entry;
+    bool present = false;
+    std::string version;
+};
+
+Manifest readManifest(const Directory& folder, const fs::path& root, bool singleLink = false) {
+    Manifest result;
+    result.name = utf8(root.filename());
+    if (result.name.empty()) result.name = utf8(root);
+    try {
+        auto handle = folder.openFile("caesura.project.json");
+        if (singleLink) fileKey(handle.get(), true);
+        const auto manifest = Json::parse(readFile(handle).text, nullptr, false);
+        if (!manifest.is_object()) {
+            throw Failure("INVALID_MANIFEST", "caesura.project.json must contain a JSON object.");
+        }
+        result.present = true;
+        if (manifest.contains("version") && manifest["version"].is_string()) {
+            const auto& version = manifest["version"].get_ref<const std::string&>();
+            if (version.size() <= 128) result.version = version;
+        }
+        if (manifest.contains("name") && manifest["name"].is_string()) {
+            result.name = manifest["name"].get<std::string>();
+        }
+        if (manifest.contains("entry")) {
+            if (!manifest["entry"].is_string()) {
+                throw Failure("INVALID_ENTRY", "caesura.project.json entry must be a script path string.");
+            }
+            result.entry = manifest["entry"].get<std::string>();
+        }
+    } catch (const Failure& error) {
+        if (std::string_view(error.code) != "NOT_FOUND") throw;
+    }
+    return result;
+}
+
 class Workspace {
 public:
-    Workspace(fs::path root, carc::ICryptoEngine& crypto)
-        : m_root(std::move(root)), m_directory(m_root), m_crypto(crypto) {}
+    Workspace(fs::path root, carc::ICryptoEngine& crypto, bool agent = false)
+        : m_root(std::move(root)), m_directory(m_root), m_crypto(crypto), m_agent(agent) {}
 
     std::string request(std::string_view line) {
         Json id;
@@ -1045,10 +1139,19 @@ private:
     }
 
     Json dispatch(std::string_view method, const Json& params) {
+        if (m_agent && Directory(m_root).identity() != m_directory.identity()) {
+            throw Failure("PROJECT_CHANGED", "The selected project directory changed. Reopen the project.");
+        }
         if (method == "document.save" || method == "document.create" || method == "assets.import") {
             requireWritable();
         }
-        if (method == "workspace.info") return info();
+        if (method == "workspace.info") {
+            auto result = info();
+            if (m_agent) {
+                result["folderId"] = revision(m_crypto, keyText(m_directory.identity()));
+            }
+            return result;
+        }
         if (method == "assets.list") return assets();
         if (method == "assets.inspectImport" || method == "assets.inspectSource" || method == "assets.import") {
             return importAsset(params, method);
@@ -1062,56 +1165,21 @@ private:
             if (method == "document.save") return save(params, relative, path);
 
             const Directory folder(m_directory, relative.parent_path());
-            auto document = readFile(folder, relative.filename());
+            auto handle = folder.openFile(relative.filename());
+            if (m_agent) fileKey(handle.get(), true);
+            auto document = readFile(handle);
             auto digest = revision(m_crypto, document.text);
             return {{"path", path}, {"text", std::move(document.text)}, {"revision", std::move(digest)}};
         }
         throw Failure("UNKNOWN_METHOD", "This workspace operation is unavailable.");
     }
 
-    struct Manifest {
-        std::string name;
-        std::optional<std::string> entry;
-        bool present = false;
-        std::string version;
-    };
-
-    Manifest readManifest() const {
-        Manifest result;
-        result.name = utf8(m_root.filename());
-        if (result.name.empty()) result.name = utf8(m_root);
-        try {
-            const auto manifest = Json::parse(readFile(m_directory, "caesura.project.json").text,
-                                              nullptr, false);
-            if (!manifest.is_object()) {
-                throw Failure("INVALID_MANIFEST", "caesura.project.json must contain a JSON object.");
-            }
-            result.present = true;
-            if (manifest.contains("version") && manifest["version"].is_string()) {
-                const auto& version = manifest["version"].get_ref<const std::string&>();
-                if (version.size() <= 128) result.version = version;
-            }
-            if (manifest.contains("name") && manifest["name"].is_string()) {
-                result.name = manifest["name"].get<std::string>();
-            }
-            if (manifest.contains("entry")) {
-                if (!manifest["entry"].is_string()) {
-                    throw Failure("INVALID_ENTRY", "caesura.project.json entry must be a script path string.");
-                }
-                result.entry = manifest["entry"].get<std::string>();
-            }
-        } catch (const Failure& error) {
-            if (std::string_view(error.code) != "NOT_FOUND") throw;
-        }
-        return result;
-    }
-
     Json info() {
         std::vector<std::string> documents;
         std::size_t inventoryBytes = 0;
-        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+        collectDocuments(m_directory, {}, 0, documents, inventoryBytes, m_agent);
         std::sort(documents.begin(), documents.end());
-        auto manifest = readManifest();
+        auto manifest = readManifest(m_directory, m_root, m_agent);
         auto entry = chooseWorkspaceEntry(documents, manifest.entry);
         const char* mode = !manifest.present ? "unmanaged" : manifest.entry ? "explicit" : "inferred";
         return {{"root", utf8(m_root)}, {"name", std::move(manifest.name)}, {"entry", std::move(entry)},
@@ -1125,7 +1193,7 @@ private:
         for (const std::string_view kind : AssetKinds) {
             const fs::path path = fs::path("assets") / std::string(kind);
             try {
-                collectAssets(Directory(m_directory, path), path, kind, 0, assets, inventoryBytes);
+                collectAssets(Directory(m_directory, path), path, kind, 0, assets, inventoryBytes, m_agent);
             } catch (const Failure& error) {
                 // Projects may omit a category. A linked category is never
                 // traversed, and an explicit import into it reports the error.
@@ -1344,7 +1412,7 @@ private:
         // Reserve space under the same inventory limit used by workspace.info.
         std::vector<std::string> documents;
         std::size_t inventoryBytes = path.size() + 3;
-        collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+        collectDocuments(m_directory, {}, 0, documents, inventoryBytes, m_agent);
 
         Json result = {{"path", path}, {"text", text}, {"revision", revision(m_crypto, text)}};
         const auto publish = [&](const Directory& folder) {
@@ -1362,10 +1430,10 @@ private:
                 if (asciiLower(path) == "entry.lua") {
                     throw Failure("ENTRY_WOULD_CHANGE", "A copy cannot install a game bootstrap script.");
                 }
-                const auto explicitEntry = readManifest().entry;
+                const auto explicitEntry = readManifest(m_directory, m_root, m_agent).entry;
                 documents.clear();
                 inventoryBytes = path.size() + 3;
-                collectDocuments(m_directory, {}, 0, documents, inventoryBytes);
+                collectDocuments(m_directory, {}, 0, documents, inventoryBytes, m_agent);
                 std::sort(documents.begin(), documents.end());
                 if (chooseWorkspaceEntry(documents, explicitEntry) != expected) {
                     throw Failure("PROJECT_CHANGED", "The project entry changed before creating the copy.");
@@ -1400,12 +1468,16 @@ private:
         if (text.size() > MaxDocumentBytes) {
             throw Failure("TOO_LARGE", "Studio documents are limited to 2 MiB.");
         }
+        if (text.find('\0') != std::string::npos) {
+            throw Failure("INVALID_REQUEST", "Studio scripts cannot contain a NUL byte.");
+        }
         if (expected.size() != 64 ||
             expected.find_first_not_of("0123456789abcdef") != std::string::npos) {
             throw Failure("INVALID_REQUEST", "The document revision must be a SHA-256 digest.");
         }
         const Directory folder(m_directory, relative.parent_path());
         const auto leaf = relative.filename();
+        const SaveGuard guard(m_directory);
         const auto current = readFile(folder, leaf);
         const auto targetRevision = revision(m_crypto, text);
         Json result = {{"path", path}, {"text", text}, {"revision", targetRevision}};
@@ -1430,6 +1502,7 @@ private:
             }
             auto target = folder.openForReplace(leaf);
             if (!target) return ReplaceResult::Busy;
+            if (m_agent) fileKey(target.get(), true);
             checkRevision(readFile(target));
             requireWritable(&folder, relative.parent_path());
             return staged.publish(leaf, target);
@@ -1452,9 +1525,61 @@ private:
     fs::path m_root;
     Directory m_directory;
     carc::ICryptoEngine& m_crypto;
+    const bool m_agent;
 };
 
 } // namespace
+
+std::string studioFolderKey(const fs::path& root) {
+    try {
+        return keyText(Directory(root).identity());
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+std::optional<StudioProjectInfo> inspectStudioProject(const fs::path& root, bool readEntry) {
+    try {
+        Directory folder(root);
+        std::vector<std::string> documents;
+        std::size_t bytes = 0;
+        collectDocuments(folder, {}, 0, documents, bytes);
+        std::sort(documents.begin(), documents.end());
+        StudioProjectInfo info;
+        info.folderKey = keyText(folder.identity());
+        info.entry = chooseWorkspaceEntry(documents, readManifest(folder, root).entry);
+        info.legacyKs = std::any_of(documents.begin(), documents.end(), [](const auto& path) {
+            const auto lower = asciiLower(path);
+            return lower.ends_with(".ks") || (lower.ends_with(".ksn") && !path.ends_with(".Ksn"));
+        });
+        if (readEntry && !info.entry.empty()) {
+            const auto relative = relativePath(info.entry);
+            const Directory parent(folder, relative.parent_path());
+            info.text = readFile(parent, relative.filename()).text;
+            if (!isUtf8(info.text)) return std::nullopt;
+        }
+        return info;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+int runMcpWorkspace(const fs::path& root, const fs::path& tools,
+                    carc::ICryptoEngine& crypto, std::string_view version, bool writable) {
+    try {
+        if (!root.is_absolute() || !fs::is_directory(root)) {
+            fprintf(stderr, "[MCP] Select an existing absolute project directory.\n");
+            return 1;
+        }
+        Workspace workspace(fs::canonical(root), crypto, true);
+        return serveMcp(tools, version, writable, [&workspace](std::string_view line) {
+            return workspace.request(line);
+        });
+    } catch (const std::exception&) {
+        fprintf(stderr, "[MCP] The selected workspace could not be opened.\n");
+        return 1;
+    }
+}
 
 int runStudioWorkspace(const fs::path& root, carc::ICryptoEngine& crypto) {
     try {

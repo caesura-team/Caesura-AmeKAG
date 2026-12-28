@@ -212,6 +212,21 @@ function i18n.line_key(scene, text)
     return tostring(scene or "") .. ":" .. i18n.fnv1a(text)
 end
 
+-- Converted chapters can still carry a translator's original, content-
+-- addressed keys. Only a missing new key may inherit the same path and hash.
+function i18n.translated_line(lines, key, portable)
+    if lines[key] ~= nil and (not portable or portable[key] == 1) then return lines[key], key end
+    local legacy, changed = key:gsub("%.Ksn:(%x+)$", ".ks:%1")
+    if changed == 1 then
+        if lines[legacy] ~= nil and (not portable or portable[legacy] == 1) then return lines[legacy], legacy end
+        if not portable then
+            local original, renamed = legacy:gsub("^(projects/[^/]+)%-Ksn/", "%1/")
+            if renamed == 1 and lines[original] ~= nil then return lines[original], original end
+        end
+    end
+    return nil, key
+end
+
 function i18n.placeholder_keys(text)
     local keys = {}
     for name in text:gmatch(PLACEHOLDER_PATTERN) do
@@ -242,15 +257,17 @@ function i18n.localize(text, scene, id)
             return value
         end
     end
-    local lineKey = i18n.line_key(scene, text)
-    local line = i18n.lines[lineKey]
-    if line == nil or line == "" then
+    local current = i18n.line_key(scene, text)
+    local line, lineKey = i18n.translated_line(i18n.lines, current)
+    if line == nil or line == "" or lineKey ~= current then
         local studioKeys = i18n.strings.__studio_portable_lines
         local relative = type(scene) == "string" and scene:match("^projects/[^/]+/(.+)$")
         if type(studioKeys) == "table" and relative then
             local portable = i18n.line_key(relative, text)
-            if studioKeys[portable] == 1 then
+            if studioKeys[portable] == 1 and i18n.lines[portable] ~= nil then
                 lineKey, line = portable, i18n.lines[portable]
+            elseif line == nil then
+                line, lineKey = i18n.translated_line(i18n.lines, portable, studioKeys)
             end
         end
     end

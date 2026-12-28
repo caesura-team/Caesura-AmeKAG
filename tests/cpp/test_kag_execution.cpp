@@ -840,7 +840,7 @@ TEST_CASE("KAG: saveplace and loadplace roundtrip") {
     REQUIRE(requireModule(L, "system"));
     // Audit fix (ab85be20): saveplace captures scene+token_index (ctx.pc
     // was a dead field) and loadplace routes through _pendingJump.
-    const char* code = "local System = require('system'); local ctx = { current_label = 'start', current_scene = 'scripts/demo_story.ks', token_index = 5, tf = { flag = true }, dialog_index = 3 }; System.saveplace(ctx); ctx.current_label = nil; ctx.current_scene = nil; ctx.token_index = nil; ctx.tf = nil; local ok = System.loadplace(ctx); assert(ok ~= false); assert(ctx.current_label == 'start'); assert(ctx._pendingJump ~= nil and ctx._pendingJump.scene == 'scripts/demo_story.ks' and ctx._pendingJump.index == 5); assert(ctx.stop_flag == true); assert(ctx.tf.flag == true); assert(ctx.dialog_index == 3);";
+    const char* code = "local System = require('system'); local ctx = { current_label = 'start', current_scene = 'scripts/demo_story.Ksn', token_index = 5, tf = { flag = true }, dialog_index = 3 }; System.saveplace(ctx); ctx.current_label = nil; ctx.current_scene = nil; ctx.token_index = nil; ctx.tf = nil; local ok = System.loadplace(ctx); assert(ok ~= false); assert(ctx.current_label == 'start'); assert(ctx._pendingJump ~= nil and ctx._pendingJump.scene == 'scripts/demo_story.Ksn' and ctx._pendingJump.index == 5); assert(ctx.stop_flag == true); assert(ctx.tf.flag == true); assert(ctx.dialog_index == 3);";
     CHECK(doString(L, code));
     delete lm;
 }

@@ -153,7 +153,7 @@ describe('DebugView (component)', () => {
   it('sets a breakpoint from the scene/line inputs and lists it', async () => {
     const client = makeClient()
     await renderConnected(client)
-    fireEvent.change(screen.getByPlaceholderText('assets/script/main.ks'), {
+    fireEvent.change(screen.getByPlaceholderText('assets/script/main.Ksn'), {
       target: { value: 'assets/script/ch2.ks' },
     })
     fireEvent.change(screen.getByPlaceholderText('line'), {
@@ -174,8 +174,8 @@ describe('DebugView (component)', () => {
       target: { value: 'abc' },
     })
     fireEvent.click(screen.getByText('Set Breakpoint'))
-    await screen.findByText('Breakpoint: assets/script/main.ks:1')
-    expect(client.setBreakpoint).toHaveBeenCalledWith('assets/script/main.ks', 1)
+    await screen.findByText('Breakpoint: assets/script/main.Ksn:1')
+    expect(client.setBreakpoint).toHaveBeenCalledWith('assets/script/main.Ksn', 1)
   })
 
   it('dedupes and line-sorts breakpoints in the list', async () => {
@@ -183,12 +183,12 @@ describe('DebugView (component)', () => {
     await renderConnected(client)
     fireEvent.change(screen.getByPlaceholderText('line'), { target: { value: '30' } })
     fireEvent.click(screen.getByText('Set Breakpoint'))
-    await screen.findByText('Breakpoint: assets/script/main.ks:30')
+    await screen.findByText('Breakpoint: assets/script/main.Ksn:30')
     fireEvent.change(screen.getByPlaceholderText('line'), { target: { value: '5' } })
     fireEvent.click(screen.getByText('Set Breakpoint'))
-    await screen.findByText('Breakpoint: assets/script/main.ks:5')
+    await screen.findByText('Breakpoint: assets/script/main.Ksn:5')
     fireEvent.click(screen.getByText('Set Breakpoint')) // re-set 5 -> dedupe
-    await screen.findByText('Breakpoint: assets/script/main.ks:5')
+    await screen.findByText('Breakpoint: assets/script/main.Ksn:5')
     const itemRows = document.querySelectorAll('.bp-item')
     expect(itemRows.length).toBe(2)
     expect(client.setBreakpoint).toHaveBeenCalledTimes(3)
@@ -199,11 +199,11 @@ describe('DebugView (component)', () => {
     await renderConnected(client)
     fireEvent.change(screen.getByPlaceholderText('line'), { target: { value: '17' } })
     fireEvent.click(screen.getByText('Set Breakpoint'))
-    await screen.findByText('Breakpoint: assets/script/main.ks:17')
-    const rmBtn = screen.getByLabelText('Remove assets/script/main.ks:17')
+    await screen.findByText('Breakpoint: assets/script/main.Ksn:17')
+    const rmBtn = screen.getByLabelText('Remove assets/script/main.Ksn:17')
     fireEvent.click(rmBtn)
     await waitFor(() => {
-      expect(client.removeBreakpoint).toHaveBeenCalledWith('assets/script/main.ks', 17)
+      expect(client.removeBreakpoint).toHaveBeenCalledWith('assets/script/main.Ksn', 17)
     })
     await waitFor(() => {
       expect(document.querySelectorAll('.bp-item').length).toBe(0)
@@ -215,7 +215,7 @@ describe('DebugView (component)', () => {
     await renderConnected(client)
     fireEvent.change(screen.getByPlaceholderText('line'), { target: { value: '17' } })
     fireEvent.click(screen.getByText('Set Breakpoint'))
-    await screen.findByText('Breakpoint: assets/script/main.ks:17')
+    await screen.findByText('Breakpoint: assets/script/main.Ksn:17')
     fireEvent.click(screen.getByText('Clear All'))
     await screen.findByText('Breakpoints cleared')
     expect(client.clearBreakpoints).toHaveBeenCalled()
@@ -235,7 +235,7 @@ describe('DebugView (component)', () => {
     expect(screen.getByText('Run Raw').closest('button')?.disabled).toBe(true)
     expect(screen.getByText('Stop').closest('button')?.disabled).toBe(true)
     expect(screen.getByText('Continue').closest('button')?.disabled).toBe(true)
-    expect((screen.getByPlaceholderText('assets/script/main.ks') as HTMLInputElement).disabled).toBe(true)
+    expect((screen.getByPlaceholderText('assets/script/main.Ksn') as HTMLInputElement).disabled).toBe(true)
     expect((screen.getByPlaceholderText('line') as HTMLInputElement).disabled).toBe(true)
     expect(screen.getByText('Set Breakpoint').closest('button')?.disabled).toBe(true)
     expect((screen.getByPlaceholderText('variable name') as HTMLInputElement).disabled).toBe(true)

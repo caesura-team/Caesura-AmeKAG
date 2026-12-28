@@ -13,7 +13,7 @@ local safe_replay_scene = flow.is_restore_scene or saves._safeScenePath
 local okToast, toast = pcall(require, "toast")
 if not okToast then toast = nil end
 local quit = type(DevCore) == "table" and DevCore.quit
-local story = type(config) == "table" and config.title_story or "demo/galgame_demo.ks"
+local story = type(config) == "table" and config.title_story or "demo/galgame_demo.Ksn"
 local menu = { input_focus = "kag", continue_slot = autosaveSlot, seen_endings = {} }
 -- Prepare only. Starting the story here would execute the author's first
 -- instruction before the player has chosen New/Continue.

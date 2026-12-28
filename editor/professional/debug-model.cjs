@@ -21,7 +21,7 @@ function sourceFiles(root, info) {
   const invalid = part => !part || part === '.' || part === '..' || /[\\/:\x00-\x1f]/.test(part)
   if (invalid(info.game)) throw new Error('Invalid KAG game directory.')
   for (const scene of info.scenes) {
-    if (!/\.ks$/i.test(scene) || scene.split('/').some(invalid)) throw new Error('Invalid KAG scene path.')
+    if (!/\.ksn?$/i.test(scene) || scene.split('/').some(invalid)) throw new Error('Invalid KAG scene path.')
     const name = 'projects/' + info.game + '/' + scene
     const file = { path: path.join(root, scene), name }
     files.set(name, file)

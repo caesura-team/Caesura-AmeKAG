@@ -1,7 +1,7 @@
 -- =============================================================================
 --  demo/sma_entry.lua — SMA showcase entry point (round 19).
 --  Independent from the main galgame demo: spawns the hero actor with a
---  runtime-injected solid texture, then plays demo/sma_demo.ks which
+--  runtime-injected solid texture, then plays demo/sma_demo.Ksn which
 --  drives animation switching, part variants and IK via KAG commands.
 --  Usage: point the engine at this file (demo mode) and run.
 -- =============================================================================
@@ -28,9 +28,9 @@ if not started then return end
 -- Start the KAG script; the actor is spawned lazily by the driver the
 -- first time the script references it via [sma_anim] (commands are inert
 -- without an actor, so spawn explicitly right after start).
-local ok_start = kag_runner.start("demo/sma_demo.ks")
+local ok_start = kag_runner.start("demo/sma_demo.Ksn")
 if not ok_start then
-    print("[SMA Entry] FATAL: failed to start demo/sma_demo.ks")
+    print("[SMA Entry] FATAL: failed to start demo/sma_demo.Ksn")
     return
 end
 
@@ -72,4 +72,4 @@ function _KAG_onClick()
     kag_runner.on_click()
 end
 
-print("[SMA Entry] loaded — demo/sma_demo.ks")
+print("[SMA Entry] loaded — demo/sma_demo.Ksn")

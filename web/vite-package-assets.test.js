@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { copyDirectorySync } from '../scripts/copy_tree.mjs'
+import { collectWebSourceFiles, createWebCapabilityProfile, verifyWebCapabilityProfile,
+  playerRuntimeScripts } from '../scripts/web_capability_profile.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const temporary = []
@@ -61,6 +64,25 @@ afterEach(() => {
 })
 
 describe('Vite package asset paths', () => {
+  it('rejects a stale project license even when the prebuilt player inventory matches its own bytes', () => {
+    const { web } = fixture()
+    const write = (file, data) => {
+      const target = join(web, file)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, data)
+    }
+    for (const file of [...playerRuntimeScripts, 'scripts/index.json', 'web-assets/glue.wasm',
+      'web-assets/player.js', 'index.html']) write(file, 'fixture')
+    const name = 'web-assets/licenses/Caesura.txt'
+    write(name, readFileSync(resolve(here, '..', 'LICENSE')))
+    const profile = createWebCapabilityProfile(web, { sourceFiles: collectWebSourceFiles() })
+    expect(verifyWebCapabilityProfile(web, profile).scope).toBe('build')
+    const stale = 'Previous license\n'
+    write(name, stale)
+    profile.bundle_files[name] = createHash('sha256').update(stale).digest('hex')
+    expect(() => verifyWebCapabilityProfile(web, profile)).toThrow(/license/i)
+  })
+
   it('emits resolvable Wasmoon WASM references with ordinary in-checkout dependencies', async () => {
     const { root, web } = fixture()
     // A physical copy models npm ci. A worktree's node_modules junction can

@@ -194,6 +194,76 @@ result({loaded=runner.get_ctx().tf.load_slot})
             other='*target\n[save slot=4]\n[ch text="From the other chapter"]\n[p]\n[end]\n')
         self.assertEqual(reply, {"loaded":4})
 
+    def test_title_readiness_requires_a_successful_first_menu_frame(self):
+        for mode in ("title", "queue-failure", "render-failure", "rejected", "empty", "cancelled"):
+            with self.subTest(mode=mode):
+                reply = self.run_lua(r"""
+local runner=require("kag_runner")
+local layers=require("layers")
+CAESURA_STORY_PATH="assets/script/main.ks"
+local ready, started, draws=0,0,0
+local original=print
+print=function(message,...)
+    if message=="[Player menu] Title ready: "..CAESURA_STORY_PATH then
+        assert(draws>0 and runner.get_ctx().input_focus=="title")
+        ready=ready+1
+    end
+    if tostring(message):find("[KAG Runner] Started:",1,true) then started=started+1 end
+    original(message,...)
+end
+backend.get_input_focus=function() return "KAG" end
+backend.set_input_focus=function() end
+backend.create_solid_texture=function() return 7 end
+backend.destroy_texture=function() end
+KAG.list_saves=function() return {} end
+local queue=layers.queue_overlay_text
+layers.queue_overlay_text=function(...)
+    if arg[4]=="queue-failure" then error("injected queue failure") end
+    queue(...)
+end
+backend.render_text=function()
+    draws=draws+1
+    if arg[4]=="render-failure" then error("injected render failure") end
+    return arg[4]~="rejected" or draws~=2
+end
+local ok,reason=runner.start(CAESURA_STORY_PATH)
+assert(ok and reason=="title" and ready==0 and started==0)
+local active,state=runner.update(0.016)
+assert(ready==0 and started==0 and draws==0, "queueing text is not a rendered title")
+if arg[4]=="queue-failure" then
+    assert(not active and state=="menu-error")
+elseif arg[4]=="cancelled" then
+    assert(runner.stop())
+    runner.render()
+    assert(draws==0)
+elseif arg[4]=="render-failure" then
+    assert(not pcall(runner.render) and draws>0)
+elseif arg[4]=="rejected" then
+    runner.render()
+    assert(draws>=2)
+elseif arg[4]=="empty" then
+    layers.clear_overlay_text()
+    runner.render()
+    assert(draws==0)
+else
+    assert(active and state=="menu")
+    runner.render()
+    assert(ready==1)
+    for _=1,60 do runner.update(0.016);runner.render() end
+    assert(started==0 and not runner.get_ctx().f.entered)
+    _GAME_KEY_ENTER=true
+    for _=1,8 do runner.update(0.016) end
+    assert(runner.get_ctx().f.entered)
+    _GAME_KEY_ESC=true
+    for _=1,4 do runner.update(0.016);runner.render() end
+    assert(runner.get_ctx().input_focus=="title")
+end
+result({ready=ready,started=started})
+""", '*start\n[set var=f.entered value=1]\n[ch text="Hello"]\n[p]\n[end]\n',
+                    {"schema": 1, "title": "Station", "systemMenu": True}, how=mode)
+                expected = int(mode == "title")
+                self.assertEqual(reply, {"ready": expected, "started": expected})
+
     def test_opt_in_player_start_defers_story_but_never_blocks_studio_sampling(self):
         story = '*start\n[set var=f.started value=1]\n[ch text="Welcome"]\n[p]\n[end]\n'
         for host in ("packaged","preview","debug"):

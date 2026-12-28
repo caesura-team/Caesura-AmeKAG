@@ -209,8 +209,15 @@ for _,row in ipairs(all) do
     else
         seen[key]=text
         local previous,conflict,shared
+        -- Prefer the entire current set of aliases over stale translations
+        -- left in an old dictionary. Only writes to new keys are proposed.
+        local inherited=true
+        for _,alias in ipairs(row.aliases) do
+            if dict.lines[alias]~=nil then inherited=false;break end
+        end
         for _,alias in ipairs(row.aliases) do
             local current=dict.lines[alias]
+            if inherited then current=i18n.translated_line(dict.lines,alias) end
             if current and current~="" then
                 if previous and previous~=current then conflict=true end
                 if counts[alias]>1 then shared=true end

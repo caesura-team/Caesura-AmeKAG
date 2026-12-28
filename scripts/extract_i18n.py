@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Caesura (AmeKAG) — Automated i18n Extraction Tool (Unified Semantic Layer)
-Extracts translatable text from KAG .ks scripts via kag_semantic.lua.
+Extracts translatable text from KAG .Ksn scripts via kag_semantic.lua.
 """
 
 import sys, os, subprocess, argparse
@@ -44,7 +44,7 @@ def extract_i18n(input_path, out_path, fmt='csv', lang='zh'):
 
 def main():
     parser = argparse.ArgumentParser(description='Caesura i18n Extraction Tool (Semantic Layer)')
-    parser.add_argument('input', help='Path to .ks file or project directory')
+    parser.add_argument('input', help='Path to .Ksn file or project directory')
     parser.add_argument('--out', '-o', required=True, help='Output CSV or PO file path')
     parser.add_argument('--format', choices=['csv', 'po'], default='csv')
     parser.add_argument('--lang', default='zh', help='Target language for PO template')

@@ -71,6 +71,7 @@ class PackageGameCliTest(unittest.TestCase):
         # The Lua index is the browser's runtime contract. The host's
         # development utilities and local caches must not be shipped.
         for base in (ROOT / "web/dist", self.out_path):
+            self.assertEqual((base / "web-assets/licenses/Caesura.txt").read_bytes(), (ROOT / "LICENSE").read_bytes())
             scripts = base / "scripts"
             modules = json.loads((scripts / "index.json").read_text(encoding="utf-8"))
             expected = {"index.json"} | {key.replace(".", "/") + ".lua" for key in modules}
@@ -200,10 +201,10 @@ syncBuiltinESMExports();
                     self.assertFalse((self.out_path / 'MANIFEST.txt').exists())
 
     def test_06_colliding_basename_scenes_survive_the_final_package(self):
-        """The real demo inputs contain two independent story.ks scenes."""
+        """The real demo inputs contain two independent story.Ksn scenes."""
         if NODE is None:
             self.skipTest("node not found on PATH")
-        scenes = ['demo/example_game/story.ks', 'demo/template/story.ks']
+        scenes = ['demo/example_game/story.Ksn', 'demo/template/story.Ksn']
         rc, out, err = run_cli_full('--out', self.out_name, *scenes)
         self.assertEqual(rc, 0, out + err)
         self.assertIn('delivered bundle matches packaged runtime', out)
@@ -523,7 +524,7 @@ class PackageWebCapabilitiesCliTest(unittest.TestCase):
             shutil.copytree(ROOT / directory, self.fixture / directory,
                             ignore=shutil.ignore_patterns("node_modules", "__pycache__", "dist"))
         shutil.copytree(ROOT / "web/dist", self.fixture / "web/dist")
-        for name in ("package.json", "package-lock.json", "npm-shrinkwrap.json"):
+        for name in ("package.json", "package-lock.json", "npm-shrinkwrap.json", "LICENSE"):
             if (ROOT / name).is_file():
                 shutil.copy2(ROOT / name, self.fixture / name)
         (self.fixture / "assets").mkdir()
@@ -583,8 +584,16 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
     def test_nested_scene_is_checked(self):
         nested = self.project / "chapter"
         nested.mkdir()
-        (nested / "opening.ks").write_text('[video file="opening.mpg"]\n[end]\n', encoding="utf-8")
-        self.unchanged(self.cli("--skip-check", self.project), "video.play")
+        for name in ("opening.ks", "opening.Ksn", "opening.KSN"):
+            with self.subTest(name=name):
+                scene = nested / name
+                scene.write_text('[video file="opening.mpg"]\n[end]\n', encoding="utf-8")
+                self.unchanged(self.cli("--skip-check", self.project), "video.play")
+                scene.unlink()
+
+    def test_stale_project_license_cannot_reach_the_existing_package(self):
+        (self.fixture / "LICENSE").write_text("Updated notice\n", encoding="utf-8")
+        self.unchanged(self.cli(self.project), "license differs")
 
     def test_invalid_game_identity_fails_closed_before_replacing_previous_output(self):
         identity = {"name": "雪夜", "gameId": "9e82fab3-f8e8-4cce-8ac7-74272f52290a", "version": "1.0"}
@@ -653,6 +662,7 @@ fs.writeFileSync(process.argv[2]+'/capabilities-build.json',JSON.stringify(creat
         result = self.cli("--offline", "--zip", archive, "--python", sys.executable, self.project)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         with zipfile.ZipFile(archive) as package:
+            self.assertEqual(package.read("web-assets/licenses/Caesura.txt"), (ROOT / "LICENSE").read_bytes())
             files = {name[8:] for name in package.namelist() if name.startswith("scripts/")}
             for name in ("ks_bake.lua", "ks_check.lua", "kag3_import.lua", "studio_semantics.lua",
                          "studio_route_trace.lua", "demo/main.lua", "dev/hotreload.lua",
@@ -947,6 +957,36 @@ io.write('U21-ENTRY:',bundle.entry,'\\nU21-TEXT:',text)
         result = self.cli("--entry", "selected.ks", self.project)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.packaged_entry(), "U21-ENTRY:selected.ks\nU21-TEXT:SELECTED_ENTRY")
+
+    def test_ksn_default_keeps_the_nested_chapter_path_and_the_legacy_source(self):
+        # The fixture already contains a legacy story.ks. A sorted listing
+        # would choose AAA.Ksn before either story.
+        (self.project / "AAA.Ksn").write_text("[end]\n", encoding="utf-8")
+        (self.project / "story.Ksn").write_text(
+            '[ch text="NEO"]\n[call target="支线/夏天.Ksn::*start"]\n[end]\n', encoding="utf-8")
+        chapter = self.project / "assets/script/支线/夏天.Ksn"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_text('*start\n[ch text="夏天"]\n[return]\n', encoding="utf-8")
+        (self.project / "draft.Ksn.bak").write_text("[end]\n", encoding="utf-8")
+        result = self.cli(self.project)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.packaged_entry(), "U21-ENTRY:story.Ksn\nU21-TEXT:NEO")
+        bundle = (self.out / "cache/story/story.lua").read_text(encoding="utf-8")
+        self.assertIn('["scene_paths"]=', bundle)
+        self.assertIn('["assets/script/支线/夏天.Ksn"]="夏天.Ksn"', bundle)
+        self.assertNotIn(self.fixture.as_posix(), bundle)
+        data = json.loads((self.out / "CAPABILITIES.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(data["checked_inputs"]), {"AAA.Ksn", "story.Ksn", "story.ks", "夏天.Ksn"})
+        self.assertEqual(data["checked_inputs"]["夏天.Ksn"], hashlib.sha256(chapter.read_bytes()).hexdigest())
+
+    def test_explicit_ksn_file_preserves_the_filename_spelling_for_case_sensitive_hosts(self):
+        entry = self.project / "开场.Ksn"
+        entry.write_text('[ch text="OPEN"]\n[end]\n', encoding="utf-8")
+        lower = entry.with_suffix(".ksn")
+        result = self.cli(lower if lower.exists() else entry)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.packaged_entry(), "U21-ENTRY:开场.Ksn\nU21-TEXT:OPEN")
+        self.assertEqual([p.name for p in (self.out / "demo" / self.project.name).iterdir()], ["开场.Ksn"])
 
     def test_project_relative_entry_keeps_duplicate_basename_scene_keys_distinct(self):
         for chapter, marker in (("章节 一", "FIRST_ENTRY"), ("章节 二", "SECOND_ENTRY")):

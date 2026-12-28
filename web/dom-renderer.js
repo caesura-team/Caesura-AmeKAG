@@ -7,6 +7,20 @@
 // message/ui layers as overlay <div>.
 const IMAGE_LAYER_TAGS = new Set(['bg', 'fg', 'layer0', 'layer1', 'fore', '_char_', 'image'])
 
+// Transient displacements are applied before local rotation/scale. Message
+// text is already in stage coordinates, so only its vibration delta applies.
+function effectTranslation(node, message = false) {
+  if (!node) return ''
+  let x = message && Number.isFinite(node.base_x) ? node.x - node.base_x : 0
+  let y = message && Number.isFinite(node.base_y) ? node.y - node.base_y : 0
+  for (const effect of [node.quake, node.shake]) {
+    if (!effect?.active) continue
+    if (Number.isFinite(effect.offset_x)) x += effect.offset_x
+    if (Number.isFinite(effect.offset_y)) y += effect.offset_y
+  }
+  return x || y ? 'translate(' + x + 'px, ' + y + 'px)' : ''
+}
+
 // Web-side LUT color-grading: map the active palette (core.palette) to a
 // CSS filter on the render container. This is the DOM render path analog of
 // the desktop backend.set_palette binding (s_lutTex applied to future
@@ -90,7 +104,7 @@ export class DomRenderer {
       resolveTextureUrl:id=>this._resolveTextureUrl(id),
       renderer:this,
       capture:()=>this._captureScene(),
-      nextFrame:()=>this._nextSceneFrame(),
+      nextFrame:creditTiming=>this._nextSceneFrame(creditTiming),
       clearOverlay:()=>this._clearTransition(),
       get supportsSceneBlur() { return !this.renderer._destroyed && supportsSceneBlur(this.renderer.root) },
       get supportsLayerTransform() {
@@ -107,24 +121,52 @@ export class DomRenderer {
     this._subscribe()
   }
 
-  _nextSceneFrame() {
+  _nextSceneFrame(creditTiming = null) {
     if (this._destroyed) return Promise.reject(new Error('Scene renderer is closed'))
     if(typeof requestAnimationFrame!=='function') return Promise.reject(new Error('Animation frame presenter is unavailable'))
     return new Promise((resolve,reject)=>{
-      const wait={frame:null,timer:null,reject}
-      const finish=()=>{clearTimeout(wait.timer);this._frameWaits.delete(wait)}
-      wait.timer=setTimeout(()=>{
+      const doc=creditTiming && this.root.ownerDocument
+      const wait={frame:null,timer:null}
+      const cancel=()=>{
         if(wait.frame!==null) cancelAnimationFrame(wait.frame)
-        finish();reject(new Error('Transition presentation deadline exceeded'))
-      },2000)
-      wait.frame=requestAnimationFrame(()=>{
-        if(this._destroyed){finish();reject(new Error('Scene renderer is closed'));return}
+        clearTimeout(wait.timer)
+        wait.frame=wait.timer=null
+      }
+      const finish=()=>{
+        cancel()
+        doc?.removeEventListener('visibilitychange',schedule)
+        this._frameWaits.delete(wait)
+      }
+      wait.reject=error=>{finish();reject(error)}
+      const draw=()=>{
+        wait.frame=null
+        if(!this._frameWaits.has(wait)) return
+        if(this._destroyed){wait.reject(new Error('Scene renderer is closed'));return}
+        if(doc?.hidden){schedule();return}
+        // High refresh rates must not burn through the caller's finite
+        // scheduler budget. Accumulate real time before resuming the roll.
+        if(creditTiming && creditTiming.after!==null && performance.now()-creditTiming.after<16){
+          wait.frame=requestAnimationFrame(draw)
+          return
+        }
         // Canonical JS layer nodes already contain the Lua changes. Do not
         // reenter Wasmoon while it is suspended on this presentation promise.
         try {this._renderWithList(this.core.renderList());finish();resolve(this._sceneFrame)}
-        catch(error){finish();reject(error)}
-      })
+        catch(error){wait.reject(error)}
+      }
+      function schedule(){
+        if(doc?.hidden){
+          cancel()
+          creditTiming.after=null
+          return
+        }
+        if(wait.timer!==null) return
+        wait.timer=setTimeout(()=>wait.reject(new Error('Transition presentation deadline exceeded')),2000)
+        wait.frame=requestAnimationFrame(draw)
+      }
       this._frameWaits.add(wait)
+      doc?.addEventListener('visibilitychange',schedule)
+      schedule()
     })
   }
 
@@ -363,7 +405,7 @@ export class DomRenderer {
       // Rotation in CSS and the native batch is clockwise. Both clip in
       // local image pixels *before* applying the anchored scale/rotation.
       const sx = n.scale ?? n.scaleX ?? 1, sy = n.scale ?? n.scaleY ?? 1
-      const transform = [camera]
+      const transform = [camera, effectTranslation(n)]
       if (n.rotation) transform.push('rotate(' + n.rotation + 'deg)')
       if (sx !== 1 || sy !== 1) transform.push('scale(' + sx + ', ' + sy + ')')
       setStyle(el, 'transform', transform.filter(Boolean).join(' '))
@@ -437,7 +479,8 @@ export class DomRenderer {
       this.root.appendChild(this._textEl)
     }
     if (this._textEl) {
-      setStyle(this._textEl, 'transform', camera)
+      const motion = effectTranslation(this.core.getLayer?.('message'), true)
+      setStyle(this._textEl, 'transform', [camera, motion].filter(Boolean).join(' '))
       // Text is drawn after ordinary graphics, even when restoring a texture
       // replaces an existing IMG with a newly appended CANVAS. Equal highest
       // z plus last sibling also avoids overflowing the CSS integer limit.
@@ -458,7 +501,8 @@ export class DomRenderer {
           span.style.left = d.x + 'px'
           span.style.top = d.y + 'px'
           span.style.color = 'rgb(' + d.r + ',' + d.g + ',' + d.b + ')'
-          span.style.fontSize = Math.round((this.core.font?.size ?? 20) * (d.s || 1)) + 'px'
+          span.style.fontSize = Math.round(d.sizePx ?? ((this.core.font?.size ?? 20) * (d.s || 1))) + 'px'
+          if (d.sizePx) span.style.whiteSpace = 'pre'
           if (this.core.font?.family) span.style.fontFamily = this.core.font.family
           if (d.bd) span.style.fontWeight = '700'
           if (d.it) span.style.fontStyle = 'italic'
@@ -512,7 +556,7 @@ export class DomRenderer {
 
   destroy() {
     this._destroyed=true
-    for(const wait of this._frameWaits){clearTimeout(wait.timer);cancelAnimationFrame(wait.frame);wait.reject(new Error('Scene renderer closed'))}
+    for(const wait of this._frameWaits)wait.reject(new Error('Scene renderer closed'))
     this._frameWaits.clear()
     if(this.core._scenePresenter===this._presenter){
       this.core.sceneBlur=0

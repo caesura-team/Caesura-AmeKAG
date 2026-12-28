@@ -2,6 +2,8 @@
 // (task book §14 layering; behavior parity is enforced by headless_http_smoke).
 
 #include "ProjectService.h"
+#include "AuthorTool.h"
+#include "StudioWorkspace.h"
 
 #include <cstdint>
 #include <algorithm>
@@ -242,6 +244,16 @@ fs::path confineImportSource(const ProjectContext& ctx, const std::string& rawPa
     return {};
 }
 
+// Only existing, directly listed folders can keep Unicode and spaces during
+// automatic migration. Manual project creation and import keep their whitelist.
+bool listedName(const std::string& name) {
+    if (name.empty() || name.front() == ' ' || name.back() == ' ') return false;
+    for (unsigned char c : name) {
+        if (c < 0x80 && !std::isalnum(c) && c != ' ' && c != '-' && c != '_') return false;
+    }
+    return !pathFromUtf8(name).empty();
+}
+
 bool validProjectName(const std::string& name) {
     if (name.empty()) return false;
     for (char c : name) {
@@ -378,7 +390,9 @@ ServiceResult ProjectService::duplicate(const std::string& src,
 ServiceResult ProjectService::importProject(const std::string& srcPath,
                                             const std::string& name) {
     if (srcPath.empty() || name.empty()) return ServiceResult::err(400, "Missing srcPath/name");
-    if (!validProjectName(name)) return ServiceResult::err(400, "Invalid project name");
+    const bool automatic = srcPath.starts_with("projects/") && listedName(srcPath.substr(9)) &&
+                           name == srcPath.substr(9) + "-Ksn";
+    if (!automatic && !validProjectName(name)) return ServiceResult::err(400, "Invalid project name");
 
     // [Sprint 1 t4] Confine the import source BEFORE touching the filesystem:
     // srcPath used to be ANY absolute path, which turned this endpoint into an
@@ -395,14 +409,18 @@ ServiceResult ProjectService::importProject(const std::string& srcPath,
     if (!fs::exists(src, ec) || !fs::is_directory(src, ec)) {
         return ServiceResult::err(404, "Source directory not found");
     }
-    if (!fs::exists(src / "story.ks", ec) && !fs::exists(src / "entry.lua", ec)) {
-        return ServiceResult::err(400, "Not a Caesura project (missing story.ks/entry.lua)");
+    const auto original = inspectStudioProject(src);
+    if (!original || original->entry.empty()) {
+        return ServiceResult::err(400, "Missing or invalid KAG Neo project entry");
     }
     fs::path projectsRoot = m_ctx.projectRoot();
     std::error_code mkEc;
     fs::create_directories(projectsRoot, mkEc);
-    fs::path dest = projectsRoot / name;
-    if (fs::exists(dest, ec)) return ServiceResult::err(409, "Project already exists");
+    fs::path dest = projectsRoot / pathFromUtf8(name);
+    const bool reopening = automatic && original->legacyKs && src.parent_path() == canonicalDir(projectsRoot) &&
+                           name == authorPath(src.filename()) + "-Ksn";
+    if (automatic && !reopening) return ServiceResult::err(400, "Invalid legacy project");
+    if (!reopening && fs::exists(dest, ec)) return ServiceResult::err(409, "Project already exists");
     // A source that CONTAINS the destination (e.g. importing the projects root
     // itself) would make fs::copy recurse into its own output.
     {
@@ -420,11 +438,39 @@ ServiceResult ProjectService::importProject(const std::string& srcPath,
         }
     }
 
+    if (original->legacyKs) {
+        // Use Studio's no-clobber importer. It snapshots the author files,
+        // converts literal scene references and publishes the staged tree once.
+        const auto parentKey = studioFolderKey(projectsRoot);
+        if (parentKey.empty()) return ServiceResult::err(409, "The project root changed");
+        std::vector<std::string> args = {"import-ks", authorPath(src), "--out", authorPath(dest),
+            "--native-folder-keys", "--expected-source", original->folderKey, "--expected-parent", parentKey};
+        if (!reopening) args.push_back("--fresh");
+        const auto converted = runAuthorTool(m_ctx.sourceRoot(), args);
+        if (converted.status < 0) return ServiceResult::err(503, "The Python author tools are unavailable");
+        if (converted.status != 0) {
+            const auto error = Json::parse(converted.output, nullptr, false);
+            if (error.is_object() && error.contains("code") && error.contains("message")) {
+                const auto code = error.value("code", "");
+                return ServiceResult::err(code == "KSN_INVALID" ? 400 : 409, error.value("message", ""));
+            }
+            return ServiceResult::err(500, "Could not convert the legacy project");
+        }
+        const auto updated = inspectStudioProject(dest);
+        const auto receipt = Json::parse(converted.output, nullptr, false);
+        if (!updated || updated->legacyKs || updated->entry.empty() || !receipt.is_object() ||
+            !receipt.value("ok", false) || receipt.value("folderId", "") != updated->folderKey ||
+            studioFolderKey(src) != original->folderKey || studioFolderKey(projectsRoot) != parentKey) {
+            return ServiceResult::err(409, "Check the imported .Ksn copy before opening it");
+        }
+        return ServiceResult::ok({{"ok", true}, {"path", authorPath(dest)}, {"entry", updated->entry}});
+    }
+
     std::error_code copyEc;
     fs::copy(src, dest, fs::copy_options::recursive |
                             fs::copy_options::overwrite_existing, copyEc);
     if (copyEc) return ServiceResult::err(500, "Failed to import project");
-    return ServiceResult::ok({{"ok", true}, {"path", dest.string()}});
+    return ServiceResult::ok({{"ok", true}, {"path", authorPath(dest)}, {"entry", original->entry}});
 }
 
 ServiceResult ProjectService::list() {
@@ -440,13 +486,18 @@ ServiceResult ProjectService::list() {
             if (ec) break;
             std::error_code de;
             if (!e.is_directory(de) || de) continue;
-            const std::string name = e.path().filename().string();
+            if (e.is_symlink(de) || de || foldForCompare(canonicalDir(e.path())) != foldForCompare(e.path())) continue;
+            const std::string name = authorPath(e.path().filename());
             std::error_code te;
             const auto t = fs::last_write_time(e.path(), te);
             Json entry = {{"path", ("projects/" + name)},
                           {"name", name},
                           {"template", ""},
                           {"modified", te ? std::to_string(static_cast<long long>(t.time_since_epoch().count())) : ""}};
+            if (const auto source = inspectStudioProject(e.path())) {
+                entry["legacyKs"] = source->legacyKs;
+                if (!source->entry.empty()) entry["entry"] = source->entry;
+            }
             fs::path metaFile = e.path() / "caesura.project.json";
             std::error_code me;
             if (fs::exists(metaFile, me)) {
@@ -465,6 +516,22 @@ ServiceResult ProjectService::list() {
         return ServiceResult::ok(Json::array());
     }
     return ServiceResult::ok(out);
+}
+
+ServiceResult ProjectService::entry(const std::string& path) {
+    constexpr std::string_view prefix = "projects/";
+    if (!path.starts_with(prefix) || !listedName(path.substr(prefix.size()))) {
+        return ServiceResult::err(400, "Invalid project path");
+    }
+    const auto folder = m_ctx.projectRoot() / pathFromUtf8(path.substr(prefix.size()));
+    const auto canonical = canonicalDir(folder);
+    if (canonical.empty() || canonical.parent_path() != canonicalDir(m_ctx.projectRoot()) ||
+        foldForCompare(canonical) != foldForCompare(folder.lexically_normal())) {
+        return ServiceResult::err(403, "The selected project is unavailable");
+    }
+    const auto info = inspectStudioProject(folder, true);
+    if (!info || info->entry.empty()) return ServiceResult::err(404, "The project entry could not be read");
+    return ServiceResult::ok({{"ok", true}, {"entry", info->entry}, {"text", info->text}});
 }
 
 ServiceResult ProjectService::metaGet(const std::string& path) {

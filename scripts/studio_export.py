@@ -81,6 +81,7 @@ def snapshot_inputs(project, engine, target, *, warn_media=False):
         "project_assets": _player_assets(project / "assets", web, warn_media=warn_media),
         "shared_assets": _player_assets(ROOT / "assets", web),
         "runtime": _output_tree(ROOT / "scripts", ignore_junk=True),
+        "license": _output_state(ROOT / "LICENSE"),
         "lua": _file_sha256(Path(find_lua(offline=True))),
     }
     if target == "web":
@@ -209,6 +210,9 @@ class ProjectError(Exception):
     messages = {
         "PROJECT_EXISTS": "该位置已有同名文件或文件夹，请更换工程名称。",
         "LOCATION_CHANGED": "文件夹已发生变化，请重新选择工程位置。",
+        "KSN_CONFLICT": "转换后有同名剧本或文件。请先处理重名，再重新导入。原件未改动。",
+        "KSN_INVALID": "请检查原工程入口、UTF-8 剧本和导入位置。链接、未完成的写入和不安全路径无法导入。",
+        "PROJECT_CHANGED": "原工程已变化，未覆盖先前导入的副本。请核对两份工程，再另选目录导入。",
         "INVALID_PROJECT_NAME": "请使用有效的工程名称和与之同名的绝对目标路径。",
         "INVALID_TEMPLATE": "工程模板不完整或不可用，请检查 Studio 安装。",
         "INVALID_STORY": "请检查首幕剧本。只有基础模板支持自定义非空剧本，大小不能超过 2 MiB。",
@@ -289,11 +293,11 @@ def _template_inputs(template):
             return text
 
         text_file("entry.lua")
-        text_file("story.ks")
+        text_file("story.Ksn")
         manifest = json.loads(text_file("caesura.project.json"))
         if (not isinstance(manifest, dict) or manifest.get("template") != template
                 or not isinstance(manifest.get("name"), str) or not manifest["name"].strip()
-                or manifest.get("entry", "story.ks") != "story.ks"):
+                or manifest.get("entry", "story.Ksn") != "story.Ksn"):
             raise ValueError
         return source, inputs, manifest
     except (OSError, ValueError, RecursionError, BuildError) as error:
@@ -327,14 +331,18 @@ def _publish_project(stage, destination):
         os.close(parent)
 
 
-def _studio_folder_id(info):
+def _studio_folder_key(info):
     # On Windows Python exposes the long volume ID and file ID. The Node
     # desktop host uses the 32-bit volume serial and 64-bit file index.
     dev, ino = info.st_dev, info.st_ino
     if os.name == "nt":
         dev &= 0xffffffff
         ino &= 0xffffffffffffffff
-    return hashlib.sha256(f"{dev}:{ino}".encode("ascii")).hexdigest()
+    return f"{dev}:{ino}"
+
+
+def _studio_folder_id(info):
+    return hashlib.sha256(_studio_folder_key(info).encode("ascii")).hexdigest()
 
 
 def _expect_folder(info, expected):
@@ -357,7 +365,7 @@ def create_project(name, template, requested, stream, expected_parent=None):
     if parent.is_relative_to(ROOT / "tools/project_templates"):
         raise ProjectError("CREATE_FAILED")
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    manifest.update(name=name, entry="story.ks", created=now, modified=now)
+    manifest.update(name=name, entry="story.Ksn", created=now, modified=now)
     from studio_game_identity import GameIdentityError, new_identity
     try:
         manifest.update(new_identity(name, manifest.get("version", "1.0")))
@@ -365,7 +373,7 @@ def create_project(name, template, requested, stream, expected_parent=None):
         raise ProjectError("INVALID_TEMPLATE") from error
     edits = {"caesura.project.json": (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")}
     if story is not None:
-        edits["story.ks"] = story
+        edits["story.Ksn"] = story
 
     _expect_folder(parent.stat(), expected_parent)
     stage = _reserve_output_directory(parent, CREATE_PREFIX)

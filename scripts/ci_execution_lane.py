@@ -14,7 +14,7 @@ import re
 import sys
 
 from ci_package_lane import _new_work, _outputs
-from collect_validation_evidence import collect_evidence
+from collect_validation_evidence import build_manifest, collect_evidence
 from execution_transport import TRANSPORT_NAME, create_execution_transport
 from package_verification import _sha256_file, inspect_inventory
 from run_validation import _source_identity, run_profile
@@ -72,6 +72,20 @@ def guard_context(repo=ROOT, profile_file=None):
                               (repo / "CMakeLists.txt").read_text(encoding="utf-8-sig"))
         _need(versions == [env["ENGINE_VERSION"]], "Locked engine version mismatch")
     return identity
+
+
+def check_debug_receipt(*, profile_file, profile_name, receipt, source_sha, profile_sha256):
+    """Apply the normal parsers and thresholds in-place without creating a release transport."""
+    manifest, _ = build_manifest(profile_file, profile_name, receipt)
+    context = manifest["context"]
+    _need(context["source_sha"] == source_sha and not context["dirty"], "Wrong or dirty PR source")
+    _need(manifest["profile_sha256"] == profile_sha256, "Wrong PR profile digest")
+    _need(context["configuration"] == "Debug" and context.get("purpose") == "validation",
+          "Expected a Debug validation run")
+    for check in manifest["checks"]:
+        if check["required"] and check["result"] != "PASS":
+            raise ValueError(f"{check['id']}: " + "; ".join(check["reasons"]))
+    _need(manifest["result"] == "PASS", "PR inputs changed during validation")
 
 
 def _stable(report):
@@ -144,6 +158,9 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     guard = commands.add_parser("guard")
     guard.add_argument("--repo", type=Path, default=ROOT)
+    debug = commands.add_parser("check-debug")
+    debug.add_argument("--profile-name", required=True)
+    debug.add_argument("--receipt", type=Path, required=True)
     run = commands.add_parser("run")
     run.add_argument("--repo", type=Path, default=ROOT)
     run.add_argument("--profile", type=Path, default=ROOT / "scripts/validation_profiles.json")
@@ -159,6 +176,12 @@ def main(argv=None):
     try:
         if args.command == "guard":
             guard_context(args.repo)
+        elif args.command == "check-debug":
+            check_debug_receipt(profile_file=ROOT / "scripts/validation_profiles.json",
+                                profile_name=args.profile_name, receipt=args.receipt,
+                                source_sha=os.environ.get("SOURCE_SHA"),
+                                profile_sha256=os.environ.get("PROFILE_SHA256"))
+            print(f"{args.profile_name}: development checks passed")
         elif args.command == "verify":
             verify_lane(args.receipt, args.sha256)
         else:

@@ -14,7 +14,7 @@
 ;  in your build (they are the model's "entry" hooks).
 ;
 ;  Run:   lua tools/project_templates/live2d/entry.lua
-;  Check: lua scripts/ks_check.lua tools/project_templates/live2d/story.ks
+;  Check: lua scripts/ks_check.lua tools/project_templates/live2d/story.Ksn
 ; =============================================================================
 
 [font face="default" size=22]

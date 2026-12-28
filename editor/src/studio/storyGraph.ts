@@ -136,7 +136,7 @@ export function buildStoryGraph(inputs: readonly StoryFragment[], entry: string)
         if (resolved) {
           destination = nodeId(resolved.file ?? '', resolved.name ? '*' + resolved.name : null)
         } else if (target.includes('::')) {
-          const match = /^([^:*\\\u0000-\u001f]+\.ks)::(\*[A-Za-z_]\w*)$/.exec(target)
+          const match = /^([^:*\\\u0000-\u001f]+\.ksn?)::(\*[A-Za-z_]\w*)$/i.exec(target)
           if (!match || match[1].includes('..') || match[1].split('/').some(part => !part || part === '.')) {
             state = 'invalid'
           } else {

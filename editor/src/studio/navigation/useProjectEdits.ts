@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import { useEffect, useState } from 'react'
 import type { IndexView, Target } from '../../../professional/semantic-index.mjs'
 import type { useStudioWorkspace } from '../workspace'
@@ -86,7 +87,7 @@ export function useProjectEdits(index:StoryIndex,workspace:ReturnType<typeof use
       if (!event.repeat) replay(direction)
       return true
     }
-    if (control || (key !== 'f2' && key !== 'f12') || !/\.ks$/i.test(path)) return false
+    if (control || (key !== 'f2' && key !== 'f12') || !isKagFile(path)) return false
     const pos = editor.position()
     if (!pos) return false
     if (!view) {

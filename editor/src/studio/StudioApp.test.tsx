@@ -49,6 +49,148 @@ afterEach(cleanup)
 describe('Studio workbench', () => {
   afterEach(() => window.localStorage.clear())
 
+  function connectMcp() {
+    fireEvent.keyDown(window, {key:'P', ctrlKey:true, shiftKey:true})
+    const input = screen.getByRole('combobox', {name:'命令面板'})
+    fireEvent.change(input, {target:{value:'>MCP'}})
+    fireEvent.keyDown(input, {key:'Enter'})
+  }
+
+  it('shows the engine MCP configuration only for an open project and requires an explicit write choice', async () => {
+    const config = vi.fn(async (_id:string, client:string, write:boolean) => ok('raw ' + client + (write ? ' --write' : '')))
+    render(<StudioApp bridge={bridge({mcpConfig:config})} />)
+    expect(screen.queryByText(/连接 AI 助手/)).toBeNull()
+    await open()
+    expect(config).not.toHaveBeenCalled()
+    connectMcp()
+    const dialog = await screen.findByRole('dialog', {name:'连接 AI 助手 · MCP'})
+    const output = await screen.findByDisplayValue('raw codex') as HTMLTextAreaElement
+    expect(output.readOnly).toBe(true)
+    expect(config).toHaveBeenCalledWith(project.sessionId, 'codex', false)
+    const clients = screen.getByRole('combobox', {name:'客户端'}) as HTMLSelectElement
+    expect(clients.options.length).toBe(11)
+    fireEvent.change(screen.getByRole('combobox',{name:'访问权限'}), {target:{value:'write'}})
+    await screen.findByDisplayValue('raw codex --write')
+    expect(config).toHaveBeenLastCalledWith(project.sessionId, 'codex', true)
+    fireEvent.change(clients, {target:{value:'vscode'}})
+    await screen.findByDisplayValue('raw vscode')
+    expect(config).toHaveBeenLastCalledWith(project.sessionId, 'vscode', false)
+    const writeText = vi.fn(async () => {})
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{writeText}})
+    try {
+      fireEvent.click(screen.getByRole('button',{name:'复制配置'}))
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('raw vscode'))
+      expect(writeText).toHaveBeenCalledOnce()
+      await screen.findByText('配置已复制')
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+    }
+    fireEvent.keyDown(dialog, {key:'Escape'})
+    expect(screen.queryByLabelText('MCP 配置')).toBeNull()
+    connectMcp()
+    await screen.findByDisplayValue('raw codex')
+    expect(config).toHaveBeenLastCalledWith(project.sessionId, 'codex', false)
+  })
+
+  it('discards late MCP output after changing clients and never shows the old path after switching projects', async () => {
+    let finish!: (value: StudioResult<string>) => void
+    const pending = new Promise<StudioResult<string>>(resolve => { finish = resolve })
+    const mcpConfig = vi.fn<NonNullable<StudioBridge['mcpConfig']>>()
+      .mockReturnValueOnce(pending).mockResolvedValueOnce(ok('new client')).mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(ok('other project'))
+    const openProject = vi.fn<StudioBridge['openProject']>().mockResolvedValueOnce(ok(project))
+      .mockResolvedValueOnce(ok({...project,projectId:'two',sessionId:'other',root:'D:/其他工程',name:'另一本书'}))
+    render(<StudioApp bridge={bridge({openProject,mcpConfig})} />)
+    await open()
+    connectMcp()
+    expect((screen.getByRole('button',{name:'复制配置'}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText('客户端'), {target:{value:'cursor'}})
+    await screen.findByDisplayValue('new client')
+    fireEvent.change(screen.getByLabelText('客户端'), {target:{value:'claude'}})
+    expect(screen.queryByDisplayValue('new client')).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'关闭 MCP 配置'}))
+    fireEvent.click(screen.getByRole('button',{name:'打开工程'}))
+    await screen.findByText('另一本书')
+    connectMcp()
+    await screen.findByDisplayValue('other project')
+    await act(async () => finish(ok('old path')))
+    expect(screen.queryByDisplayValue('old path')).toBeNull()
+    expect(screen.getByDisplayValue('other project')).toBeTruthy()
+    expect(mcpConfig).toHaveBeenLastCalledWith('other','codex',false)
+  })
+
+  it('keeps recovery sessions read-only, retries a failed request and offers manual copying', async () => {
+    const mcpConfig = vi.fn<NonNullable<StudioBridge['mcpConfig']>>()
+      .mockResolvedValueOnce({ok:false,error:{code:'TOOLS_NOT_FOUND',message:'internal path'}})
+      .mockResolvedValueOnce(ok('read-only config'))
+    render(<StudioApp bridge={bridge({mcpConfig,openProject:async () => ok({...project,recovery:{blocked:true,message:'恢复中'}})})} />)
+    await open()
+    connectMcp()
+    await screen.findByText(/未能生成配置/)
+    expect(screen.queryByText(/internal path/)).toBeNull()
+    expect((screen.getByLabelText('访问权限') as HTMLSelectElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button',{name:'重试'}))
+    const text = await screen.findByDisplayValue('read-only config') as HTMLTextAreaElement
+    fireEvent.click(screen.getByRole('button',{name:'复制配置'}))
+    await screen.findByText(/已选中配置/)
+    expect(text.selectionStart).toBe(0)
+    expect(text.selectionEnd).toBe(text.value.length)
+    expect(mcpConfig.mock.calls.every(([, , writable]) => !writable)).toBe(true)
+  })
+
+  it('imports an old script from the launcher, keeps its source and shows where to find old drafts', async () => {
+    const result = { ...project, root: 'E:/初次创作-Ksn', entry: '短篇.Ksn', documents: ['短篇.Ksn'],
+      imported: {source: 'E:/初次创作.ks', draftCount: 1} }
+    const reveal = vi.fn(async () => ok(null))
+    const api = bridge({importScript: async () => ok(result), revealOriginalDrafts: reveal})
+    render(<StudioApp bridge={api} />)
+    fireEvent.click(screen.getByRole('button', {name: '导入 .ks 剧本'}))
+    await screen.findByRole('textbox', {name: '剧本文本'})
+    expect(api.readDocument).toHaveBeenCalledWith(project.sessionId, '短篇.Ksn')
+    expect(screen.getByText(/原件已保留/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', {name: '查看原工程草稿'}))
+    await waitFor(() => expect(reveal).toHaveBeenCalledWith(project.sessionId))
+  })
+
+  it('keeps selection cancellation inert and enables retry in the script picker after an import collision', async () => {
+    const importScript = vi.fn<NonNullable<StudioBridge['importScript']>>()
+      .mockResolvedValueOnce({ok:false,error:{code:'KSN_CONFLICT',message:'文件名冲突'}})
+      .mockResolvedValueOnce(ok(null))
+    const api = bridge({importScript})
+    render(<StudioApp bridge={api} />)
+    fireEvent.click(screen.getByRole('button', {name: '导入 .ks 剧本'}))
+    const retry = await screen.findByRole('button', {name: '重新选择剧本'})
+    fireEvent.click(retry)
+    await waitFor(() => expect(importScript).toHaveBeenCalledTimes(2))
+    expect(api.openProject).not.toHaveBeenCalled()
+    expect(api.readDocument).not.toHaveBeenCalled()
+  })
+
+  it('queues a script import behind draft resolution and keeps the active text after picker cancellation', async () => {
+    const importScript = vi.fn(async () => ok(null))
+    const api = bridge({importScript})
+    render(<StudioApp bridge={api} />)
+    const editor = await open() as HTMLTextAreaElement
+    fireEvent.change(editor, {target:{value:'先保留这一句。'}})
+    const invoke = () => {
+      fireEvent.keyDown(window, {key:'P', ctrlKey:true, shiftKey:true})
+      const query = screen.getByRole('combobox', {name:'命令面板'})
+      fireEvent.change(query, {target:{value:'>导入 .ks 剧本'}})
+      fireEvent.keyDown(query, {key:'Enter'})
+    }
+    invoke()
+    fireEvent.click(await screen.findByRole('button', {name:'取消'}))
+    expect(importScript).not.toHaveBeenCalled()
+    invoke()
+    fireEvent.click(await screen.findByRole('button', {name:'保留草稿'}))
+    await waitFor(() => expect(importScript).toHaveBeenCalledOnce())
+    expect(api.storeDraft).toHaveBeenCalledWith(project.sessionId, expect.objectContaining({text:'\uFEFF先保留这一句。'}))
+    expect(api.saveDocument).not.toHaveBeenCalled()
+    expect(editor.value).toBe('先保留这一句。')
+  })
+
   it('shows one side at a time on a narrow display and restores the expanded layout on resize', async () => {
     const width = window.innerWidth
     const resize = (value: number) => {
@@ -729,7 +871,7 @@ describe('桌面工程编辑', () => {
     fireEvent.change(screen.getByLabelText('副本文件名'), { target: { value: '月台 备份' } })
     fireEvent.click(screen.getByRole('button', { name: '保存副本' }))
     await screen.findByText(/副本已保存/)
-    expect(createDocument).toHaveBeenLastCalledWith(project.sessionId, '月台 备份.ks', '\uFEFF等车 🌧\r\n', true)
+    expect(createDocument).toHaveBeenLastCalledWith(project.sessionId, '月台 备份.Ksn', '\uFEFF等车 🌧\r\n', true)
     expect(desktop.clearDraft).not.toHaveBeenCalled()
     expect(screen.getByText('外部第二版')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '载入磁盘版本' }))
@@ -761,6 +903,57 @@ describe('桌面工程编辑', () => {
     expect(desktop.clearDraft).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: '恢复草稿' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '丢弃草稿' })).toBeTruthy()
+  })
+
+  it('keeps an unreadable chapter draft out of the editor and retries both reads before offering recovery', async () => {
+    const path = 'second.ks'
+    const draft = { path, text: '\uFEFF未发布的第二章 🌧\r\n', baseRevision: 'before' }
+    const unavailable = { ok: false as const, error: { code: 'PROFILE_READ_FAILED', message: '草稿暂时无法读取' } }
+    const loadDraft = vi.fn<StudioBridge['loadDraft']>()
+      .mockResolvedValueOnce(ok(null))
+      .mockResolvedValueOnce(unavailable)
+      .mockResolvedValueOnce(unavailable)
+      .mockResolvedValueOnce(ok(draft))
+    let disk = '原第二章'
+    const desktop = bridge({ loadDraft, readDocument: async (_session, file) =>
+      ok({ path: file, text: file === path ? disk : '第一章', revision: disk }) })
+    render(<StudioApp bridge={desktop} />)
+    const editor = await open() as HTMLTextAreaElement
+    fireEvent.click(screen.getByRole('button', { name: path }))
+    await screen.findByText(/草稿暂时无法读取/)
+    expect(editor.value).toBe('第一章')
+    expect(screen.queryByRole('button', { name: '重试草稿同步' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    await screen.findByText(/草稿暂时无法读取/)
+    expect(editor.value).toBe('第一章')
+    disk = '其他窗口已更新第二章'
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    await screen.findByRole('button', { name: '恢复草稿' })
+    expect(loadDraft).toHaveBeenLastCalledWith(project.sessionId, path)
+    expect(loadDraft).toHaveBeenCalledTimes(4)
+    expect(screen.getByText(disk, { selector: 'pre' })).toBeTruthy()
+    expect(screen.getByText(/未发布的第二章/, { selector: 'pre' })).toBeTruthy()
+    expect(desktop.storeDraft).not.toHaveBeenCalled()
+    expect(desktop.clearDraft).not.toHaveBeenCalled()
+    expect(desktop.saveDocument).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: '恢复草稿' }))
+    await waitFor(() => expect(desktop.storeDraft).toHaveBeenCalledWith(project.sessionId, { ...draft, baseRevision: disk }))
+  })
+
+  it('does not create an editable entry on a rejected draft read, even when a disk copy exists', async () => {
+    const loadDraft = vi.fn<StudioBridge['loadDraft']>().mockRejectedValueOnce(new Error('读取被中断'))
+      .mockResolvedValueOnce(ok(null))
+    const desktop = bridge({ loadDraft })
+    render(<StudioApp bridge={desktop} />)
+    fireEvent.click(screen.getByRole('button', { name: '打开工程' }))
+    const retry = await screen.findByRole('button', { name: '重试读取' })
+    expect(screen.queryByRole('textbox', { name: '剧本文本' })).toBeNull()
+    expect(desktop.clearDraft).not.toHaveBeenCalled()
+    expect(desktop.storeDraft).not.toHaveBeenCalled()
+    fireEvent.click(retry)
+    await screen.findByRole('textbox', { name: '剧本文本' })
+    expect(loadDraft).toHaveBeenCalledTimes(2)
+    expect(desktop.readDocument).toHaveBeenCalledTimes(2)
   })
 
   it('actually retries a failed refresh of an open file and never discards edits made before retry', async () => {
@@ -854,7 +1047,7 @@ describe('桌面工程编辑', () => {
     fireEvent.click(screen.getByRole('button', { name: '另存副本' }))
     fireEvent.click(screen.getByRole('button', { name: '保存副本' }))
     await screen.findByText(/副本已保存/)
-    expect(createDocument.mock.calls[0].slice(0, 3)).toEqual([project.sessionId, 'story_副本.ks', '要保住的台词'])
+    expect(createDocument.mock.calls[0].slice(0, 3)).toEqual([project.sessionId, 'story_副本.Ksn', '要保住的台词'])
     expect(editor.value).toBe('要保住的台词')
     expect(desktop.clearDraft).not.toHaveBeenCalled()
   })

@@ -50,6 +50,8 @@ public:
     ServiceResult importProject(const std::string& srcPath, const std::string& name);
     // GET /api/project/list
     ServiceResult list();
+    // GET /api/project/entry
+    ServiceResult entry(const std::string& path);
     // GET /api/project/meta
     ServiceResult metaGet(const std::string& path);
     // POST /api/project/meta

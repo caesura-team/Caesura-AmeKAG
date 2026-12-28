@@ -99,7 +99,7 @@ function M.capture_seen(seen)
     return result
 end
 
-local function restore_seen(value, version)
+local function restore_seen(value, version, scene_name)
     if value == nil then return {} end
     if type(value) ~= "table" then error("Invalid saved seen_scenes", 0) end
     local result = {}
@@ -119,7 +119,9 @@ local function restore_seen(value, version)
                 restored[integer(tonumber(index), 0, "seen position")] = read
             end
         end
-        result[scene] = restored
+        local path = scene_name(scene)
+        if result[path] then error("Conflicting saved seen-scene paths", 0) end
+        result[path] = restored
     end
     return result
 end
@@ -207,8 +209,37 @@ local function position(value, tokens)
     return index
 end
 
+-- Import is identified by the live entry. Only a matching sibling from
+-- Studio's <project>-Ksn copy may change the projects/ root. Never infer
+-- another project's path from a matching basename or a field in the slot.
+local function saved_paths(project_entry, safe_path, has_scene)
+    if type(project_entry) ~= "string" or not project_entry:match("%.Ksn$") then
+        return function(path) return path end
+    end
+    local suffix = require("kag.compiler").scene_suffix
+    local root = project_entry:match("^(projects/[^/]+/)")
+    local former = root and root:match("^(projects/[^/]+)%-Ksn/$")
+    if former then former = former .. "/" end
+    local names = {}
+    return function(path)
+        if type(path) ~= "string" or not path:match(suffix) then return path end
+        if names[path] then return names[path] end
+        local converted = path:gsub(suffix, ".Ksn")
+        if path:match("^projects/") and not (root and path:sub(1, #root) == root) then
+            if not former or path:sub(1, #former) ~= former then return path end
+            converted = root .. converted:sub(#former + 1)
+        end
+        if converted == path then return path end
+        -- Mixed projects may still contain a real .ks chapter. Keep the
+        -- exact original when present and validate the destination afresh.
+        local original = not safe_path(converted) or (has_scene and safe_path(path) and has_scene(path))
+        names[path] = original and path or converted
+        return names[path]
+    end
+end
+
 -- Candidate contains only validated values and freshly loaded executable tokens.
-function M.prepare(state, safe_path, loader, project_entry)
+function M.prepare(state, safe_path, loader, project_entry, has_scene)
     if type(state) ~= "table" then error("Invalid saved state", 0) end
     local version = integer(state.schema_version == nil and 1 or state.schema_version, 1, "data schema")
     if version > M.LIVE2D_VERSION then error("Unsupported saved data schema", 0) end
@@ -217,6 +248,7 @@ function M.prepare(state, safe_path, loader, project_entry)
     end
     local candidate = {}
     local scenes = {}
+    local scene_name = saved_paths(project_entry, safe_path, has_scene)
     local function prepared_scene(path)
         if not scenes[path] then scenes[path] = read_scene(path, safe_path, loader) end
         return scenes[path]
@@ -234,12 +266,16 @@ function M.prepare(state, safe_path, loader, project_entry)
                 error("Invalid saved backlog " .. key, 0)
             end
         end
+        entry.scene = scene_name(entry.scene)
     end
-    candidate.seen_scenes = restore_seen(state.seen_scenes, version)
+    for _, ending in pairs(candidate.seen_endings) do
+        if type(ending) == "table" then ending.scene = scene_name(ending.scene) end
+    end
+    candidate.seen_scenes = restore_seen(state.seen_scenes, version, scene_name)
     candidate.tf = {}
-    candidate.current_scene = state.scene_path
-    candidate.currentScene = state.scene_path
-    local scene = prepared_scene(state.scene_path)
+    candidate.current_scene = scene_name(state.scene_path)
+    candidate.currentScene = candidate.current_scene
+    local scene = prepared_scene(candidate.current_scene)
     candidate.tokens, candidate.labelMap = scene.tokens, M.copy(scene.labels or {})
     if project_entry or state.ui_theme_data or package.loaded["kag.ui_theme"] then
         local ui = require("kag.ui_theme")
@@ -250,16 +286,18 @@ function M.prepare(state, safe_path, loader, project_entry)
     end
     candidate._resume_index = position(state.token_index, scene.tokens)
     candidate._restoredWait=WaitState.prepare(state.wait_snapshot,
-        candidate.current_scene,candidate.tokens,candidate._resume_index)
+        state.scene_path,candidate.tokens,candidate._resume_index)
+    if candidate._restoredWait then candidate._restoredWait.scene = candidate.current_scene end
     candidate.token_index = position(state.display_token_index or state.token_index, scene.tokens)
     candidate.control = restore_control(state.loop_stacks, scene.tokens, version)
     candidate.call_stack = {}
     for i, frame in ipairs(array(state.call_stack, "call stack")) do
         if type(frame) ~= "table" then error("Invalid saved call frame", 0) end
         -- Never execute token tables from a save; old frames need a scene identity.
-        local caller = prepared_scene(frame.scene)
+        local path = scene_name(frame.scene)
+        local caller = prepared_scene(path)
         candidate.call_stack[i] = {
-            scene = frame.scene, tokens = caller.tokens,
+            scene = path, tokens = caller.tokens,
             label_index = M.copy(caller.labels or {}),
             index = position(frame.index, caller.tokens),
             lf = table_field(frame, "lf"), mp = table_field(frame, "mp"),
@@ -291,6 +329,9 @@ function M.prepare(state, safe_path, loader, project_entry)
     candidate._locale = require("i18n").prepare(candidate.language, candidate.language_default)
     candidate.text_snapshot = require("kag.text_scene").prepare_restore(
         state.text_snapshot or {state=candidate.text_state})
+    for _, line in ipairs(candidate.text_snapshot.state.page_src) do
+        line.scene = scene_name(line.scene)
+    end
     if state.resume_page_wait ~= nil and type(state.resume_page_wait) ~= "boolean" then
         error("Invalid saved page wait marker", 0)
     end

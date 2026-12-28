@@ -209,6 +209,25 @@ if swfn then
     --     scene-directory registry (round 76). Synthetic registry has
     --     scene1.ks present; anything else is a missing scene.
     local REG = { ["scene1.ks"] = true }
+    check("KAG Neo qualified calls check the file before the label",
+        warn_count_reg('[call target="missing.Ksn::*harbor"]' .. NL .. "[end]", "cross-scene target scene", REG) == 1)
+    check("KAG Neo present target is not a missing label",
+        warn_count_reg('[call storage="scene.Ksn"]' .. NL .. "[end]", "cross-scene target scene", {["scene.Ksn"]=true}) == 0)
+    check("nested chapter requires its exact directory", warn_count_reg('[call target="other/scene.Ksn"]',
+        "cross-scene target scene", {["scene.Ksn"]=true}) == 1)
+    check("nested chapter matches its exact directory", warn_count_reg('[call target="sub/scene.Ksn"]',
+        "cross-scene target scene", {["sub/scene.Ksn"]=true}) == 0)
+    check("goto checks KAG Neo scene existence", warn_count_reg('[goto target="missing.Ksn"]',
+        "cross-scene target scene", REG) == 1)
+    check("target has priority over storage", warn_count_reg('[call target="missing.Ksn" storage="scene1.ks"]',
+        "cross-scene target scene", REG) == 1)
+    check("nested traversal is not a legitimate chapter", warn_count_reg('[call target="../outside.Ksn::*start"]',
+        "unsafe chapter", REG) == 1)
+    check("dynamic chapter paths remain unproven", warn_count_reg('[call target="%chapter%.Ksn"]',
+        "cross-scene target scene", REG) == 0)
+    check("choice requires the actual project-relative path", warn_count_reg(
+        '[sel text="Read" target="assets/script/day/letter.Ksn::*intro"]',
+        "cross-scene target scene", {["assets/script/night/letter.Ksn"]=true}) == 1)
     check("warn cross-scene call missing triggers",
         warn_count_reg('[call target="missing.ks"]' .. NL .. "[end]", "cross-scene target scene", REG) == 1)
     check("warn cross-scene jump missing triggers",

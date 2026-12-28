@@ -298,6 +298,11 @@ bool TextRenderer::init(IRenderDevice* device, bool activateDefault) {
         .add(bgfx::Attrib::Position,  2, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .end();
+    m_glyphLayout
+        .begin()
+        .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 4, bgfx::AttribType::Float)
+        .end();
 
     m_texSampler = bgfx::createUniform("s_texture", bgfx::UniformType::Sampler);
     if (!bgfx::isValid(m_texSampler)) {
@@ -360,6 +365,7 @@ bool TextRenderer::uploadPendingGlyphs() {
             static_cast<uint16_t>(dirty.x), static_cast<uint16_t>(dirty.y),
             static_cast<uint16_t>(dirty.w), static_cast<uint16_t>(dirty.h), owned,
             static_cast<uint16_t>(rowBytes));
+        m_ttf->textureBusy = true;
         m_ttf->acknowledgeUpload();
         return true;
     } catch (...) { return false; }
@@ -638,9 +644,19 @@ TextRenderer::NDCQuad TextRenderer::glyphQuadToNDC(
     return v;
 }
 
+std::array<TextRenderer::GlyphVertex, 4> TextRenderer::localGlyphVertices(
+    const NDCQuad& q, float u0, float v0, float u1, float v1, float du, float dv)
+{
+    const float right = (u1 - u0) + du;
+    const float bottom = (v1 - v0) + dv;
+    return {{{q.x0, q.y0, -du,   -dv,    u0, v0},
+             {q.x1, q.y1, right, -dv,    u0, v0},
+             {q.x2, q.y2, right, bottom, u0, v0},
+             {q.x3, q.y3, -du,   bottom, u0, v0}}};
+}
+
 void TextRenderer::submitGlyphQuads(uint16_t viewId, const GlyphQuad* quads,
-                                     int count, TextColor color,
-                                     float scaleW, float scaleH)
+                                     int count, TextColor color, bgfx::ProgramHandle glyphProgram)
 {
     if (count <= 0 || !bgfx::isValid(m_textProgram)) return;
 
@@ -658,15 +674,15 @@ void TextRenderer::submitGlyphQuads(uint16_t viewId, const GlyphQuad* quads,
     int vertCount = quadCount * 4;
     int idxCount  = quadCount * 6;
 
+    // The local coordinates cost two extra floats. Keep the original compact
+    // layout available if the frame has little transient space left.
     bgfx::TransientVertexBuffer tvb;
-    if (bgfx::getAvailTransientVertexBuffer((uint32_t)vertCount,
-            m_posTexLayout) < (uint32_t)vertCount) return;
-    bgfx::allocTransientVertexBuffer(&tvb, (uint32_t)vertCount, m_posTexLayout);
-    auto* vtx = (PosTexVertex*)tvb.data;
-
     bgfx::TransientIndexBuffer tib;
-    if (bgfx::getAvailTransientIndexBuffer((uint32_t)idxCount) < (uint32_t)idxCount) return;
-    bgfx::allocTransientIndexBuffer(&tib, (uint32_t)idxCount);
+    const auto allocate = [&](const bgfx::VertexLayout& layout) {
+        return bgfx::allocTransientBuffers(&tvb, layout, uint32_t(vertCount), &tib, uint32_t(idxCount));
+    };
+    const bool local = m_ttf && bgfx::isValid(glyphProgram) && allocate(m_glyphLayout);
+    if (!local && !allocate(m_posTexLayout)) return;
     auto* idx = (uint16_t*)tib.data;
 
     float sw = (float)m_screenWidth;
@@ -677,10 +693,16 @@ void TextRenderer::submitGlyphQuads(uint16_t viewId, const GlyphQuad* quads,
         const float du = q.w > 0 ? (q.u1 - q.u0) * q.paddingX / q.w : 0;
         const float dv = q.h > 0 ? (q.v1 - q.v0) * q.paddingY / q.h : 0;
         int vi = i * 4;
-        vtx[vi+0] = { v.x0, v.y0, q.u0-du, q.v0-dv };
-        vtx[vi+1] = { v.x1, v.y1, q.u1+du, q.v0-dv };
-        vtx[vi+2] = { v.x2, v.y2, q.u1+du, q.v1+dv };
-        vtx[vi+3] = { v.x3, v.y3, q.u0-du, q.v1+dv };
+        if (local) {
+            const auto vertices = localGlyphVertices(v, q.u0, q.v0, q.u1, q.v1, du, dv);
+            std::copy(vertices.begin(), vertices.end(), reinterpret_cast<GlyphVertex*>(tvb.data) + vi);
+        } else {
+            auto* vtx = reinterpret_cast<PosTexVertex*>(tvb.data);
+            vtx[vi+0] = { v.x0, v.y0, q.u0-du, q.v0-dv };
+            vtx[vi+1] = { v.x1, v.y1, q.u1+du, q.v0-dv };
+            vtx[vi+2] = { v.x2, v.y2, q.u1+du, q.v1+dv };
+            vtx[vi+3] = { v.x3, v.y3, q.u0-du, q.v1+dv };
+        }
 
         int ii = i * 6;
         uint16_t base = (uint16_t)vi;
@@ -695,10 +717,11 @@ void TextRenderer::submitGlyphQuads(uint16_t viewId, const GlyphQuad* quads,
     bgfx::setVertexBuffer(0, &tvb);
     bgfx::setIndexBuffer(&tib);
     bgfx::setTexture(0, m_texSampler, m_fontTexture);
+    if (m_ttf) m_ttf->textureBusy = true;
     const float modulation[4] = {color.r/255.0f,color.g/255.0f,color.b/255.0f,color.a/255.0f};
     bgfx::setUniform(m_u_color, modulation);
     bgfx::setState(state);
-    bgfx::submit(viewId, m_textProgram);
+    bgfx::submit(viewId, local ? glyphProgram : m_textProgram);
 }
 
 void TextRenderer::ensureStrikeTexture()
@@ -778,7 +801,7 @@ void TextRenderer::submitStrikeBars(uint16_t viewId, const GlyphQuad* bars,
 void TextRenderer::renderText(uint16_t viewId, const std::string& text,
                                float x, float y, TextColor color,
                                float scale, bool bold, bool italic,
-                               bool strike)
+                               bool strike, bgfx::ProgramHandle glyphProgram)
 {
     if (text.empty() || !m_initialized || !m_fontDescription.active) return;
     if (!prepareTextGlyphs(text)) return;
@@ -831,7 +854,7 @@ void TextRenderer::renderText(uint16_t viewId, const std::string& text,
         penX += q.advance;
     }
 
-    submitGlyphQuads(viewId, quads.data(), (int)quads.size(), color, scale, scale);
+    submitGlyphQuads(viewId, quads.data(), (int)quads.size(), color, glyphProgram);
     if (!strikeBars.empty()) {
         submitStrikeBars(viewId, strikeBars.data(), (int)strikeBars.size(), color);
     }
@@ -840,7 +863,8 @@ void TextRenderer::renderText(uint16_t viewId, const std::string& text,
 
 void TextRenderer::renderRuby(uint16_t viewId, const std::string& text,
                                const std::string& ruby,
-                               float x, float y, TextColor color)
+                               float x, float y, TextColor color,
+                               bgfx::ProgramHandle glyphProgram)
 {
     if (text.empty() || !m_initialized || !m_fontDescription.active) return;
     if (!prepareTextGlyphs(text) || !prepareTextGlyphs(ruby)) return;
@@ -887,7 +911,7 @@ void TextRenderer::renderRuby(uint16_t viewId, const std::string& text,
         }
     }
 
-    submitGlyphQuads(viewId, quads.data(), (int)quads.size(), color, 1.0f, 1.0f);
+    submitGlyphQuads(viewId, quads.data(), (int)quads.size(), color, glyphProgram);
     m_cursor.x = penX;
 }
 
@@ -1306,6 +1330,7 @@ void TextRenderer::submitTextBuffers(uint16_t viewId, TextColor color,
     bgfx::setUniform(m_u_color, fc);
     const bool needCjk = useCjk && bgfx::isValid(m_cjkAtlas);
     bgfx::setTexture(0, m_texSampler, needCjk ? m_cjkAtlas : m_fontTexture);
+    if (m_ttf && !needCjk) m_ttf->textureBusy = true;
     bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA);
     bgfx::submit(viewId, program);
 }

@@ -19,10 +19,10 @@ const root = path.join(evidence, '短篇工程')
 await mkdir(root)
 const projectId = createHash('sha256').update(root).digest('hex')
 const cache = path.join(evidence, '试跑缓存')
-const project = { root, entry: 'story.ks', projectId }
+const project = { root, entry: 'story.Ksn', projectId }
 const tasks = new StudioGameTasks(engine, python, cache)
 await writeFile(path.join(root, 'caesura.project.json'), JSON.stringify({ name: '短篇工程' }))
-await writeFile(path.join(root, 'story.ks'), '*start\n[save slot=1]\n[ch name="旁白" text="存档内容"]\n[p]\n[end]\n')
+await writeFile(path.join(root, 'story.Ksn'), '*start\n[save slot=1]\n[ch name="旁白" text="存档内容"]\n[p]\n[end]\n')
 
 async function waitForSave() {
   const deadline = Date.now() + 15000
@@ -78,11 +78,29 @@ with ZipFile(sys.argv[1]) as archive:
 }
 
 try {
+  // An ordinary preview can correctly wait on a title before the first
+  // story token. It must become stoppable without any simulated input.
+  const entry = path.join(root, project.entry)
+  const original = await readFile(entry)
+  await writeFile(entry, [
+    '*start', '[save slot=9]', '[ch text="标题后才会显示"]', '[p]', '[end]',
+    '; @caesura-ui-v1', '[ui_theme data=[=[{"schema":1,"title":"候车室","systemMenu":true}]=]]', '',
+  ].join('\n'))
+  const title = await tasks.startPreview(project)
+  assert.equal(title.running, true)
+  assert.match(tasks.active.running.getLogs(), /\[Player menu\] Title ready: /u)
+  assert.doesNotMatch(tasks.active.running.getLogs(), /\[KAG Runner\] Started:/u)
+  assert.ok(!(await readdir(cache, { recursive: true })).some(file => file.endsWith('save_9.json')))
+  await tasks.stopPreview()
+  assert.equal(tasks.active, null)
+  await writeFile(entry, original)
+  console.log('Preview reached its title, waited without executing the story and stopped on request.')
+
   await tasks.startPreview(project)
   const initialSave = await waitForSave()
   assert.ok(initialSave.byteLength > 0, 'Opening scene creates a real save')
   await tasks.stopPreview()
-  await writeFile(path.join(root, 'story.ks'), '*start\n[csp name="Aina" x=210 y=170 z=7 storage="assets/fg/girl_uniform.png"]\n[ch name="旁白" text="预览重启"]\n[p]\n[end]\n')
+  await writeFile(path.join(root, 'story.Ksn'), '*start\n[csp name="Aina" x=210 y=170 z=7 storage="assets/fg/girl_uniform.png"]\n[ch name="旁白" text="预览重启"]\n[p]\n[end]\n')
   await tasks.startPreview(project)
   assert.deepEqual(await waitForSave(), initialSave, 'A fresh preview build retains the previous native save')
   await tasks.stopPreview()
@@ -90,9 +108,9 @@ try {
     const frame = await tasks.capturePreview(project)
     assert.equal(frame.width, 1280)
     assert.equal(frame.height, 720)
-    assert.match(frame.scene, /story\.ks$/u)
-    assert.equal(frame.source, 'story.ks')
-    assert.equal(frame.revision, createHash('sha256').update(await readFile(path.join(root, 'story.ks'))).digest('hex'))
+    assert.match(frame.scene, /story\.Ksn$/u)
+    assert.equal(frame.source, 'story.Ksn')
+    assert.equal(frame.revision, createHash('sha256').update(await readFile(path.join(root, 'story.Ksn'))).digest('hex'))
     assert.ok(Number.isInteger(frame.logicalWidth) && frame.logicalWidth > 0)
     assert.ok(Number.isInteger(frame.logicalHeight) && frame.logicalHeight > 0)
     assert.deepEqual(frame.anchors, [{ tokenIndex: 2, x: 210, y: 170, z: 7,
@@ -102,7 +120,7 @@ try {
 
     const branching = '*start\n[pt speed=10000]\n[select]\n[sel target=*forest text="走向森林"]\n[sel target=*city text="进城"]\n[endselect]\n[end]\n' +
       '*forest\n[ch text="森林里的结局"]\n[p]\n[end]\n*city\n[ch text="城市的结局"]\n[p]\n[end]\n'
-    await writeFile(path.join(root, 'story.ks'), branching)
+    await writeFile(path.join(root, 'story.Ksn'), branching)
     const choice = await tasks.capturePreview(project)
     const first = await tasks.capturePreview(project, { frameId: choice.frameId, x: 75, y: 455 })
     const restart = await tasks.capturePreview(project)
@@ -113,11 +131,11 @@ try {
     assert.ok(first.png !== second.png, 'The different endings must render different dialogue frames')
     const paused = await tasks.capturePreview(project, { frameId: second.frameId, stopAt: second.tokenIndex })
     assert.equal(paused.pausedAt, second.tokenIndex, 'Replay really stops before the requested KAG token')
-    await writeFile(path.join(root, 'story.ks'), branching.replace('城市的结局', '修改过的结局'))
+    await writeFile(path.join(root, 'story.Ksn'), branching.replace('城市的结局', '修改过的结局'))
     await assert.rejects(tasks.capturePreview(project, { frameId: paused.frameId, x: 120, y: 500 }),
       { code: 'PREVIEW_INPUT_STALE' })
   }
-  await writeFile(path.join(root, 'story.ks'), '*start\n[load slot=1]\n[save slot=1]\n' +
+  await writeFile(path.join(root, 'story.Ksn'), '*start\n[load slot=1]\n[save slot=1]\n' +
     '[select]\n[sel target=*forest text="走向森林"]\n[sel target=*city text="进城"]\n[endselect]\n[end]\n' +
     '*forest\n[ch text="森林里的结局"]\n[p]\n[end]\n*city\n[ch text="城市的结局"]\n[p]\n[end]\n')
   const exported = await tasks.exportNative(project, path.join(evidence, '导出'))
@@ -171,7 +189,7 @@ try {
     }
     console.log('The player extracted from the exported ZIP ran both endings and loaded its save after restart.')
   }
-  assert.deepEqual(await readdir(root), ['caesura.project.json', 'story.ks'], 'Preview kept saves outside the author project')
+  assert.deepEqual(await readdir(root), ['caesura.project.json', 'story.Ksn'], 'Preview kept saves outside the author project')
   console.log('Native preview, isolated save persistence and desktop export verified in', evidence)
 } finally {
   await tasks.dispose()

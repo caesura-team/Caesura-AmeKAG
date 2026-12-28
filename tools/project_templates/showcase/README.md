@@ -24,7 +24,7 @@
 tools/project_templates/showcase/
 ├── README.md     # 本文档
 ├── entry.lua     # KAG runner 启动入口
-├── story.ks      # 4 场景功能展示：branch / tween+layout / nvl+i18n / trans+save+ending
+├── story.Ksn      # 4 场景功能展示：branch / tween+layout / nvl+i18n / trans+save+ending
 └── assets/       # 资产骨架占位
 ```
 
@@ -32,7 +32,7 @@ tools/project_templates/showcase/
 
 ```bash
 lua tools/project_templates/showcase/entry.lua
-lua scripts/ks_check.lua tools/project_templates/showcase/story.ks   # 静态契约校验
+lua scripts/ks_check.lua tools/project_templates/showcase/story.Ksn   # 静态契约校验
 ```
 
 - 想给玩家一个"开局预览"，保留入口的 `[sel]` 分支；

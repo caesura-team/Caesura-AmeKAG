@@ -1,15 +1,12 @@
 # KAG Neo-Genesis 语言教程
 
-> 面向新作者的完整语法指南。KAG Neo-Genesis 是脱胎于 KAG3 的全新一代
-> 现代化标签语法——保留 `[标签 参数=值]` 形态，但以声明式契约、Lua
-> 语义、可调试性和现代工具链重建。配套：`getting-started.md`（快速
-> 上手）、`command-contracts.md`（123 命令权威契约）。
+KAG Neo-Genesis（KAG Neo）的剧本扩展名是 **`.Ksn`**，写作大写 `K` 和小写 `sn`。例如，首个剧本可命名为 `story.Ksn`。参阅[快速上手](./getting-started.md)和[命令参数](../api/command-contracts.md)。
 
----
+Studio 打开旧 Caesura `.ks` 工程时会生成并打开一份 `.Ksn` 副本，保留原工程。命令行可使用 `python scripts/caesura.py import-ks MyGame`。若源文件来自吉里吉里 KAG3，请先阅读[导入器指南](./kag3-import.md)。
 
 ## 1. 语法形态
 
-一个 .ks 场景文件由四种元素组成：
+每个 `.Ksn` 场景都可以包含标签、命令、正文和注释。
 
 ```kag
 ; 注释：分号开头（整行）
@@ -105,6 +102,34 @@
 [end]                          ; 或 [stop] 终止
 ```
 
+### 跨章跳转与调用
+
+创建 `assets/script/chapter02.Ksn`。下例设置了两个入口，一个用于返回调用者，另一个用于结束剧情。
+
+```kag
+*ask
+[ch text="船还没来。"]
+[return]
+*harbor
+[ch text="海面上亮起一盏灯。"]
+[end]
+```
+
+在 `story.Ksn` 中，`[call]` 和 `[jump]` 的路径从 `assets/script/` 开始解析。跨章选项使用相对工程根目录的路径。
+
+```kag
+*start
+[call target="chapter02.Ksn::*ask"]
+[select]
+[sel text="继续等船" target="assets/script/chapter02.Ksn::*harbor"]
+[sel text="回家" target=*home]
+[endselect]
+*home
+[end]
+```
+
+`[return]` 会回到调用后的 `[select]`。若想直接进入港口结局，可以写 `[jump target="chapter02.Ksn::*harbor"]`。脚本路径使用正斜杠，文件名和标签名须与实际内容一致。
+
 ## 6. 变量与表达式
 
 变量命名空间（KAG3 语义保留）：
@@ -195,8 +220,6 @@
 [emb exp="'总伤害：' .. (f.atk * f.times)"]  ; Lua 字符串拼接
 ```
 
-Lua 侧反向驱动：`kag.jump('next.ks')` / `kag.call('*sub')` / `kag.save_game(slot)`。
-
 ## 10. 存档 / 回滚 / 历史
 
 ```kag
@@ -207,12 +230,14 @@ Lua 侧反向驱动：`kag.jump('next.ks')` / `kag.call('*sub')` / `kag.save_gam
 [history]                 ; 打开 backlog
 ```
 
+旧 Caesura 游戏沿用同一游戏身份时，读档会先检查保存的原路径。进入 `.Ksn` 版本后，若旧场景文件缺失，可以按相同路径匹配同名 `.Ksn` 文件。原件和旧存档不受影响。改名规则与限制见[作品迁移指南](./kag3-migration.md)。
+
 ## 11. 转场与特效
 
 ```kag
 [trans type="fade" time=800]         ; 转场
 [quake time=500 amplitude=8]         ; 震屏
-[flash color="#ffffff" time=200]
+[flash r=255 g=235 b=190 time=200]   ; 暖色闪光，持续 200 毫秒
 [vfx type="grayscale" time=500]      ; 色盲/高对比滤镜
 [vfx postfx="bloom" strength=0.5 amount=0.8]  ; PostFx chain (bloom/vignette/lut/softblur/none)
 [vfx postfx="vignette" strength=0.6 radius=0.5 rgb=255,128,64]
@@ -222,13 +247,12 @@ Lua 侧反向驱动：`kag.jump('next.ks')` / `kag.call('*sub')` / `kag.save_gam
 
 ## 12. 调试与工具
 
-- **静态校验**：`lua scripts/ks_check.lua scene.ks`（契约检查，CI 门禁）
-- **语言服务**：IDE 内补全/悬停/诊断（123 契约驱动）；`Ctrl+点击` 在
+- **静态校验**：`lua scripts/ks_check.lua scene.Ksn`（契约检查，CI 门禁）
+- **语言服务**：IDE 内补全、悬停和诊断；`Ctrl+点击` 在
   `[jump]/[call]/[link]` 目标与 `*label` 定义间跳转（goto-definition），
   右键"查找所有引用"高亮全部导航点（references）
 - **确定性执行**：`require("kag.determinism").run_scene(...)` 无 GPU 跑场景
-- **导入器**：`lua scripts/kag3_import.lua --carc game.carc --path assets/script/main.ks`
-  （KAG3 存量脚本迁移）
+- **导入器**：`lua scripts/kag3_import.lua --carc game.carc --path assets/script/main.ks -o out` 读取旧 `.ks` 成员并写入 `out/main.Ksn`。请先创建 `out`，使用随引擎构建的 Lua 解释器。
 
 ## 13. 内联文本标记（Neo-Genesis；Ren'Py `{...}` 对齐）
 
@@ -320,7 +344,7 @@ sma.register("hero", sma.load(io.open("assets/sma/hero.json"):read("*a")))
 ## 16. 完整示例
 
 ```kag
-; tutorial.ks — 综合演示
+; tutorial.Ksn — 综合演示
 *start
 [bg storage="bg/school.png"]
 [playbgm storage="bgm/theme.ogg"]
@@ -368,7 +392,7 @@ sma.register("hero", sma.load(io.open("assets/sma/hero.json"):read("*a")))
 
 1. **逐行翻译**：语言文件的 `lines` 表按
    `"<场景>:<FNV-1a(消息)>"` 键映射译文——内容寻址，场景重排/运行时
-   生成的对话不会错位。空占位符回退原文。
+   生成的对话不会错位。空占位符回退原文。新剧本缺少译文键时，可以沿用同一场景中原文哈希匹配的旧 `.ks` 译文。
 2. **`{key}` 令牌展开**：`{key}` 按当前语言字符串表替换；未知 key
    保留花括号（缺失翻译可见）；内联标记名（`{b}`/`{i}`/`{s}`/
    `{color}`/`{size}`）白名单豁免，绝不当作 key。
@@ -378,8 +402,8 @@ sma.register("hero", sma.load(io.open("assets/sma/hero.json"):read("*a")))
 return {
   fullscreen = "フルスクリーン",
   lines = {
-    -- galgame_demo.ks
-    ["galgame_demo.ks:21c6c4b9"] = "", -- original: Welcome to Caesura AmeKAG Engine Demo.
+    -- galgame_demo.Ksn
+    ["galgame_demo.Ksn:21c6c4b9"] = "", -- original: Welcome to Caesura AmeKAG Engine Demo.
   },
 }
 ```
@@ -483,7 +507,7 @@ config.ai = {
 ### 19.1 变量算术链（KAG3 兼容）
 
 `[add]`/`[sub]`/`[mul]`/`[div]`/`[mod]` 都对数值变量做就地算术（`v = v op value`），
-`[dec]` 自减（默认 `-1`）。见 `demo/tutorial/tutorial_13_commands.ks`：
+`[dec]` 自减（默认 `-1`）。见 `demo/tutorial/tutorial_13_commands.Ksn`：
 
 ```kag
 [add name="f.n" value=5]     ; f.n = f.n + 5
@@ -552,7 +576,7 @@ scale）在 N 毫秒内从起点平滑插值到终点。较 [move]（仅 x/y）�
 - `dur`（必填）：毫秒（契约钳制 100..30000）；`delay`：延迟启动毫秒（默认 0）
 - `wait`：true=阻塞协程（默认）；false=非阻塞，配 `[wait ms=...]` 卡点
 
-教程见 `demo/tutorial/tutorial_16_tween.ks`。实现位于
+教程见 `demo/tutorial/tutorial_16_tween.Ksn`。实现位于
 `scripts/kag/commands/tween.lua`（含 `tests/scripts/test_tween.lua`），
 `kag_runner` 每帧钩子（`TweenCommands.update`）已接线，**并已登记进
 `kag/init.lua` 预加载清单（round 106）**——[tween] 已入 command-contracts
@@ -665,8 +689,21 @@ TJS→Lua 翻译层（`scripts/kag/expr.lua`，字符串字面量内不翻译）
 | 命令 | 用途 |
 |------|------|
 | `[trans]` / `[fade]` / `[blur]` | 转场（溶解/淡入淡出/模糊） |
-| `[scroll]` / `[camera]` / `[move]` | 画面滚动 / 摄像机 / 图层移动 |
+| `[scroll]` / `[camera]` / `[move]` | 滚动字幕 / 摄像机 / 图层移动 |
 | `[quake]` / `[vib]` | 震屏 / 消息层震动 |
+
+用 `[scroll]` 播放片尾字幕。下面的脚本会在玩家翻页后依次显示两段字幕，等第二段滚出画面再显示对白。
+
+```ks
+[ch text="检票完成"]
+[p]
+[scroll text="末班车到站" speed=420 size=42 color="red"]
+[scroll text="谢谢乘车" speed=420 size=28 color="yellow"]
+[ch text="回到站台"]
+[p]
+```
+
+`speed` 是每秒向上移动的逻辑像素数，默认 60。要留出可以保存的停顿，请在字幕前后安排 `[p]`。Web 播放器切到后台时暂停滚动，回到页面后从原位置继续。
 
 ### 21.7 vfx — 特效与滤镜（6）
 

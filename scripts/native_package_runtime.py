@@ -579,6 +579,36 @@ def _editor_protocol(identity, port, package, token, deadline, libraries) -> dic
             "token_sha256":hashlib.sha256(token.encode()).hexdigest(), "loaded_modules":modules}
 
 
+def _wait_for_windows_renderer(identity, stdout, future, deadline):
+    """Schedule the frame probe after graphics startup, never certify a DLL from a log."""
+    # A published PID precedes driver initialization. Windows can unmap a
+    # transient DLL between enumeration and path lookup during that interval.
+    # Read only this command's open log, with an independent file position.
+    marker = rb"(?m)^\[BgfxRenderDevice\] Initialized [1-9][0-9]*x[1-9][0-9]*(?: [^\r\n]*)?\r?\n"
+    path = Path(stdout.name)
+    try:
+        _need(not _reparse(path), "Unexpected renderer log link")
+        with path.open("rb", buffering=0) as reader:
+            _need(os.path.samestat(os.fstat(reader.fileno()), os.fstat(stdout.fileno())),
+                  "Renderer log does not belong to the command")
+            while True:
+                _need(time.monotonic() < deadline, "Renderer readiness deadline expired")
+                _need(not future.done() and process_identity(identity.pid) == identity,
+                      "Frame process exited or changed before renderer readiness")
+                reader.seek(0)
+                prefix = reader.read(65536)
+                ready = re.search(marker, prefix)
+                if ready:
+                    _need(time.monotonic() < deadline, "Renderer readiness exceeded deadline")
+                    return dict(bytes=ready.end(), sha256=hashlib.sha256(prefix[:ready.end()]).hexdigest())
+                _need(len(prefix) < 65536, "Renderer readiness absent from startup log")
+                time.sleep(min(0.01, max(0, deadline - time.monotonic())))
+    except (OSError, ValueError, RuntimeContractError) as error:
+        details = dict(status="NOT_VERIFIED", process=asdict(identity),
+                       phase="renderer_readiness", error=str(error))
+        raise _ObservationError(str(error), {"loaded_modules":details}) from error
+
+
 def _execute(attempt, name, argv, cwd, env, timeout, readiness_timeout, *, monitor=None, controlled=False,
              expected_final_executable=None, editor_port=None) -> dict:
     directory = attempt / "commands" / name
@@ -617,7 +647,11 @@ def _execute(attempt, name, argv, cwd, env, timeout, readiness_timeout, *, monit
                             continue
                         identity = ProcessIdentity(**json.loads(identity_json))
                         break
+                    if os.name == "nt" and name in ("engine_frames", "created_game_frames"):
+                        record["renderer_ready"] = _wait_for_windows_renderer(identity, out, future, deadline)
                     record["observations"] = monitor(identity, deadline)
+                    if "renderer_ready" in record:
+                        _need(time.monotonic() < deadline, "Frame observation exceeded readiness deadline")
             except Exception as error:
                 record["errors"].append(f"{type(error).__name__}: {error}")
                 if isinstance(error, _ObservationError):
@@ -651,6 +685,11 @@ def _execute(attempt, name, argv, cwd, env, timeout, readiness_timeout, *, monit
     for channel in ("stdout", "stderr"):
         path = directory / (channel + ".log")
         record[channel] = {"path":path.relative_to(attempt).as_posix(), "sha256":_sha(path), "size":path.stat().st_size}
+    if "renderer_ready" in record:
+        ready = record["renderer_ready"]
+        with (directory / "stdout.log").open("rb") as log:
+            if hashlib.sha256(log.read(ready["bytes"])).hexdigest() != ready["sha256"]:
+                record["errors"].append("Renderer startup log changed after observation")
     if (control / "run.json").is_file():
         record["receipt"] = {"path":(control / "run.json").relative_to(attempt).as_posix(),
                              "sha256":_sha(control / "run.json")}

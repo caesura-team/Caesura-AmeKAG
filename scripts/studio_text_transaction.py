@@ -39,7 +39,7 @@ NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
 MESSAGES = {
     "INVALID_REQUEST": "请重新选择 1 至 50 份不重复的文本文件，并核对文稿修订。",
-    "INVALID_PATH": "只能保存工程内的普通 .ks 或 .lua 文件，不能使用链接、别名或保留路径。",
+    "INVALID_PATH": "只能保存工程内的普通 .Ksn、.ks 或 .lua 文件，不能使用链接、别名或保留路径。",
     "INVALID_UTF8": "文件不是有效的 UTF-8 文本，请检查编码后重试。",
     "TOO_LARGE": "每份文稿最多 2 MiB，本次新文本总计最多 32 MiB。",
     "READ_ONLY": "文件或目录只读，请检查写入权限。",
@@ -118,7 +118,7 @@ def _parse(data):
 def _path(name):
     need(isinstance(name, str), "INVALID_PATH")
     parts = name.split("/")
-    need(len(parts) <= 65 and len(name.encode()) <= 4096 and name.lower().endswith((".ks", ".lua")),
+    need(len(parts) <= 65 and len(name.encode()) <= 4096 and name.lower().endswith((".ksn", ".ks", ".lua")),
          "INVALID_PATH")
     for part in parts:
         need(part and len(part.encode()) <= 255 and not part.startswith((".", " ")) and

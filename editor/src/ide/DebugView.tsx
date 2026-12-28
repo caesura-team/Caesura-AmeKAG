@@ -34,7 +34,7 @@ function bpKey(bp: BreakpointSpec): string {
 
 export function DebugView({ client }: Props) {
   const [state, setState] = useState<DebugStateReply | null>(null)
-  const [scene, setScene] = useState('assets/script/main.ks')
+  const [scene, setScene] = useState('assets/script/main.Ksn')
   const [line, setLine] = useState('1')
   const [msg, setMsg] = useState('')
   const [script, setScript] = useState('')
@@ -53,7 +53,7 @@ export function DebugView({ client }: Props) {
   const setEngine = useEditor((s) => s.setEngine)
   const activePath = useEditor((s) => s.activePath)
 
-  // The runnable scene for the currently open document (.ks only).
+  // The runnable scene for the currently open document (KAG scripts only).
   const activeScene = scenePathForDoc(activePath)
 
   const refresh = useCallback(async () => {
@@ -78,7 +78,7 @@ export function DebugView({ client }: Props) {
     return () => clearInterval(t)
   }, [refresh])
 
-  // When the active doc is a .ks scene, point the breakpoint scene box at it
+  // When the active doc is a .Ksn scene, point the breakpoint scene box at it
   // so breakpoints default to the scene being edited/run.
   useEffect(() => {
     const scene = scenePathForDoc(activePath)
@@ -98,12 +98,12 @@ export function DebugView({ client }: Props) {
     }
   }
 
-  /** Run the currently open .ks scene: stop any running scene, then start
+  /** Run the currently open .Ksn scene: stop any running scene, then start
    *  the new one via kag_runner through the /api/eval channel. */
   const runCurrentScene = async () => {
     const scene = scenePathForDoc(activePath)
     if (!scene) {
-      setMsg('Open a .ks scene to run it')
+      setMsg('Open a .Ksn scene to run it')
       return
     }
     setRunning(true)
@@ -142,7 +142,7 @@ export function DebugView({ client }: Props) {
 
   const setBp = async () => {
     setMsg('')
-    const source = scene.trim() || 'assets/script/main.ks'
+    const source = scene.trim() || 'assets/script/main.Ksn'
     const target = Number(line) || 1
     try {
       await client.setBreakpoint(source, target)
@@ -273,7 +273,7 @@ export function DebugView({ client }: Props) {
           className="primary"
           onClick={() => void runCurrentScene()}
           disabled={running || offline || !activeScene}
-          title={activeScene ? 'Run ' + activeScene : 'Open a .ks scene to run it'}
+          title={activeScene ? 'Run ' + activeScene : 'Open a .Ksn scene to run it'}
         >
           {running ? 'Running…' : 'Run Current Scene'}
         </button>
@@ -283,7 +283,7 @@ export function DebugView({ client }: Props) {
       </div>
       {!activeScene && (
         <div className="panel-msg">
-          Run Current Scene needs an open .ks scene (current doc: {activePath || 'none'})
+          Run Current Scene needs an open .Ksn scene (current doc: {activePath || 'none'})
         </div>
       )}
       <div className="bp-actions">
@@ -312,7 +312,7 @@ export function DebugView({ client }: Props) {
         <input
           value={scene}
           onChange={(e) => setScene(e.target.value)}
-          placeholder="assets/script/main.ks"
+          placeholder="assets/script/main.Ksn"
           title="Scene path"
           disabled={offline}
         />

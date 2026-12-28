@@ -60,6 +60,22 @@ cmake --build build --config Debug --parallel
 
 现有 RPC 维护入口：`--editor` 启动本机 HTTP 服务（默认 `127.0.0.1:9876`，隐藏 GPU 窗口）；`--editor-stdio` 启动 stdin/stdout JSON-RPC。HTTP 认证使用 `CAESURA_EDITOR_TOKEN`，未设置时由程序生成；端口可通过 `CAESURA_EDITOR_PORT` 配置。两者是现有工具链维护入口，Studio 功能开发仍暂停。端点说明见 [RPC API](../api/editor-api-reference.md)。
 
+## CI 运行范围
+
+| 触发方式 | 执行内容 | 结果用途 |
+|---|---|---|
+| 向 `master` 或 `main` 提交 PR | Windows、Linux、macOS 全量 Debug，编辑器与 Web 测试，Android 静态检查 | 验证本次代码。新提交会取消同一 PR 的过时运行。 |
+| 推送到 `master` 或 `main`，或手动运行 `CI` | 10 个平台与打包任务，含三个桌面 Release、Web 成品、iOS 和 Android 编译 | 核验完整候选和产物证据。 |
+| 推送 `v*` 标签，或手动运行 Release、Web Pages 入口 | 完整验证并检查所选标签或 Web 工程 | 核对发布输入。发布和部署仍需单独授权。 |
+
+合并前需要提前查看完整结果时，在 Actions 中选择 [CI](../../.github/workflows/ci.yml)，用 **Run workflow** 指定分支。手动运行与主分支运行不会被同一 PR 的新提交取消。
+
+PR 失败时先打开对应平台的日志。三个桌面任务都按 [验证配置](../../scripts/validation_profiles.json) 执行构建、C++、Lua 和 CTest，并检查发现数、失败、跳过和输入摘要。失败附件保留原始运行报告。
+
+Windows 和 Linux 会在 Web 测试前生成示例剧情缓存和播放器。缺少 `cache/story/story.lua` 或 `web/dist/index.html` 时，准备步骤会失败，避免相关用例被跳过。打包功能的回归测试仍会执行，发行包只在完整验证中生成。
+
+分支保护沿用 `Verify release inputs / Verify exact release inputs`。PR 上这项检查要求开发任务成功且源码与 PR 头提交一致。完整验证时，它会核对托管作业、产物身份和下载内容。两条路径共用[平台工作流](../../.github/workflows/validate-engine.yml)和[汇总检查](../../.github/workflows/verify-release-inputs.yml)。
+
 ## 测试与检查
 
 先跑能覆盖本次行为的定向检查，再按 [AGENTS.md](../../AGENTS.md)、变更范围和当前验证 profile 完成所需门槛。全量 Debug 构建与 `CaesuraTests` 全绿是合并要求；不能用某一 Lua 文件或 Web 测试通过代替原生验收。
@@ -104,7 +120,8 @@ C++ 测试列表在 [tests/CMakeLists.txt](../../tests/CMakeLists.txt)，测试�
 ```powershell
 python scripts/caesura.py doctor
 python scripts/caesura.py create my_vn --template basic
-python scripts/caesura.py check my_vn/story.ks
+python scripts/caesura.py check my_vn/story.Ksn
+python scripts/caesura.py mcp --project my_vn --engine build/Debug/CaesuraAmeKAG.exe --config codex
 python scripts/caesura.py flow my_vn --lint --format mermaid
 python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --config Debug
 python scripts/caesura.py package my_vn --target windows --engine build/Debug/CaesuraAmeKAG.exe
@@ -114,6 +131,8 @@ python scripts/caesura.py package my_vn --target web
 `create` 会拒绝已存在的目标目录；打包请选择本次输出路径并保留现有产物。桌面组装后从输出目录运行引擎，保证资源根一致。Web 打包由 Node 实现；构建、静态校验、浏览器运行和发布验证分别说明，不能合并声称已验证。
 
 ## 受控验证与 RC 证据
+
+Windows 原生包需要核验动态库时，`engine_frames` 和 `created_game_frames` 会先等渲染器完成初始化，再核对该进程实际加载的库。启动期间模块列表可能变化，详见 [Microsoft 对 GetModuleFileNameExW 的说明](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmodulefilenameexw)。两步共用原有就绪时限。`renderer_ready` 记录标准输出中截至初始化完成行的字节数和摘要，`loaded_modules` 记录随后取得的进程及模块快照。快照只覆盖采样时刻。缺失完整初始化行、进程更换或无法核实必需库来源均会导致失败。
 
 真实执行由 [run_validation.py](../../scripts/run_validation.py) 记录，检查集合由 [validation_profiles.json](../../scripts/validation_profiles.json) 指定。[verify_release_candidate.py](../../scripts/verify_release_candidate.py) 重新解析原始报告，并将结果绑定到 profile、源码身份和外部可信执行回执；它不会自动批准发布。
 

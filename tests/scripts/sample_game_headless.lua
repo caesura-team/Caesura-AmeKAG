@@ -1,8 +1,8 @@
 -- =============================================================================
 --  Caesura (AmeKAG) — sample_game_headless.lua
---  Headless driver for the sample game (demo/example_game/story.ks.new).
+--  Headless driver for the sample game (demo/example_game/story.Ksn).
 --
---  Boots kag_runner against a .ks scene with mocked C++ bindings, then
+--  Boots kag_runner against a .Ksn scene with mocked C++ bindings, then
 --  auto-clicks through the whole script (reveal, [p] waits, [select]/
 --  [endselect] choices) until the coroutine dies at [end].
 --
@@ -13,7 +13,7 @@
 --    external/lua/lua.exe tests/scripts/sample_game_headless.lua
 --
 --  Env knobs:
---    SAMPLE_STORY   .ks path to drive (default demo/example_game/story.ks.new)
+--    SAMPLE_STORY   .Ksn path to drive (default demo/example_game/story.Ksn)
 --    SAMPLE_ENDING  optional label to jump to at boot (e.g. "ending_zero",
 --                    "ending_companion", "ending_promise") -- reachability
 --                    probe for a specific ending branch.
@@ -59,7 +59,7 @@ _G.backend = callable({
 local kag_runner = require("kag_runner")
 local headless = dofile("tests/scripts/headless_render_fixture.lua").install()
 
-local STORY  = os.getenv("SAMPLE_STORY")  or "demo/example_game/story.ks.new"
+local STORY  = os.getenv("SAMPLE_STORY")  or "demo/example_game/story.Ksn"
 local ENDING = os.getenv("SAMPLE_ENDING") -- optional *ending_xxx label
 local FMAX   = tonumber(os.getenv("SAMPLE_FRAMES")) or 200000
 local BRANCH_ROUTE = os.getenv("SAMPLE_BRANCH_ROUTE")

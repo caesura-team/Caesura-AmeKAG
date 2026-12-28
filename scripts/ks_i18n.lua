@@ -25,6 +25,7 @@ package.path = "scripts/?.lua;scripts/kag/?.lua;" .. package.path
 local tokenizer = require("tokenizer")
 local i18n = require("i18n")
 local fileutil = require("fileutil")
+local scene_suffix = require("kag.compiler").scene_suffix
 
 local M = {}
 
@@ -96,7 +97,7 @@ end
 --  Collect all dialogue keys + originals from a scene dir (dedup by key).
 -- ---------------------------------------------------------------------------
 function M.collect_entries(dir)
-    local files = fileutil.scan_dir(dir, "%.ks$")
+    local files = fileutil.scan_dir(dir, scene_suffix)
     table.sort(files)
 
     local entries = {}
@@ -134,7 +135,7 @@ function M.find_missing(dir, langData)
     local missing = {}
     local lines = langData and langData.lines or {}
     for _, e in ipairs(entries) do
-        local v = lines[e.key]
+        local v = i18n.translated_line(lines, e.key)
         if v == nil or #tostring(v) == 0 then
             missing[#missing + 1] = e
         end
@@ -201,7 +202,7 @@ end
 --  signal: a key referenced by many scenes is worth translating once well).
 -- ---------------------------------------------------------------------------
 function M.collect_key_refs(dir)
-    local files = fileutil.scan_dir(dir, "%.ks$")
+    local files = fileutil.scan_dir(dir, scene_suffix)
     table.sort(files)
     local agg = {}      -- key -> { key=.., first=.., count=.., files=set }
     for _, fname in ipairs(files) do
@@ -314,6 +315,7 @@ function M.build_template(dir, existing)
     end
     out_lines[#out_lines + 1] = "  lines = {"
     local prev_scene = nil
+    local kept = 0
     for _, e in ipairs(entries) do
         local scene = e.key:match("^(.-):")
         if scene ~= prev_scene then
@@ -321,8 +323,10 @@ function M.build_template(dir, existing)
             prev_scene = scene
         end
         local translation = ""
-        if existing and existing.lines and existing.lines[e.key] ~= nil then
-            translation = existing.lines[e.key]
+        if existing and existing.lines then
+            local value = i18n.translated_line(existing.lines, e.key)
+            if value ~= nil then translation = value end
+            if #tostring(translation) > 0 then kept = kept + 1 end
         end
         -- Keep the original as a context comment for translators.
         local orig_esc = e.original:gsub("%-%-", "—")
@@ -332,15 +336,6 @@ function M.build_template(dir, existing)
     out_lines[#out_lines + 1] = "  },"
     out_lines[#out_lines + 1] = "}"
 
-    local kept = 0
-    if existing and existing.lines then
-        for _, e in ipairs(entries) do
-            if existing.lines[e.key] ~= nil
-                and #tostring(existing.lines[e.key]) > 0 then
-                kept = kept + 1
-            end
-        end
-    end
     return table.concat(out_lines, "\n") .. "\n", total_keys, total_scenes, kept
 end
 

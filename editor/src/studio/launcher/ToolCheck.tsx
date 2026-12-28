@@ -59,14 +59,8 @@ function fix(issues: ToolIssue[], key: ToolGroup) {
   return '请重新安装完整的 Studio 作者包。'
 }
 
-export function ToolDialog({ tools, bridge, close }: {
-  tools: ToolState; bridge: StudioBridge; close: () => void
-}) {
-  const { report, checking, failed, inspect } = tools
+export function useToolDialog() {
   const windowRef = useRef<HTMLDialogElement>(null)
-  const [expanded, setExpanded] = useState<ToolGroup>()
-  const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState('')
   useEffect(() => {
     const dialog = windowRef.current!
     const prior = document.activeElement
@@ -77,6 +71,17 @@ export function ToolDialog({ tools, bridge, close }: {
       if (prior instanceof HTMLElement && prior.isConnected) prior.focus()
     }
   }, [])
+  return windowRef
+}
+
+export function ToolDialog({ tools, bridge, close, connect }: {
+  tools: ToolState; bridge: StudioBridge; close: () => void; connect?: () => void
+}) {
+  const { report, checking, failed, inspect } = tools
+  const windowRef = useToolDialog()
+  const [expanded, setExpanded] = useState<ToolGroup>()
+  const [saving, setSaving] = useState(false)
+  const [message, setMessage] = useState('')
   useEffect(() => {
     setExpanded(report && (groups.find(key => key !== 'git' && report.checks[key].length > 0) ??
       groups.find(key => report.checks[key].length > 0)))
@@ -124,6 +129,8 @@ export function ToolDialog({ tools, bridge, close }: {
     </div>
     <footer>
       <span role="status">{message || '诊断不含工程内容或本机路径'}</span>
+      {connect && <button type="button" disabled={saving || checking} onClick={connect} aria-label="连接 AI 助手 · MCP">
+        <Glyph name="command" size={18} />连接 AI 助手</button>}
       {bridge.exportDiagnostics && <button type="button" disabled={saving || checking || !report} onClick={() => void save()}>
         <Glyph name="download" size={18} />{saving ? '导出中…' : '导出诊断'}</button>}
       <button className="studio-primary" type="button" disabled={saving || checking} onClick={() => {

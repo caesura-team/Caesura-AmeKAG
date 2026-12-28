@@ -14,7 +14,7 @@
 demo/template/
 ├── README.md     # 五步启动指南（面向内容作者）
 ├── entry.lua     # KAG runner 启动入口
-├── story.ks      # 最小剧本：两场景 + 一次选择 + 片尾
+├── story.Ksn      # 最小剧本：两场景 + 一次选择 + 片尾
 └── assets/       # 资产骨架占位（bg/fg/bgm/se/voice + README）
 ```
 
@@ -32,7 +32,7 @@ cp -r demo/template my_game
 
 ### 2.2 写场景
 
-编辑 `my_game/story.ks`。最小骨架已含：
+编辑 `my_game/story.Ksn`。最小骨架已含：
 
 ```ks
 *start                 ; 开场（Scene 1）
@@ -59,12 +59,12 @@ cp -r demo/template my_game
 
 ```bash
 lua my_game/entry.lua                          # 打开窗口跑
-lua scripts/ks_check.lua my_game/story.ks      # 契约校验（目标：零警告）
+lua scripts/ks_check.lua my_game/story.Ksn      # 契约校验（目标：零警告）
 bash scripts/verify_template.sh                # 全链路：零警告 + headless DONE
 ```
 
 > 想校验自己改的剧本，告诉脚本用哪个 story：
-> `TEMPLATE_STORY=my_game/story.ks bash scripts/verify_template.sh`
+> `TEMPLATE_STORY=my_game/story.Ksn bash scripts/verify_template.sh`
 
 ### 2.4 打包
 
@@ -88,7 +88,7 @@ bash scripts/package_game.sh --out dist/my_game --assets my_assets my_game
 相关等待命令不死等。所以你可以**先写剧本、后补资产**。详见
 `docs/guides/asset-pipeline.md` 与 `demo/template/assets/README.md`。
 
-> 模板 `story.ks` 默认引用仓库共享资产池（克隆即可跑）。独立项目把资产拷进
+> 模板 `story.Ksn` 默认引用仓库共享资产池（克隆即可跑）。独立项目把资产拷进
 > 自己的树，并把 `storage=".../..."` 改成相对你自己项目的路径即可。
 
 ## 4. 启用 GitHub Template repository（模板仓库）
@@ -103,7 +103,7 @@ bash scripts/package_game.sh --out dist/my_game --assets my_assets my_game
 4. 确认后，仓库页右上角的 "Use this template" 绿色按钮即刻可用。
 
 完成后每个访问者都能点击 **Use this template → Create a new repository**，
-得到一个带了全部骨架（`story.ks`/`entry.lua`/`assets/` 占位）的空项目实例。
+得到一个带了全部骨架（`story.Ksn`/`entry.lua`/`assets/` 占位）的空项目实例。
 
 ### 模板仓库的最佳实践
 

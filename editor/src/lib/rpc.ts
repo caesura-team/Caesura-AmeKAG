@@ -167,6 +167,8 @@ export interface ProjectInfo {
   path: string
   name: string
   template: string
+  entry?: string
+  legacyKs?: boolean
   /** File-system mtime as a raw integer string (opaque; for sorting). */
   modified?: string
 }
@@ -175,6 +177,7 @@ export interface ProjectInfo {
 export interface ProjectOpReply {
   ok: boolean
   path?: string
+  entry?: string
   error?: string
 }
 
@@ -398,7 +401,7 @@ export class EngineClient {
    *  validates a whitelisted story path (assets/ demo/ tests/projects/
    *  projects/), sanitizes outName to [A-Za-z0-9_-] and runs
    *  scripts/package_game.sh into dist/<outName>. Both args optional —
-   *  the engine defaults to demo/example_game/story.ks + example_game. */
+   *  the engine defaults to demo/example_game/story.Ksn + example_game. */
   packageWeb(storyPath?: string, outName?: string): Promise<WebPackageReply> {
     return this.request<WebPackageReply>('/package/web', {
       method: 'POST',
@@ -478,6 +481,11 @@ export class EngineClient {
     return this.request<ProjectInfo[]>('/project/list')
   }
 
+  /** The backend validates the project root and resolves the registered entry. */
+  projectEntry(path: string): Promise<{ ok: boolean; entry: string; text: string }> {
+    return this.request('/project/entry?path=' + encodeURIComponent(path))
+  }
+
   /** Create a new project from a template (POST /api/project/create). */
   projectCreate(template: string, name: string): Promise<ProjectOpReply> {
     return this.request<ProjectOpReply>('/project/create', {
@@ -495,10 +503,8 @@ export class EngineClient {
     })
   }
 
-  /** Import an existing on-disk project directory into the manager
-   *  (POST /api/project/import). Unlike duplicate, srcPath may be ANY
-   *  directory containing story.ks or entry.lua; it is copied under
-   *  ./projects/<name>. */
+  /** Copy a project from an authorized import root to ./projects/<name>.
+   *  The engine converts its .ks chapters to .Ksn in the copy. */
   projectImport(srcPath: string, name: string): Promise<ProjectOpReply> {
     return this.request<ProjectOpReply>('/project/import', {
       method: 'POST',

@@ -11,18 +11,18 @@ const features = ['workspace', 'native', 'web', 'debug', 'terminal']
 const authoring = ['native', 'web', 'debug']
 const desktop = ['workspace', 'native', 'debug']
 const nodeFeatures = ['web', 'terminal']
-const requiredScripts = ['caesura.py', 'caesura_build.py', 'studio_export.py', 'studio_preview_build.py',
+const requiredScripts = ['caesura.py', 'caesura_build.py', 'studio_export.py', 'studio_ksn.py', 'caesura_mcp.py', 'studio_preview_build.py',
   'studio_text_transaction.py','studio_game_identity.py','studio_timeline.lua',
   'studio_player_distribution.py','studio_player_icons.py','studio_player_update.py','studio_player_signature.mjs',
   'package_verification.py','player_payload.json',
-  'studio_mobile_project.py','studio_android_unsigned.py','mobile_templates/ios/CMakeLists.txt',
+  'studio_mobile_project.py','studio_android_unsigned.py','android_elf.py','mobile_templates/ios/CMakeLists.txt',
   'mobile_templates/android/MainActivity.java','studio_route_explorer.lua','studio_route_guard.lua',
   'studio_route_trace.lua','studio_route_random.lua',
   'config.lua', 'kag/init.lua', 'kag_runner.lua', 'studio_preview_layers.lua', 'validation_process.py',
   'studio_scene_outline.lua', 'studio_semantics.lua', 'kag.lua', 'sandbox.lua', 'studio_diagnostics.py', 'studio_localization.lua',
   'studio_localization.py', 'studio_asset_references.lua', 'studio_asset_references.py']
 const requiredTemplates = ['manifest.json', 'basic/assets/bg/station.png', ...['basic', 'blank', 'showcase'].flatMap(name =>
-  ['caesura.project.json', 'entry.lua', 'story.ks'].map(file => name + '/' + file))]
+  ['caesura.project.json', 'entry.lua', 'story.Ksn'].map(file => name + '/' + file))]
 const requiredServices = ['language.cjs', 'kag-service.lua', 'session.cjs', 'debug-model.cjs',
   'debug-expression.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
   'debug-breakpoints.lua', 'debug-route.lua', 'debug-visual.cjs', 'placement.cjs', 'placement.lua', 'semantic-index.mjs',
@@ -239,9 +239,9 @@ async function inspectToolchain({ resources, studioVersion, platform = process.p
         { machine, executable: name.endsWith('/spawn-helper'), ...options })
     }
     const patterns = {
-      scripts: luaOnly ? /\.(lua|dll|so|dylib)$/i : /\.(py[co]?|mjs|js|cjs|lua|ks|pyd|dll|so|dylib)$/i,
+      scripts: luaOnly ? /\.(lua|dll|so|dylib)$/i : /\.(py[co]?|mjs|js|cjs|lua|ksn?|pyd|dll|so|dylib)$/i,
       python: /\.(py[co]?|pth|pyd|dll|dylib|so(\.\d+)*|zip)$/i,
-      runtime: /\.(dll|dylib|so(\.\d+)*)$/i, lua: /\.(dll|dylib|so(\.\d+)*)$/i, templates: /\.(json|lua|ks|png)$/i,
+      runtime: /\.(dll|dylib|so(\.\d+)*)$/i, lua: /\.(dll|dylib|so(\.\d+)*)$/i, templates: /\.(json|lua|ksn?|png)$/i,
       debug: /./, terminal: /./,
     }
     const pattern = patterns[component]
@@ -287,7 +287,7 @@ async function inspectToolchain({ resources, studioVersion, platform = process.p
     add('toolchain/node/' + (win ? 'node.exe' : 'bin/node'), manifest.node?.sha256, nodeFeatures, 'node', binary)
     const native = win ? ['conpty.node', 'conpty_console_list.node'] :
       platform === 'darwin' ? ['pty.node', 'spawn-helper'] : ['pty.node']
-    inventory('studio-pty', manifest.terminal, ['terminal-worker.cjs', 'lib/index.js',
+    inventory('studio-pty', manifest.terminal, ['package.json', 'terminal-worker.cjs', 'lib/index.js',
       ...native.map(name => 'build/Release/' + name)], ['terminal'], 'terminal')
     if (!hex(manifest.scripts?.['package_game.mjs']) || !hex(manifest.scripts?.['web_capability_profile.mjs'])) {
       issue(['web'], 'INVALID', 'scripts')

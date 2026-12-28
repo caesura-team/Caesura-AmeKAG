@@ -1,6 +1,6 @@
 // Scene run helpers for the DebugView (Scene Preview, task book §6.6).
 //
-// The engine drives a .ks scene through the kag_runner Lua module. To run the
+// The engine drives a .Ksn scene through the kag_runner Lua module. To run the
 // currently open document we eval a small self-reporting snippet over the
 // /api/eval route (EngineClient.evalRaw):
 //   local kr=require("kag_runner"); kr.stop();
@@ -12,20 +12,21 @@
 
 // Escape a scene path for a Lua double-quoted literal: reuse the shared
 // helper from engineJump.ts (single source of truth for /api/eval bridges).
+import { isKagFile } from './kagFiles'
 import { escapeLuaString } from './engineJump'
 
 /** Escape a scene path so it is safe inside a Lua double-quoted string literal. */
 export const escapeScenePath = escapeLuaString
 
 /**
- * Resolve the runnable .ks scene path for an editor document path.
+ * Resolve the runnable .Ksn scene path for an editor document path.
  * Returns null when the path is not a KAG scene (.lua, null, undefined, or any
  * other extension) so the caller can disable "Run Current Scene" and lean on
  * the manual scene box instead. Pure — unit-testable.
  */
 export function scenePathForDoc(path: string | null | undefined): string | null {
   if (!path) return null
-  if (!path.toLowerCase().endsWith('.ks')) return null
+  if (!isKagFile(path)) return null
   return path
 }
 

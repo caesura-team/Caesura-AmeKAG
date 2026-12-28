@@ -45,6 +45,7 @@ ShaderBuildReport BgfxShaderManager::buildReport() const {
 BgfxShaderManager::~BgfxShaderManager() {
     if (bgfx::isValid(m_fallbackProgram))    bgfx::destroy(m_fallbackProgram);
     if (bgfx::isValid(m_modulatedTextureProgram)) bgfx::destroy(m_modulatedTextureProgram);
+    if (bgfx::isValid(m_glyphProgram)) bgfx::destroy(m_glyphProgram);
     if (bgfx::isValid(m_u_color)) bgfx::destroy(m_u_color);
     if (bgfx::isValid(m_blendProgram))       bgfx::destroy(m_blendProgram);
     if (bgfx::isValid(m_transitionProgram))  bgfx::destroy(m_transitionProgram);
@@ -541,6 +542,11 @@ void BgfxShaderManager::initEmbeddedShaders() {
     m_modulatedTextureRequired = isD3D || isGL || isMetal;
     if (m_modulatedTextureRequired) {
         m_modulatedTextureProgram = buildProgram(vsSprite, fsModulatedTexture, "ModulatedTexture", &colorParams);
+    }
+    if (isD3D) {
+        m_glyphProgram = buildProgram(
+            { kEmbeddedDXBC_vs_glyph, kEmbeddedDXBC_vs_glyph_size },
+            { kEmbeddedDXBC_fs_glyph, kEmbeddedDXBC_fs_glyph_size }, "Glyph", &colorParams);
     }
     const ShaderUniformMetadata blendParams = {
         "BlendParams", uint8_t(bgfx::UniformType::Vec4) | kUniformFragmentBit, 2, 0, 2, 32

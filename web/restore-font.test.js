@@ -1,5 +1,10 @@
 // @vitest-environment node
-import {expect,it} from 'vitest'
+import {expect,it,vi} from 'vitest'
+import {readFileSync} from 'node:fs'
+import {dirname,join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {createPlayer} from './bridge.js'
+import {createRepositoryFetch,repositoryAssetUrl} from './test-support/repository-fetch.js'
 import {createFontRestore} from './restore-font.js'
 
 function setup(options={}) {
@@ -165,6 +170,108 @@ it('same-path changed or missing bytes cannot hide behind a loaded face',async()
   expect(reads).toHaveLength(4)
   expect(core.font).toBe(selected);expect([...fonts]).toEqual([second])
 })
+
+it('resizes a live default face for credits but validates explicit selections and restorations',async()=>{
+  const {api,fonts,core,faces,reads,setBytes,setMissing}=resourceSetup()
+  const initial=api.default_font()
+  api.apply_font(await api.prepare_font(initial))
+  const saved=api.capture_font(), original=core.font
+  expect(api.resize_default(40)).toBe(true)
+  expect(api.resize_default(28)).toBe(true)
+  expect(core.font).toEqual({...original,size:28})
+  expect(Object.isFrozen(core.font)).toBe(true)
+  expect(original.size).toBe(initial.size)
+  expect(api.capture_font()).toEqual({...initial,size:28})
+  expect(reads).toEqual([initial.path])
+  expect([...fonts]).toEqual([faces[0]])
+  setBytes([42,5])
+  expect(await api.select_font('default',28)).toBe(true)
+  expect([...fonts]).toEqual([faces[1]])
+  setMissing(true)
+  await expect(api.prepare_font(saved)).rejects.toThrow(/404/)
+  expect(await api.select_font('default',20)).toBe(false)
+  expect(reads).toHaveLength(4)
+  expect([...fonts]).toEqual([faces[1]])
+})
+
+it('declines an unavailable or different face and leaves invalid size changes unpublished',async()=>{
+  const {api,core,fonts}=resourceSetup()
+  expect(api.resize_default(22)).toBe(false)
+  api.apply_font(await api.prepare_font(font))
+  expect(api.resize_default(22)).toBe(false)
+  expect(api.capture_font()).toEqual(font)
+  api.apply_font(await api.prepare_font(api.default_font()))
+  const before=core.font, face=[...fonts][0]
+  for (const invalid of [0,-1,257,1.5,NaN,Infinity,'24',null]) expect(api.resize_default(invalid)).toBe(false)
+  face.status='error'
+  expect(api.resize_default(22)).toBe(false)
+  face.status='loaded'
+  fonts.delete(face)
+  expect(api.resize_default(22)).toBe(false)
+  expect(core.font).toBe(before)
+  expect(await api.select_font('default',20)).toBe(true)
+  expect([...fonts]).toEqual([face])
+  expect(await api.select_font('builtin',16)).toBe(true)
+  expect(api.resize_default(22)).toBe(false)
+  expect(api.capture_font().font).toBe(0)
+  api.dispose()
+  expect(api.resize_default(22)).toBe(false)
+})
+
+it('prevents a late selection from overwriting a newer credit size',async()=>{
+  let complete
+  const delayed=new Promise(resolve=>{complete=resolve})
+  const {api,core}=setup({fetchImpl:path=>path==='slow.otf'?delayed:new Response(new Uint8Array([42]))})
+  expect(await api.select_font('default',22)).toBe(true)
+  const pending=api.select_font('slow.otf',18)
+  expect(api.resize_default(48)).toBe(true)
+  complete(new Response(new Uint8Array([42,1])))
+  expect(await pending).toBe(false)
+  expect(core.font).toMatchObject({path:api.default_font().path,size:48})
+})
+
+it('does not resurrect a cleared face when its family getter re-enters the host',async()=>{
+  const {api,core,fonts}=resourceSetup()
+  api.apply_font(await api.prepare_font(api.default_font()))
+  const face=[...fonts][0]
+  Object.defineProperty(face,'family',{get(){api.clear_font();return 'cleared'}})
+  expect(api.resize_default(32)).toBe(false)
+  expect(api.capture_font().active).toBe(false)
+  expect(core.font.active).toBe(false)
+  expect(fonts.size).toBe(0)
+})
+
+it('runs successive real Wasmoon scroll commands without reloading the active default font',async()=>{
+  const here=dirname(fileURLToPath(import.meta.url))
+  const base=createRepositoryFetch(join(here,'..'),JSON.parse(readFileSync(join(here,'scripts-index.json'),'utf8')))
+  const fonts=new Set()
+  const paths=[]
+  vi.stubGlobal('document',{fonts,baseURI:'http://local/',getElementById:()=>null})
+  vi.stubGlobal('FontFace',class {
+    constructor(family){this.family=family;this.status='unloaded'}
+    async load(){this.status='loaded';return this}
+  })
+  let player
+  try{
+    player=await createPlayer({scriptsBase:'http://local/scripts/',assetUrl:repositoryAssetUrl,
+      wasmFile:join(here,'node_modules/wasmoon/dist/glue.wasm'),
+      fetchImpl:async (url,options)=>{
+        if(String(url).endsWith('.otf')){paths.push(String(url));return new Response(new Uint8Array([42]))}
+        return base(url,options)
+      }})
+    const scroll='[scroll text="第一段" size=28 speed=1000]\n[scroll text="第二段" size=40 speed=1000]\n[end]'
+    expect(paths).toHaveLength(1)
+    expect(String(await player.runScene(scroll,'credits.ks',{autoClick:true}))).toMatch(/^DONE:/)
+    expect(player.core.font.size).toBe(40)
+    expect(paths).toHaveLength(1)
+    expect(String(await player.runScene('[font face="default" size=24]\n'+scroll,'reload.ks',{autoClick:true}))).toMatch(/^DONE:/)
+    expect(paths).toHaveLength(2)
+    expect(fonts.size).toBe(1)
+  }finally{
+    try{await player?.dispose()}finally{vi.unstubAllGlobals()}
+  }
+  expect(fonts.size).toBe(0)
+},30000)
 
 it('checks both complete words and trailing bytes before reusing a face',async()=>{
   const {api,fonts,faces,setBytes}=resourceSetup()

@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import type * as Monaco from 'monaco-editor'
 import type { Semantics } from '../../../professional/semantic-index.mjs'
 import { request, type StudioDiagnostic, type StudioResult } from '../bridge'
@@ -63,7 +64,7 @@ export function registerStudioLanguage(
     if (uri.scheme !== 'inmemory' || uri.authority !== 'caesura-studio' || !uri.path.startsWith(prefix) ||
         uri.query || uri.fragment) return
     const path = uri.path.slice(prefix.length)
-    if (!/\.ks$/i.test(path) || path.split('/').some(part => !part || part === '.' || part === '..' ||
+    if (!isKagFile(path) || path.split('/').some(part => !part || part === '.' || part === '..' ||
       /[\\:\u0000-\u001f]/.test(part))) return
     return path
   }

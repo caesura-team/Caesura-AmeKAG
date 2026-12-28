@@ -6,7 +6,7 @@
 
 - **启动**：`lua demo/example_game/entry.lua`（从仓库根或 build 输出目录均可）
 - **设计权威**：`demo/example_game/DESIGN.md`（8 流程节点 / 三结局 / 能力展示清单）
-- **剧本**：`story.ks`（约 446 行，8 个流程节点 → 3 个结局）
+- **剧本**：`story.Ksn`（约 446 行，8 个流程节点 → 3 个结局）
 
 > 这是**引擎“最强形态”的验证作品** + 生态种子：每项能力在剧本里都有真实的命令落点，
 > 即插即改即可学习完整创作流程（详见 [docs/guides/sample-library.md](../../docs/guides/sample-library.md)）。
@@ -41,22 +41,22 @@ demo/example_game/
 ├── DESIGN.md     # 设计文档（故事 / 场景流程 / 能力清单 / 资产 / 验收）
 ├── README.md     # 本文档
 ├── entry.lua     # KAG runner 启动 + Lua 侧 API + UI overlay
-├── story.ks      # 完整剧本（8 个流程节点 → 三结局，约 446 行）
-└── story_lastletter.ks  # 旧作 The Last Letter 的剧本（历史参考，非默认入口）
+├── story.Ksn      # 完整剧本（8 个流程节点 → 三结局，约 446 行）
+└── story_lastletter.Ksn  # 旧作 The Last Letter 的剧本（历史参考，非默认入口）
 ```
 
 ---
 
 ## 修改剧本（内容作者最快上手路径）
 
-1. 备份：`cp demo/example_game/story.ks my_story.ks`
+1. 备份：`cp demo/example_game/story.Ksn my_story.Ksn`
 2. 编辑剧本：改台词、加场景、加分支（分支模板见 docs/guides/kag-language-tour.md §22 的“选择分支”模板）。
 3. 改资产：立绘/背景/音乐/语音放在 `assets/` 下（命名规范见 [docs/guides/asset-pipeline.md](../../docs/guides/asset-pipeline.md)）。
 4. 校验：
 
 ```bash
 # 静态契约（0 violations = 通过）
-lua scripts/ks_check.lua demo/example_game/story.ks
+lua scripts/ks_check.lua demo/example_game/story.Ksn
 
 # 端到端验证（ks_check + headless DONE + 三结局可达，5/5 PASS）
 bash scripts/verify_sample_game.sh
@@ -79,7 +79,7 @@ bash scripts/package_game.sh demo/example_game
 
 | 门禁 | 命令 | 期望 |
 |------|------|------|
-| 静态契约 | `lua scripts/ks_check.lua demo/example_game/story.ks` | 0 violations |
+| 静态契约 | `lua scripts/ks_check.lua demo/example_game/story.Ksn` | 0 violations |
 | Headless 全流程 | `bash scripts/verify_sample_game.sh` | RESULT DONE + 5/5 PASS |
 | 三结局可达 | `SAMPLE_ENDING=ending_zero bash scripts/verify_sample_game.sh`（另 companion/promise） | 各自 DONE |
 | 引擎全量 | `cd build/tests/Debug && ./CaesuraTests.exe` | 0 failed（基线 976/976，8858 断言） |

@@ -305,14 +305,14 @@ if [ -n "$LUAEXE" ]; then ok "external/lua/lua(.exe) bundled"
 else bad "external/lua/lua(.exe)" "bundled Lua interpreter missing (install(TARGETS lua_cli ...) must ship it)"; fi
 # Sprint 5 (N6): ProjectContext.looksLikeEngineRoot requires scripts + demo;
 # without demo/ the editor Project Manager sourceRoot resolution silently
-# degrades. Non-empty is anchored on a real stable file -- demo/cjk_smoke.ks
+# degrades. Non-empty is anchored on a real stable file -- demo/cjk_smoke.Ksn
 # is tracked in repo and shipped via install(DIRECTORY demo/ ...); an empty
 # demo/ directory would pass dir-existence but still break creation.
-DEMO_ANCHOR="$ROOT/demo/cjk_smoke.ks"
+DEMO_ANCHOR="$ROOT/demo/cjk_smoke.Ksn"
 DEMO_ENTRIES=""
 [ -d "$ROOT/demo" ] && DEMO_ENTRIES="$(find "$ROOT/demo" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
 if [ -d "$ROOT/demo" ] && [ -f "$DEMO_ANCHOR" ] && [ "$DEMO_ENTRIES" -gt 0 ] 2>/dev/null; then
-    ok "demo/ present and non-empty (${DEMO_ENTRIES} top-level entr$( { [ "$DEMO_ENTRIES" = "1" ] && echo y || echo ies; } ); anchored demo/cjk_smoke.ks)"
+    ok "demo/ present and non-empty (${DEMO_ENTRIES} top-level entr$( { [ "$DEMO_ENTRIES" = "1" ] && echo y || echo ies; } ); anchored demo/cjk_smoke.Ksn)"
 else
     bad "demo/ present and non-empty" "demo/ missing, empty or without $DEMO_ANCHOR (ProjectContext.looksLikeEngineRoot needs scripts+demo)"
 fi
@@ -663,9 +663,9 @@ else
         ( cd "$GAME" && "$GE" --frames 60 ) >"$RL" 2>&1
         RR=$?
         # "FATAL" as a bare substring is NOT the criterion: the basic template's
-        # entry.lua probes repo-relative paths (demo/template/story.ks), fails in
+        # entry.lua probes repo-relative paths (demo/template/story.Ksn), fails in
         # a game-only package and prints a misleading "[Template] FATAL: cannot
-        # find story.ks" BEFORE gracefully returning; the generated boot shim
+        # find story.Ksn" BEFORE gracefully returning; the generated boot shim
         # then starts the packaged scene itself (by design). The real failure
         # modes are: non-zero exit, the boot shim's own not-start line, or the
         # KAG runner never starting. Distinguish, don't guess.

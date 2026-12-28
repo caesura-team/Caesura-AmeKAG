@@ -7,6 +7,7 @@ import os
 import shutil
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import tarfile
@@ -77,11 +78,12 @@ class StudioPackagingDriverTests(unittest.TestCase):
         engine = resources / "engine"
         python = resources / "toolchain/python"
         for name in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                     "scripts/studio_ksn.py", "scripts/caesura_mcp.py",
                      "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
                      "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
                      "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
                      "scripts/player_payload.json",
-                     "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py",
+                     "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py", "scripts/android_elf.py",
                      "scripts/mobile_templates/ios/CMakeLists.txt", "scripts/mobile_templates/android/MainActivity.java",
                      "scripts/studio_route_explorer.lua", "scripts/studio_route_guard.lua",
                      "scripts/studio_route_trace.lua", "scripts/studio_route_random.lua",
@@ -117,7 +119,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                          "scripts/kag_runner.lua", "scripts/studio_scene_outline.lua", "scripts/studio_semantics.lua", "scripts/sandbox.lua"]
                 paths.extend(f"tools/project_templates/{template}/{name}"
                              for template in ("blank", "basic", "showcase")
-                             for name in ("caesura.project.json", "entry.lua", "story.ks"))
+                             for name in ("caesura.project.json", "entry.lua", "story.Ksn"))
                 paths.append("tools/project_templates/basic/assets/bg/station.png")
                 for name in paths:
                     with self.subTest(missing=name):
@@ -275,7 +277,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             resources, engine, python, expected = self.packaged_tools(output, target)
             self.seal_payload(resources, target, expected)
             for name in ("scripts/studio_export.py", "scripts/kag/init.lua",
-                         "tools/project_templates/basic/story.ks", "libSDL3.so.1",
+                         "tools/project_templates/basic/story.Ksn", "libSDL3.so.1",
                          "tools/project_templates/basic/assets/bg/station.png"):
                 with self.subTest(component=name), patch("package_studio.subprocess.run") as launch:
                     path = engine / name
@@ -344,7 +346,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "studio_export.py"):
                 verify_payload(Path(temporary), target, expected, True)
             for name in ("scripts/caesura_build.py", "scripts/studio_export.py", "scripts/kag/init.lua",
-                         "tools/project_templates/basic/story.ks"):
+                         "tools/project_templates/basic/story.Ksn"):
                 with self.subTest(file=name):
                     source = engine / name
                     original = source.read_bytes()
@@ -387,7 +389,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                 launch.assert_not_called()
 
     def test_payload_rejects_replaced_tools_by_name_before_launching_node(self):
-        from package_studio import TERMINAL_JS, sha256, verify_payload
+        from package_studio import TERMINAL_JS, TERMINAL_PACKAGE, sha256, verify_payload
         target = host_target("linux", "x86_64")
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
@@ -398,11 +400,12 @@ class StudioPackagingDriverTests(unittest.TestCase):
             node.chmod(0o755)
             (node.parent.parent / "LICENSE").write_bytes(b"Node")
             terminal = {}
-            for name in ("terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit",
+            for name in ("package.json", "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit",
                          "build/Release/pty.node", *(f"lib/{name}" for name in TERMINAL_JS)):
                 item = resources / "studio-pty" / name
                 item.parent.mkdir(parents=True, exist_ok=True)
-                item.write_bytes(executable_header(target.name) if name.endswith(".node") else b"terminal")
+                data = executable_header(target.name) if name.endswith(".node") else b"terminal"
+                item.write_bytes(TERMINAL_PACKAGE if name == "package.json" else data)
                 terminal[name] = sha256(item)
             profile = engine / "web/dist/capabilities-build.json"
             profile.parent.mkdir(parents=True)
@@ -454,6 +457,44 @@ class StudioPackagingDriverTests(unittest.TestCase):
             self.assertTrue((cache / "load.cpython-312.pyc").exists())
             self.assertTrue((source / "python.pdb").exists())
 
+    def test_terminal_package_loads_commonjs_even_below_a_module_project(self):
+        from package_studio import stage_terminal, verify_terminal, TERMINAL_JS, sha256
+        node = os.environ.get("CAESURA_TEST_NODE") or shutil.which("node")
+        if not node:
+            self.skipTest("The module loader check needs Node, required in a full validation build")
+        target = host_target("linux", "x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            editor = Path(temporary)
+            (editor / "package.json").write_text('{"type":"module"}', encoding="utf-8")
+            modules = editor / "node_modules"
+            vendor = modules / "node-pty"
+            for item in [editor / "professional/terminal-worker.cjs", vendor / "LICENSE",
+                         modules / "@xterm/xterm/LICENSE", modules / "@xterm/addon-fit/LICENSE",
+                         *(vendor / "lib" / name for name in TERMINAL_JS)]:
+                item.parent.mkdir(exist_ok=True, parents=True)
+                item.write_text("// fixture", encoding="utf-8")
+            (vendor / "lib/index.js").write_text("module.exports = require('./utils')", encoding="utf-8")
+            (vendor / "lib/utils.js").write_text("module.exports = 42", encoding="utf-8")
+            (vendor / "package.json").write_text('{"scripts":{"test":"unused"}}', encoding="utf-8")
+            (vendor / "build/Release").mkdir(parents=True)
+            (vendor / "build/Release/pty.node").write_bytes(executable_header(target.name))
+            payload = editor / "studio-pty"
+            manifest = stage_terminal(editor, payload, target)
+            probe = subprocess.run([node, "--input-type=commonjs", "-e",
+                                    "console.log(require(process.argv[1]))", str(payload / "lib/index.js")],
+                                   cwd=editor, capture_output=True, timeout=15)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertEqual(probe.stdout.strip(), b"42")
+            boundary = payload / "package.json"
+            self.assertEqual(json.loads(boundary.read_bytes()), {"type": "commonjs"})
+            self.assertEqual(manifest["package.json"], sha256(boundary))
+            boundary.write_text('{"type":"module"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "terminal"):
+                verify_terminal(payload, manifest, target, True)
+            manifest["package.json"] = sha256(boundary)
+            with self.assertRaisesRegex(ValueError, "terminal module type"):
+                verify_terminal(payload, manifest, target, True)
+
     def test_terminal_packaging_pins_only_runtime_files_for_the_selected_host(self):
         from package_studio import stage_terminal, verify_terminal, TERMINAL_JS
         for system, arch, folder, binaries in (
@@ -477,6 +518,7 @@ class StudioPackagingDriverTests(unittest.TestCase):
                     (vendor / folder / name).write_bytes(executable_header(target.name))
                 manifest = stage_terminal(editor, payload, target)
                 self.assertIn("terminal-worker.cjs", manifest)
+                self.assertEqual(json.loads((payload / "package.json").read_bytes()), {"type": "commonjs"})
                 self.assertNotIn("lib/injected.js", manifest)
                 self.assertNotIn("lib/index.test.js", manifest)
                 self.assertEqual({Path(name).name for name in manifest if name.startswith("build/")}, set(binaries))
@@ -718,6 +760,22 @@ class StudioPackagingDriverTests(unittest.TestCase):
             struct.pack_into(">I", header, 8, 0x01000007)
             fat.write_bytes(header)
             self.assertFalse(matches_target(fat, target))
+
+    def test_refuse_stale_native_install_without_removing_author_files(self):
+        target = host_target("win32", "AMD64")
+        with tempfile.TemporaryDirectory() as temporary:
+            engine, python = self.studio_inputs(Path(temporary), target)
+            check_inputs(engine, python, None, target)
+            for name in ("lib/zstd_static.lib", "lib64/libsoloud.a", "Lib/FreeType.LIB"):
+                with self.subTest(name=name):
+                    archive = engine / name
+                    archive.parent.mkdir(parents=True, exist_ok=True)
+                    archive.write_bytes(b"!<arch>\n")
+                    with self.assertRaisesRegex(ValueError, "fresh install"):
+                        check_inputs(engine, python, None, target)
+                    self.assertEqual(archive.read_bytes(), b"!<arch>\n")
+                    archive.unlink()
+            check_inputs(engine, python, None, target)
 
     def test_windows_engine_and_lua_require_redistributables_beside_the_executables(self):
         target = host_target("win32", "AMD64")

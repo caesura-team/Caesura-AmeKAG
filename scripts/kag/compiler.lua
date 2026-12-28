@@ -57,6 +57,22 @@ local FLOW = {
     ["stop"] = true,
 }
 
+-- Match the script suffix without changing the spelling of the path read
+-- from disk or from a bundle. Newly authored chapters use .Ksn.
+compiler.scene_suffix = "%.[Kk][Ss][Nn]?$"
+
+function compiler.scene_cache_name(path)
+    return (path:gsub("[/\\]+", "_"):gsub(compiler.scene_suffix, ".ksc"))
+end
+
+function compiler.is_scene_path(file)
+    if type(file) ~= "string" or file:find("[*\\:%c]") or file:match("^/")
+            or file:find("..", 1, true) or file:find("//", 1, true)
+            or ("/" .. file):find("/./", 1, true) then return false end
+    local extension = file:find(compiler.scene_suffix)
+    return extension ~= nil and extension > 1 and file:sub(extension - 1, extension - 1) ~= "/"
+end
+
 -- Portable chapter references used by both Studio and runtime transfers.
 -- The caller still applies the host's path policy to the file part. Plain
 -- legacy scene names continue through the original runtime loader.
@@ -64,10 +80,7 @@ function compiler.split_scene_target(target)
     if type(target) ~= "string" then return end
     local separator = target:find("::", 1, true)
     local file = separator and target:sub(1, separator - 1) or target
-    if not file:match("%.ks$") or file:find("..", 1, true) or file:find("[*\\:%c]")
-            or file:match("^/") or file:find("//", 1, true) or ("/" .. file):find("/./", 1, true) then
-        return
-    end
+    if not compiler.is_scene_path(file) then return end
     if not separator then return file end
     local name = target:sub(separator + 2):match("^%*([%a_][%w_]*)$")
     if name then return file, name end

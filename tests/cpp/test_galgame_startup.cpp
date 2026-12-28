@@ -153,7 +153,7 @@ TEST_CASE("macOS desktop: renamed applications select their own resources or fai
     fs::create_directories(executable.parent_path());
     std::ofstream(executable) << "engine";
     for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua",
-                                 "demo/entry.lua", "demo/galgame_demo.ks", "assets/fonts/NotoSansCJKsc-Regular.otf"}) {
+                                 "demo/entry.lua", "demo/galgame_demo.Ksn", "assets/fonts/NotoSansCJKsc-Regular.otf"}) {
         fs::create_directories((content / relative).parent_path());
         std::ofstream(content / relative) << "resource";
     }
@@ -172,9 +172,9 @@ TEST_CASE("macOS desktop: renamed applications select their own resources or fai
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
     }
     SUBCASE("a missing or empty initial scene cannot silently open a blank window") {
-        fs::resize_file(content / "demo/galgame_demo.ks", 0);
+        fs::resize_file(content / "demo/galgame_demo.Ksn", 0);
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
-        fs::remove(content / "demo/galgame_demo.ks");
+        fs::remove(content / "demo/galgame_demo.Ksn");
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
     }
     SUBCASE("an incomplete editor must not resolve templates from outside the app") {
@@ -244,7 +244,7 @@ TEST_CASE("macOS desktop: an authored game selects only its own named entry and 
     fs::create_directories(executable.parent_path());
     std::ofstream(executable) << "engine";
     for (const char* relative : {"scripts/config.lua", "scripts/kag/init.lua", "assets/fonts/NotoSansCJKsc-Regular.otf",
-                                 "projects/work/caesura-boot.lua", "projects/work/chapters/first.ks", "BUILD-INFO.json",
+                                 "projects/work/caesura-boot.lua", "projects/work/chapters/first.Ksn", "BUILD-INFO.json",
                                  "cache/ksc/first.ksc"}) {
         fs::create_directories((content / relative).parent_path());
         std::ofstream(content / relative) << "resource";
@@ -255,16 +255,16 @@ TEST_CASE("macOS desktop: an authored game selects only its own named entry and 
         std::ofstream(manifest) << "{\"schema\":1,\"gameId\":\"" << identity << "\",\"entry\":\"" << entry
             << "\",\"boot\":\"projects/work/caesura-boot.lua\",\"sourceSha256\":\"" << digest << "\"}";
     };
-    writeManifest("projects/work/chapters/first.ks");
+    writeManifest("projects/work/chapters/first.Ksn");
     CHECK(macApplicationContent(executable) == content);
     CHECK_FALSE(fs::exists(content / "demo"));
     SUBCASE("an ambiguous, missing or unsafe entry cannot select an example or another game") {
         fs::create_directory(application / "Resources/CaesuraContent");
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
         fs::remove(application / "Resources/CaesuraContent");
-        writeManifest("projects/work/../work/chapters/first.ks");
+        writeManifest("projects/work/../work/chapters/first.Ksn");
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
-        writeManifest("projects/work/chapters/missing.ks");
+        writeManifest("projects/work/chapters/missing.Ksn");
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);
         fs::remove(manifest);
         CHECK_THROWS_AS(macApplicationContent(executable), fs::filesystem_error);

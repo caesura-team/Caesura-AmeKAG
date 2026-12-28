@@ -3,7 +3,7 @@
 const key = (path, name) => JSON.stringify([path, name])
 const normalize = raw => raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
 const cancelled = () => Object.assign(new Error('索引请求已取消。'), { name: 'AbortError' })
-const isChapter = value => typeof value === 'string' && /\.ks$/i.test(value) &&
+const isChapter = value => typeof value === 'string' && /\.ksn?$/i.test(value) &&
   value.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\:\0-\x1f]/.test(part))
 
 function destination(file, edge) {

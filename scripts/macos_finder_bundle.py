@@ -26,7 +26,7 @@ ENGINE = "CaesuraAmeKAG"
 CONTENT = "Contents/Resources/CaesuraContent"
 BUNDLE_ID = "com.caesura.amekag"
 LUA = "external/lua/lua"
-REQUIRED = ("scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua", "demo/galgame_demo.ks",
+REQUIRED = ("scripts/config.lua", "scripts/kag/init.lua", "demo/entry.lua", "demo/galgame_demo.Ksn",
             "assets/fonts/NotoSansCJKsc-Regular.otf", "assets/icon-512.png",
             "web-editor/dist/index.html", "tools/project_templates/manifest.json")
 # These are the installation roots, not names discovered from the host.

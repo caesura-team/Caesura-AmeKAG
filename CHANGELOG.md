@@ -9,9 +9,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Studio creates KAG Neo scripts with the exact `.Ksn` suffix. Opening a legacy `.ks` project creates a separate converted copy and preserves the original. The CLI supports `import-ks` for a project or one file.
+- The engine serves a local MCP workspace with `--mcp`. Agents can inspect saved scripts and assets, check a project and explore routes. Revision-checked edits require `--write`.
+- Desktop and mobile game exports carry the engine license in `assets/licenses/Caesura.txt`.
+
+### Fixed
+
+- The Web packer now lets Node finish writing output and shut down normally after a successful export. This avoids forcing an exit after the completion message.
+- Android ARM64 builds support 16 KiB load alignment. Studio checks both the engine and SDL3 before a Release build. Older runtime pairs can still be used for debugging.
+- Loading or rolling back a scene can reuse an idle texture for the same font. Each selection starts with fresh glyph space, and pending draws keep their original pixels.
+- The default engine and Studio packages leave third-party development archives and local build paths out of the runtime. Packaging checks flag stale archives in a reused installation.
+- Studio 0.2.1 keeps a chapter closed when its recovery draft cannot be read. Retry reads both the script and the draft before editing resumes.
+- Studio now recognizes a working title menu in a running preview. Waiting on the title screen no longer triggers a startup timeout or runs the opening scene early.
+- Turning a page leaves timed waits, movement and scrolling credits to the frame clock. An unfinished credit roll can no longer be saved as a checkpoint.
+- The Web player displays scrolling credits at their requested speed, color and size, pauses them in a hidden tab and reuses the active default font when only the size changes.
+- The Web player now renders screen shake and message vibration. Consecutive flashes use their own colors and retire their temporary layers on completion or cancellation.
+- Direct3D text rendering keeps the edges of scaled glyphs consistent when a restored scene loads characters in a different order.
+- Windows can back up legacy saves close to the file path limit without overwriting existing backups.
+- The bundled terminal now starts when an enclosing folder uses JavaScript modules.
+- The Web player can start when a browser blocks site data. It reports storage failures and checks the last displayed save before loading, replacing or deleting it. Damaged slots require confirmation before removal.
+- Changing one Web preference preserves unrelated settings already saved in another tab. Reset now persists the game's defaults.
+
 ### Changed
 
-- As of 2026-12-21, the project licenses its own code, documentation, examples and assets solely under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). This applies to Caesura and Studio, including all historical source revisions and release packages, starting with the tag-only `v1.0.0-alpha`. The project has stopped offering the MIT license and withdraws prior MIT grants to the extent permitted by applicable law. This [notice](README.md#许可证) supersedes the previous supplemental offer. Original tags and packages are unchanged. Third-party components and assets retain their own licenses.
+- On 2026-12-28, Caesura adopted the [MIT + No Capture License (MITNC-1.1)](LICENSE) for project-owned work it may license under these terms. The exclusions now depend on conduct. Previously distributed MITNC-1.0 copies and third-party licenses are unchanged.
+- On 2026-12-21, the project announced that it would license its own code, documentation, examples and assets solely under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/caesura-team/Caesura-AmeKAG/blob/a94f1f82115ee2f7620d1acfcf9052be8205c86e/LICENSE). That notice covered Caesura and Studio, including all historical source revisions and release packages, starting with the tag-only `v1.0.0-alpha`. The project stopped offering the MIT license and withdrew prior MIT grants only to the extent permitted by applicable law. That [notice](README.md#许可证) superseded the previous supplemental offer. Original tags and packages are unchanged. Third-party components and assets retain their own licenses.
 
 ## [1.3.0]
 

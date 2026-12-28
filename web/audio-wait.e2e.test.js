@@ -64,7 +64,7 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', async input => {
     const pathname = new URL(typeof input === 'string' ? input : input.url, 'http://local').pathname
     if (pathname === '/cache/story/story.lua') return new Response('', { status: 404 })
-    if (pathname === '/demo/galgame_demo.ks') return new Response('[p]\n[end]')
+    if (pathname === '/demo/galgame_demo.Ksn') return new Response('[p]\n[end]')
     if (pathname === '/demo/' + sceneName) return new Response(sourceText)
     if (pathname === '/assets/u20-wait.wav') return new Response(wav)
     const path = pathname === '/scripts/index.json' ? join(here, 'scripts-index.json') : join(root, pathname.slice(1))

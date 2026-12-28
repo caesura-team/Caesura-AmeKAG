@@ -76,7 +76,7 @@ async function searchProject(
   { project, buffers, query, exactCase }: SearchInputs,
   cancelled: () => boolean,
 ): Promise<Results | undefined> {
-  const paths = Array.from(new Set(project.documents.filter((path) => /\.(ks|lua)$/i.test(path))))
+  const paths = Array.from(new Set(project.documents.filter((path) => /\.(ksn?|lua)$/i.test(path))))
   // The escaped query is always literal. Unicode case folding here keeps
   // indices in the original UTF-16 source, even around multi-unit glyphs.
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

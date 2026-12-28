@@ -19,6 +19,18 @@ import verify_metal_shaders as metal_validator
 
 
 class ShaderGenerationTest(unittest.TestCase):
+    def test_direct3d_glyph_shaders_are_embedded_without_replacing_sprite_programs(self):
+        source = (ROOT / "src/render/EmbeddedShaders.cpp").read_text(encoding="utf-8")
+        for name, stage in (("vs_glyph", "vertex"), ("fs_glyph", "fragment")):
+            with self.subTest(name=name):
+                self.assertIn(name, generator.DXBC_SHADERS)
+                self.assertNotIn(name, generator.EXISTING_DXBC)
+                self.assertTrue((ROOT / f"shaders/dx11/{name}.hlsl").is_file())
+                blob = generator.read_array(source, "kEmbeddedDXBC_" + name)
+                self.assertEqual(generator.inspect_binary(blob, "dxbc", stage)["kind"], "raw-DXBC")
+                self.assertNotEqual(blob, generator.read_array(source, "kEmbeddedDXBC_" + (
+                    "VS_Sprite" if stage == "vertex" else "fs_modulated_texture")))
+
     def test_metal_audit_includes_every_declared_render_shader(self):
         header = metal_validator.RENDER_H.read_text(encoding="utf-8")
         declared = re.findall(r"extern\s+const\s+uint8_t\s+(kEmbeddedMetal_\w+)\[\]", header)

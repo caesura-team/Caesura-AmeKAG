@@ -2,10 +2,10 @@
 // Story-bundle path performance comparison (runFromBundle vs runScene).
 //
 // Question: does the ks_bake bundle path (compiled-token deserialize +
-// Lua-literal scenes bridge) carry per-scene overhead vs the raw .ks source
+// Lua-literal scenes bridge) carry per-scene overhead vs the raw .Ksn source
 // path (tokenizer.parse + full compile)? We bench BOTH paths on:
 //   1. a tiny scene  -> isolates the FIXED per-run startup cost,
-//   2. the real example_game/story.ks scene, and
+//   2. the real example_game/story.Ksn scene, and
 //   3. a large synthetic scene (1000+ commands).
 // Assertion: the bundle path is no more than 20% slower (>= 0.8x token
 // dispatch throughput). Interleaved runs cancel warmup/drift bias.
@@ -84,7 +84,7 @@ describe("bundle vs source performance (runFromBundle vs runScene)", () => {
 
   // ---- 0. tiny scene: isolates the fixed per-run startup cost ----
   it("tiny scene startup: bundle fixed cost must not be an order of magnitude worse", async () => {
-    const key = "perf_tiny.ks"
+    const key = "perf_tiny.Ksn"
     const src = "[ch name=\"C\" text=\"hi\"]\n[p]\n[ch name=\"C\" text=\"bye\"]\n[p]\n[end]"
     const bundle = await bakeBundle({ [key]: src })
     const reps = 10
@@ -98,9 +98,9 @@ describe("bundle vs source performance (runFromBundle vs runScene)", () => {
     expect(bndMs, "bundle tiny-scene startup must be same order as source (\\3x)").toBeLessThan(srcMs * 3 + 50)
   }, 90000)
 
-  // ---- 1. real story.ks scene, both paths ----
-  it("real story.ks: bundle token throughput >= 0.8x source", async () => {
-    const key = "story.ks"
+  // ---- 1. real story.Ksn scene, both paths ----
+  it("real story.Ksn: bundle token throughput >= 0.8x source", async () => {
+    const key = "story.Ksn"
     const src = readFileSync(join(rootDir, "demo", "example_game", key), "utf8")
     const bundle = await bakeBundle({ [key]: src })
     expect(bundle.scenes[key]).toBeTruthy()
@@ -112,16 +112,16 @@ describe("bundle vs source performance (runFromBundle vs runScene)", () => {
     const srcRate = tokens / Math.max(srcMs, 0.001)
     const bndRate = tokens / Math.max(bndMs, 0.001)
     // eslint-disable-next-line no-console
-    console.log("[perf] story.ks  source median=" + srcMs.toFixed(1) + "ms  bundle median=" + bndMs.toFixed(1) + "ms  (" + tokens + " tok)  rates " + srcRate.toFixed(3) + " vs " + bndRate.toFixed(3) + " tok/ms")
+    console.log("[perf] story.Ksn  source median=" + srcMs.toFixed(1) + "ms  bundle median=" + bndMs.toFixed(1) + "ms  (" + tokens + " tok)  rates " + srcRate.toFixed(3) + " vs " + bndRate.toFixed(3) + " tok/ms")
     const ratio = bndRate / srcRate
     // eslint-disable-next-line no-console
-    console.log("[perf] story.ks  bundle/source throughput ratio = " + ratio.toFixed(3) + " (must be >= 0.8)")
+    console.log("[perf] story.Ksn  bundle/source throughput ratio = " + ratio.toFixed(3) + " (must be >= 0.8)")
     expect(ratio, "bundle path must not be >20% slower than source").toBeGreaterThanOrEqual(0.8)
   }, 120000)
 
   // ---- 2. large synthetic scene (1000+ commands), both paths ----
   it("large synthetic scene (1000+ cmds): bundle token throughput >= 0.8x source", async () => {
-    const key = "perf_big.ks"
+    const key = "perf_big.Ksn"
     const src = syntheticScene(200, 6)
     const bundle = await bakeBundle({ [key]: src })
     expect(bundle.scenes[key]).toBeTruthy()

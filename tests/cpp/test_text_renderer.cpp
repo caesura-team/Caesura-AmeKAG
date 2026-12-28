@@ -304,6 +304,51 @@ TEST_CASE("U16 font filtering: cached glyph bounds reach transparent guard cente
     CHECK(laid.penAdvance == pen);
 }
 
+TEST_CASE("Scaled TTF sampling is independent of the glyphs drawn before a restored choice") {
+    using Atlas = TextRenderer::GlyphAtlas;
+    const auto& bytes = realFontBytes();
+    auto cold = Atlas::create(bytes.data(), bytes.size(), 28);
+    auto warm = Atlas::create(bytes.data(), bytes.size(), 28);
+    REQUIRE(cold);
+    REQUIRE(warm);
+    // Change both row and column without changing the glyph, scale or layout.
+    for (uint32_t cp = 0x4e00; cp < 0x4ea0; ++cp)
+        REQUIRE(warm->prepareGlyph(cp) == Atlas::PrepareStatus::Added);
+    const float scale = 31.0f / 41;
+    for (uint32_t cp : {0x4ea4u, 0x4fddu}) { // 交 and 保
+        REQUIRE(cold->prepareGlyph(cp) == Atlas::PrepareStatus::Added);
+        REQUIRE(warm->prepareGlyph(cp) == Atlas::PrepareStatus::Added);
+        const auto& a = cold->resolve(cp);
+        const auto& b = warm->resolve(cp);
+        REQUIRE(a.x != b.x);
+        REQUIRE(a.y != b.y);
+        REQUIRE(a.w == b.w);
+        REQUIRE(a.h == b.h);
+        const float dx = 1.0f / cold->width(), dy = 1.0f / cold->height();
+        const auto corners = TextRenderer::glyphQuadToNDC(
+            184.3046875f, 870.0f, a.w*scale, a.h*scale, 1.5f, 1920, 1080, scale/2, scale/2);
+        const auto quad = [&](const auto& glyph) {
+            return TextRenderer::localGlyphVertices(corners, glyph.x*dx, glyph.y*dy,
+                (glyph.x+glyph.w)*dx, (glyph.y+glyph.h)*dy, dx/2, dy/2);
+        };
+        const auto left = quad(a), right = quad(b);
+        for (size_t i=0; i<4; ++i) {
+            CHECK(left[i].x == right[i].x);
+            CHECK(left[i].y == right[i].y);
+            CHECK(left[i].u == right[i].u);
+            CHECK(left[i].v == right[i].v);
+            CHECK(left[i].originU == a.x*dx);
+            CHECK(left[i].originV == a.y*dy);
+            CHECK(right[i].originU == b.x*dx);
+            CHECK(right[i].originV == b.y*dy);
+            CHECK(left[i].u == ((i == 1 || i == 2) ? a.w + 0.5f : -0.5f)*dx);
+            CHECK(left[i].v == ((i >= 2) ? a.h + 0.5f : -0.5f)*dy);
+        }
+        CHECK(left[0].x == corners.x0);
+        CHECK(left[2].y == corners.y2);
+    }
+}
+
 TEST_CASE("U16 font filtering: transparent padding preserves original italic ink transform") {
     const auto q = TextRenderer::glyphQuadToNDC(100,200,16,16,3,640,360,.25f,.25f);
     const float leftTop=(q.x0+1)*320, leftBottom=(q.x3+1)*320;

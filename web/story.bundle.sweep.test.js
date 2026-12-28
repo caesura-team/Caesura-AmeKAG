@@ -8,17 +8,16 @@
 //   bridge.runFromBundle when the requested scene key is present.
 //
 // This file makes the "bundle == source" guarantee explicit:
-//   1. bundle shape: version=1 and every .ks under demo/ has a scene key
-//      (incl. tutorial_14_flow_timing.ks / tutorial_15_expr_deep.ks);
+//   1. bundle shape: version=1 and every .Ksn under demo/ has a scene key
+//      (incl. tutorial_14_flow_timing.Ksn / tutorial_15_expr_deep.Ksn);
 //   2. formal sweep: EVERY bundled scene is driven runFromBundle -> DONE with
 //      zero error events (round 90's zz_sweep was a probe; this is the real one);
-//   3. bundle-vs-source parity: 3 scenes run through runScene (raw .ks source
+//   3. bundle-vs-source parity: selected scenes run through runScene (raw .Ksn source
 //      path) and runFromBundle (bundle path) must converge on the SAME backlog;
 //   4. a missing scene key returns 'ERR:scene-not-in-bundle:<key>'.
 //
-// cache/story is gitignored (generated locally). On CI or a fresh clone the
-// file may be absent: the whole suite is skipped via describe.skipIf so a
-// missing bundle never fails the run (web tests are not part of CI anyway).
+// CI bakes the story before running Web tests. A fresh local checkout without
+// generated artifacts reports the missing bundle and the command to build it.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -39,7 +38,7 @@ const bundleExists = existsSync(storyPath)
 const fileFetch=createRepositoryFetch(rootDir,index)
 
 // The complete scene-key set the bundle is expected to carry. It mirrors the
-// .ks files live under demo/ at the time of baking (ks_bake --dir demo
+// .Ksn files live under demo/ at the time of baking (ks_bake --dir demo
 // recurses top-level + demo/tutorial/ + demo/example_game/). Keeping it
 // explicit here means the sweep FAILS loudly the moment a demo scene is added
 // but the bundle is not regenerated — exactly the consistency gap this suite
@@ -48,32 +47,35 @@ const EXPECTED_KEYS = [
   // Round 94: full_pipeline_demo / galgame_demo were excluded while the
   // bundle-path [save]/[load] self-referential deadlock was open; round 95
   // fixed the load-resume cursor in bridge.js, so they are back in the sweep.
-  'full_pipeline_demo.ks',
-  'galgame_demo.ks',
-  'showcase.ks',
-  'sma_demo.ks',
-  'example_game/story.ks',
-  'template/story.ks',
-  'tutorial_01_hello.ks',
-  'tutorial_02_text.ks',
-  'tutorial_03_layers.ks',
-  'tutorial_04_audio.ks',
-  'tutorial_05_branching.ks',
-  'tutorial_06_effects.ks',
+  'full_pipeline_demo.Ksn',
+  'galgame_demo.Ksn',
+  'showcase.Ksn',
+  'sma_demo.Ksn',
+  'cjk_smoke.Ksn',
+  'example_game/story.Ksn',
+  'story_lastletter.Ksn',
+  'template/story.Ksn',
+  'tutorial_01_hello.Ksn',
+  'tutorial_02_text.Ksn',
+  'tutorial_03_layers.Ksn',
+  'tutorial_04_audio.Ksn',
+  'tutorial_05_branching.Ksn',
+  'tutorial_06_effects.Ksn',
   // Round 94: tutorial_07_saveload was excluded for the same bundle [load]
   // resume deadlock; restored in round 95 with the bridge fix.
-  'tutorial_07_saveload.ks',
-  'tutorial_08_system_ui.ks',
-  'tutorial_09_interpolation.ks',
-  'tutorial_10_loops.ks',
-  'tutorial_11_switch.ks',
-  'tutorial_12_expr_combo.ks',
-  'tutorial_13_commands.ks',
-  'tutorial_14_flow_timing.ks',
-  'tutorial_15_expr_deep.ks',
+  'tutorial_07_saveload.Ksn',
+  'tutorial_08_system_ui.Ksn',
+  'tutorial_09_interpolation.Ksn',
+  'tutorial_10_loops.Ksn',
+  'tutorial_11_switch.Ksn',
+  'tutorial_12_expr_combo.Ksn',
+  'tutorial_13_commands.Ksn',
+  'tutorial_14_flow_timing.Ksn',
+  'tutorial_15_expr_deep.Ksn',
+  'tutorial_16_tween.Ksn',
 ]
 
-// Resolve a scene key back to its raw .ks source on disk (top-level demo/,
+// Resolve a scene key back to its raw .Ksn source on disk (top-level demo/,
 // demo/tutorial/ or demo/example_game/ — wherever it actually lives).
 function sourceFor(key) {
   if (key.includes('/')) {
@@ -132,10 +134,9 @@ describe.skipIf(!bundleExists)('story bundle sweep (ks_bake -> bundle -> play)',
       expect(bundle.scenes[key].version, key + ' should use compiled scene format 2').toBe(2)
     }
     // the required tutorial 14/15 scenes are explicitly present
-    expect(bundle.scenes['tutorial_14_flow_timing.ks']).toBeTruthy()
-    expect(bundle.scenes['tutorial_15_expr_deep.ks']).toBeTruthy()
-    // bundle must not have fewer keys than the expected set (no stale bundle)
-    expect(Object.keys(bundle.scenes).length).toBeGreaterThanOrEqual(EXPECTED_KEYS.length)
+    expect(bundle.scenes['tutorial_14_flow_timing.Ksn']).toBeTruthy()
+    expect(bundle.scenes['tutorial_15_expr_deep.Ksn']).toBeTruthy()
+    expect(Object.keys(bundle.scenes).sort()).toEqual([...EXPECTED_KEYS].sort())
     expect(bundle.assets).toBeTruthy()
   }, 60000)
 
@@ -145,7 +146,7 @@ describe.skipIf(!bundleExists)('story bundle sweep (ks_bake -> bundle -> play)',
     player.core.backlog.length = 0
     const out = await player.runFromBundle(bundle, key, { maxFrames: 300000, autoClick: true })
     expect(out.startsWith('DONE:'), key + ' should complete via bundle: ' + out).toBe(true)
-    if (key==='tutorial_07_saveload.ks') {
+    if (key==='tutorial_07_saveload.Ksn') {
       expect(player.core.events.filter(e=>e.kind==='save.write')).toHaveLength(1)
       expect(player.core.events.filter(e=>e.kind==='save.read')).toHaveLength(1)
       expect(await player.lua.doString("return __CTXREF.tf.load_result=='ok' and __CTXREF.f.coins==0")).toBe(true)
@@ -162,14 +163,14 @@ describe.skipIf(!bundleExists)('story bundle sweep (ks_bake -> bundle -> play)',
 
   // ---- bundle-vs-source parity: same scene, both paths, same backlog ----
   it.each([
-    ['example_game/story.ks'],
-    ['template/story.ks'],
-    ['tutorial_06_effects.ks'],
-    ['tutorial_14_flow_timing.ks'],
-    ['tutorial_15_expr_deep.ks'],
+    ['example_game/story.Ksn'],
+    ['template/story.Ksn'],
+    ['tutorial_06_effects.Ksn'],
+    ['tutorial_14_flow_timing.Ksn'],
+    ['tutorial_15_expr_deep.Ksn'],
   ])('bundle backlog matches source-path backlog for %s', async (key) => {
     const src = sourceFor(key)
-    expect(src, 'source .ks should exist for ' + key).toBeTruthy()
+    expect(src, 'source .Ksn should exist for ' + key).toBeTruthy()
     // drive the RAW source path to completion
     player.core.events.length = 0
     player.core.backlog.length = 0
@@ -190,8 +191,8 @@ describe.skipIf(!bundleExists)('story bundle sweep (ks_bake -> bundle -> play)',
   }, 300000)
 
   it('a missing scene key returns ERR:scene-not-in-bundle', async () => {
-    const out = await player.runFromBundle(bundle, 'no_such_scene.ks', { maxFrames: 5000, autoClick: true })
-    expect(out).toBe('ERR:scene-not-in-bundle:no_such_scene.ks')
+    const out = await player.runFromBundle(bundle, 'no_such_scene.Ksn', { maxFrames: 5000, autoClick: true })
+    expect(out).toBe('ERR:scene-not-in-bundle:no_such_scene.Ksn')
   }, 60000)
 })
 

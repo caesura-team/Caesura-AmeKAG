@@ -23,6 +23,12 @@ check("rejects non-string", not is_safe(42))
 -- accepts real layout
 check("accepts assets/script/x.ks", is_safe("assets/script/x.ks"))
 check("accepts nested scene", is_safe("assets/script/ch1/scene_a.ks"))
+check("accepts KAG Neo scene", is_safe("assets/script/Act/夏天.Ksn"))
+check("rejects traversal ending in .Ksn", not is_safe("assets/script/../escape.Ksn"))
+check("rejects suffix lookalikes", not is_safe("assets/script/act.Ksn.bak"))
+check("rejects embedded NUL in chapter", not is_safe("assets/script/old\0.Ksn"))
+check("rejects rooted chapter after prefixing", not is_safe("assets/script//Act.Ksn"))
+check("rejects drive specifier", not is_safe("assets/script/D:/Act.Ksn"))
 
 -- BEHAVIOR: a traversal target must NOT reach load_tokens
 local calls = {}
@@ -66,6 +72,25 @@ local ctxB2 = { f = {}, tf = {}, sf = {}, mp = {}, variables = {},
 local coB2 = coroutine.create(function() scheduler.run(ctxB2, toksB, 1) end)
 while coroutine.status(coB2) ~= "dead" do coroutine.resume(coB2) end
 check("bare jump routes cross-scene", callsB[1] == "assets/script/next.ks")
+
+do
+    local compiler = require("kag.compiler")
+    local file, label = compiler.split_scene_target("Act/夏天.Ksn::*harbor")
+    check("qualified chapter keeps file case", file == "Act/夏天.Ksn" and label == "harbor")
+    check("unsafe qualified chapter refused", not compiler.split_scene_target("../bad.Ksn::*door"))
+    local saved = require("kag.commands.save")
+    check("KAG Neo save scene path", saved._safeScenePath("projects/Game/Act/夏天.Ksn"))
+    local source = '[jump target="Act/夏天.Ksn::*harbor"]'
+    local chapter = tokenizer.parse('[end]\n*harbor\n[stop]')
+    local loaded
+    local state = { f={}, tf={}, sf={}, mp={}, variables={}, current_scene="assets/script/start.Ksn",
+        tokens=tokenizer.parse(source), token_index=1, label_index={},
+        load_tokens=function(path) loaded=path; return chapter end }
+    local transfer = coroutine.create(function() scheduler.run(state, state.tokens, 1) end)
+    check("qualified jump enters exact KAG Neo chapter", coroutine.resume(transfer)
+        and loaded == "assets/script/Act/夏天.Ksn" and state.current_scene == loaded
+        and state._resume_index == 2)
+end
 
 -- bare traversal is still blocked by the allowlist
 local toksT = tokenizer.parse("[jump ../evil.ks]")

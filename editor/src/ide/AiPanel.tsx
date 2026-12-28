@@ -106,7 +106,7 @@ export function AiPanel({ client }: Props) {
 
   const continueScene = async () => {
     if (!active) {
-      setMsg('Open a .ks script to continue it')
+      setMsg('Open a .Ksn script to continue it')
       return
     }
     const r = await call('continue_scene', [
@@ -163,7 +163,7 @@ export function AiPanel({ client }: Props) {
 
   const reviewScene = async () => {
     if (!active) {
-      setDevMsg('Open a .ks script to review')
+      setDevMsg('Open a .Ksn script to review')
       return
     }
     const r = await devCall('review_scene', [active.content.slice(-4000)])
@@ -481,7 +481,7 @@ export function AiPanel({ client }: Props) {
           </label>
           {!active && (
             <span className="ai-context-hint" data-testid="no-doc-hint">
-              no doc open — open a .ks file to inject its tail
+              no doc open — open a .Ksn file to inject its tail
             </span>
           )}
         </div>

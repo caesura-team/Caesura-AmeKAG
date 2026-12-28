@@ -9,12 +9,12 @@ local function file_exists(path)
 end
 
 local demo_path = nil
-for _, p in ipairs({"demo/galgame_demo.ks", "galgame_demo.ks", "../demo/galgame_demo.ks"}) do
+for _, p in ipairs({"demo/galgame_demo.Ksn", "galgame_demo.Ksn", "../demo/galgame_demo.Ksn"}) do
     if file_exists(p) then demo_path = p; break end
 end
 
 if not demo_path then
-    print("[Demo Entry] FATAL: Cannot find galgame_demo.ks")
+    print("[Demo Entry] FATAL: Cannot find galgame_demo.Ksn")
     return
 end
 

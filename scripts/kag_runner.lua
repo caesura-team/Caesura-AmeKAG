@@ -1191,8 +1191,16 @@ local cc_bar_tex = nil  -- cached solid texture for the CC backing bar
 function kag_runner.render()
     if not ctx then return false, "no-context" end
     local owner = ctx
-    if ctx._system_co then
-        require("layers").render_overlay_text()
+    local menu = owner._system_co
+    if menu then
+        local submitted = require("layers").render_overlay_text()
+        -- Interactive previews may wait here before the first story token.
+        -- A queued or failed frame must not acknowledge the opening menu.
+        if submitted and ctx == owner and owner._system_co == menu
+                and owner._opening_title and owner.input_focus == "title" and not owner._title_announced then
+            owner._title_announced = true
+            print("[Player menu] Title ready: " .. owner._theme_entry)
+        end
         return true,0
     end
     require("kag.commands.video").render(ctx)
@@ -1288,12 +1296,25 @@ function kag_runner.rollback()
     return commit_rollback(owner, request)
 end
 
+-- Both the input batch and the browser presenter must yield at the same
+-- visual boundaries. Non-blocking tweens run alongside other commands.
+local timed_visuals = {
+    camera = true, tween = true, fade = true, move = true,
+    quake = true, shake = true, vib = true, vibrate = true, flash = true, vfx = true,
+}
+function kag_runner.waiting_for_visual_frame()
+    if not ctx then return false end
+    if ctx._scrollFrame or ctx._waitState then return true end
+    return timed_visuals[ctx._executing_command] == true
+end
+
 -- ── kag_runner.on_click() ────────────────────────────────────────────────────
 -- Called when the user clicks (KAG input focus). Resumes the coroutine to
 -- advance past click-blocking operations like [p] (page break).
 
 function kag_runner.on_click(keyboard)
     if changing_session then return false, "session-changing" end
+    if kag_runner.waiting_for_visual_frame() then return false, "visual-frame-pending" end
     if ctx and ctx._system_co then return false,"menu-open" end
     if not keyboard and ctx and ctx.ui_theme and ctx.ui_theme.systemMenu and rawget(_G,"CAESURA_STORY_PATH")
         and require("kag.player_menu").shortcut(ctx,true) then return false,"menu-open" end
@@ -1379,10 +1400,11 @@ function kag_runner.on_click(keyboard)
 
     ctx._rollback_waiting = nil
     ctx.waiting_input = false
-    -- Batch resume only to the next input/audio wait or modal panel. An
-    -- existing voice_wait consumes this click once; a new wait needs real frames.
+    -- A click can finish an existing voice wait, but cannot supply time
+    -- to the next audio wait or timed visual reached on this page.
     local count = 0
     while kag_co and coroutine.status(kag_co) ~= "dead" and not ctx.waiting_input
+        and not kag_runner.waiting_for_visual_frame() and not render_pending(ctx)
         and ctx.input_focus ~= "history" and not ctx._settingsActive
         and (not ctx._audio_wait or (count == 0 and ctx._voice_wait_poll))
         and not pending_transaction(ctx) and count < 200 do

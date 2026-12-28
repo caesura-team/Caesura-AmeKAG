@@ -22,6 +22,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import studio_player_distribution as distribution
+from android_elf import verify_arm64_pages
 from package_verification import _sha256_file
 from studio_player_icons import PlayerIcon, PNG, _chunk, _scaled
 
@@ -209,12 +210,38 @@ tasks.register('verifyCaesuraGame') {
     }
 }
 tasks.named('preBuild').configure { dependsOn('verifyCaesuraGame') }
+
+// Keep older runtimes usable for debug builds. Release exports require both
+// reviewed libraries and the exact project inventory checked above.
+tasks.register('verifyCaesuraReleaseRuntime') {
+    dependsOn('verifyCaesuraGame')
+    doLast {
+        def manifest = new groovy.json.JsonSlurper().parse(rootProject.file('CaesuraMobile.json'))
+        def approved = @@RELEASE_LIBRARIES@@
+        def nativeFiles = manifest.files.findAll { name, digest -> name.startsWith('app/src/main/jniLibs/') }
+        if (manifest.runtime16KiB != true || approved.size() != 2 || nativeFiles != approved) {
+            throw new GradleException('Re-export with a 16 KiB aligned ARM64 engine and SDL3 runtime.')
+        }
+    }
+}
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn('verifyCaesuraReleaseRuntime')
+}
 """
 
 
 def _android(project, package, metadata, files, icon, runtime, runtime_sha256):
     main = project / "app/src/main"
-    _write(project / "settings.gradle", 'rootProject.name = "CaesuraGame"\ninclude ":app"\n')
+    # AAPT2 is resolved by the app, separately from the buildscript plugin.
+    _write(project / "settings.gradle", """dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "CaesuraGame"
+include ":app"
+""")
     _write(project / "build.gradle", """buildscript {
     repositories { google(); mavenCentral() }
     dependencies { classpath 'com.android.tools.build:gradle:8.7.3' }
@@ -224,8 +251,6 @@ def _android(project, package, metadata, files, icon, runtime, runtime_sha256):
 android.overridePathCheck=true
 org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
 """)
-    _write(project / "app/build.gradle", APP_GRADLE.replace("@@APPLICATION_ID@@", metadata["applicationId"])
-           .replace("@@VERSION@@", metadata["version"]).replace("@@BUILD@@", str(metadata["buildNumber"])))
     _write(main / "AndroidManifest.xml", ANDROID_MANIFEST)
     name = escape(metadata["name"].replace("\\", "\\\\").replace('"', '\\"').replace("'", "\\'"))
     _write(main / "res/values/strings.xml", '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -247,6 +272,8 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
     template = distribution._file(TEMPLATES / "android/MainActivity.java", code="TEMPLATE_MISSING")
     activity = template.read_text(encoding="utf-8").replace("@@INDEX_SHA256@@", _sha256_file(index))
     _write(main / "java/com/caesura/app/MainActivity.java", activity.replace("@@GAME_ID@@", metadata["gameId"]))
+    metadata["runtime16KiB"] = False
+    approved = "[:]"
     if runtime:
         pairs = _runtime_files(runtime)
         _need(hashlib.sha256(_canonical(pairs)).hexdigest() == runtime_sha256,
@@ -255,9 +282,38 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
             distribution._copy(Path(runtime) / name, main / "jniLibs/arm64-v8a" / name, digest)
         metadata["runtimeReady"] = True
         metadata["runtimeSha256"] = runtime_sha256
+        try:
+            for name in JNI:
+                verify_arm64_pages(main / "jniLibs/arm64-v8a" / name)
+        except ValueError:
+            pass  # A legacy runtime may still be exported for debug builds.
+        else:
+            metadata["runtime16KiB"] = True
+            # Bind the release check to the exact pair this exporter inspected.
+            # Only constant JNI names and computed hex digests enter the script.
+            approved = "[" + ", ".join(f"'app/src/main/jniLibs/arm64-v8a/{key}':'{pairs[key]}'"
+                                        for key in JNI) + "]"
+    _write(project / "app/build.gradle", APP_GRADLE.replace("@@APPLICATION_ID@@", metadata["applicationId"])
+           .replace("@@VERSION@@", metadata["version"]).replace("@@BUILD@@", str(metadata["buildNumber"]))
+           .replace("@@RELEASE_LIBRARIES@@", approved))
     if runtime:
         note = ("\n工程已包含 arm64-v8a 的 libCaesuraAmeKAG.so 与 libSDL3.so。\n"
                 "请对照可信来源核对两份运行库的组合 SHA-256。\n\n    " + runtime_sha256 + "\n")
+        tasks = ":app:assembleDebug"
+        if metadata["runtime16KiB"]:
+            tasks += " :app:assembleRelease :app:bundleRelease"
+        else:
+            note += "\n当前运行库未通过 16 KiB 页面检查。仅可尝试 Debug 构建，生成 Release 前请更换运行库并重新导出。\n"
+        note += f"""
+首次构建需要从 Google Maven 和 Maven Central 获取 Android 构建插件、AAPT2 等依赖。
+在此目录执行以下命令。
+
+    gradle --no-daemon {tasks}
+
+依赖已缓存后，可离线构建。
+
+    gradle --offline --no-daemon {tasks}
+"""
     else:
         note = """
 此包只含工程源码和资源。请在 Studio 的移动工程区点击“选择 Android 运行库”，
@@ -272,10 +328,6 @@ org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
 
 使用 JDK 17、Gradle 8.9、Android Gradle Plugin 8.7.3、Android SDK 35 和 Build Tools 34.0.0。
 工程只面向 arm64-v8a，最低 API 24。""" + note + """
-工程含运行库且依赖已备好时，可在此目录执行以下离线构建。
-
-    gradle --offline --no-daemon :app:assembleDebug :app:assembleRelease :app:bundleRelease
-
 产物位于 app/build/outputs。此工程没有加载签名配置。请在自己的发布环境完成正式签名，
 再在目标设备上验证安装、横屏、声音、触控、恢复以及存档升级。新建独立作品需要新的作品 ID。
 """)

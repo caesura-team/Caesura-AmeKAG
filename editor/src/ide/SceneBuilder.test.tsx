@@ -70,7 +70,7 @@ describe('SceneBuilder (asset palette)', () => {
   it('shows the disabled empty state when no .ks document is active', () => {
     render(<SceneBuilder />)
     expect(
-      screen.getByText('Open a .ks script to place backgrounds, sprites and dialogue'),
+      screen.getByText('Open a .Ksn script to place backgrounds, sprites and dialogue'),
     ).toBeTruthy()
   })
 
@@ -81,7 +81,7 @@ describe('SceneBuilder (asset palette)', () => {
     })
     render(<SceneBuilder />)
     expect(
-      screen.getByText('Open a .ks script to place backgrounds, sprites and dialogue'),
+      screen.getByText('Open a .Ksn script to place backgrounds, sprites and dialogue'),
     ).toBeTruthy()
   })
 })

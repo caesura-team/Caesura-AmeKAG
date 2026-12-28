@@ -1,7 +1,7 @@
 # 示例游戏发布就绪度检查与发布指南（Sample Game Release）
 
-> 目标作品：`demo/example_game/story.ks` —《单程回信》（The One-Way Reply）示例游戏（2 场景：
-> `story.ks` + `story_lastletter.ks`，三结局，中英双语，含完整 KAG Neo-Genesis 特性演示）。
+> 目标作品：`demo/example_game/story.Ksn` —《单程回信》（The One-Way Reply）示例游戏（2 场景：
+> `story.Ksn` + `story_lastletter.Ksn`，三结局，中英双语，含完整 KAG Neo-Genesis 特性演示）。
 >
 > 本文档评估两条发布路径（GitHub Releases / itch.io），给出**逐个可跑**的发布前置检查清单，
 > 并记录 2026-08-16 实测结果。**本文不执行实际发布**（发布需要用户账号操作，见 §4）。
@@ -19,7 +19,7 @@
 | Release C++ 测试 | ✅ 976/976 用例、8858/8858 断言、0 failed |
 | Lua 主套件 + 孤儿套件 | ✅ EXIT=0（round 90 记录 126+19） |
 | ks_check（示例游戏） | ✅ OK，零警告 |
-| verify_sample_game.sh | ✅ 默认路径已是 `demo/example_game/story.ks`（round 110 已修复 `.new` 缺陷），裸跑 5/5 PASS |
+| verify_sample_game.sh | ✅ 默认路径已是 `demo/example_game/story.Ksn`（round 110 已修复 `.new` 缺陷），裸跑 5/5 PASS |
 | package_game.sh（Web 站） | ✅ `dist/example_game` = 35,229 KB（~34.4 MiB），2 场景 bundle |
 | CPack Release ZIP | ✅ `build/CaesuraAmeKAG-1.0.0-Windows-AMD64.zip` = 87.9 MB，386 文件 + .sha256 |
 | 桌面 ZIP 冒烟（--frames 120） | ✅ 干净启动/干净退出，exit 0 |
@@ -45,7 +45,7 @@
 - **优点**：gh 已认证、流程与 `release-process.md` 完全一致、CI 有 `release` job（tag 触发）
   可自动打包 Windows；无需额外 CLI。
 - **缺点**：GitHub 不是游戏分发社区——触达不到 itch.io 的视觉小说受众；Web 版默认入口场景
-  是 `galgame_demo.ks`（仓库主 demo），示例游戏需在下拉框选。
+  是 `galgame_demo.Ksn`（仓库主 demo），示例游戏需在下拉框选。
 
 ### B. itch.io（游戏分发社区，玩家触达最佳）
 
@@ -90,12 +90,12 @@ external/lua/lua.exe tests/scripts/run_orphan_tests.lua   # ✅（孤儿套件�
 ### 2.4 ks_check + verify_sample_game（示例游戏专属）
 ```bash
 # 静态契约（示例游戏两场景）——✅ OK: all scenes pass contract checks
-external/lua/lua.exe scripts/ks_check.lua demo/example_game/story.ks demo/example_game/story_lastletter.ks
+external/lua/lua.exe scripts/ks_check.lua demo/example_game/story.Ksn demo/example_game/story_lastletter.Ksn
 
 # 端到端验证 —— ✅ 实测 PASS 5/5（需显式指定 SAMPLE_STORY，见下方警告）
-SAMPLE_STORY=demo/example_game/story.ks bash scripts/verify_sample_game.sh
+SAMPLE_STORY=demo/example_game/story.Ksn bash scripts/verify_sample_game.sh
 ```
-> 默认路径为 `demo/example_game/story.ks`（round 110 已修复，裸跑不再假红）。
+> 默认路径为 `demo/example_game/story.Ksn`（round 110 已修复，裸跑不再假红）。
 > 实测：主路径 RESULT DONE（token≈331, clicks≈8080）+ 三结局
 > （ending_zero/companion/promise）各自 RESULT DONE；断言 5/5 PASS。
 
@@ -148,13 +148,13 @@ cd CaesuraAmeKAG-1.0.0-Windows-AMD64
 | `CaesuraAmeKAG.exe` | 引擎可执行（Release，3.8 MB） |
 | `SDL3.dll` + `avcodec-62/avformat-62/avutil-60/swresample-6/swscale-9.dll` | 运行时（SDL3 + FFmpeg） |
 | `assets/` | 共享资产池（bg/bgm/fg/fonts/lang/se/voice） |
-| `demo/` | 全部 demo（含 `example_game/story.ks` 等） |
+| `demo/` | 全部 demo（含 `example_game/story.Ksn` 等） |
 | `scripts/` | 引擎 Lua 运行时 |
 | `shaders/` | bgfx shader 产物 |
 | `include/` `lib/` `cmake/` | 随包依赖树（freetype/soloud/zstd，CPack 预期产物） |
 | `README.md` + `LICENSE` | 授权与说明 |
 
-> 注意：ZIP 内置的 demo 启动入口是 `demo/galgame_demo.ks`（默认场景）；示例游戏用
+> 注意：ZIP 内置的 demo 启动入口是 `demo/galgame_demo.Ksn`（默认场景）；示例游戏用
 > `demo/example_game/entry.lua` 启动。
 
 ### 3.2 Web 静态站（`dist/example_game/`，35,229 KB ≈ 34.4 MiB）
@@ -166,7 +166,7 @@ cd CaesuraAmeKAG-1.0.0-Windows-AMD64
 | `index.html` | 播放器壳（4.8 KB） |
 | `web-assets/index-C09s9ni4.js` 等 | vite 构建的播放器运行时（158 KB + 33 B） |
 | `cache/story/story.lua` | **预编译剧本 bundle**（41.7 KB，播放器零解析直接跑） |
-| `demo/example_game/story.ks` + `story_lastletter.ks` | 场景源码（兜底） |
+| `demo/example_game/story.Ksn` + `story_lastletter.Ksn` | 场景源码（兜底） |
 | `assets/` | 游戏资产（bg/bgm/fg/fonts/lang/se/voice；Noto 字体 16 MB、daily.wav 12 MB 是大头） |
 | `scripts/` | 引擎 Lua 运行时 |
 | `MANIFEST.txt` | 文件树 + 大小清单 |
@@ -223,7 +223,7 @@ gh release create v1.0.0 build/CaesuraAmeKAG-1.0.0-Windows-AMD64.zip \
 
 ## 6. 发布前待办（阻碍项汇总）
 
-1. ~~[必修] `verify_sample_game.sh` 默认 `story.ks.new` → `story.ks`~~ —— **已完成**（round 110，本文 §0/§2.4 已同步）。
+1. ~~[必修] `verify_sample_game.sh` 默认 `story.Ksn.new` → `story.Ksn`~~ —— **已完成**（round 110，本文 §0/§2.4 已同步）。
    当前唯一实质待办是 itch.io 侧（项 2）。
 2. **[可选] 装 butler + 用户 itch.io 登录**（B 路径前提，§4B）。
 3. **[可选] README.md 有未提交改动**（本会话外产生），发布提交时一并确认归属。
@@ -238,7 +238,7 @@ gh release create v1.0.0 build/CaesuraAmeKAG-1.0.0-Windows-AMD64.zip \
 
 - `docs/guides/release-process.md` — 桌面 Release + CPack + gh release 全流程（round 90 已实测修正）
 - `docs/guides/packaging-ux.md` — 一键打包与 itch/GitHub Pages/Netlify 分发
-- `docs/guides/sample-game-verification.md` — 示例游戏双端验证（round 102/110 已与 `story.ks` 定稿同步）
+- `docs/guides/sample-game-verification.md` — 示例游戏双端验证（round 102/110 已与 `story.Ksn` 定稿同步）
 - `.github/workflows/deploy-web.yml` — Web 播放器 GitHub Pages 自动部署
 - ROADMAP-100 round 90 — 首次 Release 流程实测记录（Release 构建/C++849/Lua 126+19/CPack 87.9MB/ZIP 359 文件冒烟）
 ---

@@ -21,7 +21,7 @@ import stat
 import struct
 from urllib.parse import unquote, urlsplit
 
-from package_verification import inspect_inventory, PackageVerificationError
+from package_verification import check_native_runtime_paths, inspect_inventory, PackageVerificationError
 from macho_dependencies import inspect_package_closure
 from cubism_assets import shader_paths
 
@@ -168,13 +168,15 @@ def _trusted_paths() -> list[str]:
     # the actual Python author CLI are mandatory here, not validation utilities.
     paths = [path.relative_to(SOURCE).as_posix() for path in (SOURCE / "scripts").rglob("*.lua")
              if "validation" not in path.relative_to(SOURCE / "scripts").parts]
-    paths += ["scripts/caesura.py", "scripts/caesura_build.py", "scripts/cubism_assets.py",
+    paths += ["LICENSE", "scripts/caesura.py", "scripts/caesura_build.py", "scripts/cubism_assets.py",
+              "scripts/caesura_mcp.py", "scripts/studio_diagnostics.py", "scripts/studio_export.py",
+              "scripts/studio_ksn.py", "scripts/player_payload.json",
               "scripts/cubism_opengl_shaders.txt", "scripts/cubism_metal_shaders.txt", "demo/entry.lua",
-              "demo/cjk_smoke.ks", "assets/fonts/NotoSansCJKsc-Regular.otf",
+              "demo/cjk_smoke.Ksn", "assets/fonts/NotoSansCJKsc-Regular.otf",
               "web-editor/dist/index.html", "tools/project_templates/manifest.json"]
     for template in TEMPLATES:
         paths += [f"tools/project_templates/{template}/{name}"
-                  for name in ("caesura.project.json", "entry.lua", "story.ks")]
+                  for name in ("caesura.project.json", "entry.lua", "story.Ksn")]
     return sorted(set(paths))
 
 
@@ -202,6 +204,7 @@ def inspect_native_package(package_root: str | Path, platform: str, required: di
         report["package_root"] = str(package)
         report["inventory_before_sha256"] = before["sha256"]
         records = {item["path"]: item for item in before["entries"]}
+        check_native_runtime_paths(path for path, item in records.items() if item["type"] != "directory")
 
         def file(relative, *, binary=False):
             relative = _relative(relative)

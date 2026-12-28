@@ -348,7 +348,8 @@ class _PackageHandler(BaseHTTPRequestHandler):
             with target.open('rb') as stream:
                 size = os.fstat(stream.fileno()).st_size
                 mime = {'.wasm': 'application/wasm', '.webmanifest': 'application/manifest+json',
-                        '.js': 'text/javascript', '.mjs': 'text/javascript', '.lua': 'text/plain'}.get(target.suffix.lower())
+                        '.js': 'text/javascript', '.mjs': 'text/javascript', '.lua': 'text/plain',
+                        '.ksn': 'text/plain', '.ks': 'text/plain'}.get(target.suffix.lower())
                 mime = mime or mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
                 if mime.startswith('text/') or mime in ('application/json', 'application/manifest+json'):
                     mime += '; charset=utf-8'

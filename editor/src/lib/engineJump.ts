@@ -2,7 +2,7 @@
 //
 // Drives the RUNNING KAG scene to a *label from the editor outline, not just
 // the editor buffer. The editor talks to the engine over the /api/eval HTTP
-// route (EngineClient.evalRaw). When a .ks scene is running, the engine
+// route (EngineClient.evalRaw). When a .Ksn scene is running, the engine
 // anchors the live KAG context at the sandbox-whitelisted global _CAESURA_CTX
 // (scripts/kag_runner.lua: rawset(_G,'_CAESURA_CTX',ctx)). kag.jump(ctx, t)
 // sets ctx._next_index so the running scheduler takes the jump on its next

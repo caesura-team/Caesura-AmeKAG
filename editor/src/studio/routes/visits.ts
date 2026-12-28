@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import { useEffect, useMemo, useState } from 'react'
 import type { IndexView } from '../../../professional/semantic-index.mjs'
 import { request, type StudioBridge, type StudioWorkspace } from '../bridge'
@@ -27,7 +28,7 @@ export function summarizeVisits(project:StudioWorkspace,report:RouteReport):Rout
 }
 
 export function matchesIndex(view:IndexView,project:StudioWorkspace,report:RouteVisits) {
-  const paths=project.documents.filter(path=>/\.ks$/i.test(path))
+  const paths=project.documents.filter(path=>isKagFile(path))
   return !view.errors.size && new Set(paths).size===paths.length && paths.includes(project.entry) &&
     paths.length===view.files.size && paths.length===Object.keys(report.revisions).length &&
     paths.every(path=>{

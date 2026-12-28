@@ -162,7 +162,7 @@ run_native_checks() {
     cp "$work/native-smoke/native-preview.png" "$work/native-smoke/forest.png" "$work/native-smoke/city.png" "$result/native/" || return
     "$packaged_python" -I -B -X utf8 "$resources/engine/scripts/caesura.py" duplicate \
         "$work/native-smoke/短篇工程" --out "$work/交接副本" || return
-    cmp "$work/native-smoke/短篇工程/story.ks" "$work/交接副本/story.ks"
+    cmp "$work/native-smoke/短篇工程/story.Ksn" "$work/交接副本/story.Ksn"
 }
 native_status=0
 run_native_checks 2>&1 | tee "$result/native-smoke.log" || native_status=$?

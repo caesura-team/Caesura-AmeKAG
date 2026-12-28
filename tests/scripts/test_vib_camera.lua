@@ -26,6 +26,7 @@ check("camera restore default", c2.restore == true)
 -- handlers registered
 check("vib registered", type(KAG.vib) == "function")
 check("camera registered", type(KAG.camera) == "function")
+check("camera waits for timed motion", schema.meta("camera").blocking == true)
 
 -- source-level: vib restores the base position on completion and the
 -- cancel path restores too (Operation <close> semantics)

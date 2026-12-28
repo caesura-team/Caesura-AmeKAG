@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_studio_player_distribution as fixture
+import studio_android_unsigned as builder
 import studio_mobile_project as mobile
 
 
@@ -43,6 +44,17 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(sha(self.archive), self.digest)
         return result
 
+    def test_android_export_declares_project_repositories_for_aapt2(self):
+        self.make("android")
+        project = self.params["output"]
+        # AGP resolves AAPT2 for the app, outside buildscript.repositories.
+        settings = project / "settings.gradle"
+        self.assertRegex(settings.read_text("utf8"),
+                         r"dependencyResolutionManagement\s*\{\s*repositories\s*\{"
+                         r"\s*google\(\)\s*;?\s*mavenCentral\(\)\s*\}\s*\}")
+        manifest = json.loads((project / "CaesuraMobile.json").read_bytes())
+        self.assertEqual(manifest["files"]["settings.gradle"], sha(settings))
+
     def test_android_application_id_does_not_replace_the_jni_bridge_class(self):
         result = self.make("android")
         project = self.params["output"]
@@ -59,6 +71,8 @@ class MobileTests(unittest.TestCase):
         self.assertIn("--runtime-sha256", readme)
         self.assertIn("--android-runtime", readme)
         self.assertIn("jniLibs", readme)
+        self.assertNotIn(":app:assemble", readme)
+        self.assertNotIn(":app:bundleRelease", readme)
         activity = (main / "java/com/caesura/app/MainActivity.java").read_text("utf8")
         self.assertIn("package com.caesura.app;", activity)
         self.assertIn("nativeOnAudioFocusChanged", activity)
@@ -126,6 +140,58 @@ class MobileTests(unittest.TestCase):
             struct.pack_into("<HH", data, 16, 3, 183)
             (folder / name).write_bytes(bytes(data) + name.encode())
         return folder
+
+    def test_release_checks_load_segments_in_both_libraries_before_starting_tools(self):
+        # The two libraries have independent headers. A good first segment
+        # must not hide a later segment requiring a smaller page.
+        def image(alignment=16384, offset=0, count=2):
+            identity = b"\x7fELF\x02\x01\x01" + bytes(9)
+            head = struct.pack("<16sHHIQQQIHHHHHH", identity, 3, 183, 1, 0, 64, 0, 0,
+                               64, 56, count, 0, 0, 0)
+            first = struct.pack("<II6Q", 1, 5, 0, 0, 0, 64, 64, 16384)
+            second = struct.pack("<II6Q", 1, 6, offset, 65536, 0, 24, 32, alignment)
+            return head + first + second
+
+        libs = self.fake_runtime()
+        # This empty SDK is the next independent check. No tool can run.
+        cases = [
+            ("release", image(), image(65536), "TOOLS_NOT_FOUND"),
+            ("debug", image(4096), image(4096), "TOOLS_NOT_FOUND"),
+            ("release", image(4096), image(), "ANDROID_PAGE_ALIGNMENT"),
+            ("release", image(), image(4096), "ANDROID_PAGE_ALIGNMENT"),
+            ("release", image(), image(24576), "ANDROID_PAGE_ALIGNMENT"),
+            ("release", image(offset=8), image(), "ANDROID_PAGE_ALIGNMENT"),
+            ("release", image(count=0), image(), "ANDROID_PAGE_ALIGNMENT"),
+            ("release", image(count=3), image(), "ANDROID_PAGE_ALIGNMENT"),
+        ]
+        for i, (mode, engine, sdl, expected) in enumerate(cases):
+            with self.subTest(case=i, mode=mode):
+                (libs / "libCaesuraAmeKAG.so").write_bytes(engine)
+                (libs / "libSDL3.so").write_bytes(sdl)
+                path = self.base / f"project-{i}"
+                result = self.make("android", android_runtime=libs, runtime_sha256=mobile.runtime_digest(libs),
+                                   work=self.base / f"export-{i}", output=path)
+                manifest = json.loads((path / "CaesuraMobile.json").read_bytes())
+                self.assertIs(manifest.get("runtime16KiB"), i == 0)
+                gradle = (path / "app/build.gradle").read_text("utf8")
+                self.assertIn("preReleaseBuild", gradle)
+                self.assertNotIn("@@RELEASE_LIBRARIES@@", gradle)
+                readme = (path / "README.md").read_text("utf8")
+                self.assertIn(":app:assembleDebug", readme)
+                self.assertEqual(":app:assembleRelease" in readme, i == 0)
+                self.assertEqual(":app:bundleRelease" in readme, i == 0)
+                if i == 0:
+                    for name in mobile.JNI:
+                        self.assertIn(sha(libs / name), gradle)
+                else:
+                    self.assertIn("def approved = [:]", gradle)
+                out = self.base / f"out-{i}"
+                with self.assertRaises(builder.AndroidBuildError) as error:
+                    builder.assemble_unsigned(project=path, project_sha256=result["projectSha256"], mode=mode,
+                                              sdk=self.base, jdk=self.base, bundletool=self.base / "no-tools",
+                                              tools_sha256="0" * 64, work=self.base / f"build-{i}", output=out)
+                self.assertEqual(error.exception.code, expected)
+                self.assertFalse(out.exists())
 
     def test_runtime_must_be_the_reviewed_android_arm64_pair(self):
         folder = self.fake_runtime()

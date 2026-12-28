@@ -32,8 +32,21 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       resume = function(_, co, value) return __resume_web_scene(co, value) end,
     })
 
-    local function provider(sources, bundle)
+    local function provider(sources, bundle, paths)
       sources = __copy_web_scenes(sources)
+      -- Unique chapter filenames have short baked keys. Only resolve extra
+      -- paths explicitly shipped by the project, never guess from a slot.
+      if bundle and type(paths) == 'table' then
+        local original = bundle
+        bundle = __copy_web_scenes(original)
+        for path,key in pairs(paths) do
+          if type(key)=='string' and original[key] and not original[path]
+            and require('kag.compiler').is_scene_path(path)
+            and path:sub(-#key-1)=='/'..key then
+            bundle[path]=original[key]
+          end
+        end
+      end
       local function find(name)
         return __find_web_scene(bundle, name), __find_web_scene(sources, name)
       end
@@ -60,6 +73,18 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
           __SCENE_DRAWS_TABLE[#__SCENE_DRAWS_TABLE+1] = draw
           return draw
         end
+      end
+      local roll = ctx._scrollFrame
+      if roll and roll.presentedByHost then
+        -- Keep a guard row on either side of the viewport. No copying the
+        -- entire credit list across the Wasmoon boundary on every frame.
+        local first = math.max(1, math.floor(-roll.y/roll.lineHeight))
+        local last = math.min(#roll.lines, 1+math.ceil((roll.height-roll.y)/roll.lineHeight))
+        for i=first,last do
+          local draw = text(roll.lines[i], 32, roll.y+(i-1)*roll.lineHeight, roll.r, roll.g, roll.b, 255)
+          if draw then draw.sizePx=roll.size end
+        end
+        return
       end
       require('kag.text_scene').render(ctx,{
         render_text=text,
@@ -172,6 +197,8 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       local frames, clicks = 0, 0
       local audio_tick = opts.audioTick == true
       local limit = tonumber(opts.maxFrames) or 200000
+      local script_limit = tonumber(opts.maxScriptFrames) or limit
+      local credit_ticks = 0
       local clicked = advance or __CLICK == true
       __CLICK = false
       -- Real players present timed beats on a browser frame, then resume
@@ -180,26 +207,42 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       -- waits and must not be consumed by the visual clock.
       local last_frame, frame_owner
       local function visual_delta(ctx)
-        local command = ctx._executing_command
-        if not opts.realtime or ctx.skip_mode or not (ctx._waitState or command == 'camera'
-            or command == 'tween' or command == 'fade' or command == 'move'
+        local roll = ctx._scrollFrame
+        if roll then
+          roll.presentedByHost = opts.realtime and not ctx.skip_mode
+          if opts.realtime and ctx.skip_mode == true then roll.skip = true end
+        end
+        if not opts.realtime or ctx.skip_mode or not (runner.waiting_for_visual_frame()
             or (ctx.tweens and #ctx.tweens > 0)) then
           last_frame, frame_owner = nil, nil
           return 0.016
         end
         publishText(ctx)
-        local ok, frame = pcall(function() return present_scene(__SCENE_DRAWS_TABLE):await() end)
-        if runner.get_ctx() ~= ctx then error('timed-presentation-owner-changed', 0) end
-        if not ok or type(frame) ~= 'number' then
+        local owner = roll or ctx
+        local ok, result = pcall(function()
+          if roll then
+            local after = frame_owner == roll and last_frame or -1
+            return present_scene(__SCENE_DRAWS_TABLE,nil,nil,nil,after):await()
+          end
+          return present_scene(__SCENE_DRAWS_TABLE):await()
+        end)
+        if runner.get_ctx() ~= ctx or ctx._scrollFrame ~= roll then error('timed-presentation-owner-changed', 0) end
+        if not ok or type(roll and result.frame or result) ~= 'number' then
           runner.stop()
-          error('timed-presentation-failed:'..tostring(frame), 0)
+          error('timed-presentation-failed:'..tostring(result), 0)
         end
         local now = frame_clock()
-        local elapsed = frame_owner == ctx and math.min(250, math.max(0, now - last_frame)) or 0
-        last_frame, frame_owner = now, ctx
-        return elapsed / 1000
+        local elapsed = frame_owner == owner and now - last_frame or 0
+        if roll then
+          if result.resumed then elapsed = 0 end
+          roll.skip = result.skip
+        end
+        last_frame, frame_owner = now, owner
+        return math.min(250, math.max(0, elapsed)) / 1000
       end
-      while frames < limit do
+      -- Only visible, advancing credits can use the live player's media
+      -- allowance. An explicit maxFrames always bounds the entire drive.
+      while frames < limit and frames - credit_ticks < script_limit do
         local ctx = runner.get_ctx()
         if not ctx then return 'ERR:no-context' end
         if not ctx.co and not ctx._pendingRestore and not ctx._scene_changed and not ctx._pendingJump then
@@ -244,7 +287,12 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
         else
           local skipped_page = ctx.waiting_input and ctx.skip_mode and page(ctx)
           if skipped_page and ctx.skip_mode==true then aim_choice(ctx,opts) end
+          local roll = ctx._scrollFrame
+          local before = roll and roll.y
           ok, reason = runner.update(visual_delta(ctx))
+          if roll and roll.presentedByHost and ctx._scrollFrame == roll and roll.y < before then
+            credit_ticks = credit_ticks + 1
+          end
           if ok and skipped_page then remember_page(skipped_page) end
         end
         local current = runner.get_ctx()
@@ -267,7 +315,9 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
         end
       end
       local ctx = runner.get_ctx()
-      return 'ERR:frame-limit@'..tostring(ctx and ctx.token_index or 0)
+      local index = ctx and ctx.token_index or 0
+      if runner.waiting_for_visual_frame() then runner.stop() end
+      return 'ERR:frame-limit@'..tostring(index)
     end
 
     function __DRIVE_WEB_RUNNER(mode, name, opts, sources, bundle)
@@ -291,12 +341,12 @@ export async function installRunnerBridge(lua, audioClock, presentScene) {
       elseif mode == 'load' or not advance then
         local old_loader, old_has = __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE
         if sources ~= nil or bundle ~= nil then
-          __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = provider(sources, bundle)
+          __PREPARE_SCENE_TOKENS, __HAS_RESTORE_SCENE = provider(sources, bundle, opts.scenePaths)
         end
         local ok, reason
         if mode == 'load' then
           local prepared
-          prepared, reason = require('kag.commands.save').prepare_load({slot=opts.slot})
+          prepared, reason = require('kag.commands.save').prepare_load({slot=opts.slot}, opts.projectEntry)
           if prepared then
             ok, reason = runner.restore_candidate(owner, prepared)
             if not ok then require('kag.presentation').discard(prepared._presentation) end

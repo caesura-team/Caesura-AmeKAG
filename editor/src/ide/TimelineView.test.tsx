@@ -169,7 +169,7 @@ describe('timelineTokenToLine (pure)', () => {
 describe('TimelineView (component)', () => {
   it('shows the empty hint when no document is open', () => {
     render(<TimelineView />)
-    expect(screen.getByText('Open a .ks script to see its timeline')).toBeTruthy()
+    expect(screen.getByText('Open a .Ksn script to see its timeline')).toBeTruthy()
   })
 
   it('renders sections with labels and element counts', () => {

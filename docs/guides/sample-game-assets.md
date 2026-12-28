@@ -62,7 +62,7 @@
 | 5 | 雨声/雷 SE | 无专属 | 场景 5 | `assets/se/click.wav` 降噪复用做雨声；雷用 `[flash]`+`[quake]`+`[vib]` 无音频也成立 | 低 |
 | 6 | 雨夜 BGM | 无 | 场景 5 | `daily.wav` 低音量循环 + `[setbgmvolume]`/`[fadebgm]` | 低 |
 
-> **关键降级保障**：`palette.lua`（round 72/82 加固）所有 LUT 操作（load/apply/clear/unload）都先过 `lut_available()` 守卫，缺 C++ 绑定或缺 LUT 文件一律输出可见 notice 转 no-op，绝不在场景中途 nil crash。→ 第 4 项（LUT）零风险，`[palette effect=night]` 可直接在 .ks 里安全使用。
+> **关键降级保障**：`palette.lua`（round 72/82 加固）所有 LUT 操作（load/apply/clear/unload）都先过 `lut_available()` 守卫，缺 C++ 绑定或缺 LUT 文件一律输出可见 notice 转 no-op，绝不在场景中途 nil crash。→ 第 4 项（LUT）零风险，`[palette effect=night]` 可直接在 .Ksn 里安全使用。
 
 ---
 
@@ -87,7 +87,7 @@
 
 ### 3.3 {settings}/{items} 插值键用法（已验证）
 
-- `{settings}`：UI 菜单键（=“设置”），`story.ks` 与 `tutorial_14_flow_timing.ks` 均用 `[ch text="...{settings}"]` 演示 `{key}` 展开。
+- `{settings}`：UI 菜单键（=“设置”），`story.Ksn` 与 `tutorial_14_flow_timing.Ksn` 均用 `[ch text="...{settings}"]` 演示 `{key}` 展开。
 - `{items}`：复数变体表，`i18n.translate("items", {n=N})` 取 one/other；无 n 参数时落 `other`。
 - 建议示例游戏沿用 `{settings}`/`{items}`（已注册，语义稳定），不必新造。
 
@@ -119,9 +119,9 @@
 
 | 键（lines） | 中文 | English | 上下文 |
 |---|---|---|---|
-| `"story.ks:<fnv1a(澪)>"` | 我在等一封回信。 | I'm waiting for a reply. | 澪开场台词 |
-| `"story.ks:<fnv1a(潮)>"` | 那邮箱……只会发出，不会收到。 | That mailbox only sends, never receives. | 潮关键线索 |
-| `"story.ks:<fnv1a(姐姐)>"` | 拜托了，替我送到十七年前的夜里。 | Please, carry it to the night seventeen years ago. | 姐姐日记旁白 |
+| `"story.Ksn:<fnv1a(澪)>"` | 我在等一封回信。 | I'm waiting for a reply. | 澪开场台词 |
+| `"story.Ksn:<fnv1a(潮)>"` | 那邮箱……只会发出，不会收到。 | That mailbox only sends, never receives. | 潮关键线索 |
+| `"story.Ksn:<fnv1a(姐姐)>"` | 拜托了，替我送到十七年前的夜里。 | Please, carry it to the night seventeen years ago. | 姐姐日记旁白 |
 
 > 内容寻址键由 `scripts/ks_i18n.lua --dir demo/example_game --lang en|zh` 自动生成占位，脚本完成后即可增量补译文（`--update` 保留已填部分）。**不要手工伪造哈希键**。
 
@@ -131,7 +131,7 @@
 
 - **无实际损坏**：zh/en/ja 语法均合法（`luac`/加载器接受），三层标量键与 `items` 齐全。
 - **不构成加载错误**：`lines` 仅 ja 有属预期（工具生成模板 vs 手工字典），引擎加载器不依赖。
-- **唯一建议**（非阻断）：若希望 en.lua 也具备行级翻译能力，可在填充示例游戏 .ks 后运行 `lua scripts/ks_i18n.lua --dir demo/example_game --lang en --update`，把 `lines` 模板并入 en.lua。此为增强项，非缺陷。
+- **唯一建议**（非阻断）：若希望 en.lua 也具备行级翻译能力，可在填充示例游戏 .Ksn 后运行 `lua scripts/ks_i18n.lua --dir demo/example_game --lang en --update`，把 `lines` 模板并入 en.lua。此为增强项，非缺陷。
 
 ---
 

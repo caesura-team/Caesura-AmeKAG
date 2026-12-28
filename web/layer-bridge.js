@@ -138,7 +138,12 @@ export async function installLayerBridge(lua, core) {
         raw[proxy]=value; cache[key]=proxy
         return setmetatable(proxy, {
           __index=function(_,field) return wrap(read(value,field)) end,
-          __newindex=function(_,field,next) write(value,field,unwrap(next)) end,
+          __newindex=function(self,field,next)
+            -- A VFX cancellation token must keep its Lua identity. The
+            -- renderer consumes only the offsets, never the token or callbacks.
+            if field=='_operation' then rawset(self,field,next);return end
+            write(value,field,unwrap(next))
+          end,
           __len=function() return host.size(value) end,
           __pairs=function()
             local fields=host.names(value)

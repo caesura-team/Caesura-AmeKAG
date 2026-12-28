@@ -183,7 +183,7 @@ end
 -- tonumber fallbacks; contract violations report cmd@scene:token).
 local schema = require("kag.schema")
 schema.define("scroll", {
-    _meta = { category = "transition", blocking = false, desc = "KAG3-compatible scroll command" },
+    _meta = { category = "transition", blocking = true, desc = "KAG3-compatible scroll command" },
     text  = { type = "string", default = "", positional_index = 1 },
     speed = { type = "number", default = 60, min = 1, max = 1000 },
     size  = { type = "number", default = 28, min = 8, max = 128 },
@@ -247,9 +247,14 @@ function TransCommands.scroll(ctx, params)
             cb = tonumber(b0) or 255
         end
     end
-    -- The scroll size applies via the font state (pcall: headless
-    -- test environments have no Render binding)
-    pcall(backend.text_set_font, "default", size, color)
+    -- Credits specify a size, not a new font asset. A host with a live
+    -- default face can resize it. All other cases still select the default.
+    local resized = false
+    if type(backend.resize_default_font) == "function" then
+        local ok, applied = pcall(backend.resize_default_font, size)
+        resized = ok and applied == true
+    end
+    if not resized then pcall(backend.text_set_font, "default", size, color) end
 
     -- Multi-line ED credits: split on newline and render each line
     -- with a line stride so the whole block scrolls as one unit
@@ -267,21 +272,41 @@ function TransCommands.scroll(ctx, params)
     local y = height
     local lifetime = 0
     local duration = (height + blockHeight + 64) / math.max(1, speed)
-    while lifetime < duration do
+    -- The Web presenter consumes the same positions as the native draw loop.
+    -- This frame belongs to this coroutine only, never to a saved text page.
+    local operation <close> = Operation.start(ctx)
+    local ct = operation.token
+    local frame = {
+        lines = lines, y = y, height = height, lineHeight = lineHeight, size = size, r = cr, g = cg, b = cb,
+    }
+    local function release()
+        if ctx._scrollFrame == frame then ctx._scrollFrame = nil end
+    end
+    ct:register(release)
+    ctx._scrollFrame = frame
+    while lifetime < duration and not ct.cancelled do
         local dt = (coroutine.yield() or 16) / 1000.0
+        if ct.cancelled then return end
+        if frame.skip then break end
         lifetime = lifetime + dt
         y = y - speed * dt
-        for i, line in ipairs(lines) do
-            backend.render_text(line, 32, y + (i - 1) * lineHeight,
-                                cr, cg, cb, 255)
+        frame.y = y
+        if not frame.presentedByHost then
+            for i, line in ipairs(lines) do
+                backend.render_text(line, 32, y + (i - 1) * lineHeight,
+                                    cr, cg, cb, 255)
+            end
         end
     end
-    backend.clear_text()
+    release()
+    if not ct.cancelled then
+        backend.clear_text()
+        operation:complete()
+    end
 end
 
 -- [flash time=200 r=255 g=255 b=255] — full-screen color flash
--- (KiriKiri classic white-flash / colored flash effect). Non-blocking:
--- VFX.flash runs its own coroutine-yield loop and returns.
+-- VFX.flash yields until the color overlay has faded out.
 function TransCommands.flash(ctx, params)
     local VFX = require("vfx")
     if VFX.flash then
@@ -471,12 +496,14 @@ function TransCommands.vib(ctx, params)
     local ct = operation.token
     ct:register(function()
         if msg then msg.x, msg.y = msg.base_x or 0, msg.base_y or 0 end
+        msg.base_x, msg.base_y = nil, nil
     end)
     local baseX, baseY = msg.x or 0, msg.y or 0
     msg.base_x, msg.base_y = baseX, baseY
     local elapsed = 0
     while elapsed < dur and not ct.cancelled do
         elapsed = elapsed + (coroutine.yield() or 16)
+        if ct.cancelled then return end
         local t = elapsed / math.max(1, dur)
         local wob = math.sin(elapsed * 0.05) * amp * (1 - t)
         msg.x = baseX + wob
@@ -485,6 +512,7 @@ function TransCommands.vib(ctx, params)
     end
     if not ct.cancelled then
         msg.x, msg.y = baseX, baseY
+        msg.base_x, msg.base_y = nil, nil
         operation:complete()
     end
 end
@@ -493,7 +521,7 @@ end
 -- extension glue for a smooth camera drift; this animates the engine's
 -- screen offset from (0,0) to (x,y) and back, cancel-safe.
 schema.define("camera", {
-    _meta = { category = "transition", blocking = false, desc = "KAG3-compatible camera command" },
+    _meta = { category = "transition", blocking = true, desc = "KAG3-compatible camera command" },
     x = { type = "number", default = 0, min = 0, max = 2000 },  -- rect path pans right/down
     y = { type = "number", default = 0, min = 0, max = 2000 },
     time = { type = "number", default = 500, min = 0, max = 30000 },

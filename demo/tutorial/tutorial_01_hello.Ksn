@@ -11,7 +11,7 @@
 ;   - [end] 标记剧本结束
 ;
 ; 运行方式（引擎）：把本文件作为入口剧本加载，或用
-;   lua scripts/ks_bake.lua demo/tutorial/tutorial_01_hello.ks
+;   lua scripts/ks_bake.lua demo/tutorial/tutorial_01_hello.Ksn
 ; 验证它能被正确编译（tokenize + compile 零错误）。
 ; =============================================================================
 

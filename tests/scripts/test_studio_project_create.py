@@ -115,7 +115,7 @@ class CreateTests(unittest.TestCase):
                 expected.pop("caesura.project.json")
                 self.assertEqual(actual, expected)
                 self.assertEqual((manifest["name"], manifest["template"], manifest["entry"]),
-                                 (name, template, "story.ks"))
+                                 (name, template, "story.Ksn"))
                 self.assertEqual(manifest["created"], manifest["modified"])
                 self.assertTrue(manifest["created"])
                 self.assertRegex(manifest["gameId"], r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$")
@@ -128,7 +128,7 @@ class CreateTests(unittest.TestCase):
     def test_custom_basic_script_is_written_byte_for_byte(self):
         before = tree(TEMPLATES / "basic")
         target = self.create("新" * 40, request={"schema": 1, "story": STORY}, separator=False)
-        self.assertEqual((target / "story.ks").read_bytes(), STORY.encode())
+        self.assertEqual((target / "story.Ksn").read_bytes(), STORY.encode())
         self.assertEqual((target / "assets/bg/station.png").read_bytes(), before["assets/bg/station.png"])
         self.assertEqual(before, tree(TEMPLATES / "basic"))
         self.assertEqual(sorted(p.name for p in self.parent.iterdir()), ["保留.txt", "新" * 40])
@@ -201,7 +201,7 @@ class CreateTests(unittest.TestCase):
         tools = self.install()
         source = tools / "tools/project_templates/basic"
         shutil.copytree(TEMPLATES, self.work / "tools/project_templates")
-        for name, data in (("story.ks", None), ("entry.lua", b""), ("caesura.project.json", b"[]"),
+        for name, data in (("story.Ksn", None), ("entry.lua", b""), ("caesura.project.json", b"[]"),
                            ("caesura.project.json", b'{"template":"basic"}'),
                            ("caesura.project.json", b'{"template":"basic","name":"a","entry":"other.ks"}')):
             with self.subTest(name=name):
@@ -270,7 +270,7 @@ elif fault in ('stage-link', 'hard-link'):
     studio_export._reserve_output_directory = plant
 else:
     def fail(event, args):
-        if event == 'open' and fault == 'copy' and args[1] == 'x' and Path(args[0]).name == 'story.ks':
+        if event == 'open' and fault == 'copy' and args[1] == 'x' and Path(args[0]).name == 'story.Ksn':
             raise OSError('injected exclusive copy fault')
         if event == 'open' and fault == 'write' and args[1] == 'x' and Path(args[0]).name == '.new-caesura.project.json':
             raise OSError('injected metadata fault')

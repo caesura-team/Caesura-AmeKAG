@@ -60,7 +60,7 @@ beforeEach(() => {
 describe('SceneTree (component)', () => {
   it('shows the empty-state hint when no document is open', () => {
     render(<SceneTree />)
-    expect(screen.getByText('Open a .ks script to see its scene')).toBeTruthy()
+    expect(screen.getByText('Open a .Ksn script to see its scene')).toBeTruthy()
     expect(allButtons()).toBe(0)
   })
 

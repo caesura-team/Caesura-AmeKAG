@@ -20,7 +20,7 @@ function buildIdentity(run) {
     if (name.startsWith('scripts/') && name.endsWith('.lua')) source.push(['runtime',name,hash])
     if (!name.startsWith(prefix) || name === info.boot_script) continue
     const relative=name.slice(prefix.length)
-    if (/\.(ks|lua)$/i.test(relative) || relative==='caesura.project.json') source.push([relative,hash])
+    if (/\.(ksn?|lua)$/i.test(relative) || relative==='caesura.project.json') source.push([relative,hash])
     else if (!relative.startsWith('assets/')) media.push(['project',relative,hash])
     root.push([relative,hash])
   }
@@ -31,7 +31,7 @@ function buildIdentity(run) {
 async function verifySource(run) {
   const {root} = run.identity
   await run.owner.projects.activeDirectory(run.sessionId)
-  const expected=new Set(root.filter(([name]) => /\.(ks|lua)$/i.test(name)).map(([name]) => name))
+  const expected=new Set(root.filter(([name]) => /\.(ksn?|lua)$/i.test(name)).map(([name]) => name))
   const available=await run.owner.projects.require(run.sessionId).worker.request('workspace.info')
   if (available.entry !== run.project.entry || available.documents.some(file => !expected.has(file))) throw changed()
   let cursor = 0

@@ -105,28 +105,46 @@ bool TextRenderer::activateFont(PreparedFont& prepared) {
     auto& pixels=prepared.ttf ? prepared.ttf->atlasPixels : prepared.bitmapPixels;
     if (prepared.atlasW<=0 || prepared.atlasH<=0 || prepared.atlasW>2048 || prepared.atlasH>2048
         || pixels.size()!=size_t(prepared.atlasW)*prepared.atlasH*4) return false;
+    // Reuse only the backing texture. A reselected font needs a fresh packer
+    // even when the previous atlas had not yet reported a capacity failure.
+    // Queued draws and demand uploads keep their old texels until frame advance.
+    const bool reuse = prepared.ttf && !prepared.deviceRecovery && m_ttf && bgfx::isValid(m_fontTexture)
+        && !m_ttf->textureBusy && !m_reportedAtlasUploadFailure && !m_ttf->pendingUpload().w
+        && m_fontDescription.assetPath==prepared.state.assetPath
+        && m_fontDescription.pixelSize==prepared.state.pixelSize
+        && m_ttf->sourceBytes==prepared.ttf->sourceBytes;
     // D3D creates a texture with initial data as IMMUTABLE. A TTF atlas must
     // accept demand uploads, so allocate it empty and queue the owned full
     // upload only after successful creation. Bitmap fonts remain immutable.
     const auto* initial = prepared.ttf ? nullptr
         : bgfx::copy(pixels.data(), static_cast<uint32_t>(pixels.size()));
     if (!prepared.ttf && !initial) return false;
-    const auto texture=bgfx::createTexture2D(static_cast<uint16_t>(prepared.atlasW),
+    const auto texture=reuse ? m_fontTexture : bgfx::createTexture2D(static_cast<uint16_t>(prepared.atlasW),
         static_cast<uint16_t>(prepared.atlasH),false,1,bgfx::TextureFormat::RGBA8,
         BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP,initial);
     if (!bgfx::isValid(texture)) return false;
     if (prepared.ttf) {
-        const auto* memory = bgfx::copy(pixels.data(), static_cast<uint32_t>(pixels.size()));
-        if (!memory) { bgfx::destroy(texture); return false; }
+        // Fresh textures and recovery require a complete upload. Otherwise the
+        // untouched tail already contains transparent white. Copy whole rows
+        // to erase every prior glyph, including padding from taller rows.
+        const int rows = reuse ? std::max(m_ttf->occupiedRows(),prepared.ttf->occupiedRows()) : prepared.atlasH;
+        const auto* memory = bgfx::copy(pixels.data(), static_cast<uint32_t>(rows*prepared.atlasW*4));
+        if (!memory) {
+            if (!reuse) bgfx::destroy(texture);
+            return false;
+        }
         bgfx::updateTexture2D(texture, 0, 0, 0, 0,
-            static_cast<uint16_t>(prepared.atlasW), static_cast<uint16_t>(prepared.atlasH), memory);
+            static_cast<uint16_t>(prepared.atlasW), static_cast<uint16_t>(rows), memory);
     }
     const auto previous=m_fontTexture;
     m_fontTexture=texture;
     m_currentFont=prepared.state.font;
     m_fontDescription=std::move(prepared.state);
     m_ttf=std::move(prepared.ttf);
-    if (m_ttf) m_ttf->acknowledgeUpload(); // Full owned atlas upload was queued above.
+    if (m_ttf) {
+        m_ttf->acknowledgeUpload();
+        m_ttf->textureBusy=false;
+    }
     m_bitmapPixels=std::move(prepared.bitmapPixels);
     m_fontGlyphW=prepared.glyphW; m_fontGlyphH=prepared.glyphH;
     m_atlasCols=prepared.atlasCols; m_cursor.lineHeight=prepared.lineHeight;
@@ -134,7 +152,7 @@ bool TextRenderer::activateFont(PreparedFont& prepared) {
     m_ttfFontSize=prepared.rememberedTtfSize;
     m_reportedMissingGlyph=m_reportedAtlasFull=m_reportedAtlasUploadFailure=false;
     invalidateCache();
-    if (bgfx::isValid(previous)) bgfx::destroy(previous);
+    if (!reuse && bgfx::isValid(previous)) bgfx::destroy(previous);
     return true;
 }
 
@@ -155,6 +173,7 @@ void TextRenderer::clearFontState() {
 
 std::unique_ptr<IPreparedFontState> TextRenderer::takeFontForDeviceRecovery() {
     auto prepared=std::make_unique<PreparedFont>();
+    prepared->deviceRecovery=true;
     prepared->state=m_fontDescription;
     prepared->rememberedTtfPath=m_ttfPath;
     prepared->rememberedTtfSize=m_ttfFontSize;

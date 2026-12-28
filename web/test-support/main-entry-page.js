@@ -8,12 +8,12 @@ import { installCanvasHost } from './canvas-host.js'
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const root = resolve(web, '..')
-export const entryKey = 'nested/入口.ks'
+export const entryKey = 'nested/入口.Ksn'
 
 // One real main.mjs session per isolated test file. The fixture itself is
 // compiled by the production tokenizer/compiler in Wasmoon, not handwritten
 // token metadata. The numeric-string scene key has deterministic JS key order.
-export async function bootEntryPage({ entry = entryKey, legacy = false, sceneSources, savedSlot } = {}) {
+export async function bootEntryPage({ entry = entryKey, legacy = false, sceneSources, savedSlot, beforeBoot } = {}) {
   installCanvasHost()
   const frames = new Set()
   vi.stubGlobal('requestAnimationFrame', callback => {
@@ -62,6 +62,7 @@ export async function bootEntryPage({ entry = entryKey, legacy = false, sceneSou
     if (new URL(url).pathname === '/cache/story/story.lua') return new Response(bundleSource)
     return fileFetch(url)
   })
+  beforeBoot?.()
   await import('../main.mjs')
   return () => {
     for (const id of frames) clearTimeout(id)

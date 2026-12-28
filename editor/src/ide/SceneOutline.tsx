@@ -1,6 +1,6 @@
 // G4 editor — scene outline panel (virtualized).
 //
-// Read-only outline of a .ks scene: *labels as section headings, [command...]
+// Read-only outline of a .Ksn scene: *labels as section headings, [command...]
 // tags as command rows (command name + key params), and bare text lines as
 // content. Presentational only — takes the scene text and an optional
 // label-click callback; the caller (ExplorerView / a future store wiring)
@@ -27,7 +27,7 @@ import type { OutlineItem, OutlineSection } from './sceneOutlineTypes'
 import type { OutlineFlatRow } from '../lib/sceneOutline'
 
 export interface SceneOutlineProps {
-  /** Raw .ks scene text to outline. */
+  /** Raw .Ksn scene text to outline. */
   source: string
   /** Invoked when a *label heading is clicked with the label name (no '*').
    *  Basic navigation affordance; no-op stub is fine for this increment. */

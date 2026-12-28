@@ -53,7 +53,7 @@ it('links two scene cards by keyboard and proposes a guarded cross-chapter sourc
   await waitFor(() => expect(propose).toHaveBeenCalledTimes(1))
   expect(check.mock.calls.map(row => row[1]).sort()).toEqual([east,west].sort())
   expect(propose.mock.calls[0][1]).toEqual([expect.objectContaining({path:west,edits:[
-    expect.objectContaining({expected:'',text:expect.stringContaining('东方 线.ks::*bay')}),
+    expect.objectContaining({expected:'',text:expect.stringContaining('东方 线.Ksn::*bay')}),
   ]})])
   expect(change).not.toHaveBeenCalled()
 })

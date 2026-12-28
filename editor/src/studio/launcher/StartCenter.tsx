@@ -90,6 +90,7 @@ export function StartCenter({ workspace, bridge, tools, command, showChecks, com
   const filtered = recent.filter(item => normalize(item.name + ' ' + item.root).includes(query))
   const create = command('new')
   const open = command('open')!
+  const importScript = command('import-script')
   const { report, failed, checking } = tools
   const attention = report && (['workspace', 'native', 'web', 'debug', 'terminal'] as const).some(key =>
     report.checks[key].some(item => item.code !== 'NOT_BUNDLED'))
@@ -111,6 +112,9 @@ export function StartCenter({ workspace, bridge, tools, command, showChecks, com
               title={modifier + 'N'} onClick={create.run}><Glyph name="plus" size={19} />新建工程</button>}
             <button type="button" disabled={open.disabled} title={modifier + 'O'} onClick={open.run}>
               <Glyph name="folder" size={20} />打开工程</button>
+            {importScript && <button type="button" disabled={importScript.disabled}
+              title="单个剧本将另存为 .Ksn 工程。含多章或素材时，请选择“打开工程”。" onClick={importScript.run}>
+              <Glyph name="download" size={19} />{importScript.label}</button>}
           </div>
         </div>
         <nav className="start-utilities" aria-label="启动中心">

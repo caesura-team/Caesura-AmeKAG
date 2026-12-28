@@ -42,6 +42,16 @@ async function fixture(t, options) {
   return { service, call, add, projects, session, disk, userData }
 }
 
+test('checks a .Ksn chapter with built-in and explicitly configured KAG Neo rules', async t => {
+  const { session, add, call } = await fixture(t)
+  const file = '章节/雪.Ksn'
+  session.workspace.documents.push(file)
+  await add({ ...rule, extensions:['.Ksn'] })
+  const result = await call({action:'run',path:file,text:'TODO 待办'})
+  assert.deepEqual(result.diagnostics.map(item => item.code).sort(), [rule.id, 'builtin.placeholder'])
+  assert.ok(result.diagnostics.every(item => item.path === file))
+})
+
 test('isolated workers inspect only the supplied draft and report one-based UTF-16 columns', async t => {
   let launches = 0
   const { add, call, disk, userData } = await fixture(t, {
@@ -235,13 +245,17 @@ test('a changed interpreter cannot run, while status and disable still work', as
 
 
 test('the published JSON example round-trips through the host and the real interpreter', async t => {
-  const { add, call } = await fixture(t)
+  const { add, call, session } = await fixture(t)
   const guide = await fs.readFile(path.resolve(__dirname, '../../docs/guides/studio-inspections.md'), 'utf8')
   const sample = JSON.parse(guide.match(/^\x60{3}json\r?\n([\s\S]+?)^\x60{3}/mu)[1])
   await add(sample)
-  const result = await call({ ...run, text: '甲🚃待补' })
-  assert.deepEqual(result.diagnostics, [{
-    code: 'story.draft', path: run.path, line: 1, column: 4, endLine: 1, endColumn: 6,
-    severity: 'warning', message: '请补写此句对白。',
-  }])
+  const scene = '章节/第一幕.Ksn'
+  session.workspace.documents.push(scene)
+  for (const path of [run.path, scene]) {
+    const result = await call({ ...run, path, text: '甲🚃待补' })
+    assert.deepEqual(result.diagnostics, [{
+      code: 'story.draft', path, line: 1, column: 4, endLine: 1, endColumn: 6,
+      severity: 'warning', message: '请补写此句对白。',
+    }])
+  }
 })

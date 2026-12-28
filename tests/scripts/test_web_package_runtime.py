@@ -145,6 +145,20 @@ class WebPackageRuntimeTests(unittest.TestCase):
         self.assertEqual(headers.get_content_charset(), 'utf-8')
         self.assertEqual(body.decode(headers.get_content_charset()).encode('utf-8'), content)
 
+    def test_kag_neo_and_legacy_scenes_are_served_as_utf8_with_their_original_bytes(self):
+        content = '\ufeff*start\r\n[ch text="夏天 🌙"]\n[end]\r\n'.encode('utf-8')
+        names = ('story.Ksn', 'preexisting.KSN', 'legacy.ks')
+        for name in names:
+            (self.package / name).write_bytes(content)
+        service = self.server('/games/package/')
+        for name in names:
+            with self.subTest(name=name):
+                status, headers, body = self.get(service, '/games/package/' + name)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers.get_content_type(), 'text/plain')
+                self.assertEqual(headers.get_content_charset(), 'utf-8')
+                self.assertEqual(body, content)
+
     def test_subpath_is_exact_and_unicode_query_does_not_change_file(self):
         service = self.server('/games/package/')
         self.assertEqual(self.get(service, '/games/package/')[0], 200)

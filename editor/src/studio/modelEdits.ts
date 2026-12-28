@@ -1,3 +1,4 @@
+import { isKagFile } from '../lib/kagFiles'
 import type * as Monaco from 'monaco-editor'
 import type { ReplacementFile } from './searchReplace'
 
@@ -16,7 +17,7 @@ export function commitModelEdits(monaco: typeof Monaco, sessionId: string, plans
       const uri = monaco.Uri.parse(modelUri(sessionId, path))
       let model = monaco.editor.getModel(uri)
       if (!model) {
-        model = monaco.editor.createModel(source, path.toLowerCase().endsWith('.ks') ? 'kag' : 'lua', uri)
+        model = monaco.editor.createModel(source, isKagFile(path) ? 'kag' : 'lua', uri)
         created.push(model)
       }
       if (model.isDisposed() || model.getValue() !== source) throw new Error(path + ' 已更改，未应用替换。')

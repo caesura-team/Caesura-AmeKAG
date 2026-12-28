@@ -13,6 +13,18 @@ function isInside(root, candidate) {
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
 }
 
+async function writableParent(selected, reserved) {
+  if (!selected || typeof selected !== 'string' || !path.isAbsolute(selected)) throw unavailable()
+  const folder = await directory(selected)
+  if (!folder.folderId) throw unavailable()
+  for (const root of reserved) {
+    if (isInside(await fs.realpath(root), folder.root)) {
+      throw studioError('INVALID_PATH', '请选择 Studio 安装目录和设置目录以外的文件夹。')
+    }
+  }
+  return folder
+}
+
 // Only the native picker grants a writable parent. The renderer can display
 // its path, but cannot use a path of its own to replace a later selection.
 class CreationTarget {
@@ -23,15 +35,7 @@ class CreationTarget {
   async select(selected) {
     if (this.pending) throw studioError('BUSY', '正在创建工程。')
     this.selection = undefined
-    if (!selected || typeof selected !== 'string' || !path.isAbsolute(selected)) throw unavailable()
-    const folder = await directory(selected)
-    if (!folder.folderId) throw unavailable()
-    for (const root of this.reserved) {
-      const canonical = await fs.realpath(root)
-      if (isInside(canonical, folder.root)) {
-        throw studioError('INVALID_PATH', '请选择 Studio 安装目录和设置目录以外的文件夹。')
-      }
-    }
+    const folder = await writableParent(selected, this.reserved)
     this.selection = { folder, token: randomUUID() }
     return { token: this.selection.token, root: folder.root }
   }
@@ -74,4 +78,4 @@ class CreationTarget {
   }
 }
 
-module.exports = { CreationTarget }
+module.exports = { CreationTarget, writableParent }

@@ -1,6 +1,6 @@
 -- =============================================================================
 --  Caesura (AmeKAG) — ks_bake.lua
---  Mobile bytecode pre-baking (Battle 5a): pre-compile every .ks scene
+--  Mobile bytecode pre-baking (Battle 5a): pre-compile every .Ksn or legacy .ks scene
 --  into its .ksc cache file BEFORE shipping, so the runtime (especially
 --  mobile) loads pre-compiled bytecode with zero parse/compile at launch.
 --
@@ -10,7 +10,7 @@
 --  A baked scene is a cache hit on first load.
 --
 --  Usage:
---    lua scripts/ks_bake.lua <scene.ks> [more.ks ...]
+--    lua scripts/ks_bake.lua <scene.Ksn> [more.Ksn ...]
 --    lua scripts/ks_bake.lua --dir scripts --dir demo --out cache/ksc
 --    lua scripts/ks_bake.lua --check   (verify existing .ksc is fresh)
 --    lua scripts/ks_bake.lua --check-web cache/story/story.lua
@@ -43,33 +43,41 @@ local function ensureDir(path)
     end
 end
 
--- Every *.ks under dir (recursive) as sorted, '/'-separated, CWD-relative
+-- Every .Ksn or legacy .ks under dir (recursive) as sorted, '/'-separated, CWD-relative
 -- paths. The listing shells differ (cmd.exe `dir /s /b` lists a directory's
 -- own files before descending; find follows readdir order), so the order
 -- contract is enforced here rather than trusted from either shell.
-local function listKsFiles(dir)
+local function listKsFiles(dir, optional)
     local out = {}
+    if dir == "" or dir:find("%c") then return out end
     if IS_WINDOWS then
-        local pf = io.popen('dir /s /b "' .. dir .. BS .. '*.ks" 2>nul')
+        if dir:find('["%%!]') then return out end
+        local pf = io.popen('dir /s /b /a-d "' .. dir:gsub("/", BS) .. BS .. '*.ks*" 2>nul')
         if pf then
             -- dir /b on absolute inputs yields full paths; strip the CWD
             -- prefix so io.open works even when the repo path is non-ASCII
             -- (Lua 5.4 io.open is byte-oriented on Windows).
-            local cwd = io.popen("cd"):read("*a") or ""
+            local cd <close> = io.popen("cd")
+            local cwd = cd and cd:read("*a") or ""
             cwd = cwd:gsub("^%s*(.-)%s*$", "%1"):gsub(BS, "/")
             for raw_line in pf:lines() do
                 local line = raw_line:gsub(BS, "/")
-                if cwd ~= "" and line:sub(1, #cwd) == cwd then
+                if cwd ~= "" and line:sub(1, #cwd + 1) == cwd .. "/" then
                     line = line:sub(#cwd + 2)
                 end
-                out[#out + 1] = line
+                if line:match(compiler.scene_suffix) then out[#out + 1] = line end
             end
             pf:close()
         end
     else
-        local pf = io.popen('find "' .. dir .. '" -type f -name "*.ks"')
+        if dir:match("^[-(!]") then dir = "./" .. dir end
+        local quoted = "'" .. dir:gsub("'", "'\\''") .. "'"
+        local guard = optional and ("test -d " .. quoted .. " && ") or ""
+        local pf = io.popen(guard .. "find " .. quoted .. " -type f -name '*.[Kk][Ss]*'")
         if pf then
-            for line in pf:lines() do out[#out + 1] = line end
+            for line in pf:lines() do
+                if line:match(compiler.scene_suffix) then out[#out + 1] = line end
+            end
             pf:close()
         end
     end
@@ -79,8 +87,7 @@ end
 
 -- Same sanitization as flow.load_scene: resolved path -> flat file name.
 local function kscPathFor(resolved, outRoot)
-    return (outRoot or OUT_ROOT) .. "/"
-        .. resolved:gsub("[/\\]+", "_"):gsub("%.ks$", ".ksc")
+    return (outRoot or OUT_ROOT) .. "/" .. compiler.scene_cache_name(resolved)
 end
 
 --- bake one scene: parse + compile + write .ksc. Returns true/false, err.
@@ -184,7 +191,7 @@ if is_script then
             webCheck=arg[i]
             if not webCheck then print('error: --check-web requires a bundle path');os.exit(1) end
         elseif a == "-h" or a == "--help" then
-            print("Usage: lua scripts/ks_bake.lua <scene.ks> [more.ks ...]")
+            print("Usage: lua scripts/ks_bake.lua <scene.Ksn> [more.Ksn ...]")
             print("       lua scripts/ks_bake.lua --dir <dir> [--dir <dir2>] [--out cache/ksc] [--check]")
             print("       lua scripts/ks_bake.lua --dir demo --web cache/story  (web player bundle)")
             print("       lua scripts/ks_bake.lua --check-web cache/story/story.lua")
@@ -205,10 +212,10 @@ if is_script then
         os.exit(compatible and 0 or 1)
     end
 
-    -- gather .ks from --dir args (recursive)
+    -- Gather scenes from --dir args (recursive).
     local collected = {}
     local function add(p)
-        if p:match("%.ks$") then collected[#collected + 1] = p end
+        if p:match(compiler.scene_suffix) then collected[#collected + 1] = p end
     end
     for _, p in ipairs(inputs) do add(p) end
     for _, d in ipairs(dirs) do
@@ -216,7 +223,7 @@ if is_script then
     end
 
     if #collected == 0 then
-        print("error: no .ks scenes given")
+        print("error: no .Ksn or legacy .ks scenes given")
         os.exit(1)
     end
 

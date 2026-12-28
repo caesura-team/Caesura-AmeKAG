@@ -17,6 +17,6 @@ export function voiced(ids:string[]) {
       text:{field:'text',start:end-6,end:end-1,expected:'Hello'}})
     start=end+1
   }
-  return new SemanticIndex().sync({paths:['story.ks'],buffers:new Map(),read:async () => ({text:source,revision:'r'}),
+  return new SemanticIndex().sync({paths:['story.Ksn'],buffers:new Map(),read:async () => ({text:source,revision:'r'}),
     parse:async () => data})
 }

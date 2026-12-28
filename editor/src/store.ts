@@ -11,10 +11,10 @@ import {
 } from './lib/recentProjects'
 
 export interface OpenDoc {
-  /** Asset path as reported by /api/assets, e.g. assets/script/main.ks */
+  /** Asset path as reported by /api/assets, e.g. assets/script/main.Ksn */
   path: string
   name: string
-  /** Language id for Monaco: 'kag' for .ks, 'lua' otherwise */
+  /** Language id for Monaco: 'kag' for .Ksn, 'lua' otherwise */
   language: string
   content: string
   dirty: boolean

@@ -13,7 +13,7 @@
 ;    - [set f.x = ...] old dotted assignment + $f.x / literal interpolation
 ;
 ;  Run:   lua tools/project_templates/kag3/entry.lua
-;  Check: lua scripts/ks_check.lua tools/project_templates/kag3/story.ks
+;  Check: lua scripts/ks_check.lua tools/project_templates/kag3/story.Ksn
 ; =============================================================================
 
 [font face="default" size=22]

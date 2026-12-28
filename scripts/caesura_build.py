@@ -35,7 +35,7 @@ Output shape (game-only)
       SDL3.dll, av*.dll, ...     copied from the engine binary's directory
       scripts/                   engine Lua runtime (config.lua re-pointed)
       assets/                    engine-required assets (fonts/, lang/) + game assets
-      projects/<game>/           the game itself (.ks scenes, entry.lua, assets)
+      projects/<game>/           the game itself (.Ksn scenes, entry.lua, assets)
       cache/ksc, saves, settings, logs
       BUILD-INFO.json            provenance manifest
       HOW-TO-PLAY.txt            player-facing launch note
@@ -81,6 +81,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # renders no text at all, so they ship unconditionally.
 ENGINE_REQUIRED_ASSETS = ("fonts", "lang")
 
+KAG_SCENES = (".ksn", ".ks")
 PRUNE_DIR_NAMES = {"__pycache__", ".git", ".svn", "node_modules"}
 PRUNE_SUFFIXES = {".pyc", ".pyo", ".bak"}
 STUDIO_MEDIA = re.compile(r"\.caesura-studio-[0-9a-f]{32}\.(tmp|bak)")
@@ -92,7 +93,7 @@ PROJECT_SEARCH_DIRS = ("projects", "tools/project_templates", "tests/projects", 
 ENGINE_SEARCH_DIRS = (
     "build/Release", "build/Debug", "build",
     "bin/Release", "bin/Debug", "bin",
-    "build/RelWithDebInfo",
+    "build/RelWithDebInfo", ".",
 )
 
 
@@ -329,9 +330,12 @@ def _no_output_links(path: Path) -> None:
 
 
 def _output_tree(out: Path, *, omit_ledger=False, ignore_junk=False, player=False, assets=False,
-                 web=False, require_approved=False, warn_media=False) -> dict:
+                 web=False, require_approved=False, warn_media=False, strict_walk=False) -> dict:
     files, directories = {}, []
-    for current, dirs, names in os.walk(out, followlinks=False):
+    def unreadable(error):
+        raise error
+
+    for current, dirs, names in os.walk(out, followlinks=False, onerror=unreadable if strict_walk else None):
         # Studio snapshots and final delivery inventories share this path.
         _check_media_transactions(out, current, dirs + names)
         if player or assets or ignore_junk:
@@ -652,18 +656,25 @@ def resolve_project(spec: str) -> Path:
 
 
 def collect_scenes(project: Path):
-    scenes = sorted(path for path in _copied_files(project, player_project=True) if path.match("*.ks"))
+    scenes = sorted(path for path in _copied_files(project, player_project=True) if path.suffix.lower() in KAG_SCENES)
     if not scenes:
         raise BuildError(
-            "No .ks scenes in project: %s\n"
-            "  A Caesura game needs at least one KAG scene (story.ks).\n"
-            "  Fix: add story.ks, or point at the right directory." % _rel(project)
+            "No .Ksn scenes in project: %s\n"
+            "  A Caesura game needs at least one KAG Neo scene (story.Ksn).\n"
+            "  Fix: add story.Ksn, or point at the right directory." % _rel(project)
         )
+    # The bundled compiler shares its cache stem across .ks and .Ksn.
+    names = set()
+    for scene in scenes:
+        key = scene.relative_to(project).with_suffix("").as_posix().casefold()
+        if key in names:
+            raise BuildError(f"Ambiguous legacy and KAG Neo scenes: {scene.name}. Resolve the name conflict first.")
+        names.add(key)
     return scenes
 
 
 def pick_entry_scene(project: Path, scenes, requested):
-    """Entry scene: --entry, else story.ks, else the shallowest scene."""
+    """Entry scene: --entry, then story.Ksn, legacy story.ks, or the shallowest scene."""
     if requested:
         normalized = str(requested).replace("\\", "/")
         selected = Path(normalized)
@@ -684,9 +695,9 @@ def pick_entry_scene(project: Path, scenes, requested):
             "--entry scene not found in project: %s\n  Available: %s"
             % (requested, ", ".join(scene.relative_to(project).as_posix() for scene in scenes))
         )
-    for s in scenes:
-        if s.name == "story.ks":
-            return s
+    for name in ("story.Ksn", "story.ks"):
+        if (candidate := project / name) in scenes:
+            return next(s for s in scenes if s == candidate)
     return sorted(scenes, key=lambda s: (len(s.relative_to(project).parts), s.name))[0]
 
 
@@ -801,6 +812,7 @@ def native_capability_profile(engine: Path) -> dict:
     before = _file_sha256(engine)
     try:
         result = subprocess.run([str(engine), "--capabilities-json"], cwd=engine.parent,
+                                stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, encoding="utf-8", timeout=15)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise BuildError("Selected engine capability query failed: " + type(error).__name__) from error
@@ -827,7 +839,7 @@ def native_capability_profile(engine: Path) -> dict:
 
 def _project_capability_files(project):
     files = {path.relative_to(project).as_posix(): _file_sha256(path)
-             for path in _copied_files(project, player_project=True) if path.match("*.ks") or path.match("*.lua")}
+             for path in _copied_files(project, player_project=True) if path.suffix.lower() in KAG_SCENES or path.match("*.lua")}
     metadata = project / "caesura.project.json"
     if metadata.exists(): files["caesura.project.json"] = _file_sha256(metadata)
     return dict(sorted(files.items()))
@@ -896,7 +908,8 @@ def run_capability_check(project: Path, scenes, target: str, *, engine=None,
         else:
             command.extend(str(scene.resolve()) for scene in scenes)
         try:
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True,
+            # Some stdio hosts intentionally supply no console input handle.
+            result = subprocess.run(command, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                     encoding="utf-8", errors="replace", timeout=120)
         except subprocess.TimeoutExpired as error:
             raise BuildError("Capability checker did not finish before its deadline.") from error
@@ -1117,7 +1130,7 @@ def resolve_referenced_assets(refs, project: Path, out: Path):
     shared pool. Returns (copied, missing).
 
     Without this, a project that references the shared pool (every stock
-    template does: tools/project_templates/basic/story.ks:57 uses
+    template does: tools/project_templates/basic/story.Ksn:57 uses
     assets/bg/hana.png, which does NOT exist under the template's own assets/)
     would ship with holes and render placeholders instead of art.
     """
@@ -1178,7 +1191,7 @@ def prune_dev_scripts(scripts_dir: Path) -> int:
 # (src/entry/Engine.cpp:1023). A cold tokenize+compile of a large scene runs
 # inside that single startup window, so a big story dies at boot with
 # "Sandbox: instruction budget exceeded". Empirically reproduced with
-# demo/example_game/story.ks (454 lines) -- the package booted only after the
+# demo/example_game/story.Ksn (454 lines) -- the package booted only after the
 # .ksc cache existed. flow.load_scene keys freshness on a content hash
 # (scripts/flow.lua:47), so a precompiled cache stays valid until the scene is
 # edited, and a stale one merely costs a recompile.
@@ -1201,7 +1214,7 @@ local function verify(scene)
     -- Read the actual file and deserialize with THIS packaged runtime; do not
     -- accept a successful load_scene or an in-memory compiler cache as proof.
     local path = s.path or scene
-    local cache = "cache/ksc/" .. path:gsub("[/\\\\]+", "_"):gsub("%%.ks$", ".ksc")
+    local cache = "cache/ksc/" .. compiler.scene_cache_name(path)
     local file = io.open(cache, "rb")
     if not file then return "FAIL", "cache file unavailable" end
     local read, text = pcall(file.read, file, "*a")
@@ -1322,6 +1335,25 @@ def precompile_scenes(out: Path, scene_rels):
     return ok_list, fail_list, note
 
 
+def _copy_engine_license(assets: Path) -> None:
+    """Ship the SDK notice in the portable payload shared by desktop, Android and iOS."""
+    relative = "assets/licenses/Caesura.txt"
+    folder = assets / "licenses"
+    for item in assets.iterdir():
+        if item.name.casefold() == "licenses" and (item.name != "licenses" or not item.is_dir()):
+            raise BuildError(f"Reserved engine location {relative} conflicts with a project asset.")
+    _no_output_links(folder)
+    folder.mkdir(exist_ok=True)
+    if any(item.name.casefold() == "caesura.txt" for item in folder.iterdir()):
+        raise BuildError(f"Reserved engine location {relative} conflicts with a project asset.")
+    notice = ROOT / "LICENSE"
+    _no_output_links(notice)
+    if not notice.is_file() or not notice.stat().st_size:
+        raise BuildError("Missing engine LICENSE. Restore it from the same SDK.")
+    with notice.open("rb") as source, (folder / "Caesura.txt").open("xb") as output:
+        shutil.copyfileobj(source, output)
+
+
 def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
              shared_assets: bool, dev_mode: bool, quiet=False, capabilities=None, studio_preview=False) -> dict:
     def say(msg):
@@ -1416,6 +1448,10 @@ def assemble(project: Path, entry_scene: Path, engine: Path, out: Path,
         # author passes at runtime must already be in the package.
         say("[build]   NOTE runtime-computed asset path(s) -- verify their targets ship: %s"
             % ", ".join(dynamic[:5]))
+
+    # All project and referenced assets must be in place before reserving
+    # this name. Never replace an author's document or let one mask the notice.
+    _copy_engine_license(out / "assets")
 
     # 5. generated boot shim + re-pointed runtime config
     project_entry = "%s/entry.lua" % game_root

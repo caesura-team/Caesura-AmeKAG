@@ -18,7 +18,7 @@ async function benchmarkRun(player, renderer, source) {
     'Story baseline requires the original unavailable-audio profile')
   const presentedBefore = renderer._sceneFrame
   const start = performance.now()
-  const out = String(await player.runScene(source, 'story.ks', {maxFrames:1000000, autoClick:true}))
+  const out = String(await player.runScene(source, 'story.Ksn', {maxFrames:1000000, autoClick:true}))
   const wallMs = performance.now() - start
   const frames = Number((await player.lua.global.get('__FRAME_COUNT')) || 0)
   const memAfter = await heapKB(player)
@@ -42,7 +42,7 @@ async function benchmarkRun(player, renderer, source) {
 globalThis.__storyBenchmark = {done:false}
 let player, renderer, stage, audioContext
 try {
-  const source = await (await fetch('/__story__/story.ks')).text()
+  const source = await (await fetch('/__story__/story.Ksn')).text()
   const project = await (await fetch('/__story__/project.json')).json()
   const assetUrl = path => new URL(String(path).startsWith('assets/') ? String(path) : 'assets/' + path, location.origin).href
   // The original jsdom workload has no playback backend and completes in one

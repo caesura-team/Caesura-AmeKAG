@@ -1,21 +1,26 @@
 # Caesura (AmeKAG) — Release Process
 
-The current CI, release-tag and Web Pages entry points share
-`.github/workflows/validate-engine.yml`, then call
-`.github/workflows/verify-release-inputs.yml`. Their current scope is an input
-**dry-run**. They upload verification artifacts, including the exact Pages tar,
-but do not create a release or deploy a site.
+Pull requests run the three desktop Debug profiles and the Android static
+checks, including the editor and Web development tests. The protected check
+keeps its existing name and requires successful development jobs at the PR head.
+PR results cannot serve as release inputs.
+
+Pushes to `master` or `main`, version tags and manual CI, Release or Web Pages
+runs select the full producers in `.github/workflows/validate-engine.yml` and
+the full gate in `.github/workflows/verify-release-inputs.yml`. The gate checks
+an input **dry-run**, including the exact Pages tar. Publishing or deploying
+requires a separate decision.
 The older Windows manual commands below remain an operational reference;
 they cannot replace this candidate verification or grant publication approval.
 
-Before producer fanout, `scripts/prepare_release_policy.py` freezes the clean
+Before full producer fanout, `scripts/prepare_release_policy.py` freezes the clean
 execution source, engine version, complete validation profile bytes and the
 tracked `scripts/release_input_policy.json` selection. The policy requires
 Debug and Release evidence for Windows, Linux and macOS, four final package
 roles, a separate Pages artifact role, the iOS compile gate and both Android
 gates (static contract + compile) — ten required jobs, checked by exact name.
-PR execution uses the explicit head SHA; the caller/reusable workflow commit is
-recorded separately. The tag-triggered entry point and its hard prerequisites
+The execution source and the caller/reusable workflow commit are recorded
+separately. The tag-triggered entry point and its hard prerequisites
 are documented in §6.2.
 
 The aggregate uses exact job names and fixed artifact IDs from controlled
@@ -192,14 +197,14 @@ build/lua/Debug/lua.exe tests/scripts/run_orphan_tests.lua   # expect: 0 failed 
 python scripts/count_coupling.py --ci
 ```
 
-### 2.5 Static contract check (.ks scenes)
+### 2.5 Static contract check (.Ksn scenes)
 Every demo scene must pass the declarative KAG command contracts before
 testing (the same gate CI enforces before its test steps):
 ```bash
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
 # expect: OK — all scenes pass contract checks
 # also sweep the per-capability tutorial series (16 scenes, tutorial_01..16):
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/tutorial/*.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/tutorial/*.Ksn
 ```
 
 ### 2.6 Doc / index freshness (generated artifacts)
@@ -444,8 +449,13 @@ ls -la && ./CaesuraAmeKAG.exe --frames 60   # --frames = deterministic GPU smoke
 > - Two benign `[WARN] HotReload scan failed: ... "assets/script/"` lines appear because
 >   `assets/script/` is a dev-only dir not shipped in the ZIP — not a missing-resource failure.
 >
-> The ZIP also bundles vendored dependency trees (`include/`, `lib/`, `cmake/` for
-> freetype/soloud/zstd) and a `scripts/__pycache__/` — expected CPack artifacts, not errors.
+> Use an empty installation directory for each candidate. Installing over a
+> previous build can leave old files in place. The default native package
+> links FreeType, SoLoud and zstd statically and keeps their notices under
+> `licenses/`. The libraries, headers and build metadata for developing
+> those dependencies stay in the build or source tree. Studio and the native
+> package verifier reject leftover static archives in the runtime library
+> directories. Keep the old installation intact and select a fresh prefix.
 
 ### 5.1 Automated stranger-path check (`verify_release_package.sh`)
 
@@ -465,7 +475,7 @@ bash scripts/verify_release_package.sh build/CaesuraAmeKAG-1.0.1-Windows-AMD64.z
 
 | Group | Asserts |
 |-------|---------|
-| contents | executable, `web-editor/dist/index.html`, `editor/dist/index.html` + at least one `editor/dist/assets/*.js` chunk (Studio IDE sentinels — the ~700B Vite index.html is no byte-floor target, the asset chunk is the stub guard), `scripts/`, `assets/`, `demo/` (non-empty, anchored on `demo/cjk_smoke.ks` — ProjectContext.looksLikeEngineRoot needs scripts+demo), `tools/project_templates/` (all 5 templates), `external/lua/lua[.exe]` (bundled interpreter), packaged SDL3 dylib relocatability (macOS hard gate: `otool -D` LC_ID_DYLIB and the engine's SDL3 load items via `otool -L` must be `@rpath/`/`@loader_path/` — an absolute brew-style install path pins the package to the build host; note-pass where otool or a packaged dylib is absent) |
+| contents | executable, `web-editor/dist/index.html`, `editor/dist/index.html` + at least one `editor/dist/assets/*.js` chunk (Studio IDE sentinels — the ~700B Vite index.html is no byte-floor target, the asset chunk is the stub guard), `scripts/`, `assets/`, `demo/` (non-empty, anchored on `demo/cjk_smoke.Ksn` — ProjectContext.looksLikeEngineRoot needs scripts+demo), `tools/project_templates/` (all 5 templates), `external/lua/lua[.exe]` (bundled interpreter), packaged SDL3 dylib relocatability (macOS hard gate: `otool -D` LC_ID_DYLIB and the engine's SDL3 load items via `otool -L` must be `@rpath/`/`@loader_path/` — an absolute brew-style install path pins the package to the build host; note-pass where otool or a packaged dylib is absent) |
 | serving | the process survives in the extracted folder, `GET /` **with** the token returns **200 and the editor HTML**, no `web-editor/dist not found` in the log, `/api/ping` answers ok |
 | auth | unauthenticated `GET /` is **401** — the gate must stay closed; the script never relaxes auth to turn a run green |
 | token discovery | with no `CAESURA_EDITOR_TOKEN`, the engine writes `.caesura-editor-token` beside the executable, prints it on stderr, and that token really opens the editor |
@@ -676,7 +686,7 @@ cd build/tests/Debug && ./CaesuraTests.exe && cd ../../..
 # (a Release-gate may also run the Release tests: cd build/tests/Release && ./CaesuraTests.exe)
 build/lua/Debug/lua.exe tests/scripts/run_lua_tests.lua
 python scripts/count_coupling.py --ci
-build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.ks demo/full_pipeline_demo.ks scripts/demo_story.ks
+build/lua/Debug/lua.exe scripts/ks_check.lua demo/galgame_demo.Ksn demo/full_pipeline_demo.Ksn scripts/demo_story.Ksn
 node web/gen-index.mjs --check
 
 # changelog + package

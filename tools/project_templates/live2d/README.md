@@ -14,15 +14,15 @@
 ```
 assets/live2d/character/
 ├── character.moc3                # 模型文件
-├── character.model3.json         # 模型描述（story.ks 里 [fg] 引用的就是它）
+├── character.model3.json         # 模型描述（story.Ksn 里 [fg] 引用的就是它）
 ├── textures/                     # 纹理
 ├── motions/                      # 动作（idle / tap_body …）
 └── expressions/                  # 表情（happy …）
 ```
 
-## story.ks 怎么用
+## story.Ksn 怎么用
 
-`story.ks` 演示了完整接入三件套：
+`story.Ksn` 演示了完整接入三件套：
 
 1. **加载模型**（已激活——`[fg]` 是契约命令，可通过静态检查）：
    ```kag
@@ -60,7 +60,7 @@ cmake --build build --config Debug --parallel
 tools/project_templates/live2d/
 ├── README.md     # 本文档
 ├── entry.lua     # KAG runner 启动入口
-├── story.ks      # Live2D 接入演示：[fg] 加载 + @motion/@expression 注释占位
+├── story.Ksn      # Live2D 接入演示：[fg] 加载 + @motion/@expression 注释占位
 └── assets/       # 资产骨架占位（assets/live2d/ 放模型）
 ```
 

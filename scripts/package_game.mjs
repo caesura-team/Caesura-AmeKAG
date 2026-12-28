@@ -10,13 +10,13 @@
 //  runtime, Git Bash. scripts/package_game.sh is now a thin wrapper that
 //  exec's this file.
 //
-//  One-click packaging: turn a KAG .ks game into a distributable web bundle.
+//  One-click packaging: turn a KAG Neo game into a distributable web bundle.
 //  Content-author focus:  node scripts/package_game.mjs demo/example_game
 //  produces dist/<game>/ — a self-contained static site the web player serves
 //  (works on any static host: GitHub Pages / itch.io / Netlify / S3).
 //
 //  Pipeline (fail-fast)
-//    1. resolve input    — a demo dir (all its .ks) or explicit .ks paths
+//    1. resolve input    — a game directory or explicit .Ksn and legacy .ks files
 //    2. ks_check         — static contract gate (zero errors required)
 //    3. ks_bake --web    — bake the game scenes into cache/story/story.lua
 //    4. assemble         — copy the built web player + runtime dirs + assets
@@ -27,8 +27,8 @@
 //  Usage (from repo root)
 //    node scripts/package_game.mjs                       # default demo/example_game
 //    node scripts/package_game.mjs demo/example_game      # a whole game dir
-//    node scripts/package_game.mjs path/to/game.ks        # a single scene
-//    node scripts/package_game.mjs demo/tutorial          # or any dir of .ks
+//    node scripts/package_game.mjs path/to/game.Ksn       # a single scene
+//    node scripts/package_game.mjs demo/tutorial          # or any scene directory
 //    node scripts/package_game.mjs --release demo/example_game
 //    node scripts/package_game.mjs --no-web-build demo/example_game
 //
@@ -54,7 +54,7 @@ import { createHash } from 'node:crypto'
 import { luaLiteralValue } from '../web/lua-value.js'
 import { copyDirectorySync } from './copy_tree.mjs'
 import { validateGameId, writeOfflineManifest } from './offline_manifest.mjs'
-import { join, resolve, dirname, basename, relative, isAbsolute, sep } from 'node:path'
+import { join, resolve, dirname, basename, relative, isAbsolute, sep, extname } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { webCatalogSha256, verifyWebCapabilityProfile, createPackagedWebCapabilityProfile,
@@ -91,13 +91,13 @@ const toPosix = (s) => s.split(/[\\/]/).join('/')
 function printHelp() {
   console.log(`Caesura (AmeKAG) — package_game.mjs  (port of package_game.sh)
 
-One-click packaging: turn a KAG .ks game into a distributable web bundle.
+One-click packaging: turn a KAG Neo game into a distributable web bundle.
   node scripts/package_game.mjs demo/example_game
 produces dist/<game>/ — a self-contained static site the web player serves
 (works on any static host: GitHub Pages / itch.io / Netlify / S3).
 
 Pipeline (fail-fast)
-  1. resolve input    — a demo dir (all its .ks) or explicit .ks paths
+  1. resolve input    — a game directory or explicit .Ksn and legacy .ks files
   2. ks_check         — static contract gate (zero errors required)
   3. ks_bake --web    — bake the game scenes into cache/story/story.lua
   4. assemble         — copy the built web player + runtime dirs + assets
@@ -108,8 +108,8 @@ Pipeline (fail-fast)
 Usage (from repo root)
   node scripts/package_game.mjs                       # default demo/example_game
   node scripts/package_game.mjs demo/example_game      # a whole game dir
-  node scripts/package_game.mjs path/to/game.ks        # a single scene
-  node scripts/package_game.mjs demo/tutorial          # or any dir of .ks
+  node scripts/package_game.mjs path/to/game.Ksn       # a single scene
+  node scripts/package_game.mjs demo/tutorial          # or any scene directory
   node scripts/package_game.mjs --release demo/example_game
   node scripts/package_game.mjs --no-web-build demo/example_game
 
@@ -233,6 +233,18 @@ function checkStudioTree(directory) {
     else checkStudioEntry(entry.name)
   }
 }
+const isScene = name => /\.ksn?$/i.test(name)
+function sceneFile(file) {
+  if (!isScene(file) || !existsSync(file) || !statSync(file).isFile()) return
+  // A case-insensitive host can open a differently cased argument. Preserve
+  // the actual filename in the baked keys and in the copies served over HTTP.
+  const leaf = basename(file)
+  const entries = readdirSync(dirname(file))
+  if (entries.includes(leaf)) return file
+  const matches = entries.filter(entry => entry.toLowerCase() === leaf.toLowerCase())
+  if (matches.length !== 1) fail('cannot resolve the exact scene filename: ' + file)
+  return join(dirname(file), matches[0])
+}
 function sceneFiles(directory, prefix = '') {
   const files = []
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -240,21 +252,22 @@ function sceneFiles(directory, prefix = '') {
     const name = prefix + entry.name
     if (privateScene(name)) continue
     if (entry.isDirectory()) files.push(...sceneFiles(join(directory, entry.name), name + '/'))
-    else if (entry.isFile() && entry.name.endsWith('.ks')) files.push(name)
+    else if (entry.isFile() && isScene(entry.name)) files.push(name)
   }
   return files.sort()
 }
 for (const p0 of POSITIONAL) {
   const p = p2r(p0)
   const p0f = p0.replace(/\\/g, '/')
-  if (p0.endsWith('.ks') && existsSync(p) && statSync(p).isFile()) {
-    KAGS.push(p)
-    KAGS_DISPLAY.push(p0f)
+  const scene = sceneFile(p)
+  if (scene) {
+    KAGS.push(scene)
+    KAGS_DISPLAY.push(p0f.slice(0, p0f.lastIndexOf('/') + 1) + basename(scene))
   } else if (existsSync(p) && statSync(p).isDirectory()) {
     const found = sceneFiles(p)
     for (const f of found) { KAGS.push(join(p, f)); KAGS_DISPLAY.push(p0f + '/' + f) }
   } else {
-    fail('not a game dir or .ks file: ' + p0)
+    fail('not a game directory or .Ksn / .ks scene: ' + p0)
   }
 }
 const firstInput = p2r(POSITIONAL[0])
@@ -274,7 +287,7 @@ if (ENTRY) {
     if (matches.length === 1) ENTRY_PATH = matches[0]
   }
   if (!ENTRY_PATH) {
-    ENTRY_PATH = [projectPath, rootPath].find(file => file.endsWith('.ks') && existsSync(file) && statSync(file).isFile())
+    ENTRY_PATH = sceneFile(projectPath) || sceneFile(rootPath)
     if (!ENTRY_PATH) fail('--entry scene not found: ' + ENTRY)
     // An explicit scene outside a selected file list still receives the same
     // declaration, capability and source-identity checks as every other scene.
@@ -282,14 +295,16 @@ if (ENTRY) {
     KAGS_DISPLAY.push(toPosix(ENTRY_PATH))
   }
 }
-if (KAGS.length === 0) fail('no .ks scenes found in input.')
-ENTRY_PATH ||= includedPath(join(INPUT_ROOT, 'story.ks')) || KAGS[0]
+if (KAGS.length === 0) fail('no .Ksn or legacy .ks scenes found in input.')
+const rootScene = name => includedPath(join(INPUT_ROOT, name)) || KAGS.find(file =>
+  pathIdentity(dirname(file)) === pathIdentity(INPUT_ROOT) && basename(file).toLowerCase() === name.toLowerCase())
+ENTRY_PATH ||= rootScene('story.Ksn') || rootScene('story.ks') || KAGS[0]
 const ENTRY_INDEX = KAGS.indexOf(ENTRY_PATH)
 pkg('input: ' + KAGS.length + ' scene(s) -> ' + KAGS_DISPLAY.join(' '))
 
 const FIRST = KAGS[0]
 let GAME_NAME = basename(statSync(firstInput).isDirectory() ? firstInput : dirname(FIRST))
-if (GAME_NAME === '.' || GAME_NAME === '') GAME_NAME = basename(FIRST, '.ks')
+if (GAME_NAME === '.' || GAME_NAME === '') GAME_NAME = basename(FIRST, extname(FIRST))
 let allowed = realpathSync(ROOT)
 if (OUTPUT_ROOT) {
   if (!isAbsolute(OUTPUT_ROOT)) fail('--output-root requires an absolute directory')
@@ -568,6 +583,11 @@ try {
     process.exit(1)
   }
   BUNDLE = join(STAGE, 'story.lua')
+  // Keep the compiler's stable short keys while retaining the project paths
+  // used by cross-chapter calls and saved frames. Never publish host paths.
+  const paths = KAGS.map(file => isBelow(projectRoot, file) ? toPosix(relative(projectRoot, file)) : '')
+  const pathFile = join(STAGE, 'scene-paths.json')
+  writeFileSync(pathFile, JSON.stringify(paths))
   // Derive the entry key using the real compiler's mapping, including duplicate
   // basenames. The player consumes this field; Lua table order is not a contract.
   const selected = spawnSync(LUA_PATH, ['-e', `
@@ -581,6 +601,16 @@ assert(compiler.validateBundle(bundle,keys))
 bundle.entry=assert(keys[${ENTRY_INDEX + 1}])
 assert(bundle.scenes[bundle.entry],'selected-entry-not-in-bundle')
 local json=require('capability_json')
+local path_file=assert(io.open(${luaLiteralValue(pathFile)},'rb'))
+local paths=assert(json.decode(path_file:read('*a')))
+assert(path_file:close())
+for i,name in ipairs(paths) do
+  local key=keys[i]
+  if name~=key and name:sub(-#key-1)=='/'..key and not bundle.scenes[name] then
+    bundle.scene_paths=bundle.scene_paths or {}
+    bundle.scene_paths[name]=key
+  end
+end
 local dependency_collector=require('kag.asset_dependencies')
 local checked_file=assert(io.open(${luaLiteralValue(REPORT_PATH)},'rb'))
 local checked=assert(json.decode(checked_file:read('*a')))
@@ -805,7 +835,7 @@ if (sceneKeys.length !== BAKED_SCENE_PATHS.length) fail('packaged runtime return
 if (sha256(join(OUT_PATH, 'cache/story/story.lua')) !== BUNDLE_SHA256) fail('copied story bundle differs from checked entry bundle')
 for (const [index, key] of sceneKeys.entries()) {
   // Consume the same runtime-derived mapping for the editable source copies.
-  // Never flatten two distinct story.ks inputs onto the same destination.
+  // Never flatten two distinct story.Ksn inputs onto the same destination.
   if (!key || isAbsolute(key) || key.includes(':') || key.split(/[\\/]/).some(p => p === '..' || p === '.')) {
     fail('packaged runtime returned an unsafe scene key')
   }
@@ -969,5 +999,5 @@ if (RELEASE) {
   console.log('    gh release create vX.Y.Z build/CaesuraAmeKAG-*-Windows-AMD64.zip --title [TITLE] --notes-file CHANGELOG.md --draft')
 }
 
-process.exit(0)
-
+// Let Node drain pending writes and finish normal shutdown. Forcing exit
+// here can hang after the completion banner on Node 24 (nodejs/node#67596).

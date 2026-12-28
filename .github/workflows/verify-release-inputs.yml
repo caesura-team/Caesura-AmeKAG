@@ -3,6 +3,9 @@ name: Verify release inputs
 on:
   workflow_call:
     inputs:
+      development_passed:
+        type: boolean
+        default: false
       source_sha:
         required: true
         type: string
@@ -32,16 +35,38 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
+      # Keep one required check for both modes. Only GitHub's original
+      # pull_request event can select this path, never a dispatch input.
+      - name: Require successful development checks at the PR head
+        if: github.event_name == 'pull_request'
+        shell: python
+        env:
+          PASSED: ${{ inputs.development_passed }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          import os, re
+          head = os.environ['PR_HEAD']
+          if not re.fullmatch('[0-9a-f]{40}', head) or os.environ['SOURCE_SHA'] != head:
+              raise SystemExit('PR head does not match the checked source')
+          if os.environ.get('PASSED', '').lower() != 'true':
+              raise SystemExit('Development checks failed or did not complete')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(f'### PR development checks passed on `{head}`\n\n')
+              summary.write('Full packaging and release verification run on the main branches, tags and manual runs.\n')
       - uses: actions/checkout@v4
+        if: &full github.event_name != 'pull_request'
         with:
           ref: ${{ inputs.source_sha }}
           fetch-depth: 0
           persist-credentials: false
           submodules: recursive
       - uses: actions/setup-python@v5
+        if: *full
         with:
           python-version: '3.12'
       - name: Preserve and check the controlled caller selections
+        if: *full
         env:
           EXPECTED_JSON: ${{ inputs.expected_json }}
           POLICY_JSON: ${{ inputs.policy_json }}
@@ -70,6 +95,7 @@ jobs:
           assert hashlib.sha256((base / 'policy.json').read_bytes()).hexdigest() == os.environ['POLICY_SHA256'], 'Frozen policy bytes differ'
           PY
       - name: Authenticate, download and recheck the exact dry-run inputs
+        if: *full
         env:
           GITHUB_TOKEN: ${{ github.token }}
           POLICY_SHA256: ${{ inputs.policy_sha256 }}
@@ -84,7 +110,7 @@ jobs:
             --work "$RUNNER_TEMP/release-input-gate" "${args[@]}" \
             > "$RUNNER_TEMP/release-gate-inputs/gate-stdout.json"
       - name: Preserve the first gate result and original diagnostics
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: release-input-gate-evidence

@@ -1,4 +1,4 @@
-// Scene tree panel — scene element outline of the active .ks document.
+// Scene tree panel — scene element outline of the active .Ksn document.
 //
 // Groups parsed elements by type into collapsible sections (round 90+ depth):
 //  - each type group is a <section role="group"> with a toggle <button>
@@ -51,7 +51,7 @@ export function parseTagParams(body: string): Record<string, string> {
   return params
 }
 
-/** Parse a .ks document into a scene element tree (Battle 4b).
+/** Parse a .Ksn document into a scene element tree (Battle 4b).
  *  Pure function — regex over the source; tolerant of malformed lines. */
 export function parseSceneElements(source: string): SceneElement[] {
   const out: SceneElement[] = []
@@ -127,7 +127,7 @@ export function SceneTree() {
     return (
       <div className="sidebar-pane">
         <div className="panel-title">Scene Tree</div>
-        <div className="explorer-empty">Open a .ks script to see its scene</div>
+        <div className="explorer-empty">Open a .Ksn script to see its scene</div>
       </div>
     )
   }

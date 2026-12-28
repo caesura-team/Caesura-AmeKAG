@@ -61,7 +61,7 @@ beforeEach(() => {
 describe('SceneOutlinePanel (store wiring)', () => {
   it('shows the empty-state hint when no .ks document is open', () => {
     render(<SceneOutlinePanel />)
-    expect(screen.getByText('Open a .ks script to see its outline')).toBeTruthy()
+    expect(screen.getByText('Open a .Ksn script to see its outline')).toBeTruthy()
     expect(screen.queryByText('Scene Outline')).toBeTruthy()
   })
 
@@ -71,7 +71,7 @@ describe('SceneOutlinePanel (store wiring)', () => {
       activePath: 'assets/script/init.lua',
     })
     render(<SceneOutlinePanel />)
-    expect(screen.getByText('Open a .ks script to see its outline')).toBeTruthy()
+    expect(screen.getByText('Open a .Ksn script to see its outline')).toBeTruthy()
   })
 
   it('renders labels, commands, and text rows from the store doc', () => {

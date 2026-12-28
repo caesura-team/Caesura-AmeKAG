@@ -307,10 +307,29 @@ os.remove(tmp73)
 -- ---------------------------------------------------------------------------
 local function procInline(src)
     local t = os.tmpname() .. ".ks"
-    local h = io.open(t, "w"); h:write(src); h:close()
+    local h = io.open(t, "wb"); h:write(src); h:close()
     local rp = M.processScene(t)
     os.remove(t)
     return rp
+end
+
+do
+    local source = '\239\187\191; [jump ignored.ks]\r\n*start\n'
+        .. '[ch text="target=word.ks"]\n[fg storage="cover.ks"]\r\n'
+        .. '[iscript]local name = "old.ks"[endscript]\n'
+        .. '[jump target="&f.branch.ks"]\n[call target="%route%.ks"]\n'
+    local refs = "[goto Intro.ks]\r\n[call storage='夏天.ks']\n"
+        .. '[jump target="Act/One.ks::*door"]\n[link storage="chapter.ks" target="*mark"]\n'
+        .. '[sel text="chapter.ks" target="assets/script/End.ks::*bye"]\n'
+        .. '[preload type=scene path="a.ks, sub/b.ks"]\n'
+    local expected = "[jump Intro.Ksn]\r\n[call storage='夏天.Ksn']\n"
+        .. '[jump target="Act/One.Ksn::*door"]\n[link storage="chapter.Ksn" target="chapter.Ksn::*mark"]\n'
+        .. '[sel text="chapter.ks" target="assets/script/End.Ksn::*bye"]\n'
+        .. '[preload type=scene path="a.Ksn, sub/b.Ksn"]\n'
+    local converted = procInline(source .. refs)
+    check("import proposes a .Ksn leaf", converted and converted.output_name
+        and converted.output_name:match("%.Ksn$") and not converted.output_name:find("[/\\]"))
+    check("import only rebases literal scene transfers", converted and converted.output == source .. expected)
 end
 
 -- 9a. PARAM_ALIASES full matrix: every math command var->name (quoted).

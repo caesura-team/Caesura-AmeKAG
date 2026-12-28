@@ -127,7 +127,7 @@ function loadBenchmarkFixture({ failAt = null } = {}) {
     core: { backlog: [], events: [] },
     lua: {
       doString: async code => code.includes('bundle_scenes')
-        ? { version: 1, scenes: { 'perf_tiny.ks': {}, 'story.ks': {}, 'perf_big.ks': {} } }
+        ? { version: 1, scenes: { 'perf_tiny.Ksn': {}, 'story.Ksn': {}, 'perf_big.Ksn': {} } }
         : undefined,
       global: { get: () => 2000 },
     },

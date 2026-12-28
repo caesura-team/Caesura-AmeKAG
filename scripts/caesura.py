@@ -207,6 +207,33 @@ def cmd_duplicate(args):
         return 1
 
 
+def cmd_import_ks(args):
+    from studio_export import ProjectError
+    from studio_ksn import import_ks
+    from studio_export import _expect_folder, _studio_folder_key
+    try:
+        if args.native_folder_keys:
+            import hashlib
+            if not args.expected_source or not args.expected_parent:
+                raise ProjectError("LOCATION_CHANGED")
+            args.expected_source = hashlib.sha256(args.expected_source.encode("ascii")).hexdigest()
+            args.expected_parent = hashlib.sha256(args.expected_parent.encode("ascii")).hexdigest()
+        source = Path(args.project).absolute()
+        target = Path(args.out) if args.out else source.with_name((source.stem if source.is_file() else source.name) + "-Ksn")
+        folder = import_ks(source, target, expected_source=args.expected_source,
+                           expected_parent=args.expected_parent, fresh=args.fresh)
+        if args.native_folder_keys:
+            status = target.stat()
+            _expect_folder(status, folder)
+            folder = _studio_folder_key(status)
+    except (ProjectError, OSError, ValueError, RecursionError, caesura_build.BuildError) as error:
+        failure = error if isinstance(error, ProjectError) else ProjectError("KSN_INVALID")
+        print(json.dumps({"ok": False, "code": failure.code, "message": str(failure)}, ensure_ascii=False))
+        return 1
+    print(target if args.expected_parent is None else json.dumps({"ok": True, "folderId": folder}))
+    return 0
+
+
 def cmd_flow(args):
     lua = find_lua()
     cmd = [lua, "scripts/kag_semantic.lua", "flow", args.path, "--format", args.format]
@@ -330,6 +357,10 @@ def main():
     parser = argparse.ArgumentParser(prog="caesura", description="Caesura (AmeKAG) Creator CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
     
+    if len(sys.argv) < 2 or sys.argv[1] in ("mcp", "agent-report", "-h", "--help"):
+        from caesura_mcp import register as register_mcp
+        register_mcp(subparsers)
+
     # doctor
     p_doc = subparsers.add_parser("doctor", help="Inspect local development environment")
     p_doc.set_defaults(func=cmd_doctor)
@@ -351,10 +382,19 @@ def main():
     p_duplicate.add_argument("--expected-source", help=argparse.SUPPRESS)
     p_duplicate.add_argument("--expected-parent", help=argparse.SUPPRESS)
     p_duplicate.set_defaults(func=cmd_duplicate)
+
+    p_import = subparsers.add_parser("import-ks", help="Import a legacy .ks scene or project into a separate .Ksn project")
+    p_import.add_argument("project", help="Source folder or one script")
+    p_import.add_argument("-o", "--out", help="New sibling folder (default <name>-Ksn)")
+    p_import.add_argument("--expected-source", help=argparse.SUPPRESS)
+    p_import.add_argument("--native-folder-keys", action="store_true", help=argparse.SUPPRESS)
+    p_import.add_argument("--expected-parent", help=argparse.SUPPRESS)
+    p_import.add_argument("--fresh", action="store_true", help="Require a new directory even for a repeat import")
+    p_import.set_defaults(func=cmd_import_ks)
     
     # flow
     p_flow = subparsers.add_parser("flow", help="Generate story flow graph & diagnostics")
-    p_flow.add_argument("path", help="Path to .ks scene or project directory")
+    p_flow.add_argument("path", help="Path to .Ksn scene or project directory")
     p_flow.add_argument("--format", choices=["mermaid", "json", "markdown"], default="mermaid")
     p_flow.add_argument("--lint", action="store_true", help="Run broken jump / orphan diagnostics")
     p_flow.add_argument("-o", "--out", help="Output file path")
@@ -362,7 +402,7 @@ def main():
     
     # i18n
     p_i18n = subparsers.add_parser("i18n", help="Manage localization pipeline")
-    p_i18n.add_argument("path", help="Path to .ks scene or project directory")
+    p_i18n.add_argument("path", help="Path to .Ksn scene or project directory")
     p_i18n.add_argument("--extract", action="store_true", help="Extract translatables to CSV")
     p_i18n.add_argument("--lint", action="store_true", help="Audit translation coverage")
     p_i18n.add_argument("--dir", help="Directory containing <lang>.json dictionaries for linting")
@@ -370,8 +410,8 @@ def main():
     p_i18n.set_defaults(func=cmd_i18n)
     
     # check
-    p_check = subparsers.add_parser("check", help="Statically validate .ks contracts")
-    p_check.add_argument("path", help="Path to .ks scene, or project directory with --target")
+    p_check = subparsers.add_parser("check", help="Statically validate .Ksn contracts")
+    p_check.add_argument("path", help="Path to .Ksn scene, or project directory with --target")
     p_check.add_argument("--target", choices=["native", "web"], help="Check declared and statically identifiable target capabilities")
     p_check.add_argument("--engine", help="Selected engine binary for native capability checks")
     p_check.add_argument("--json-output", help="Write the capability report to this file")
@@ -416,7 +456,7 @@ def main():
                                          "(default: search build/, bin/; env CAESURA_ENGINE)")
     p_build.add_argument("--config", choices=["Debug", "Release", "RelWithDebInfo"],
                          help="Prefer this build configuration when searching for the engine")
-    p_build.add_argument("--entry", help="Entry scene (default story.ks)")
+    p_build.add_argument("--entry", help="Entry scene (default story.Ksn)")
     p_build.add_argument("--skip-check", action="store_true",
                          help="Skip ordinary scene lint; required capability checks still run")
     p_build.add_argument("--with-shared-assets", action="store_true",
@@ -439,7 +479,7 @@ def main():
     p_pkg.add_argument("--engine", help="Engine binary or its directory (desktop target)")
     p_pkg.add_argument("--config", choices=["Debug", "Release", "RelWithDebInfo"],
                        help="Prefer this build configuration when searching for the engine")
-    p_pkg.add_argument("--entry", help="Entry scene (default story.ks)")
+    p_pkg.add_argument("--entry", help="Entry scene (default story.Ksn)")
     p_pkg.add_argument("--skip-check", action="store_true", help="Skip ordinary scene lint; required capability checks still run")
     p_pkg.add_argument("--with-shared-assets", action="store_true",
                        help="Also ship the repo shared asset pool (assets/)")

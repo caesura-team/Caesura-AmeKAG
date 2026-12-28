@@ -210,7 +210,7 @@ def _validate(root, fingerprint, prepared):
     entry, boot = info["entry_scene"], info["boot_script"]
     base = "projects/" + project + "/"
     _need(boot == base + "caesura-boot.lua" and _name(entry) == entry and entry.startswith(base) and
-          entry.lower().endswith(".ks") and entry in files and boot in files)
+          entry.lower().endswith((".ksn", ".ks")) and entry in files and boot in files)
     project_info = _json(root / base / "caesura.project.json", 2 * 1024 * 1024)
     _need(validate_identity(project_info, required=True) == identity, "INVALID_IDENTITY", "项目身份与玩家身份不一致。")
     _need(isinstance(info["runtime_libs"], list))

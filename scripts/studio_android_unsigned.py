@@ -26,6 +26,7 @@ if __name__ == "__main__":
 
 import studio_mobile_project as mobile
 import studio_player_distribution as distribution
+from android_elf import verify_apk_offsets, verify_arm64_pages
 from package_verification import _name, _sha256_file
 from studio_export import _publish_project
 
@@ -180,6 +181,18 @@ def _project(project, digest, work):
     return meta, staged, expected, stable
 
 
+def _verify_release_pages(main):
+    # Use the staged bytes even if the project claims a successful earlier check.
+    for name in mobile.JNI:
+        path = distribution._file(main / "jniLibs/arm64-v8a" / name)
+        try:
+            verify_arm64_pages(path)
+        except ValueError as error:
+            raise AndroidBuildError(
+                "ANDROID_PAGE_ALIGNMENT",
+                f"{name} 未通过 16 KiB 页面检查，请使用兼容的 ARM64 运行库重新导出工程。") from error
+
+
 def _runner(work):
     private = work / "private"
     private.mkdir(mode=0o700)
@@ -299,6 +312,8 @@ def assemble_unsigned(*, project, project_sha256, mode, sdk, jdk, bundletool, to
         _need(work != output, "INVALID_PATH", "工作目录与输出目录不能相同。")
         work.mkdir(mode=0o700)
         metadata, main, expected, stable = _project(project, project_sha256, work)
+        if mode == "release":
+            _verify_release_pages(main)
         tools, hashes = _tools(sdk, jdk, bundletool)
         _need(_sha(mobile._canonical(hashes)) == tools_sha256, "TOOL_MISMATCH", "Android 工具摘要不一致。")
         run = _runner(work)
@@ -311,6 +326,8 @@ def assemble_unsigned(*, project, project_sha256, mode, sdk, jdk, bundletool, to
             stem = f"game-{metadata['gameId']}-{metadata['buildNumber']}-{mode}-unsigned"
             apk, aab = _pack(work, main, dex, tools, stage, stem, run)
             artifacts = [verify_unsigned(file, expected) for file in (apk, aab)]
+            if mode == "release":
+                verify_apk_offsets(apk)
             _verify_identity(apk, aab, metadata, tools, run, mode)
             stable()
             _need(tool_digest(sdk, jdk, bundletool) == tools_sha256, "TOOL_MISMATCH", "Android 工具在构建期间有变化。")
@@ -321,6 +338,7 @@ def assemble_unsigned(*, project, project_sha256, mode, sdk, jdk, bundletool, to
                           applicationId=metadata["applicationId"], buildNumber=metadata["buildNumber"],
                           gameId=metadata["gameId"], version=metadata["version"], artifacts=artifacts,
                           checks=dict(assets="verified", jni="verified", dex="verified", identity="verified",
+                                      elf16KiB="verified" if mode == "release" else "not_run",
                                       bundletool="verified", device="not_run", store="not_run"))
             mobile._json(stage / "unsigned-build.json", report)
             _publish_project(stage, output)

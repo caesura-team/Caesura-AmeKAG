@@ -2,7 +2,7 @@
 --  demo/sma_demo_driver.lua — SMA showcase driver (Battle 4d, round 19).
 --
 --  Shared by demo/sma_entry.lua (real engine: kag_runner + engine hooks)
---  and tests/scripts/test_sma_demo.lua (mock binding). The .ks "script" is
+--  and tests/scripts/test_sma_demo.lua (mock binding). The .Ksn "script" is
 --  the same sequence expressed as KAG commands for the real demo; the
 --  driver keeps the Lua side (asset load + spawn with a solid texture)
 --  testable without a GPU.
@@ -52,7 +52,7 @@ function M.spawn_hero(ctx)
     })
 end
 
---- run_script(ctx) — the demo sequence as Lua calls (mirrors sma_demo.ks).
+--- run_script(ctx) — the demo sequence as Lua calls (mirrors sma_demo.Ksn).
 --  Returns a table of stage names for the test to assert against.
 function M.run_script(ctx)
     local stages = {}

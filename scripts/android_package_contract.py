@@ -7,10 +7,11 @@ must also lock JDK/SDK runtime dependencies and the compiler/source inventories.
 Injected runners are fixtures regardless of their returned status.
 """
 from __future__ import annotations
-import argparse,copy,hashlib,json,math,os,re,stat,struct,subprocess,zipfile
+import argparse,copy,hashlib,json,math,os,re,stat,subprocess,zipfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from ci_package_lane import _new_work
+from android_elf import verify_apk_offsets, verify_arm64_pages
 from package_runtime import run_runtime_command
 from package_verification import _name,_sha256_file,prepare_package,verify_stable
 from verify_execution_bundle import _no_links
@@ -88,20 +89,10 @@ def _tools(value):
         result[key]=dict(path=str(path),sha256=lock['sha256'])
     return result
 def _elf(path):
-    size=path.stat().st_size
-    with path.open('rb') as stream:
-        head=stream.read(64)
-        _need(len(head)==64 and head[:7]==b'\x7fELF\x02\x01\x01','Invalid ELF64 little-endian header')
-        fields=struct.unpack('<16sHHIQQQIHHHHHH',head)
-        _,kind,machine,version,_,phoff,_,_,ehsize,phsize,phcount,*_=fields
-        _need(kind==3 and machine==183 and version==1 and ehsize==64 and phsize==56 and 0<phcount<=4096
-              and phoff>=64 and phoff+phsize*phcount<=size,'Invalid AArch64 shared ELF header')
-        stream.seek(phoff);loads=0
-        for _ in range(phcount):
-            entry=struct.unpack('<IIQQQQQQ',stream.read(56));typ,_,offset,_,_,filesz,memsz,_=entry
-            _need(offset+filesz<=size and filesz<=memsz,'ELF segment exceeds file')
-            if typ==1:loads+=1
-        _need(loads>0,'ELF has no loadable segment')
+    try:
+        verify_arm64_pages(path)
+    except ValueError as error:
+        raise AndroidPackageError(str(error)) from error
 def _archive(path,digest,kind,required,work):
     _need(0<path.stat().st_size<=MAX_ARCHIVE,'Android archive exceeds size limit')
     with zipfile.ZipFile(path) as z:
@@ -127,6 +118,11 @@ def _archive(path,digest,kind,required,work):
         name=item.relative_to(root).as_posix()
         _need(name in required and name.startswith(prefix+'arm64-v8a/') and name.endswith('.so'),'Unexpected native library/ABI: '+name)
         _elf(item)
+    if kind=='apk':
+        try:
+            verify_apk_offsets(path)
+        except ValueError as error:
+            raise AndroidPackageError(str(error)) from error
     return prepared
 def _manifest(text,expected):
     packages=re.findall(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']*)'[^\r\n]*$",text,re.M)

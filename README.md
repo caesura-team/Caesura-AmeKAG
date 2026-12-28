@@ -12,7 +12,7 @@
 
 [![CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/workflows/ci.yml/badge.svg)](https://github.com/caesura-team/Caesura-AmeKAG/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/caesura-team/Caesura-AmeKAG)](https://github.com/caesura-team/Caesura-AmeKAG/releases)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS-2ea44f)
 
 [快速开始](#快速开始) · [教程与示例](#教程与示例) · [文档](#文档) · [平台支持](#平台支持) · [参与开发](#参与开发)
@@ -71,11 +71,25 @@ cmake --build build --config Debug --parallel
 
 ```powershell
 python scripts/caesura.py create my_vn --template basic
-python scripts/caesura.py check my_vn/story.ks
+python scripts/caesura.py check my_vn/story.Ksn
 python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --config Debug
 ```
 
 随后从生成的 `dist/my_vn-game/` 目录启动 `CaesuraAmeKAG.exe`。`caesura build` 使用已有引擎二进制组装游戏目录；需要 ZIP 时运行 `python scripts/caesura.py package my_vn --target windows --engine build/Debug/CaesuraAmeKAG.exe`。具体操作与验证边界见[开发指南](docs/team/development-guide.md)。
+
+## 从旧工程继续创作
+
+KAG Neo 剧本使用 `.Ksn`，新建工程的入口为 `story.Ksn`。在 Studio 中打开含有旧 `.ks` 的工程，会在旁边生成并打开 `原工程名-Ksn`。原件保留。也可以在启动中心选择 **导入 .ks 剧本**，或运行 `python scripts/caesura.py import-ks "旧工程"`。同名冲突会停止转换。KAG3 专用语法的转换范围见[导入指南](docs/guides/kag3-import.md)。
+
+## 连接 AI 开发工具
+
+在 Studio 的命令面板里搜索 **MCP**，或在 SDK 根目录运行以下命令，复制当前工程的只读连接配置。
+
+```powershell
+python scripts/caesura.py mcp --project my_vn --config codex
+```
+
+引擎提供本地 stdio 接口，支持搜索、场景导航、素材清单、诊断和分支演练。写入需要单独启用，并核对剧本版本。[Agent 接入指南](docs/guides/engine-mcp.md)列出了 Codex、Claude Code、VS Code、Cursor、Gemini CLI 和其他客户端的配置。
 
 ## 教程与示例
 
@@ -131,10 +145,15 @@ python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --c
 
 ## 许可证
 
-Caesura 全项目的自有代码、文档、示例与素材采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，涵盖引擎、Studio、Web、移动端、扩展和工具。SPDX 标识为 `LicenseRef-MITNC-1.0`。复制或再分发时请保留版权和许可声明，并遵守第 2 条对 Anthropic, PBC 及其他所列主体的限制。第三方组件和素材沿用各自的许可证。
+原生发行包的 `licenses/` 目录保留 FreeType、SoLoud 和 zstd 的许可文本。
+Portions of this software are copyright © 1996–2024 The FreeType Project (www.freetype.org). All rights reserved.
 
-**许可变更声明**（2026-12-21）
+自 2026-12-28 起，Caesura 对有权按新条款授权的自有代码、文档、示例与素材采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)，涵盖引擎、Studio、Web、移动端、扩展和工具。SPDX 标识为 `LicenseRef-MITNC-1.1`。第三方组件和素材沿用各自的许可证。
 
-自本声明发布之日起，项目方对上述自有内容仅按 [MITNC-1.0](LICENSE) 授权，停止提供 MIT 许可，并在适用法律允许的范围内撤回此前的 MIT 授权。本声明取代此前的补充授权说明。
+[MITNC-1.1 上游文本](https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/LICENSE)按行为界定受排除的主体。复制或再分发时，请保留完整许可文本、版权声明、SPDX 标识和相关署名，并遵守第 2 条的限制。此次更新不改变已按 MITNC-1.0 分发的副本所附条款。
 
-本声明涵盖当前及所有历史版本的源码和发布包，包括仅有标签的 [v1.0.0-alpha](https://github.com/caesura-team/Caesura-AmeKAG/tree/v1.0.0-alpha)、v1.0.0、v1.0.1、v1.1.0、v1.2.0、v1.2.1 和 v1.3.0。原始标签及发布包未改动，其中的 MIT 文本记录发布时的许可条款。此前授权能否撤回及撤回的效力由适用法律决定。
+**历史许可变更声明（2026-12-21）**
+
+2026-12-21，项目方宣布对上述自有内容仅按 [MITNC-1.0](https://github.com/caesura-team/Caesura-AmeKAG/blob/a94f1f82115ee2f7620d1acfcf9052be8205c86e/LICENSE) 授权，停止提供 MIT 许可，并在适用法律允许的范围内撤回此前的 MIT 授权。该声明取代此前的补充授权说明。
+
+该声明涵盖当时及此前所有版本的源码和发布包，包括仅有标签的 [v1.0.0-alpha](https://github.com/caesura-team/Caesura-AmeKAG/tree/v1.0.0-alpha)、v1.0.0、v1.0.1、v1.1.0、v1.2.0、v1.2.1 和 v1.3.0。原始标签及发布包未改动，其中的 MIT 文本记录发布时的许可条款。此前授权能否撤回及撤回的效力由适用法律决定。

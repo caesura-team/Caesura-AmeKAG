@@ -15,7 +15,7 @@
 //               --host 127.0.0.1; /api proxied to the engine by editor/
 //               vite.config.ts — same-origin in the browser, no CORS)
 //   * connect:  paste the token into the ConnectionPanel token field, Connect
-//   * run:      Build view -> RUN (demo/example_game/story.ks) -> panel shows
+//   * run:      Build view -> RUN (demo/example_game/story.Ksn) -> panel shows
 //               'Scene: ... -> true' (kr.start returned true) and /api/state
 //               reports the running scene
 //   * heartbeat:kill the engine -> the RUN badge flips to 'no engine' within
@@ -217,7 +217,7 @@ async function main() {
     await cdp.eval("(() => { document.querySelector('[aria-label=\"Build\"]').click(); return true })()")
     await cdp.waitEval("!!document.querySelector('[aria-label=\"Run story path\"]')", 'build RUN panel', 30000)
     const runDefault = await cdp.eval("document.querySelector('[aria-label=\"Run story path\"]').value")
-    record('Build RUN input defaults to demo/example_game/story.ks', runDefault === 'demo/example_game/story.ks', 'value=' + runDefault)
+    record('Build RUN input defaults to demo/example_game/story.Ksn', runDefault === 'demo/example_game/story.Ksn', 'value=' + runDefault)
     // store badge flips to connected via the heartbeat within <=7s (t45); poll up to 20s
     let badge0 = await cdp.waitEval("(() => { const t = ((document.querySelector('.debug-badge')||{}).textContent || '').trim(); return t === 'connected' ? t : null })()", 'RUN badge connected (store heartbeat)', 20000).catch(() => '')
     if (String(badge0) !== 'connected') {
@@ -233,19 +233,19 @@ async function main() {
     const shot2 = await cdp.screenshot(join(OUT_DIR, 'studio-build-connected.png'))
 
 
-    // The RUN default (demo/example_game/story.ks) cannot be parsed by the
+    // The RUN default (demo/example_game/story.Ksn) cannot be parsed by the
     // engine sandbox tokenizer (instruction budget exceeded — engine finding;
     // the box below stays at the default for the UI assertion). For the RUN
     // plumbing assertion use a scene the sandbox parses cleanly.
-    await typeInto(cdp, "document.querySelector('[aria-label=\"Run story path\"]')", 'demo/galgame_demo.ks')
+    await typeInto(cdp, "document.querySelector('[aria-label=\"Run story path\"]')", 'demo/galgame_demo.Ksn')
     await sleep(300)
     await cdp.eval("(() => { const b = Array.from(document.querySelectorAll('button')).find(x => x.textContent.trim() === 'Run'); if (!b) return 'no-run-button'; b.click(); return 'clicked disabled=' + b.disabled })()")
-    const runMsg = await cdp.waitEval("(() => { const m = ((document.querySelector('.panel-msg')||{}).textContent || ''); return (m.includes('Scene: demo/galgame_demo.ks') && m.includes('true')) ? m : null })()", 'RUN message', 40000).catch(async () => {
+    const runMsg = await cdp.waitEval("(() => { const m = ((document.querySelector('.panel-msg')||{}).textContent || ''); return (m.includes('Scene: demo/galgame_demo.Ksn') && m.includes('true')) ? m : null })()", 'RUN message', 40000).catch(async () => {
       const r2 = await cdp.eval("(() => ({ msg: ((document.querySelector('.panel-msg')||{}).textContent || ''), btn: Array.from(document.querySelectorAll('button')).filter(x => x.textContent.trim() === 'Run').length }))()").catch(() => null)
       const ev = await cdp.eval("Array.from(window.__reqs || []).filter(r => r.url.includes('/eval') || r.url.includes('/api/run')).slice(-6)").catch(() => null)
       throw new Error('RUN message timed out; panel=' + JSON.stringify(r2) + ' ev=' + JSON.stringify(ev))
     })
-    record('RUN: panel reports Scene: demo/galgame_demo.ks → true (kr.start ok)', String(runMsg).includes('true'), JSON.stringify(String(runMsg).slice(0, 120)))
+    record('RUN: panel reports Scene: demo/galgame_demo.Ksn → true (kr.start ok)', String(runMsg).includes('true'), JSON.stringify(String(runMsg).slice(0, 120)))
 
     const stateScene = await cdp.eval("(async () => { try { const tok = document.querySelector('.conn-token').value; const r = await fetch('/api/state', { headers: { Authorization: 'Bearer ' + tok } }); const j = await r.json(); return { scene: j.scene || '', token_index: j.token_index ?? -1, status: j.status || '' }; } catch (e) { return { scene: 'throw:' + String(e && e.message) } } })()")
     record('engine /api/state reports the running scene after RUN', String(stateScene.scene).length > 0, JSON.stringify(stateScene))

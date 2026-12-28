@@ -11,7 +11,7 @@ interface Props {
 const DEFAULT_OUTPUT = 'build/game.carc'
 const DEFAULT_KEY = 'build/game.key'
 /** Defaults mirror POST /api/package/web (EditorServer.cpp). */
-const DEFAULT_STORY = 'demo/example_game/story.ks'
+const DEFAULT_STORY = 'demo/example_game/story.Ksn'
 const DEFAULT_WEB_OUT = 'example_game'
 
 /** Extract {error, logTail} from a failed RPC reply body, if any. */

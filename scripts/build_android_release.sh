@@ -14,7 +14,7 @@
 #    scripts/build_android_release.sh [options]
 #
 #  Options:
-#    --abi <abi>            Target ABI: arm64-v8a (default), armeabi-v7a, x86_64
+#    --abi <abi>            Target ABI: arm64-v8a (the app module's abiFilters)
 #    --keystore <path>      Path to release keystore file
 #    --storepass <pass>     Keystore password
 #    --alias <alias>        Key alias
@@ -72,6 +72,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ "$ABI" != "arm64-v8a" ]]; then
+    echo "ERROR: android/app/build.gradle packages arm64-v8a only." >&2
+    exit 2
+fi
+
 echo "==================================================================="
 echo " Caesura (AmeKAG) — Android Release Packaging & Signing Pipeline"
 echo "==================================================================="
@@ -107,6 +112,16 @@ if [[ -d "/c/Program Files/Git/usr/bin" ]]; then
 fi
 
 # -----------------------------------------------------------------------------
+# Check the actual selected pair before signing setup or project writes.
+# An existing JNI library belongs to the caller and must not be overwritten.
+JNILIBS_DIR="$REPO_ROOT/android/app/src/main/jniLibs/$ABI"
+SO_FILE="$JNILIBS_DIR/libCaesuraAmeKAG.so"
+if [[ "$SKIP_BUILD_SO" -eq 0 && ! -f "$SO_FILE" ]]; then
+    SO_FILE="$REPO_ROOT/build-android-$ABI/libCaesuraAmeKAG.so"
+fi
+PYTHON="${PYTHON:-$(command -v python || command -v python3)}"
+"$PYTHON" -I -B "$SCRIPT_DIR/android_elf.py" "$SO_FILE" "$JNILIBS_DIR/libSDL3.so"
+
 # 1. Setup Signing Configuration
 # -----------------------------------------------------------------------------
 if [[ "$USE_EPHEMERAL_KEY" -eq 1 ]]; then
@@ -126,8 +141,15 @@ elif [[ -n "$KEYSTORE_PATH" ]]; then
 fi
 
 ACTIVE_KEYSTORE="${CAESURA_ANDROID_KEYSTORE:-${CAESURA_KEYSTORE_PATH:-}}"
-if [[ -n "$ACTIVE_KEYSTORE" && -f "$ACTIVE_KEYSTORE" ]]; then
-    echo "  Signing   : ENABLED (Keystore: $ACTIVE_KEYSTORE)"
+if [[ -n "$ACTIVE_KEYSTORE" ]]; then
+    [[ -f "$ACTIVE_KEYSTORE" ]] || { echo "ERROR: Selected keystore is missing." >&2; exit 2; }
+    # Gradle resolves relative paths from the app module, not the caller's cwd.
+    ACTIVE_KEYSTORE="$(cd -P -- "$(dirname -- "$ACTIVE_KEYSTORE")" && pwd)/$(basename -- "$ACTIVE_KEYSTORE")"
+    if command -v cygpath >/dev/null 2>&1; then
+        ACTIVE_KEYSTORE="$(cygpath -m "$ACTIVE_KEYSTORE")"
+    fi
+    export CAESURA_ANDROID_KEYSTORE="$ACTIVE_KEYSTORE"
+    echo "  Signing   : ENABLED"
 else
     echo "  Signing   : OPT-IN / UNSIGNED (No valid keystore configured)"
 fi
@@ -135,26 +157,14 @@ fi
 # -----------------------------------------------------------------------------
 # 2. Stage Native Libraries & Game Assets
 # -----------------------------------------------------------------------------
-JNILIBS_DIR="$REPO_ROOT/android/app/src/main/jniLibs/$ABI"
-mkdir -p "$JNILIBS_DIR"
-
-SO_FILE="$REPO_ROOT/build-android-$ABI/libCaesuraAmeKAG.so"
-if [[ "$SKIP_BUILD_SO" -eq 0 && ! -f "$JNILIBS_DIR/libCaesuraAmeKAG.so" && -f "$SO_FILE" ]]; then
+if [[ "$SO_FILE" != "$JNILIBS_DIR/libCaesuraAmeKAG.so" ]]; then
     echo "--- Staging prebuilt libCaesuraAmeKAG.so ---"
-    cp "$SO_FILE" "$JNILIBS_DIR/"
+    cp -n "$SO_FILE" "$JNILIBS_DIR/"
+    cmp "$SO_FILE" "$JNILIBS_DIR/libCaesuraAmeKAG.so"
 fi
 
-ASSETS_GAME_DIR="$REPO_ROOT/android/app/src/main/assets/game"
-if [[ -d "$REPO_ROOT/scripts" && -d "$REPO_ROOT/assets" ]]; then
-    echo "--- Staging game assets & scripts ---"
-    rm -rf "$ASSETS_GAME_DIR"
-    mkdir -p "$ASSETS_GAME_DIR/demo"
-    cp -r "$REPO_ROOT/scripts" "$ASSETS_GAME_DIR/scripts"
-    cp -r "$REPO_ROOT/assets" "$ASSETS_GAME_DIR/assets"
-    if [[ -d "$REPO_ROOT/tests/projects/first_vn" ]]; then
-        cp -r "$REPO_ROOT/tests/projects/first_vn" "$ASSETS_GAME_DIR/demo/first_vn"
-    fi
-fi
+# Gradle stages the current player resources from cmake/PlayerResources.txt.
+# Keep the checked-in Android sample and author files untouched.
 
 # -----------------------------------------------------------------------------
 # 3. Locate or Prepare Gradle
@@ -191,6 +201,13 @@ if [[ "$SKIP_APK" -eq 0 ]]; then
     echo " Building Release APK (assembleRelease)..."
     echo "==================================================================="
     (cd "$REPO_ROOT/android" && "$GRADLE" --no-daemon --console=plain assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease)
+    APK_OUT="$REPO_ROOT/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+    if [[ -n "$ACTIVE_KEYSTORE" ]]; then
+        APK_OUT="$REPO_ROOT/android/app/build/outputs/apk/release/app-release.apk"
+    fi
+    [[ -f "$APK_OUT" ]] || { echo "ERROR: Missing expected APK: $APK_OUT" >&2; exit 1; }
+    echo "Found Release APK: $APK_OUT"
+    "$PYTHON" -I -B "$SCRIPT_DIR/android_elf.py" --package "$APK_OUT"
 fi
 
 # -----------------------------------------------------------------------------
@@ -202,6 +219,10 @@ if [[ "$SKIP_AAB" -eq 0 ]]; then
     echo " Building Release App Bundle (bundleRelease)..."
     echo "==================================================================="
     (cd "$REPO_ROOT/android" && "$GRADLE" --no-daemon --console=plain bundleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease)
+    AAB_OUT="$REPO_ROOT/android/app/build/outputs/bundle/release/app-release.aab"
+    [[ -f "$AAB_OUT" ]] || { echo "ERROR: Missing expected bundle: $AAB_OUT" >&2; exit 1; }
+    echo "Found Release AAB: $AAB_OUT"
+    "$PYTHON" -I -B "$SCRIPT_DIR/android_elf.py" --package "$AAB_OUT"
 fi
 
 # -----------------------------------------------------------------------------
@@ -244,13 +265,7 @@ if [[ "$SKIP_VERIFY" -eq 0 ]]; then
     fi
 
     # 6.1 APK Verification
-    APK_OUT="$REPO_ROOT/android/app/build/outputs/apk/release/app-release.apk"
-    if [[ ! -f "$APK_OUT" ]]; then
-        APK_OUT="$REPO_ROOT/android/app/build/outputs/apk/release/app-release-unsigned.apk"
-    fi
-
-    if [[ -f "$APK_OUT" ]]; then
-        echo "Found Release APK: $APK_OUT"
+    if [[ "$SKIP_APK" -eq 0 ]]; then
         if [[ -n "$ZIPALIGN_BIN" ]]; then
             echo "-> Running 4-byte zipalign check..."
             if "$ZIPALIGN_BIN" -c -v 4 "$APK_OUT" >/dev/null 2>&1; then
@@ -280,22 +295,6 @@ if [[ "$SKIP_VERIFY" -eq 0 ]]; then
         fi
     fi
 
-    # 6.2 AAB Verification
-    AAB_OUT="$REPO_ROOT/android/app/build/outputs/bundle/release/app-release.aab"
-    if [[ ! -f "$AAB_OUT" ]]; then
-        AAB_OUT="$REPO_ROOT/android/app/build/outputs/bundle/release/app-release-unsigned.aab"
-    fi
-
-    if [[ -f "$AAB_OUT" ]] && command -v unzip >/dev/null 2>&1; then
-        echo "Found Release AAB: $AAB_OUT"
-        echo "-> Checking AAB archive structure..."
-        AAB_ENTRIES=$(unzip -l "$AAB_OUT")
-        if echo "$AAB_ENTRIES" | grep -q "base/manifest/AndroidManifest.xml"; then
-            echo "   [PASS] AAB manifest structure valid."
-        else
-            echo "   [WARN] AndroidManifest.xml missing from AAB base module."
-        fi
-    fi
 fi
 
 echo ""

@@ -14,7 +14,7 @@
 | Lua binding functions (luaL_Reg entries) | 200 |
 | KAG command handler files | 13 |
 | KAG contract commands (command-contracts.md) | 146 |
-| RPC HTTP endpoints (EditorServer) | 36 |
+| RPC HTTP endpoints (EditorServer) | 37 |
 | RPC stdin JSON-RPC methods | 29 |
 | Lua runtime scripts (scripts/, excl. demo/check) | 106 |
 
@@ -102,6 +102,7 @@
 | Get | /api/logs |
 | Get | /api/pick |
 | Get | /api/ping |
+| Get | /api/project/entry |
 | Get | /api/project/list |
 | Get | /api/project/meta |
 | Get | /api/project/templates |

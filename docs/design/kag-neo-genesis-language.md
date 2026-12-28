@@ -135,7 +135,7 @@ KAG3 的 TJS 风格表达式（`&&`/`||`/`!`/`? :`、`%tbl.key%` 表访问、
 [/endscript]
 ```
 
-`.ks` 场景文件与 Lua 双向调用：`kag.jump`/`kag.call`/`kag.save_game`
+`.Ksn` 场景文件与 Lua 双向调用：`kag.jump`/`kag.call`/`kag.save_game`
 使 Lua 脚本可以驱动 KAG 流程；`backend.*`/`layers.*` 直接 API 或 KAG
 调度器两种执行模式共存。
 
@@ -144,7 +144,7 @@ KAG3 的 TJS 风格表达式（`&&`/`||`/`!`/`? :`、`%tbl.key%` 表访问、
 - **场景级调试器**：断点/单步/继续 + 暂停态状态检查（RPC 方法
   `setBreakpoint`/`removeBreakpoint`/`clearBreakpoints`/`continue`/
   `stepInto`/`getState`）
-- **热重载**：编辑 `.ks` 文件后 `kagReloadScene` 重新解析并 remap 到
+- **热重载**：编辑 `.Ksn` 文件后 `kagReloadScene` 重新解析并 remap 到
   最近标签/场景起点，无需重启引擎
 - **可见错误**：表达式错误带 `scene:line` 定位；未知标签警告而非静默
 

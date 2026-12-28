@@ -23,8 +23,8 @@ if __name__ == "__main__" and sys.flags.isolated:
 TOOLCHAIN_SCHEMA = 1
 STUDIO_PROTOCOL = 1
 TOOLCHAIN_FILE = "STUDIO-TOOLCHAIN.json"
-SCRIPT_TYPES = (".py", ".lua", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt", ".java")
-TEMPLATE_TYPES = (".json", ".lua", ".ks", ".png")
+SCRIPT_TYPES = (".py", ".lua", ".Ksn", ".ks", ".js", ".mjs", ".cjs", ".json", ".txt", ".java")
+TEMPLATE_TYPES = (".json", ".lua", ".Ksn", ".ks", ".png")
 
 
 @dataclass(frozen=True)
@@ -515,12 +515,18 @@ def check_windows_crt(executable, target):
 
 
 def check_inputs(engine, python, node, target):
+    from package_verification import check_native_runtime_paths
+    # cmake --install does not remove old files. Reject a reused prefix
+    # before copying it, and apply the same check to the packaged engine.
+    check_native_runtime_paths(path.relative_to(engine).as_posix() for path in engine.rglob("*")
+                               if path.suffix.casefold() in {".lib", ".a"} and not path.is_dir())
     for reading in ("scripts/caesura.py", "scripts/caesura_build.py", "scripts/studio_export.py",
+                    "scripts/studio_ksn.py", "scripts/caesura_mcp.py",
                     "scripts/studio_text_transaction.py", "scripts/studio_game_identity.py", "scripts/studio_timeline.lua",
                     "scripts/studio_player_distribution.py", "scripts/studio_player_icons.py",
                     "scripts/studio_player_update.py", "scripts/studio_player_signature.mjs", "scripts/package_verification.py",
                     "scripts/player_payload.json",
-                    "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py",
+                    "scripts/studio_mobile_project.py", "scripts/studio_android_unsigned.py", "scripts/android_elf.py",
                     "scripts/mobile_templates/ios/CMakeLists.txt", "scripts/mobile_templates/android/MainActivity.java",
                     "scripts/studio_route_explorer.lua", "scripts/studio_route_guard.lua",
                     "scripts/studio_route_trace.lua", "scripts/studio_route_random.lua",
@@ -535,7 +541,7 @@ def check_inputs(engine, python, node, target):
         require_file(engine / reading)
     # Match the three templates offered by GameTasks.createProject, even in native-only packages.
     for template in ("blank", "basic", "showcase"):
-        for name in ("caesura.project.json", "entry.lua", "story.ks"):
+        for name in ("caesura.project.json", "entry.lua", "story.Ksn"):
             require_file(engine / "tools/project_templates" / template / name)
     license_file(engine, "LICENSE", "LICENSE.txt")
     if not any(path.is_file() for path in engine.glob(target.sdl_pattern)):
@@ -616,6 +622,9 @@ TERMINAL_NATIVE = {
     "macos-arm64": ("prebuilds/darwin-arm64", ("pty.node", "spawn-helper")),
     "linux-x64": ("build/Release", ("pty.node",)),
 }
+# node-pty's .js files are CommonJS. Without their own package scope,
+# portable installs inherit an unrelated ancestor's "type": "module".
+TERMINAL_PACKAGE = b'{"type":"commonjs"}\n'
 
 
 def stage_terminal(editor, destination, target):
@@ -632,7 +641,9 @@ def stage_terminal(editor, destination, target):
         **{f"build/Release/{name}": vendor / folder / name for name in binaries},
     }
     destination.mkdir()
-    manifest = {}
+    boundary = destination / "package.json"
+    boundary.write_bytes(TERMINAL_PACKAGE)
+    manifest = {boundary.name: sha256(boundary)}
     for name, item in sources.items():
         require_file(item)
         if item.is_symlink() or item.resolve() != editor.resolve() / item.relative_to(editor) or not item.stat().st_size:
@@ -652,7 +663,7 @@ def stage_terminal(editor, destination, target):
 def verify_terminal(root, manifest, target, unsigned):
     binaries = {f"build/Release/{name}" for name in TERMINAL_NATIVE[target.name][1]}
     names = binaries | {f"lib/{name}" for name in TERMINAL_JS} | {
-        "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit"}
+        "package.json", "terminal-worker.cjs", "LICENSE", "LICENSE-xterm", "LICENSE-addon-fit"}
     if root.is_symlink() or not root.is_dir() or set(manifest) != names:
         raise ValueError("Unexpected terminal manifest.")
     files = set()
@@ -663,6 +674,8 @@ def verify_terminal(root, manifest, target, unsigned):
             files.add(item.relative_to(root).as_posix())
     if names != files:
         raise ValueError("Unexpected terminal component list.")
+    if manifest["package.json"] != hashlib.sha256(TERMINAL_PACKAGE).hexdigest():
+        raise ValueError("Invalid terminal module type.")
     for name, digest in manifest.items():
         item = root / name
         if name in binaries:

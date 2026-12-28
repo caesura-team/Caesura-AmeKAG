@@ -1,8 +1,8 @@
 // Scene Builder — first step of visual scene construction.
 //
 // Draggable / click-to-place palette that turns demo assets and compose actions
-// into KAG .ks statements inserted into the active document. Reads the active
-// .ks doc from the editor store, offers the visual asset palette (from the
+// into KAG .Ksn statements inserted into the active document. Reads the active
+// .Ksn doc from the editor store, offers the visual asset palette (from the
 // static DEMO_ASSETS manifest, pending the engine /api/assets merge) and a
 // dialogue compose row (+ page break).
 //
@@ -12,6 +12,7 @@
 // After every insert the panel selects the new line for the Inspector
 // (setInspected) so the result is immediately inspectable.
 
+import { isKagFile } from '../lib/kagFiles'
 import { useMemo, useState } from 'react'
 import { useEditor } from '../store'
 import { resolveInsertLine } from '../store'
@@ -25,9 +26,9 @@ import {
   isBlankDialogue,
 } from '../lib/sceneBuilder'
 
-/** True when the given doc path is a .ks script. */
+/** True when the given doc path is a .Ksn script. */
 function isKsPath(path: string): boolean {
-  return path.toLowerCase().endsWith('.ks')
+  return isKagFile(path)
 }
 
 export function SceneBuilder() {
@@ -60,7 +61,7 @@ export function SceneBuilder() {
       <div className="sidebar-pane">
         <div className="panel-title">Scene Builder</div>
         <div className="explorer-empty">
-          Open a .ks script to place backgrounds, sprites and dialogue
+          Open a .Ksn script to place backgrounds, sprites and dialogue
         </div>
       </div>
     )

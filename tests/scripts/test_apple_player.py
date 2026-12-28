@@ -12,6 +12,18 @@ from verify_apple_player import RESOURCE_MANIFEST, verify
 
 
 class ApplePlayerTest(unittest.TestCase):
+    def test_neo_runtime_manifest_uses_exact_checkout_files_and_license(self):
+        names = RESOURCE_MANIFEST.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(names, sorted(set(names)))
+        self.assertIn("LICENSE", names)
+        self.assertIn("demo/galgame_demo.Ksn", names)
+        self.assertIn("scripts/demo_story.Ksn", names)
+        root = Path(__file__).resolve().parents[2]
+        for name in names:
+            file = root / name
+            self.assertTrue(file.is_file() and not file.is_symlink(), name)
+            self.assertIn(file.name, [p.name for p in file.parent.iterdir()])
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -67,8 +79,8 @@ class ApplePlayerTest(unittest.TestCase):
 
     def test_demo_script_cannot_be_omitted(self):
         app, resources = self.make_bundle(False)
-        (resources / "demo/galgame_demo.ks").unlink()
-        with self.assertRaisesRegex(ValueError, "demo/galgame_demo.ks"):
+        (resources / "demo/galgame_demo.Ksn").unlink()
+        with self.assertRaisesRegex(ValueError, "demo/galgame_demo.Ksn"):
             verify(app, False)
 
     def test_unlisted_resource_cannot_pass_the_check(self):

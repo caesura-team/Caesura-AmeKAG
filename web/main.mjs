@@ -1,9 +1,9 @@
 // Caesura Web Player entry — loads scripts via fetch, runs scenes in
 // wasmoon. Prefers the pre-baked story bundle (ks_bake --web) for
-// zero-parse scene starts; falls back to raw .ks sources.
+// zero-parse scene starts; falls back to raw .Ksn sources.
 import { createTouchChoices, fitPlayerStage } from './stage-layout.js'
 import { attachUiTheme, confirmSlotDelete } from './ui-theme.js'
-import { createPlayer } from './bridge.js'
+import { createPlayer, manualSlot } from './bridge.js'
 import { buildSceneOptions } from './scene-options.js'
 import { createPlayerSettings, VOLUME_BUSSES } from './player-settings.js'
 import { TouchGestureDetector } from './touch-gestures.js'
@@ -96,7 +96,13 @@ let storyBundleError = null
 // Centralized, persistent settings (language / auto / text speed / skip /
 // per-bus volume). Reading here so the player boots with saved preferences
 // and any UI write propagates to the engine (i18n + audio buses) live.
-const settings = createPlayerSettings({gameId:identity.gameId, defaultLanguage:identity.language})
+const settings = createPlayerSettings({
+  gameId:identity.gameId, defaultLanguage:identity.language,
+  onPersist(saved) {
+    const notice = document.getElementById('settings-result')
+    if (notice) notice.textContent = saved ? '' : slotText().temporary
+  },
+})
 settings.load()
 // Push the persisted volume / language into the engine at boot.
 applyVolumes(settings.get('volumes'))
@@ -151,6 +157,7 @@ settings.subscribe(({ field, settings: s }) => {
  */
 function resetPlayerSettings() {
   settings.reset()
+  settings.save()
   syncAutoMode()
 }
 
@@ -240,7 +247,7 @@ const syncTextures = () => {
 // (scripts/web_browser_smoke.mjs serves dist/ over 127.0.0.1) live on
 // loopback, so "localhost means dev" would re-hide the failure in exactly
 // the environment whose job is to catch it. An explicit flag cannot be
-// inherited by accident, and a dev who really wants the raw .ks list adds
+// inherited by accident, and a dev who really wants the raw .Ksn list adds
 // ?dev=1 to the URL.
 const DEV_MODE = (() => {
   try {
@@ -351,12 +358,12 @@ function populateScenePicker(scenes) {
   }
 }
 
-// When the bundle is unavailable, offer raw .ks files from /demo (flat list).
+// When the bundle is unavailable, offer raw .Ksn files from /demo (flat list).
 const FALLBACK_SCENES = [
-  'galgame_demo.ks', 'full_pipeline_demo.ks', 'sma_demo.ks', 'showcase.ks',
-  'tutorial/tutorial_01_hello.ks', 'tutorial/tutorial_02_text.ks',
-  'tutorial/tutorial_03_layers.ks', 'tutorial/tutorial_04_audio.ks',
-  'tutorial/tutorial_05_branching.ks', 'tutorial/tutorial_06_effects.ks',
+  'galgame_demo.Ksn', 'full_pipeline_demo.Ksn', 'sma_demo.Ksn', 'showcase.Ksn',
+  'tutorial/tutorial_01_hello.Ksn', 'tutorial/tutorial_02_text.Ksn',
+  'tutorial/tutorial_03_layers.Ksn', 'tutorial/tutorial_04_audio.Ksn',
+  'tutorial/tutorial_05_branching.Ksn', 'tutorial/tutorial_06_effects.Ksn',
 ]
 
 function populateFallbackScenes() {
@@ -418,7 +425,7 @@ async function runScene(name, { initialTitle=false, fromMenu=false }={}) {
   if (storyBundle && storyBundle.scenes[name]) {
     out = await player.runFromBundle(storyBundle, name, runOpts)
   } else if (storyBundleError && !DEV_MODE) {
-    // No bundle + production: the raw-.ks path would quietly play demo
+    // No bundle + production: the raw-.Ksn path would quietly play demo
     // content in place of the packaged game. Refuse, visibly.
     reportBootFailure('cannot run scene without a story bundle', name, BAKE_HINT)
     statusEl.textContent = 'FAILED: story bundle missing'
@@ -447,7 +454,7 @@ async function advance(pointer = null) {
   // next advanced page (the bridge re-applies them to the live/wrapped ctx).
   const advOpts = {
     realtime: true,
-    autoClick: false, maxFrames: 5000, advance: true, advanceScene: sel,
+    autoClick: false, maxScriptFrames: 5000, advance: true, advanceScene: sel,
     textSpeed: settings.get('textSpeed'),
     skip: settings.get('skipMode'),
   }
@@ -478,7 +485,6 @@ async function advance(pointer = null) {
 
 let themeUI
 await loadStoryBundle()
-renderSlots()
 bindSettingsControls()
 
 document.getElementById('run').addEventListener('click', () => {
@@ -496,7 +502,9 @@ themeUI = attachUiTheme(stage, player.core, choose,storyBundle?.assets, {
     document.getElementById('scene').value=entry
     return runScene(entry,{fromMenu:true})
   },
-  slots:() => player.listSlots(),
+  slots:() => player.listSlots({includeDamaged:true}).filter(row => !row.damaged),
+  refreshSlots:renderSlots,
+  resume:loadListedSlot,
 })
 const touchChoices = createTouchChoices(stage, themeUI?.touch ?? player.core, choose)
 if (themeUI) window.addEventListener('pagehide', event => {
@@ -549,9 +557,31 @@ const syncBacklog = () => {
 function fmtTime(ts) { return ts ? new Date(ts).toLocaleTimeString() : '—' }
 
 const slotMessages = {
-  zh: ['存档位','请输入 0 到 99 之间的整数。','保存失败。请检查浏览器存储空间，并在对白停顿时重试。','已保存至存档位','条存档'],
-  ja: ['スロット','0 から 99 の整数を入力してください。','保存できません。空き容量を確認し、台詞の停止中にもう一度お試しください。','保存しました。スロット','件のセーブ'],
-  en: ['Save slot','Enter a whole number from 0 to 99.','Save failed. Check browser storage and retry at a dialogue pause.','Saved in slot','slot(s)'],
+  zh: {
+    slot:'存档位', invalid:'请输入 0 到 99 之间的整数。', saved:'已保存至存档位', count:'条存档',
+    failed:'保存失败。请核对最新存档和浏览器存储空间，在对白停顿时重试。',
+    unavailable:'无法读取浏览器存储。请允许此网站保存数据，再刷新存档列表。',
+    deleteFailed:'未能删除存档。请核对最新进度和浏览器存储权限。', deleted:'已删除存档位',
+    changed:'存档已改变或无法读取。当前进度已保留，请从刷新后的列表中重新选择。', damaged:'存档损坏，无法读取',
+    temporary:'设置仅在本次游玩中生效。请检查浏览器存储权限和可用空间。',
+  },
+  ja: {
+    slot:'スロット', invalid:'0 から 99 の整数を入力してください。', saved:'保存しました。スロット', count:'件のセーブ',
+    failed:'保存できません。最新のセーブと空き容量を確認し、台詞の停止中にもう一度お試しください。',
+    unavailable:'保存領域を読み込めません。サイトのデータ保存を許可して一覧を更新してください。',
+    deleteFailed:'削除できません。最新のセーブとサイトの保存権限を確認してください。', deleted:'削除しました。スロット',
+    changed:'セーブデータが変更されたか読み込めません。現在の進行を保持しています。一覧から選び直してください。', damaged:'破損したセーブデータ',
+    temporary:'設定は今回のプレイ中のみ有効です。保存権限と空き容量を確認してください。',
+  },
+  en: {
+    slot:'Save slot', invalid:'Enter a whole number from 0 to 99.', saved:'Saved in slot', count:'slot(s)',
+    failed:'Save failed. Review the latest saves and browser storage, then retry at a dialogue pause.',
+    unavailable:'Cannot read browser storage. Allow site data and refresh the save list.',
+    deleteFailed:'Could not delete this save. Check the latest progress and site permissions.', deleted:'Deleted slot',
+    changed:'This save changed or is unavailable. Your current progress is intact. Choose again from the refreshed list.',
+    damaged:'Damaged save. Cannot load.',
+    temporary:'Settings apply only to this session. Check site permissions and available storage.',
+  },
 }
 function slotText() {
   return slotMessages[settings.get('language').split('-')[0]] ?? slotMessages.en
@@ -563,19 +593,45 @@ function saveNotice(message, failure) {
   result.toggleAttribute('data-error', failure)
 }
 
-async function renderSlots() {
-  const slots = player.listSlots()
+async function loadListedSlot(row) {
+  log('loading slot ' + row.slot + '…')
+  // Restore the displayed page without advancing its wait.
+  const out = await player.loadSlot(row.slot, {autoClick:false, realtime:true}, row)
+  if (out === 'ERR:slot-changed') {
+    saveNotice(slotText().changed, true)
+  } else {
+    if (!String(out).startsWith('ERR:')) saveNotice('', false)
+    syncTextures()
+    await renderer.render()
+    syncBacklog()
+    syncEndings()
+    syncAudioStatus()
+    themeUI?.loaded(out)
+  }
+  statusEl.textContent = 'load: ' + out
+  log('load result: ' + out)
+  renderSlots()
+  return out
+}
+
+let displayedSlots
+function renderSlots() {
+  const slots = player.listSlots({includeDamaged:true})
+  const readable = player.savesReadable
+  displayedSlots = readable ? slots : null
   savesCount.textContent = String(slots.length)
   // W2: surface storage pressure (guarded span; absent in headless fixtures)
   const statEl = document.getElementById('saves-storage')
   if (statEl) {
-    try {
-      const st = player.storageStats()
-      const kb = (st.bytesUsed / 1024).toFixed(1)
-      statEl.textContent = st.slots > 0 ? st.slots + ' ' + slotText()[4] + ' · ' + kb + ' KB' : ''
-    } catch { /* stats unavailable: leave blank */ }
+    const st = readable && player.storageStats()
+    statEl.textContent = st && st.slots > 0
+      ? st.slots + ' ' + slotText().count + ' · ' + (st.bytesUsed / 1024).toFixed(1) + ' KB' : ''
   }
   savesEl.textContent = ''
+  if (!readable) {
+    savesEl.textContent = slotText().unavailable
+    return
+  }
   if (slots.length === 0) {
     const row = document.createElement('div')
     row.className = 'save-entry'
@@ -589,36 +645,26 @@ async function renderSlots() {
     row.className = 'save-entry'
     const meta = document.createElement('span')
     meta.className = 'slot-meta'
-    meta.textContent = packaged ? s.scene + ' · ' + fmtTime(s.savedAt)
+    meta.textContent = s.damaged ? slotText().damaged : packaged ? s.scene + ' · ' + fmtTime(s.savedAt)
       : 'scene ' + s.scene + ' · token ' + s.token + ' · ' + fmtTime(s.savedAt)
     const loadBtn = document.createElement('button')
     loadBtn.textContent = 'Load'
     loadBtn.dataset.loadSlot=String(s.slot)
-    loadBtn.addEventListener('click', async () => {
-      log('loading slot ' + s.slot + '…')
-      // Loading restores the displayed page; only subsequent player input
-      // may consume its wait. The bridge also serves automatic test drivers.
-      const out = await player.loadSlot(s.slot, { autoClick: false, realtime:true })
-      syncTextures()
-      await renderer.render()
-      syncBacklog()
-      syncEndings()
-      syncAudioStatus()
-      statusEl.textContent = 'load: ' + out
-      themeUI?.loaded(out)
-      log('load result: ' + out)
-      renderSlots()
-    })
+    loadBtn.disabled = Boolean(s.damaged)
+    loadBtn.addEventListener('click', () => loadListedSlot(s))
     const delBtn = document.createElement('button')
     delBtn.textContent = 'Delete'
+    const afterDelete = ok => {
+      log((ok ? 'deleted slot ' : 'delete FAILED for slot ') + s.slot)
+      saveNotice(ok ? slotText().deleted + ' ' + s.slot : slotText().deleteFailed, !ok)
+      renderSlots()
+    }
     delBtn.addEventListener('click', () => {
-      if (player.core.uiTheme) {
-        confirmSlotDelete(row,s,player,renderSlots)
+      if (player.core.uiTheme || s.damaged) {
+        confirmSlotDelete(row,s,player,afterDelete)
         return
       }
-      player.deleteSlot(s.slot)
-      log('deleted slot ' + s.slot)
-      renderSlots()
+      afterDelete(player.deleteSlot(s.slot, s))
     })
     const num = document.createElement('span')
     num.className = 'slot-num'
@@ -632,26 +678,30 @@ async function renderSlots() {
   themeUI?.slotsChanged()
 }
 
+renderSlots()
 let saving = false
 document.getElementById('save-now').addEventListener('click', async () => {
   if (saving) return
   const value = document.getElementById('save-slot').value
-  const slot = Number(value)
-  if (!value.trim() || !Number.isInteger(slot) || slot < 0 || slot > 99) {
+  const slot = manualSlot(value)
+  if (slot === null) {
     log('slot must be 0..99')
-    saveNotice(slotText()[1],true)
+    saveNotice(slotText().invalid,true)
     return
   }
   saving = true
   let ok
-  try { ok = await player.saveCurrent(slot) } finally { saving = false }
+  try {
+    const expected = displayedSlots?.find(row => row.slot === slot) ?? null
+    ok = displayedSlots !== null && !expected?.damaged && await player.saveCurrent(slot, expected)
+  } finally { saving = false }
   if (!ok) {
     // W2: quota / backend failure must be observable, not a silent no-op
-    log('save FAILED (storage full or backend error) — not written to slot ' + slot)
-    saveNotice(slotText()[2],true)
+    log('save FAILED for slot ' + slot)
+    saveNotice(slotText().failed,true)
   } else {
     log('saved current position to slot ' + slot)
-    saveNotice(slotText()[3] + ' ' + slot,false)
+    saveNotice(slotText().saved + ' ' + slot,false)
   }
   renderSlots()
 })
@@ -681,7 +731,7 @@ const localizeImport = bindLegacyImport(identity, item => {
 })
 function localizeSaves() {
   localizeImport?.(settings.get('language'))
-  document.getElementById('save-slot')?.setAttribute?.('aria-label', slotText()[0])
+  document.getElementById('save-slot')?.setAttribute?.('aria-label', slotText().slot)
 }
 localizeSaves()
 settings.subscribe(({field}) => {
@@ -723,15 +773,15 @@ const frame = () => {
 }
 requestAnimationFrame(frame)
 
-// Default scene: URL ?scene=<name> wins, else the FIRST scene of the
-// loaded story bundle, else the demo fallback -- a packaged game must boot
-// without any manual bundle edits (Validation-Release task book §9).
+// An explicit request and the packaged entry take priority. In older bundles
+// prefer the KAG Neo root story, then keep the original first-key fallback.
 const requestedScene = new URLSearchParams(location.search).get('scene')
 const initialScene =
     requestedScene
     ?? storyBundle?.entry
+    ?? (Object.hasOwn(storyBundle?.scenes ?? {}, 'story.Ksn') ? 'story.Ksn' : null)
     ?? (storyBundle ? Object.keys(storyBundle.scenes)[0] : null)
-    ?? (DEV_MODE ? 'galgame_demo.ks' : null)
+    ?? (DEV_MODE ? 'galgame_demo.Ksn' : null)
 if (initialScene) {
   document.getElementById('scene').value = initialScene
   void runScene(initialScene,{initialTitle:!requestedScene && !DEV_MODE})

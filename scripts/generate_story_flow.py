@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Caesura (AmeKAG) — Story Flow Graph Generator (Unified Semantic Layer)
-Statically parses KAG .ks scripts and constructs visual story branching topologies.
+Statically parses KAG .Ksn scripts and constructs visual story branching topologies.
 Outputs Mermaid flowchart, JSON, and diagnostics for broken/unreachable jump targets.
 """
 
@@ -46,7 +46,7 @@ def run_story_flow(input_path, out_path=None, fmt='mermaid', lint=False):
 
 def main():
     parser = argparse.ArgumentParser(description='Caesura Story Flow Graph Generator (Semantic Layer)')
-    parser.add_argument('input', help='Path to .ks file or directory')
+    parser.add_argument('input', help='Path to .Ksn file or directory')
     parser.add_argument('--out', '-o', help='Output file path')
     parser.add_argument('--format', choices=['mermaid', 'json', 'markdown'], default='mermaid')
     parser.add_argument('--lint', action='store_true', help='Run flow diagnostics')

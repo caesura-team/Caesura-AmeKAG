@@ -11,8 +11,8 @@ afterEach(() => { cleanup();vi.unstubAllGlobals() })
 const click = (name:string) => fireEvent.click(screen.getByRole('button',{name}))
 async function setup(duplicate=false) {
   const view=await voiced(duplicate ? ['ln_a','ln_a'] : ['ln_b','ln_a','ln_missing','ln_foreign'])
-  const project={sessionId:'session',projectId:'test',name:'Game',root:'test',entry:'story.ks',documents:['story.ks']}
-  const check=vi.fn(async () => view.files.get('story.ks')!)
+  const project={sessionId:'session',projectId:'test',name:'Game',root:'test',entry:'story.Ksn',documents:['story.Ksn']}
+  const check=vi.fn(async () => view.files.get('story.Ksn')!)
   const index:StoryIndex={view,supported:true,current:() => true,refresh:vi.fn(),check,progress:undefined,error:undefined}
   const onPropose=vi.fn<(title:string,changes:readonly SourceProposal[]) => void>()
   const bridge={
@@ -51,7 +51,7 @@ it('requires a choice of the original for copied lines and never silently rewrit
   expect((screen.getByRole('button',{name:'检查配音文件'}) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.click(screen.getAllByRole('button',{name:'这句保留原标识'})[1])
   await waitFor(() => expect(onPropose).toHaveBeenCalledTimes(1))
-  expect(onPropose.mock.calls[0][1][0].edits[0].start).toBe(view.files.get('story.ks')!.data.cast![0].lineId!.start)
+  expect(onPropose.mock.calls[0][1][0].edits[0].start).toBe(view.files.get('story.Ksn')!.data.cast![0].lineId!.start)
 })
 
 it('reports an already applied CSV without offering an empty write', async () => {

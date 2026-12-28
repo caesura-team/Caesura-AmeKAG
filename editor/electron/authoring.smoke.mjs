@@ -120,7 +120,7 @@ export function studioUI({ call, evaluate }, until, evidenceDirectory) {
 }
 
 export async function verifyTasks({ project, filename, evidenceDirectory, withStudio, until }) {
-  await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '任务测试', entry: 'story.ks' }))
+  await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '任务测试', entry: 'story.Ksn' }))
   await writeFile(filename, '*start\n[jump target=*missing]\n[end]\n')
   await withStudio('tasks-checks', async ui => {
     const { call, evaluate } = ui
@@ -205,7 +205,7 @@ export async function verifyComposition({ filename, evidenceDirectory, withStudi
 }
 
 export async function verifyGroups({ project, filename, evidenceDirectory, withStudio, until }) {
-  const second = path.join(project, 'parallel.ks')
+  const second = path.join(project, 'parallel.Ksn')
   const original = '\uFEFF*start\r\n[ch text="海岸"]\r\n[end]\r\n'
   const parallel = '*start\n[ch text="旧城"]\n[return]\n'
   await writeFile(filename, original)
@@ -267,9 +267,9 @@ export async function verifyGroups({ project, filename, evidenceDirectory, withS
     await key('F5', 'F5', 116, 8)
     await shown('.studio-project-result', '预览已停止')
     await wait(first + '[data-current=true]')
-    await shown('.studio-status', 'story.ks')
+    await shown('.studio-status', 'story.Ksn')
     await call('Input.insertText', { text: '测试' })
-    await wait('.studio-tab [title="story.ks"] [aria-label=未保存]')
+    await wait('.studio-tab [title="story.Ksn"] [aria-label=未保存]')
     await shortcut('Z')
     await until(() => evaluate('!document.querySelector(".studio-tab [aria-label=未保存]")'), 'undo after cancelling a preview')
     await focus(2)
@@ -290,7 +290,7 @@ export async function verifyGroups({ project, filename, evidenceDirectory, withS
     await capture('groups-edit')
     await focus(2)
     await wait(next + '[data-current=true]')
-    await shown('.studio-status', 'parallel.ks')
+    await shown('.studio-status', 'parallel.Ksn')
     await key('F9', 'F9', 120)
     await until(() => evaluate('!document.querySelector(".kag-point")'), 'second group breakpoint removed')
     await prompt('G', '2:13')
@@ -305,7 +305,7 @@ export async function verifyGroups({ project, filename, evidenceDirectory, withS
     await shown('.studio-status', '已保存')
     await split()
     await wait(next + '[data-current=true] .monaco-editor')
-    await prompt('P', 'story.ks')
+    await prompt('P', 'story.Ksn')
     await shown(next + ' .studio-editor', '晴朗的海岸')
     await prompt('G', '3:1')
     await call('Input.insertText', { text: '[eval exp="f.a = ("]' })
@@ -313,12 +313,12 @@ export async function verifyGroups({ project, filename, evidenceDirectory, withS
     await focus(1)
     await shortcut('M', true)
     await click('.kag-problems [data-severity=error]')
-    await shown('.studio-status', 'story.ks')
+    await shown('.studio-status', 'story.Ksn')
     await shown(first + ' .studio-editor', '雨中的旧城')
-    await click('[aria-label="关闭 story.ks"]')
+    await click('[aria-label="关闭 story.Ksn"]')
     await click('.studio-dialog-actions button:nth-child(2)')
     await until(() => evaluate('document.querySelectorAll(".studio-tab").length === 1 && !!document.querySelector("[data-issues=\\"0\\"]")'), 'closed group releases diagnostics')
-    await prompt('P', 'story.ks')
+    await prompt('P', 'story.Ksn')
     await shown('.studio-review', '找到未保存的草稿')
     await click('.studio-review button:nth-of-type(2)')
     await until(() => evaluate('!document.querySelector(".studio-review")'), 'discarded invalid draft')
@@ -343,8 +343,8 @@ export async function verifyInline({ filename, evidenceDirectory, withStudio, un
     await wait('.kag-point')
     await f(9, 1)
     await shortcut('D', true)
-    await wait('[aria-label="编辑断点 story.ks:2:12"]')
-    await wait('[aria-label="编辑断点 story.ks:2"]')
+    await wait('[aria-label="编辑断点 story.Ksn:2:12"]')
+    await wait('[aria-label="编辑断点 story.Ksn:2"]')
     await f(5)
     await shown('.kag-stack[aria-current=true]', '2:1')
     await f(5)
@@ -358,8 +358,8 @@ export async function verifyInline({ filename, evidenceDirectory, withStudio, un
     await shown('.kag-stack[aria-current=true]', '2:12')
     await f(5, 8)
     await wait('[data-action="debug"][aria-label="启动调试"]')
-    await click('[aria-label="移除断点 story.ks:2"]')
-    await click('[aria-label="移除断点 story.ks:2:12"]')
+    await click('[aria-label="移除断点 story.Ksn:2"]')
+    await click('[aria-label="移除断点 story.Ksn:2:12"]')
     await until(() => evaluate('!document.querySelector(".kag-breakpoint")'), 'inline points cleaned')
     console.log('Two breakpoints on one KAG line stopped at distinct command columns with the correct value.')
   })
@@ -387,7 +387,7 @@ async function setupRepository(project) {
 export async function verifyAuthoring({ project, filename, evidenceDirectory, withStudio, until }) {
   const before = '\uFEFF*start\r\n[ch text="🎬 一封旧信。"]\n[end]\r\n'
   const closed = '*start\n[ch text="另一封旧信。"]\r\n[return]\n'
-  const chapter = 'assets/script/夏天.ks'
+  const chapter = 'assets/script/夏天.Ksn'
   const target = path.join(project, chapter)
   const message = 'feat: 更新夏日来信'
   const updated = source => source.replace('旧信', '明信片 🌙')
@@ -411,7 +411,7 @@ export async function verifyAuthoring({ project, filename, evidenceDirectory, wi
     assert.equal(await readFile(target, 'utf8'), original)
     await click('.studio-dialog-actions button[type=button]')
     await click('[aria-label="关闭 ' + chapter + '"]')
-    await shown('.studio-status', 'story.ks')
+    await shown('.studio-status', 'story.Ksn')
     await writeFile(target, closed)
     await shortcut('H', true)
     await field('[aria-label="搜索文字"]', '旧信')
@@ -424,28 +424,44 @@ export async function verifyAuthoring({ project, filename, evidenceDirectory, wi
     await until(() => evaluate('document.querySelectorAll(".studio-tab [aria-label=未保存]").length === 2'), 'two unsaved tabs')
     assert.equal(await readFile(target, 'utf8'), closed)
     assert.equal(await readFile(filename, 'utf8'), before)
-    await click('.studio-tab [title="story.ks"]')
-    await shown('.studio-editor', '明信片')
-    await click('.studio-editor .view-line')
-    await shortcut('Z')
-    await shown('.studio-editor', '旧信')
-    await shortcut('Z', true)
-    await shown('.studio-editor', '明信片')
+    // The replacement can open a previously closed chapter while its draft
+    // is being written. Verify each model's own undo stack before saving.
+    await wait('.studio-tab [title="关闭标签"]:enabled')
+    for (const [file, marker] of [[chapter, '另一封'], ['story.Ksn', '🎬']]) {
+      const active = '.studio-tab[data-active="true"] [title="' + file + '"]'
+      await click('.studio-tab [title="' + file + '"]')
+      await wait(active)
+      await shown('.studio-status', file)
+      await shown('.studio-editor', marker)
+      await shown('.studio-editor', '明信片')
+      await click('.studio-editor .view-line')
+      await wait('.studio-editor .monaco-editor:focus-within')
+      await shortcut('Z')
+      await shown('.studio-editor', '旧信')
+      await until(() => evaluate('document.querySelectorAll(".studio-tab [aria-label=未保存]").length === 1 && ' +
+        '!document.querySelector(".studio-tab[data-active=true] [aria-label=未保存]")'), 'only the other tab is dirty after undo in ' + file)
+      await shortcut('Z', true)
+      await shown('.studio-editor', '明信片')
+      await until(() => evaluate('document.querySelectorAll(".studio-tab [aria-label=未保存]").length === 2'), 'redo in ' + file)
+      assert.equal(await readFile(target, 'utf8'), closed)
+      assert.equal(await readFile(filename, 'utf8'), before)
+      console.log('Verified independent undo and redo before Save All:', file)
+    }
     await shortcut('S', true)
     await until(async () => (await readFile(target, 'utf8')) === updated(closed) &&
       (await readFile(filename, 'utf8')) === updated(before), 'both exact saved buffers')
     await until(() => evaluate('!document.querySelector(".studio-tab [aria-label=未保存]")'), 'saved markers')
     await shortcut('G', true)
-    await click('[aria-label="暂存 story.ks"]')
-    await click('[aria-label="查看已暂存差异 story.ks"]')
+    await click('[aria-label="暂存 story.Ksn"]')
+    await click('[aria-label="查看已暂存差异 story.Ksn"]')
     await shown('.scm-patch', '明信片')
     await capture('authoring-diff')
     await click('.scm-inspection header button')
-    await click('[aria-label="取消暂存 story.ks"]')
-    await wait('[aria-label="暂存 story.ks"]')
+    await click('[aria-label="取消暂存 story.Ksn"]')
+    await wait('[aria-label="暂存 story.Ksn"]')
     assert.equal(await git('ls-files'), '')
-    await click('[aria-label="暂存 story.ks"]')
-    await wait('[aria-label="取消暂存 story.ks"]')
+    await click('[aria-label="暂存 story.Ksn"]')
+    await wait('[aria-label="取消暂存 story.Ksn"]')
     await click('[aria-label="暂存 ' + chapter + '"]')
     await wait('[aria-label="取消暂存 ' + chapter + '"]')
     await field('[aria-label="提交说明"]', message)
@@ -456,7 +472,7 @@ export async function verifyAuthoring({ project, filename, evidenceDirectory, wi
     await click('.scm-inspection .studio-primary')
     await shown('.studio-scm', '已提交到本地分支')
     assert.equal(await git('log', '-1', '--format=%s'), message)
-    assert.equal(await git('show', 'HEAD:story.ks'), updated(before).trim())
+    assert.equal(await git('show', 'HEAD:story.Ksn'), updated(before).trim())
     assert.equal(await git('show', 'HEAD:' + chapter), updated(closed).trim())
     await terminal()
     await shown('.studio-terminal', '新建终端')

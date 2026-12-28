@@ -1,5 +1,6 @@
 #pragma once
 #include <bgfx/bgfx.h>
+#include <array>
 #include <string>
 #include <cstdint>
 #include <memory>
@@ -128,6 +129,9 @@ public:
         float ascent=0, descent=0, lineGap=0;
         int atlasW=2048, atlasH=2048;
         int penX=1, penY=1, maxRowH=0;
+        // The packer is append-only. Include its bottom guard texel.
+        int occupiedRows() const { return penY + maxRowH + 1; }
+        bool textureBusy = false;
         uint32_t replacementCodepoint=0;
         std::unordered_map<uint32_t, GlyphMetrics> glyphs;
         std::vector<uint8_t> sourceBytes;
@@ -153,9 +157,11 @@ public:
     void renderText(uint16_t viewId, const std::string& text,
                     float x, float y, TextColor color,
                     float scale = 1.0f, bool bold = false,
-                    bool italic = false, bool strike = false);
+                    bool italic = false, bool strike = false,
+                    bgfx::ProgramHandle glyphProgram = BGFX_INVALID_HANDLE);
     void renderRuby(uint16_t viewId, const std::string& text,
-                     const std::string& ruby, float x, float y, TextColor color);
+                     const std::string& ruby, float x, float y, TextColor color,
+                     bgfx::ProgramHandle glyphProgram = BGFX_INVALID_HANDLE);
 
     // -- Pure quad geometry (headless-testable) ---------------------------
     // NDC vertex math for a glyph quad: the top edge is sheared right by
@@ -166,6 +172,12 @@ public:
     static NDCQuad glyphQuadToNDC(float x, float y, float w, float h,
                                   float shear, float screenW, float screenH,
                                   float paddingX = 0, float paddingY = 0);
+
+    // The direct TTF path can interpolate just the glyph-local coordinates.
+    // The atlas origin stays constant across both triangles.
+    struct GlyphVertex { float x, y, u, v, originU, originV; };
+    static std::array<GlyphVertex, 4> localGlyphVertices(const NDCQuad& quad,
+        float u0, float v0, float u1, float v1, float du, float dv);
 
     // -- Pure glyph layout (headless-testable) ----------------------------
     // The batch-cache layout math (UTF-8 decode, glyph lookup, quad + UV
@@ -292,7 +304,10 @@ public:
                                   uint16_t viewId, const std::string& text,
                                   float x, float y, uint64_t submittedThrough = UINT64_MAX);
 
-    void onFrameAdvanced() { m_submittedThrough = m_cacheClock; }
+    void onFrameAdvanced() {
+        m_submittedThrough = m_cacheClock;
+        if (m_ttf) m_ttf->textureBusy = false;
+    }
 
     // -- Instrumentation (test-only observability) -------------------------
     // Counters for the batch cache. They are plain uint64 increments on the
@@ -375,7 +390,7 @@ private:
     GlyphQuad buildGlyph(uint32_t cp, float penX, float penY, float scaleW, float scaleH);
 
     void submitGlyphQuads(uint16_t viewId, const GlyphQuad* quads,
-                          int count, TextColor color, float scaleW, float scaleH);
+                           int count, TextColor color, bgfx::ProgramHandle glyphProgram);
     // Strikethrough bars: solid-color quads across the glyph (1x1 white
     // texture; lazily created, destroyed on shutdown/device loss).
     void ensureStrikeTexture();
@@ -388,6 +403,7 @@ private:
     struct PreparedFont final : public IPreparedFontState {
         FontRestoreState state;
         std::unique_ptr<TTFState> ttf;
+        bool deviceRecovery = false;
         std::vector<uint8_t> bitmapPixels;
         int atlasW=0, atlasH=0, glyphW=0, glyphH=0, atlasCols=0;
         float lineHeight=16;
@@ -463,6 +479,7 @@ private:
     bgfx::TextureHandle m_fontTexture    = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle m_strikeTexture  = BGFX_INVALID_HANDLE;
     bgfx::VertexLayout  m_posTexLayout;
+    bgfx::VertexLayout  m_glyphLayout;
     bgfx::UniformHandle m_texSampler      = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle m_textProgram = BGFX_INVALID_HANDLE;
 

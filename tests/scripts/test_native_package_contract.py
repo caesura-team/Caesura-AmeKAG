@@ -104,8 +104,9 @@ class NativePackageContract(unittest.TestCase):
         cls.base = Path(cls.base_temp.name).resolve()
         shutil.copytree(ROOT / "scripts", cls.base / "scripts",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copy2(ROOT / "LICENSE", cls.base / "LICENSE")
         (cls.base / "demo").mkdir()
-        for name in ("cjk_smoke.ks", "entry.lua"):
+        for name in ("cjk_smoke.Ksn", "entry.lua"):
             shutil.copy2(ROOT / "demo" / name, cls.base / "demo" / name)
         (cls.base / "projects").mkdir()
         font = Path("assets/fonts/NotoSansCJKsc-Regular.otf")
@@ -157,6 +158,22 @@ class NativePackageContract(unittest.TestCase):
         if offender:
             self.assertIn(offender, json.dumps(report["errors"], ensure_ascii=False))
 
+    def test_vendored_archives_do_not_belong_to_the_native_runtime(self):
+        for name in ("lib/freetype.lib", "lib/SoLoud.LIB", "lib/zstd_static.lib",
+                     "lib64/libsoloud.a", "lib/x86_64-linux-gnu/libzstd.a", "lib/libfreetype.a"):
+            with self.subTest(name=name):
+                archive = self.package / name
+                archive.parent.mkdir(parents=True, exist_ok=True)
+                archive.write_bytes(b"!<arch>\n")
+                self.assert_failed(self.check_package(), name)
+                self.assertEqual(archive.read_bytes(), b"!<arch>\n")
+                archive.unlink()
+        for name in ("lib/libfreetype.so.6", "lib64/libsoloud.dylib", "assets/freetype.lib"):
+            path = self.package / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"outside the static archive rule")
+        self.assertTrue(self.check_package()["passed"])
+
     def test_windows_identity_is_static_only_and_does_not_mutate_input(self):
         report = self.check_package()
         self.assertTrue(report["passed"], report)
@@ -173,7 +190,8 @@ class NativePackageContract(unittest.TestCase):
     def test_deleting_required_inputs_refuses(self):
         paths = ("CaesuraAmeKAG.exe", "external/lua/lua.exe", "SDL3.dll", "scripts/config.lua",
                  "scripts/kag/init.lua", "scripts/kag/layer_state.lua", "scripts/caesura.py",
-                 "scripts/caesura_build.py", "tools/project_templates/manifest.json", "demo/cjk_smoke.ks", "demo/entry.lua",
+                 "LICENSE", "scripts/caesura_mcp.py", "scripts/studio_ksn.py",
+                 "scripts/caesura_build.py", "tools/project_templates/manifest.json", "demo/cjk_smoke.Ksn", "demo/entry.lua",
                  "assets/fonts/NotoSansCJKsc-Regular.otf", "web-editor/dist/index.html",
                  "editor/dist/index.html", "editor/dist/assets/index-fixture.js")
         for name in paths:
@@ -190,7 +208,7 @@ class NativePackageContract(unittest.TestCase):
 
     def test_all_existing_templates_require_actual_entries_and_manifests(self):
         for template in TEMPLATES:
-            for name in ("caesura.project.json", "entry.lua", "story.ks"):
+            for name in ("caesura.project.json", "entry.lua", "story.Ksn"):
                 relative = f"tools/project_templates/{template}/{name}"
                 path = self.package / relative
                 before = path.read_bytes()
@@ -451,7 +469,7 @@ class NativePackageContract(unittest.TestCase):
 
     def test_required_source_bytes_cannot_be_replaced_by_nonempty_stubs(self):
         for relative in ("scripts/config.lua", "scripts/kag/asset_dependencies.lua",
-                         "scripts/caesura_build.py", "tools/project_templates/basic/story.ks",
+                         "scripts/caesura_build.py", "tools/project_templates/basic/story.Ksn",
                          "assets/fonts/NotoSansCJKsc-Regular.otf"):
             with self.subTest(path=relative):
                 path = self.package / relative

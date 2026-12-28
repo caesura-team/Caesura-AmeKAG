@@ -170,7 +170,8 @@ class RetainedChildExitTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
 
-    def monitor_child(self, name, *, exit_code=0, release_on_wait=True, changed=False):
+    def monitor_child(self, name, *, exit_code=0, release_on_wait=True, changed=False, direct=False,
+                      exit_before_mismatch=False):
         control = self.root / name
         control.mkdir()
         release = control / "release"
@@ -186,7 +187,7 @@ class RetainedChildExitTests(unittest.TestCase):
                 f"sys.exit({exit_code} if release.exists() else 91)")
         request = dict(argv=[str(image), "-I", "-c", code], cwd=str(control), env=dict(os.environ),
                        identity_path=str(control / "process.json"), result_path=str(control / "result.json"),
-                       stop_request=None, exec_contract=contract)
+                       stop_request=None, exec_contract=None if direct else contract)
         request_file = control / "request.json"
         request_file.write_text(json.dumps(request), encoding="utf-8")
         actual_popen, actual_identity = subprocess.Popen, process_identity
@@ -213,11 +214,16 @@ class RetainedChildExitTests(unittest.TestCase):
         def observe(pid):
             identity = actual_identity(pid)
             state["observations"] += 1
-            if state["observations"] <= 2:
+            if not direct and state["observations"] <= 2:
                 return identity
-            self.assertTrue((control / "process.json").is_file())
+            self.assertEqual((control / "process.json").is_file(), not direct)
             self.assertIsNone(children[0].poll(), "the controlled child is still blocked at the observation fault")
             if changed:
+                if direct:
+                    if exit_before_mismatch:
+                        release.touch()
+                        self.assertEqual(children[0].wait(timeout=3), exit_code)
+                    return replace(identity, executable=str(control / "unexpected"))
                 return replace(identity, created=identity.created + "-different")
             state["identity_failed"] = True
             raise RuntimeContractError("controlled executable-query failure during exit")
@@ -232,11 +238,50 @@ class RetainedChildExitTests(unittest.TestCase):
                     child.terminate()
                 child.wait(timeout=3)
         report = json.loads((control / "result.json").read_text(encoding="utf-8"))
-        self.assertEqual(report["exec_transition"]["status"], "VERIFIED")
-        self.assertTrue(report["exec_transition"]["inputs_stable"])
+        if direct:
+            self.assertNotIn("exec_transition", report)
+            self.assertIsNone(report["process"])
+            self.assertFalse((control / "process.json").exists())
+        else:
+            self.assertEqual(report["exec_transition"]["status"], "VERIFIED")
+            self.assertTrue(report["exec_transition"]["inputs_stable"])
         with self.assertRaises(RuntimeContractError):
             actual_identity(children[0].pid)
         return result_code, report, state
+
+    def test_direct_command_can_exit_during_its_first_executable_observation(self):
+        for expected in (0, 23):
+            with self.subTest(exit_code=expected):
+                code, report, state = self.monitor_child("direct-" + str(expected), direct=True, exit_code=expected)
+                self.assertEqual(code, 0, report)
+                self.assertEqual(report["status"], "EXITED")
+                self.assertEqual(report["actual_exit_code"], expected)
+                self.assertEqual(report["exit_observation"]["wait_exit_code"], expected)
+                self.assertEqual(report["exit_observation"]["source"], "retained-child-wait")
+                self.assertIn("controlled executable-query failure", report["identity_error"])
+                self.assertTrue(state["wait_released"])
+                self.assertFalse(state["terminated"])
+
+    def test_direct_command_never_treats_a_live_or_mismatched_image_as_a_fast_exit(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                code, report, state = self.monitor_child("unverified-" + str(changed),
+                                                         direct=True, changed=changed, release_on_wait=False)
+                self.assertEqual(code, 125)
+                self.assertEqual(report["status"], "LAUNCH_FAILED")
+                self.assertIn("differs" if changed else "controlled executable-query failure", report["error"])
+                self.assertNotIn("exit_observation", report)
+                self.assertTrue(state["terminated"])
+
+    def test_wrong_direct_executable_is_rejected_even_if_it_has_already_exited_successfully(self):
+        code, report, state = self.monitor_child("wrong-exited", direct=True, changed=True,
+                                                 exit_before_mismatch=True)
+        self.assertEqual(code, 125)
+        self.assertEqual(report["actual_exit_code"], 0)
+        self.assertEqual(report["status"], "LAUNCH_FAILED")
+        self.assertIn("differs", report["error"])
+        self.assertNotIn("exit_observation", report)
+        self.assertFalse(state["terminated"])
 
     def test_observation_failure_then_proven_exit_preserves_actual_zero_and_nonzero(self):
         for expected_exit in (0, 23):

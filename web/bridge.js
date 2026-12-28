@@ -1,7 +1,7 @@
 import { luaLiteralValue } from './lua-value.js'
 // G5 path-B web player — wasmoon bridge.
 // Loads the pure-Lua KAG stack + the REAL kag command table, wires the
-// AdapterCore as the binding surface, and runs .ks scenes.
+// AdapterCore as the binding surface, and runs KAG Neo scenes.
 import { Lua } from 'wasmoon'
 import { AdapterCore, LAYER_TYPE } from './adapter-core.js'
 import { DomRenderer } from './dom-renderer.js'
@@ -16,29 +16,19 @@ import { createFontRestore } from './restore-font.js'
 import { createAudioRestore } from './restore-audio.js'
 import { catalogSha256 } from './capability-catalog.js'
 import { gameStoragePrefix } from './game-identity.js'
+import { makePlayerStorage } from './player-storage.js'
+
+export function manualSlot(value) {
+  // Keep decimal strings accepted by the Lua bridge and form controls.
+  // Number(null), Number(false) and Number('') would all select slot 0.
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+  return Number.isInteger(value) && value >= 0 && value <= 99 ? value : null
+}
 
 // modules whose Lua source lives in scripts/ (NOT bindings)
 // layers/audio/etc are C++-binding modules stubbed in JS below (the real
 // scripts/layers.lua pulls rtt/view_id/RTT pools — too heavy for the web
 // adapter; the stub honors its Type enum and node contract).
-function makeDefaultStorage() {
-  if (typeof localStorage !== 'undefined' && localStorage) {
-    return {
-      get: (k) => { try { return localStorage.getItem(k) } catch { return null } },
-      set: (k, v) => { try { localStorage.setItem(k, v); return true } catch { return false } },
-      del: (k) => { try { localStorage.removeItem(k) } catch { /* noop */ } },
-    }
-  }
-  // Node/jsdom fallback: process-lifetime memory store.
-  const mem = new Map()
-  return {
-    get: (k) => (mem.has(k) ? mem.get(k) : null),
-    set: (k, v) => { mem.set(k, v); return true },
-    del: (k) => { mem.delete(k) },
-  }
-}
-
-
 const BINDING_MODULES = new Set([
   'backend', 'layers', 'audio', 'transform',
   'flow', 'replay', 'pool', 'config', 'system',
@@ -221,8 +211,20 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   // Desktop engine persists saves through C++ SaveManager; the web player
   // bridges [save]/[load] to a KV store. Default: browser localStorage;
   // tests inject an in-memory backend (jsdom lacks a shared origin).
-  const storage = storageBackend ?? makeDefaultStorage()
+  const storage = storageBackend ?? makePlayerStorage()
   const saveKey = (slot) => savePrefix + String(slot)
+  // Keep bytes private and only as long as a displayed row is alive. The
+  // same scene, token and timestamp may describe different game states.
+  const listedSaves = new WeakMap()
+  let pendingSave
+  let reviewedLoad
+  function matchesListing(slot, expected, raw) {
+    if (storage.readable === false) return false
+    if (expected === undefined) return true // script or ordinary API call
+    if (expected === null) return raw == null // empty at the last refresh
+    const listed = listedSaves.get(expected)
+    return listed?.slot === slot && listed.raw === raw
+  }
 
   // ---- collect scripts/*.lua via HTTP ----
   const entries = await (await fetchImpl(scriptsBase + 'index.json')).json()
@@ -282,11 +284,8 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     fade_to: () => {}, mark_dirty: () => {}, get_layer: (id) => core.getLayer(id) ?? null,
   }
 
-  // ---- KAG binding surface (C++ bindings in the real engine) ----
-  // Save/load go through KAG.save_game / KAG.load_game in the desktop
-  // engine; the web player has no SaveManager, so expose honest stubs
-  // that return nil (engine-side handlers degrade to "error" results
-  // instead of crashing on a nil call).
+  // ---- KAG binding surface (C++ bindings in the native engine) ----
+  // Browser storage supplies the save and load operations used by Lua.
   const jsKAG = {
     // Serialize the engine state table (Lua -> JS object, JSON-safe) into
     // the storage backend. Returns truthy on success (engine sets
@@ -295,9 +294,9 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       try {
         // Slot contract: integer 0..99 (engine SaveManager manual range);
         // anything else is an invalid slot -> honest error result.
-        const sv = Number(slot)
-        if (!Number.isInteger(sv) || sv < 0 || sv > 99) {
-          core._log('save.error', { slot: Number(slot), error: 'invalid slot' })
+        const sv = manualSlot(slot)
+        if (sv === null) {
+          core._log('save.error', { slot: null, error: 'invalid slot' })
           return null
         }
         // Keep logical scene identities intact, including caller frames and
@@ -311,8 +310,10 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
           thumbnail: String(thumbnail ?? ''),
           savedAt: Date.now(),
         })
-        const ok = storage.set(saveKey(slot), payload)
-        core._log('save.write', { slot: Number(slot), ok: !!ok })
+        const key = saveKey(sv)
+        const ok = (pendingSave === undefined || matchesListing(sv, pendingSave, storage.get(key))) &&
+          storage.set(key, payload)
+        core._log('save.write', { slot: sv, ok: !!ok })
         return ok
       } catch (e) {
         core._log('save.error', { slot: Number(slot), error: String(e) })
@@ -323,10 +324,13 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     // stored state as a Lua literal string (the wrapper parses it with
     // load('return ' .. s) into a real table).
     _load_raw: (slot) => {
-      const sv = Number(slot)
-      if (!Number.isInteger(sv) || sv < 0 || sv > 99) return null
-      const raw = storage.get(saveKey(slot))
-      core._log('save.read', { slot: Number(slot), found: raw != null })
+      const sv = manualSlot(slot)
+      if (sv === null) return null
+      // Consume the verified snapshot once. A later scripted load is a
+      // separate request and must read the live slot again.
+      const raw = reviewedLoad?.slot === sv ? reviewedLoad.raw : storage.get(saveKey(sv))
+      reviewedLoad = undefined
+      core._log('save.read', { slot: sv, found: raw != null })
       if (raw == null) return null
       try {
         const payload = JSON.parse(raw)
@@ -473,7 +477,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   }
   const jsStubs = {
     audio: { lua: () => {} },
-    transform: { lua: () => {} }, vfx: { lua: () => {}, flash: () => {}, shake: () => {}, quake: () => {} },
+    transform: { lua: () => {} }, vfx: { lua: () => {} },
     flow: { scene_cache: () => {}, load_scene: () => {} },
     pool: {}, config: { ai: () => {} }, system: { lua: () => {} },
     settings: {},
@@ -611,12 +615,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         return {tokens=tokens, labels=tokens._compiled and tokens._compiled.labels or {}, path=path}
       end
       function prepared_flow.is_restore_scene(path)
-        if type(path) ~= 'string' or #path == 0 or #path > 4096
-          or path:sub(1,1) == '/' or path:find('..',1,true) or not path:match('%.ks$') then return false end
-        for index = 1, #path do
-          local byte = path:byte(index)
-          if byte < 32 or byte == 58 or byte == 92 then return false end
-        end
+        if not require('kag.compiler').is_scene_path(path) or #path > 4096 then return false end
         local available = rawget(_G, '__HAS_RESTORE_SCENE')
         return type(available) == 'function' and available(path) == true
       end
@@ -626,11 +625,6 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     for _, name in ipairs({'backend','layers','audio','transform','flow','replay','pool','config','system','settings','gallery','music_room','title_menu','saveload_menu','chapter_select','dev_hud','history_ui','toast','ks_i18n','fileutil','sandbox','mods'}) do
       package.loaded[name] = _G[name]
     end
-    local web_vfx = {}
-    for name, binding in pairs(_G.vfx) do web_vfx[name] = binding end
-    web_vfx.blur = require('vfx').blur
-    _G.vfx, package.loaded.vfx = web_vfx, web_vfx
-
     -- Web parity (round 77): load the REAL pure-Lua i18n module (scripts/
     -- i18n.lua has set_language; a JS-object stub would report a non-table
     -- type and the [i18n language=] handler would degrade before recording
@@ -665,6 +659,15 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   })
   lua.global.set('__IMAGE_RESTORE', imageRestore)
   await lua.doString(`
+    -- vfx.lua captures its layer module at load time. Install it only
+    -- after the live layer proxies exist so offsets reach the renderer.
+    local web_vfx = {}
+    for name, binding in pairs(_G.vfx) do web_vfx[name] = binding end
+    local effects = require('vfx')
+    web_vfx.blur, web_vfx.quake, web_vfx.shake = effects.blur, effects.quake, effects.shake
+    web_vfx.flash, web_vfx.stop_all = effects.flash, effects.stop_all
+    _G.vfx, package.loaded.vfx = web_vfx, web_vfx
+
     local image = __IMAGE_RESTORE
     local transient = __TRANSIENT_RESTORE
     Restore = Restore or {}
@@ -693,8 +696,13 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
     __TRANSIENT_RESTORE = nil
     local kag = require('kag')
   `)
-  await installRunnerBridge(lua, () => audio.currentTime, async (draws,from,to,epoch) => {
+  await installRunnerBridge(lua, () => audio.currentTime, async (draws,from,to,epoch,creditAfter) => {
     core.setDraws(draws ? JSON.parse(JSON.stringify(draws)) : [])
+    if (Number.isFinite(creditAfter)) {
+      const timing={after:creditAfter<0?null:creditAfter}
+      const frame=await core.presentScene(null,timing)
+      return {frame,resumed:timing.after===null,skip:core.skip_mode===true}
+    }
     const completedTransition=Number.isSafeInteger(from)&&from>0&&Number.isSafeInteger(to)&&to>0
       &&Number.isSafeInteger(epoch)&&epoch>0 ? {from,to,epoch} : null
     return core.presentScene(completedTransition)
@@ -708,8 +716,8 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
   // Lua table back, but wasmoon returns JS objects as userdata proxies
   // (type(v) ~= 'table'), which the engine's load handler rejects. So
   // wrap load_game in Lua: read the raw JSON via the JS stub, then
-  // parse it with load() (JSON is valid Lua literal syntax) into a real
-  // table. This mirrors ks_bake's encode_lua_literal round-trip.
+  // parse the literal produced by luaLiteralValue into a real table.
+  // This mirrors ks_bake's encode_lua_literal round-trip.
   await lua.doString([
     // Wrap KAG in a pure-Lua table: kag_binding reads _G.KAG[name], and a
     // function stored on the JS proxy would have its return values marshaled
@@ -786,6 +794,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         Restore.apply_font=font.apply_font
         Restore.discard_font=font.discard_font
         Restore.clear_font=font.clear_font
+        backend.resize_default_font=function(size) return font.resize_default(size) end
         backend.text_set_font=function(face,size) return font.select_font(face or 'default',size or 24):await() end
         KAG.set_font=function(id)
           if id~=0 and id~=1 then return false end
@@ -848,7 +857,7 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       audioWaiting = typeof out === 'string' && out.startsWith('WAIT_AUDIO:')
       if (mode !== 'audio-tick') {
         audioWaitOptions = {}
-        for (const key of ['autoClick', 'maxFrames', 'textSpeed', 'skip', 'choiceIndex', 'choiceX', 'choiceY', 'realtime']) {
+        for (const key of ['autoClick', 'maxFrames', 'maxScriptFrames', 'textSpeed', 'skip', 'choiceIndex', 'choiceX', 'choiceY', 'realtime']) {
           if (opts[key] !== undefined) audioWaitOptions[key] = opts[key]
         }
       }
@@ -908,13 +917,12 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         return cur
       } catch { return false }
     },
-    /** Run a .ks source; resolves with final ctx.token_index. */
     /** Current scene coroutine state (persisted across advances). */
     _co: null,
     _ctx: null,
     /** Start a scene; resolves DONE:n/m or WAIT:idx (parked at [p]). */
     /** Source and bundle entry points share the native runner lifecycle. */
-    async runScene(ksSrc, sceneName = 'scene.ks', opts = {}) {
+    async runScene(ksSrc, sceneName = 'scene.Ksn', opts = {}) {
       return drive(this, 'source', sceneName, opts, { ...opts.sceneSources, [sceneName]: ksSrc })
     },
     async runFromBundle(bundle, sceneKey, opts = {}) {
@@ -922,7 +930,8 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       if (!bundle?.scenes?.[sceneKey]) return 'ERR:scene-not-in-bundle:' + String(sceneKey)
       const entry = typeof bundle.entry === 'string' && Object.hasOwn(bundle.scenes,bundle.entry)
         ? bundle.entry : sceneKey
-      return drive(this, 'bundle', sceneKey, {...opts,projectEntry:entry}, opts.sceneSources ?? {}, bundle.scenes)
+      return drive(this, 'bundle', sceneKey, { ...opts, projectEntry: entry, scenePaths: bundle.scene_paths },
+        opts.sceneSources ?? {}, bundle.scenes)
     },
     get isDriving() { return driving },
     get isWaitingForAudio() { return audioWaiting && !disposed },
@@ -936,23 +945,34 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
 
     // -- save-slot management (round 49) ----------------------------------
     // Storage is the same backend [save]/[load] use (localStorage default).
+    get savesReadable() { return storage.readable !== false },
     /** List saved slots with metadata: [{ slot, scene, token, savedAt }]. */
-    listSlots() {
+    listSlots({includeDamaged = false} = {}) {
       const out = []
       // storage keys are opaque; scan a sane range like the engine's
       // SaveManager (slots 0..99 are manual slots).
       for (let s = 0; s < 100; s++) {
         const raw = storage.get(saveKey(s))
+        if (storage.readable === false) return []
         if (raw == null) continue
+        let row
         try {
           const payload = JSON.parse(raw)
-          out.push({
+          row = {
             slot: s,
             scene: String(payload.scene ?? ''),
             token: Number(payload.token) || 1,
             savedAt: Number(payload.savedAt) || 0,
-          })
-        } catch { /* corrupt entry: skip */ }
+          }
+          if (includeDamaged && (!payload.state || typeof payload.state !== 'object' || Array.isArray(payload.state))) {
+            row.damaged = true
+          }
+        } catch {
+          if (!includeDamaged) continue
+          row = {slot:s, damaged:true}
+        }
+        listedSaves.set(row, {slot:s, raw})
+        out.push(row)
       }
       return out
     },
@@ -973,26 +993,34 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
       return { slots, bytesUsed }
     },
 
-    /** Delete a saved slot. Returns true when it existed. */
-    deleteSlot(slot) {
-      const sv = Number(slot)
-      if (!Number.isInteger(sv) || sv < 0 || sv > 99) return false
+    /** Delete a slot only if it still matches the optional displayed row. */
+    deleteSlot(slot, expected) {
+      const sv = manualSlot(slot)
+      if (sv === null || disposed) return false
       const key = saveKey(sv)
-      const existed = storage.get(key) != null
-      storage.del(key)
-      core._log('save.delete', { slot: Number(slot), existed })
-      return existed
+      try {
+        const raw = storage.get(key)
+        const ok = raw != null && matchesListing(sv, expected, raw) && storage.del(key) !== false &&
+          storage.get(key) == null && storage.readable !== false
+        core._log('save.delete', {slot:sv, existed:raw != null, ok})
+        return ok
+      } catch (error) {
+        core._log('save.error', {slot:sv, error:String(error)})
+        return false
+      }
     },
 
     /** Save the CURRENT scene position (last run's ctx) into a slot.
      *  Drives the engine's own SaveCommands.save so f/sf/unlocks/backlog
      *  all persist exactly as [save slot=N] would in a running scene. */
-    async saveCurrent(slot) {
+    async saveCurrent(slot, expected) {
       if (driving || disposed) return false
-      const sv = Number(slot)
-      if (!Number.isInteger(sv) || sv < 0 || sv > 99) return false
+      const sv = manualSlot(slot)
+      if (sv === null) return false
       const ctx = lua.global.get('__CTXREF')
       if (!ctx) return false
+      driving = true
+      pendingSave = expected
       try {
         const ok = await lua.doString([
           "local Save = require('kag.commands.save')",
@@ -1008,14 +1036,33 @@ export async function createPlayer({ scriptsBase, sceneStage, fetchImpl = fetch,
         // the UI (W2: quota/error observability at the call surface).
         core._log('save.error', { slot: sv, error: String(e) })
         return false
+      } finally {
+        pendingSave = undefined
+        driving = false
       }
     },
 
     /** Prepare a slot before retiring the current session. */
-    async loadSlot(slot, opts = {}) {
-      const number = Number(slot)
-      if (!Number.isInteger(number) || number < 0 || number > 99) return 'ERR:invalid-slot'
-      return drive(this, 'load', '', { ...opts, slot: number, autoClick: opts.autoClick ?? true }, opts.sceneSources, opts.bundle?.scenes)
+    async loadSlot(slot, opts = {}, expected) {
+      const number = manualSlot(slot)
+      if (number === null) return 'ERR:invalid-slot'
+      if (disposed) return 'ERR:player-closed'
+      if (driving) return 'ERR:player-busy'
+      if (expected !== undefined) {
+        const raw = storage.get(saveKey(number))
+        if (raw == null || !matchesListing(number, expected, raw)) return 'ERR:slot-changed'
+        reviewedLoad = {slot:number, raw}
+      }
+      try {
+        const { bundle, sceneSources, ...settings } = opts
+        // A direct load may have no live owner or still own a legacy session.
+        // Only the delivered bundle may select the new project's entry.
+        const projectEntry = typeof bundle?.entry === 'string' && Object.hasOwn(bundle.scenes ?? {}, bundle.entry)
+          ? bundle.entry : undefined
+        return await drive(this, 'load', '', { ...settings, projectEntry, scenePaths: bundle?.scene_paths,
+          slot: number, autoClick: opts.autoClick ?? true },
+          sceneSources, bundle?.scenes)
+      } finally { reviewedLoad = undefined }
     },
     /** Snapshot the real Lua layer tree (Layers.snapshot) for rendering. */
     async snapshotLayers() {

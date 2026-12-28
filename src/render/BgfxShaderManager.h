@@ -53,6 +53,7 @@ public:
 
     bgfx::ProgramHandle getFallbackProgram()    const { return m_fallbackProgram; }
     bgfx::ProgramHandle getModulatedTextureProgram() const { return m_modulatedTextureProgram; }
+    bgfx::ProgramHandle getGlyphProgram() const { return m_glyphProgram; }
     bgfx::UniformHandle getColorUniform() const { return m_u_color; }
     bgfx::ProgramHandle getBlendProgram()       const { return m_blendProgram; }
     bgfx::ProgramHandle getTransitionProgram()  const { return m_transitionProgram; }
@@ -101,6 +102,7 @@ public:
 private:
     bgfx::ProgramHandle m_fallbackProgram    = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle m_modulatedTextureProgram = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle m_glyphProgram = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle m_u_color = BGFX_INVALID_HANDLE;
     bool m_modulatedTextureRequired = false;
     bgfx::ProgramHandle m_blendProgram       = BGFX_INVALID_HANDLE;

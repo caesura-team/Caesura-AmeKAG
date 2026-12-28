@@ -1,5 +1,5 @@
 // KAG Neo-Genesis language definition for Monaco.
-// Registered once at startup; gives .ks files tag/param/comment/label
+// Registered once at startup; gives .Ksn files tag/param/comment/label
 // syntax highlighting in the editor area (IDE P2-7).
 //
 // The recognized command-name set lives in lib/commandLint.ts (a single source
@@ -16,7 +16,7 @@ export function registerKagLanguage() {
   const id = 'kag'
   if (monaco.languages.getLanguages().some((l) => l.id === id)) return
 
-  monaco.languages.register({ id, extensions: ['.ks'] })
+  monaco.languages.register({ id, extensions: ['.Ksn', '.ks'] })
 
   monaco.languages.setMonarchTokensProvider(id, {
     defaultToken: '',

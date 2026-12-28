@@ -1,3 +1,4 @@
+import { isKagFile } from '../lib/kagFiles'
 import Editor, { type OnMount } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 import { useEffect, useRef } from 'react'
@@ -96,7 +97,7 @@ export function EditorArea() {
       openDoc({
         path,
         name: path.split('/').pop() ?? path,
-        language: path.endsWith('.ks') ? 'kag' : 'lua',
+        language: isKagFile(path) ? 'kag' : 'lua',
         content: '',
         dirty: false,
       })
@@ -169,7 +170,7 @@ export function EditorArea() {
           <div className="editor-welcome">
             <h2>Caesura Editor</h2>
             <p>
-              Open a <code>.ks</code> script from the Explorer to edit scenes.
+              Open a <code>.Ksn</code> script from the Explorer to edit scenes.
               Use <strong>Run and Debug</strong> to drive the engine, and{' '}
               <strong>Visual Preview</strong> for live frames.
             </p>

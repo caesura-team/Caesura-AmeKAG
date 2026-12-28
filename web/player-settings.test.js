@@ -87,6 +87,37 @@ describe('validation — illegal values fall back to defaults', () => {
 })
 
 describe('persistence — save/load round trip', () => {
+  it('keeps unrelated preferences from another page including individual audio buses', () => {
+    const storage = makeMemoryStorage()
+    const a = createPlayerSettings({storage})
+    const b = createPlayerSettings({storage})
+    a.load()
+    b.load()
+    a.set('language', 'ja')
+    b.set('textSpeed', 47)
+    a.setVolume('bgm', 0.30)
+    b.setVolume('se', 0.65)
+    expect(createPlayerSettings({storage}).load()).toMatchObject({
+      language:'ja', textSpeed:47, volumes:{bgm:0.30, se:0.65, voice:1},
+    })
+  })
+
+  it('keeps unsynced changes through failed reads without assuming empty preferences', () => {
+    const storage = makeMemoryStorage()
+    storage.set(DEFAULT_STORAGE_KEY, JSON.stringify({language:'zh',volumes:{se:0.4}}))
+    const get = storage.get
+    const c = createPlayerSettings({storage})
+    storage.get = () => { throw new Error('locked') }
+    expect(c.load()).toEqual(defaultSettings())
+    c.setVolume('bgm', 0.7)
+    expect(JSON.parse(get(DEFAULT_STORAGE_KEY))).toEqual({language:'zh',volumes:{se:0.4}})
+    storage.get = get
+    c.set('textSpeed', 40)
+    expect(createPlayerSettings({storage}).load()).toMatchObject({
+      language:'zh', textSpeed:40, volumes:{bgm:0.7, se:0.4},
+    })
+  })
+
   it('load() re-hydrates a previously saved settings object', () => {
     const s = makeMemoryStorage()
     const c = createPlayerSettings({ storage: s })

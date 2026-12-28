@@ -14,7 +14,7 @@ const positive = value => Number.isSafeInteger(value) && value > 0
 const stopCommands = new Set(['continue', 'next', 'stepIn', 'stepOut', 'stepBack', 'reverseContinue'])
 
 function validateFile(project, filename, scriptOnly = true) {
-  if (!validString(filename, 4096) || (scriptOnly && !/\.ks$/i.test(filename)) ||
+  if (!validString(filename, 4096) || (scriptOnly && !/\.ksn?$/i.test(filename)) ||
       !project.documents.includes(filename) || filename.split('/').some(part =>
         !part || part === '.' || part === '..' || /[\\:\x00-\x1f]/.test(part))) {
     throw invalid('请选择当前工程中的剧本。')

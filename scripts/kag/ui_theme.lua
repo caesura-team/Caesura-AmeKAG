@@ -1,6 +1,7 @@
 -- A closed descriptor, shared by native and Web. No Lua fragments, callbacks,
 -- slot numbers, URLs or renderer handles can be supplied by an author.
 local json = require("capability_json")
+local scene_suffix = require("kag.compiler").scene_suffix
 local Layout = require("kag.layout_math")
 local Text = require("kag.text_layout")
 local viewport = require("viewport")
@@ -323,7 +324,7 @@ function M.chapters(ctx)
     local rows=json.array()
     local unique={}
     local function add(name)
-        if type(name)=="string" and #name<=1024 and name:match("%.ks$") and not unique[name] then
+        if type(name)=="string" and #name<=1024 and name:match(scene_suffix) and not unique[name] then
             unique[name]=true
             rows[#rows+1]=name
         end

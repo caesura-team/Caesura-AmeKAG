@@ -19,21 +19,21 @@ await writeFile(path.join(probe, 'package.json'), JSON.stringify({
   name: 'caesura-workbench-host-test', version: '0.0.1', publisher: 'caesura', engines: { vscode: '^1.84.0' },
 }))
 await writeFile(path.join(project, '.test-fixture'), 'Caesura workbench smoke')
-await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '双结局 工程', entry: 'story.ks' }))
-await writeFile(path.join(project, 'story.ks'), '*start\n[ch text="测试第一句"]\n[p]\n[jump target=*exit]\n*exit\n[end]\n')
+await writeFile(path.join(project, 'caesura.project.json'), JSON.stringify({ name: '双结局 工程', entry: 'story.Ksn' }))
+await writeFile(path.join(project, 'story.Ksn'), '*start\n[ch text="测试第一句"]\n[p]\n[jump target=*exit]\n*exit\n[end]\n')
 await writeFile(path.join(project, 'check.js'),
   "const mode = process.argv[2]\nrequire('node:fs').writeFileSync(mode + '.txt', mode)\n")
 if (mode === '--kag-debug') {
   await mkdir(path.join(project, 'assets/script'), { recursive: true })
-  await writeFile(path.join(project, 'story.ks'), [
+  await writeFile(path.join(project, 'story.Ksn'), [
     '; 调试 🎬', '', '*start', '[set var=f.score value=1]', '[set var=lf.value value=7]', '[call target=*inner]',
-    '[call target=other.ks]', '[ch text="点击继续"]', '[p]', '[set var=f.score value=9]', '[end]',
+    '[call target=other.Ksn]', '[ch text="点击继续"]', '[p]', '[set var=f.score value=9]', '[end]',
     '*inner', '[set var=lf.value value=42]', '[set var=f.score value=2]', '[return]',
   ].join('\r\n') + '\r\n')
-  await writeFile(path.join(project, 'assets/script/other.ks'), '"""   """\n[set var=f.score value=3]\n[return]\n')
+  await writeFile(path.join(project, 'assets/script/other.Ksn'), '"""   """\n[set var=f.score value=3]\n[return]\n')
 }
 if (mode === '--kag-advanced') {
-  await writeFile(path.join(project, 'story.ks'), [
+  await writeFile(path.join(project, 'story.Ksn'), [
     '*start', '[set var=f.score value=0]', '[set var=lf.value value=7]',
     '[call target=*bonus]', '[call target=*bonus]', '[call target=*bonus]',
     '[set var=f.done value=true]', '[assert exp="f.score == 99" msg="积分不符"]', '[end]',
@@ -45,7 +45,7 @@ if (mode === '--kag-visual') {
     await mkdir(path.join(project, 'assets', path.dirname(asset)), { recursive: true })
     await copyFile(new URL('../assets/' + asset, import.meta.url), path.join(project, 'assets', asset))
   }
-  await writeFile(path.join(project, 'story.ks'), [
+  await writeFile(path.join(project, 'story.Ksn'), [
     '; 演出调试 🎬', '*start', '[bg storage="assets/bg/classroom.png"]',
     '[csp name="夏音" layer=3 x=360 y=72 z=3 storage="assets/fg/girl_uniform.png"]',
     '[call target=*arrival]', '[jump target=*end]', '*arrival',

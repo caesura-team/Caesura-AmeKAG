@@ -16,15 +16,15 @@ const fileFetch = async (url) => {
 const player = await createPlayer({ scriptsBase: 'http://local/scripts/', fetchImpl: fileFetch })
 console.log('player created')
 
-const ks = readFileSync(join(here, '..', 'demo', 'galgame_demo.ks'), 'utf8')
+const ks = readFileSync(join(here, '..', 'demo', 'galgame_demo.Ksn'), 'utf8')
 
-const parked = await player.runScene(ks, 'galgame_demo.ks', { maxFrames: 50000 })
+const parked = await player.runScene(ks, 'galgame_demo.Ksn', { maxFrames: 50000 })
 console.log('parked:', parked)
 console.log('bgm at park:', player.core.audioBus.bgm ? player.core.audioBus.bgm.path : 'none')
 console.log('layers at park:', [...player.core.layers.keys()].join(', ') || '(none)')
 
 player.core.events.length = 0
-const out = await player.runScene(ks, 'galgame_demo.ks', { maxFrames: 200000, autoClick: true })
+const out = await player.runScene(ks, 'galgame_demo.Ksn', { maxFrames: 200000, autoClick: true })
 console.log('full:', out)
 
 const kinds = {}

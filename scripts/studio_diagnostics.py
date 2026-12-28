@@ -17,15 +17,17 @@ def _linked(status):
     return stat.S_ISLNK(status.st_mode) or bool(getattr(status, "st_file_attributes", 0) & 0x400)
 
 
-def _source_files(project):
+def _source_files(project, *, visible=False):
     """Follow the package inventory's dev exclusions while refusing linked paths."""
     for directory, folders, names in os.walk(project):
         ignored = build._ignore_junk(directory, folders + names)
-        folders[:] = [folder for folder in folders if folder not in ignored
+        folders[:] = [folder for folder in folders if folder not in ignored and not (visible and folder.startswith("."))
                       and not _linked((Path(directory) / folder).lstat())]
         for name in sorted(names):
+            if visible and name.startswith("."):
+                continue
             path = Path(directory) / name
-            if name not in ignored and (path.suffix.lower() in (".ks", ".lua") or
+            if name not in ignored and (path.suffix.lower() in (".ksn", ".ks", ".lua") or
                                         path == project / "caesura.project.json"):
                 yield path
 
@@ -58,7 +60,7 @@ def _scene_bytes(path):
         return source.read(_MAX_SCENE_BYTES + 1)
 
 
-def diagnose(project, target, *, engine=None):
+def diagnose(project, target, *, engine=None, visible=False):
     project = project.resolve()
     rows = []
     scenes = []
@@ -81,13 +83,13 @@ def diagnose(project, target, *, engine=None):
         names[str(metadata)] = metadata.name
         emit("error", "PROJECT_FILE_UNSUPPORTED", "The project manifest must be a regular JSON file.", str(metadata))
         return _result(rows, target)
-    inventory = sorted(_source_files(project))
+    inventory = sorted(_source_files(project, visible=visible))
     for file in inventory:
         kind = file.suffix.lower()
         key = str(file)
         names[key] = file.relative_to(project).as_posix()
         status = file.lstat()
-        if _linked(status) or not stat.S_ISREG(status.st_mode):
+        if _linked(status) or not stat.S_ISREG(status.st_mode) or (visible and status.st_nlink != 1):
             emit("error", "PROJECT_FILE_UNSUPPORTED", "Use a regular file inside the project.", key)
             if file == metadata:
                 # The shared capability checker may never open a linked manifest.
@@ -114,14 +116,14 @@ def diagnose(project, target, *, engine=None):
             emit("error", "PROJECT_TOO_LARGE", "Studio diagnostics exceeded the project source limit.")
             return _result(rows, target)
         source_digests[file] = hashlib.sha256(raw).digest()
-        if kind == ".ks":
+        if kind in (".ksn", ".ks"):
             scenes.append(file)
     if not scenes:
-        emit("error", "NO_SCENES", "Create a .ks scene to check this project.")
+        emit("error", "NO_SCENES", "Create a .Ksn scene to check this project.")
         return _result(rows, target)
 
     checked = build.run_capability_check(project, scenes, target, engine=engine, studio_diagnostics=True)
-    if sorted(_source_files(project)) != inventory or any(
+    if sorted(_source_files(project, visible=visible)) != inventory or any(
         hashlib.sha256(_scene_bytes(path)).digest() != digest for path, digest in source_digests.items()
     ):
         raise build.BuildError("Project source changed during diagnostics. Run the check again.")

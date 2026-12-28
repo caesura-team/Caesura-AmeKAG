@@ -14,6 +14,7 @@ local Presentation = require("kag.presentation") -- preload before sandbox lockd
 local Transients = require("kag.transient_state")
 local WaitState = require("kag.wait_state")
 local Operation = require("kag.operation")
+local compiler = require("kag.compiler")
 
 local SaveCommands = {}
 
@@ -33,14 +34,13 @@ local function kag_binding(name)
 end
 
 function SaveCommands._safeScenePath(sp)
-    if _type(sp) ~= "string" or #sp == 0 then return false end
-    if sp:find("..", 1, true) or sp:find("%z") then return false end
+    if not compiler.is_scene_path(sp) then return false end
     if sp:find("^scripts/") == 1 or sp:find("^assets/script/") == 1
         or sp:find("^assets/scripts/") == 1 or sp:find("^demo/") == 1
         or sp:find("^tests/scripts/") == 1
         or sp:find("^tests/projects/") == 1
         or sp:find("^projects/") == 1 then
-        return sp:find("%.ks$") ~= nil
+        return true
     end
     return false
 end
@@ -388,7 +388,7 @@ end
 
 -- Prepare a slot without touching any live context, coroutine or presentation.
 -- The caller owns the returned candidate until it commits or discards it.
-function SaveCommands.prepare_load(params)
+function SaveCommands.prepare_load(params, project_entry)
     if params ~= nil and type(params) ~= "table" then return nil, "Invalid load parameters" end
     local slot = resolve_slot(params or {})
     local binding = kag_binding("load_game")
@@ -402,8 +402,15 @@ function SaveCommands.prepare_load(params)
         and provider.is_restore_scene or SaveCommands._safeScenePath
     local runner = package.loaded["kag_runner"]
     local owner = runner and type(runner.get_ctx)=="function" and runner.get_ctx()
-    local entry = owner and owner._theme_entry or rawget(_G,"CAESURA_STORY_PATH")
-    local prepared, candidate = pcall(SaveState.prepare, state, safe_scene, provider.prepare_scene, entry)
+    -- A cold Web load can be prepared against a different bundle before
+    -- replacing the running owner. Never take this entry from slot data.
+    if project_entry ~= nil and (type(project_entry) ~= "string" or project_entry == ""
+            or not safe_scene(project_entry)) then return nil, "Invalid restore project entry" end
+    local entry = project_entry or (owner and owner._theme_entry) or rawget(_G,"CAESURA_STORY_PATH")
+    -- Bundle providers know their exact inventory. Native allowlisting is
+    -- structural, so the native provider also checks the actual source.
+    local has_scene = provider.is_restore_scene or provider.has_scene
+    local prepared, candidate = pcall(SaveState.prepare, state, safe_scene, provider.prepare_scene, entry, has_scene)
     if not prepared then return nil, candidate end
     candidate.tf.load_result, candidate.tf.load_slot = "ok", slot
     candidate.tf.load_meta = meta

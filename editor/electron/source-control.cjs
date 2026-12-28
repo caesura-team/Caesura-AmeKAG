@@ -29,7 +29,7 @@ const fields = Object.freeze({
 })
 
 function scriptName(name) {
-  return typeof name === 'string' && name.length <= 4096 && /\.(ks|lua)$/i.test(name) &&
+  return typeof name === 'string' && name.length <= 4096 && /\.(ksn?|lua)$/i.test(name) &&
     name.split('/').every(segment => segment && !segment.startsWith('.') &&
       !/[\\:\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(segment))
 }
@@ -296,7 +296,7 @@ class Repository {
 
   async scenes(name, staged) {
     const group = staged ? this.report.staged : this.report.working
-    if (!/\.ks$/i.test(name) || !group.some(item => item.path === name)) throw changed()
+    if (!/\.ksn?$/i.test(name) || !group.some(item => item.path === name)) throw changed()
     const row = this.rows.get(name)
     const blob = async oid => {
       if (!oid || /^0{40}$/.test(oid)) return ''

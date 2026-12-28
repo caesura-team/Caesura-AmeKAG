@@ -1,3 +1,4 @@
+import { isKagFile } from '../../lib/kagFiles'
 import { useEffect, useRef, useState } from 'react'
 import { request, type StudioBridge } from '../bridge'
 import { planSourceEdits } from '../positionedEdits'
@@ -311,7 +312,7 @@ export function useKagDebugger(bridge: StudioBridge, workspace: Workspace, edito
   }
 
   function toggle(path: string, line: number, edit = false, column = 1) {
-    if (!/\.ks$/i.test(path) || !live.current.project?.documents.includes(path)) return
+    if (!isKagFile(path) || !live.current.project?.documents.includes(path)) return
     const existing = prefs.current.points.find(point => point.path === path && point.line === line && point.column === column)
     const target = existing ?? { path, line, column, enabled: true }
     if (edit) setEditingPoint(target)

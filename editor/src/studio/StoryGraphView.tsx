@@ -1,3 +1,4 @@
+import { isKagFile } from '../lib/kagFiles'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { request, type StudioBridge, type StudioWorkspace } from './bridge'
 import type { PositionedEdit } from './positionedEdits'
@@ -60,7 +61,7 @@ export function StoryGraphView({
       const fragments: StoryFragment[] = []
       const sources = new Map<string, string>()
       const problems: string[] = []
-      for (const path of project.documents.filter((file) => file.toLowerCase().endsWith('.ks'))) {
+      for (const path of project.documents.filter((file) => isKagFile(file))) {
         if (superseded) return
         let source = buffers.get(path)
         if (source === undefined) {

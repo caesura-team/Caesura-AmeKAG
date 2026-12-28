@@ -45,11 +45,11 @@ async function fixture(t, edit = () => {}) {
     node: { version: 'v22.23.2', sha256: await write(at('toolchain/node/bin/node'), binary) },
     runtime: await files('engine', ['libSDL3.so.0', 'external/lua/libhost.so.0', 'assets/fonts/NotoSansCJKsc-Regular.otf',
       'assets/icon-512.png','cmake/macos/CaesuraFinder.dsstore']),
-    scripts: await files('engine/scripts', ['caesura.py', 'caesura_build.py', 'studio_export.py',
+    scripts: await files('engine/scripts', ['caesura.py', 'caesura_build.py', 'studio_export.py', 'studio_ksn.py', 'caesura_mcp.py',
       'studio_text_transaction.py','studio_game_identity.py','studio_timeline.lua',
       'studio_player_distribution.py','studio_player_icons.py','studio_player_update.py','studio_player_signature.mjs',
       'package_verification.py','player_payload.json',
-      'studio_mobile_project.py','studio_android_unsigned.py','mobile_templates/ios/CMakeLists.txt',
+      'studio_mobile_project.py','studio_android_unsigned.py','android_elf.py','mobile_templates/ios/CMakeLists.txt',
       'mobile_templates/android/MainActivity.java','studio_route_explorer.lua','studio_route_guard.lua',
       'studio_route_trace.lua','studio_route_random.lua',
       'studio_preview_build.py', 'studio_preview_layers.lua', 'config.lua', 'kag/init.lua',
@@ -58,13 +58,13 @@ async function fixture(t, edit = () => {}) {
       'studio_asset_references.py', 'studio_asset_references.lua', 'web_capability_profile.mjs']),
     templates: await files('engine/tools/project_templates', ['manifest.json', 'basic/assets/bg/station.png',
       ...['basic', 'blank', 'showcase'].flatMap(name =>
-        ['entry.lua', 'story.ks', 'caesura.project.json'].map(file => name + '/' + file))]),
+        ['entry.lua', 'story.Ksn', 'caesura.project.json'].map(file => name + '/' + file))]),
     web, webProfileSha256: web['web/dist/capabilities-build.json'],
     professional: await files('professional', ['language.cjs', 'session.cjs', 'debug-expression.cjs',
       'debug-model.cjs', 'debug-visual.cjs', 'debug-session.lua', 'debug-stage.lua', 'debug-history.lua',
       'debug-breakpoints.lua', 'debug-route.lua', 'placement.cjs', 'placement.lua', 'kag-service.lua', 'semantic-index.mjs',
       'inspection-worker.cjs']),
-    terminal: await files('studio-pty', ['terminal-worker.cjs', 'build/Release/pty.node', 'lib/index.js']),
+    terminal: await files('studio-pty', ['package.json', 'terminal-worker.cjs', 'build/Release/pty.node', 'lib/index.js']),
   }
   await edit(manifest, { at, write })
   const manifestPath = at('engine/STUDIO-TOOLCHAIN.json')
@@ -130,7 +130,7 @@ test('Lua checks read their own dependencies on each request without erasing ful
   const ok = await run()
   for (const name of ['engine/CaesuraAmeKAG', 'engine/libSDL3.so.0', 'toolchain/node/bin/node',
     'toolchain/python/bin/python3', 'engine/scripts/studio_export.py', 'engine/scripts/package_game.mjs',
-    'engine/tools/project_templates/basic/story.ks', 'engine/web/dist/index.html', 'studio-pty/terminal-worker.cjs']) {
+    'engine/tools/project_templates/basic/story.Ksn', 'engine/web/dist/index.html', 'studio-pty/terminal-worker.cjs']) {
     await fs.unlink(at(name))
   }
   const full = await run()
@@ -154,16 +154,25 @@ test('Lua checks read their own dependencies on each request without erasing ful
   assert.deepEqual((await lua()).checks.debug, [{ code: 'CHANGED', component: 'manifest' }])
 })
 
+test('an installation missing the terminal module boundary blocks only the terminal', async t => {
+  const { run } = await fixture(t, async (manifest, {at}) => {
+    delete manifest.terminal['package.json']
+    await fs.unlink(at('studio-pty/package.json'))
+  })
+  expectIssue(await run(), ['terminal'], 'INVALID', 'terminal')
+})
+
 test('component failures keep unrelated tools available and never include filenames or OS messages', async t => {
   const { run, at } = await fixture(t)
   for (const [file, component, impacted] of [
     ['engine/scripts/kag/init.lua', 'scripts', ['native', 'web', 'debug']],
-    ['engine/tools/project_templates/basic/story.ks', 'templates', ['native', 'debug']],
+    ['engine/tools/project_templates/basic/story.Ksn', 'templates', ['native', 'debug']],
     ['engine/tools/project_templates/basic/assets/bg/station.png', 'templates', ['native', 'debug']],
     ['engine/web/dist/web-assets/app.js', 'web', ['web']],
     ['toolchain/python/lib/python3.12/os.py', 'python', ['native', 'web', 'debug']],
     ['professional/session.cjs', 'debug', ['debug']],
     ['studio-pty/terminal-worker.cjs', 'terminal', ['terminal']],
+    ['studio-pty/package.json', 'terminal', ['terminal']],
   ]) {
     await fs.writeFile(at(file), 'sensitive: developer file contents')
     const result = await run()

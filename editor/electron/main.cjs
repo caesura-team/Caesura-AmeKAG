@@ -12,7 +12,7 @@ const { PlayerUpdates, inspect: inspectUpdateFile } = require('./player-updates.
 const { RouteExplorer } = require('./route-explorer.cjs')
 const { StudioInspections } = require('./inspections.cjs')
 const { reviewHandoff } = require('./handoff.cjs')
-const { CreationTarget } = require('./creation-target.cjs')
+const { CreationTarget, writableParent } = require('./creation-target.cjs')
 const { windowSize, rememberWorkspaces } = require('./appearance.cjs')
 const { AssetImports } = require('./asset-import.cjs')
 const { directory } = require('./recent-projects.cjs')
@@ -177,8 +177,25 @@ function installProtocol() {
 }
 
 async function selectProject() {
-  const reply = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] })
+  const reply = await dialog.showOpenDialog(mainWindow, {
+    title: '打开工程，旧版 .ks 工程会保留原件并打开 .Ksn 副本', properties: ['openDirectory'],
+  })
   return reply.canceled ? null : projects.open(reply.filePaths[0])
+}
+
+async function selectScript() {
+  const reply = await dialog.showOpenDialog(mainWindow, {
+    title: '导入单个 .ks 剧本并创建 .Ksn 工程', properties: ['openFile'],
+    filters: [{ name: 'KAG 剧本', extensions: ['ks'] }],
+  })
+  return reply.canceled ? null : projects.importScript(reply.filePaths[0])
+}
+
+async function importKs(source, destination, parentId, fresh) {
+  await diagnostics?.require('native', true)
+  const parent = await writableParent(path.dirname(destination), [process.resourcesPath, app.getPath('userData')])
+  if (parent.folderId !== parentId) throw studioError('LOCATION_CHANGED', '转换副本的位置发生了变化。')
+  return gameTaskService().importKs(source, destination, parentId, fresh)
 }
 
 async function translationReport(sessionId, language, args = []) {
@@ -225,12 +242,14 @@ async function relocateRecent(id) {
     title: '重新定位工程', properties: ['openDirectory'],
   })
   if (selected.canceled || !selected.filePaths[0]) return null
-  return projects.relocate(id, selected.filePaths[0], async ({ oldRoot, newRoot, verified, draftCount }) => {
+  return projects.relocate(id, selected.filePaths[0], async ({ oldRoot, newRoot, verified, draftCount, convert }) => {
     const summary = verified ? '入口剧本与原记录一致。' : '旧记录缺少入口修订，请核对两个位置。'
     const message = await dialog.showMessageBox(mainWindow, {
-      type: verified ? 'question' : 'warning', title: '重新定位工程', message: '将最近工程指向这个目录？',
+      type: verified ? 'question' : 'warning', title: '重新定位工程',
+      message: convert ? '从这个旧工程生成并打开 .Ksn 副本？' : '将最近工程指向这个目录？',
       detail: [summary, '', '原位置', oldRoot, '新位置', newRoot, '',
-        draftCount ? '将一并迁移 ' + draftCount + ' 份已核对的本机草稿。' : '没有需要迁移的草稿。'].join('\n'),
+        convert ? '原件和原有草稿将保留在原位。' :
+          draftCount ? '将一并迁移 ' + draftCount + ' 份已核对的本机草稿。' : '没有需要迁移的草稿。'].join('\n'),
       buttons: ['取消', '确认重新定位'], defaultId: 0, cancelId: 0, noLink: true,
     })
     return message.response === 1
@@ -258,14 +277,11 @@ async function copyProject(root, checkSource) {
   await diagnostics?.require('native', true)
   const selection = new CreationTarget([process.resourcesPath, app.getPath('userData')])
   const { token } = await selection.select(path.dirname(target.filePath))
-  return selection.use({ token, name: path.basename(target.filePath) }, async (destination, verify) => {
-    await projects.ensureFreshCopyDestination(destination)
-    if (await checkSource() !== root) throw studioError('PROJECT_CHANGED', '原工程位置已变化，请重新选择。')
-    const result = await gameTaskService().duplicateProject(source, destination, await verify())
-    await checkSource()
-    await verify()
-    return projects.openPublished(destination, result.folderId)
-  })
+  return selection.use({ token, name: path.basename(target.filePath) }, (destination, verify) =>
+    projects.copySaved(source, destination, async () => {
+      if (await checkSource() !== root) throw studioError('PROJECT_CHANGED', '原工程位置已变化，请重新选择。')
+      return verify()
+    }, (folder, output, parent) => gameTaskService().duplicateProject(folder, output, parent)))
 }
 
 function registerProjectIpc() {
@@ -321,7 +337,7 @@ function registerProjectIpc() {
   const guarded = new Set(['studio:source-control','studio:terminal','studio:open-workbench','studio:duplicate-project',
     'studio:localize-apply','studio:asset-rename','studio:import-asset','studio:debug-start','studio:preview-start',
     'studio:preview-frame','studio:start-export','studio:export-windows','studio:export-web'])
-  const switches = new Set(['studio:initial-project', 'studio:open-project', 'studio:reopen-project',
+  const switches = new Set(['studio:initial-project', 'studio:open-project', 'studio:import-script', 'studio:reopen-project',
     'studio:duplicate-recent', 'studio:relocate-recent', 'studio:duplicate-project',
     'studio:create-project', 'studio:close-project'])
   const handlers = {
@@ -405,6 +421,17 @@ function registerProjectIpc() {
       return launchProject
     },
     'studio:open-project': selectProject,
+    'studio:import-script': selectScript,
+    'studio:mcp-config': async (id, client, writable) => {
+      projects.require(id)
+      await diagnostics?.require('native', true)
+      return gameTaskService().mcpConfig(projects, id, client, writable)
+    },
+    'studio:original-drafts': async id => {
+      const folder = await projects.originalDrafts(id)
+      if (await shell.openPath(folder)) throw studioError('PROFILE_READ_FAILED', '无法打开原工程草稿目录。')
+      return null
+    },
     'studio:tool-report': refresh => diagnostics?.report(refresh === true),
     'studio:export-diagnostics': async () => {
       if (!diagnostics) throw studioError('DIAGNOSTIC_UNAVAILABLE', '源码模式未提供安装诊断。')
@@ -556,7 +583,7 @@ function registerProjectIpc() {
       await diagnostics?.requireLua()
       const { workspace } = projects.require(id)
       if (!request || typeof request.path !== 'string' || !workspace.documents.includes(request.path) ||
-          !request.path.toLowerCase().endsWith('.ks') || typeof request.text !== 'string' ||
+          !/\.ksn?$/i.test(request.path) || typeof request.text !== 'string' ||
           !request.text.isWellFormed() || Buffer.byteLength(request.text) > 2 * 1024 * 1024) {
         throw studioError('INVALID_DOCUMENT', 'Select a KAG document in this project.')
       }
@@ -736,7 +763,7 @@ if (!app.requestSingleInstanceLock()) {
     projects = new StudioProjects(app.getPath('userData'), workspaceFor, retireTools, confirmLegacyDrafts, {
       commit: async (folder,changes) => (await textWriter()).commit(folder,changes),
       recover: async folder => (await textWriter()).recover(folder),
-    })
+    }, importKs)
     creationTarget = new CreationTarget([process.resourcesPath, app.getPath('userData')])
     imports = new AssetImports(projects, async (workspace, asset) => {
       await diagnostics?.require('native', true)

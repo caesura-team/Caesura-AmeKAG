@@ -1412,7 +1412,33 @@ TEST_CASE("ProjectService::importProject accepts a source inside the engine root
     const auto accepted = projects.importProject(inside.string(), destName);
     CHECK(accepted.status == 200);
     CHECK(accepted.body.value("ok", false));
-    CHECK(fsn::exists(dest / "story.ks", ec));
+    CHECK(fsn::exists(dest / "story.Ksn", ec));
+    CHECK_FALSE(fsn::exists(dest / "story.ks", ec));
+    CHECK(fsn::exists(inside / "story.ks", ec));
+    CHECK(accepted.body.value("entry", "") == "story.Ksn");
+    const auto read = projects.entry("projects/" + destName);
+    CHECK(read.status == 200);
+    CHECK(read.body.value("text", "") == "; inside import probe\n[p]");
+    CHECK(projects.entry("projects/../" + destName).status == 400);
+    CHECK(projects.importProject(inside.string(), destName).status == 409);
+
+    const std::string listed = "临时 章节_" + destName;
+    const auto listedFolder = ctx.projectRoot() / fsn::path(u8"临时 章节_caesura_t4_inside_dest");
+    const auto converted = ctx.projectRoot() / fsn::path(u8"临时 章节_caesura_t4_inside_dest-Ksn");
+    REQUIRE_FALSE(fsn::exists(converted, ec));
+    REQUIRE(fsn::create_directory(listedFolder, ec));
+    std::ofstream(listedFolder / "story.ks", std::ios::binary) << "*start";
+    const auto imported = projects.importProject("projects/" + listed, listed + "-Ksn");
+    CHECK(imported.status == 200);
+    if (imported.status == 200) {
+        CHECK(projects.entry("projects/" + listed + "-Ksn").body.value("text", "") == "*start");
+        std::ofstream(converted / "story.Ksn", std::ios::binary) << "*edited";
+        CHECK(projects.importProject("projects/" + listed, listed + "-Ksn").status == 200);
+        CHECK(projects.entry("projects/" + listed + "-Ksn").body.value("text", "") == "*edited");
+        CHECK(projects.entry("projects/" + listed).body.value("text", "") == "*start");
+        fsn::remove_all(converted, ec);
+    }
+    fsn::remove_all(listedFolder, ec);
 
     fsn::remove_all(dest, ec);
     fsn::remove_all(inside, ec);

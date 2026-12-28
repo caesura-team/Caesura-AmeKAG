@@ -10,6 +10,8 @@ const { WorkspaceWorker, studioError } = require('./workspace.cjs')
 const { StudioExportJobs } = require('./export-jobs.cjs')
 
 const attemptName = /^caesura-preview-[A-Za-z0-9]{6}$/u
+const mcpClients = new Set(['codex', 'cursor', 'vscode', 'claude', 'gemini', 'opencode',
+  'opencode-v1', 'cline', 'roo', 'windsurf', 'json'])
 
 async function previousAttempt(cache) {
   try {
@@ -157,8 +159,43 @@ class StudioGameTasks {
     return this.#cli(['duplicate', project.root, '--out', destination])
   }
 
+  async importKs(source, destination, parentId, fresh = false) {
+    return this.#cli(['import-ks', source.root, '--out', destination, '--expected-parent', parentId,
+      '--expected-source', source.folderId, ...(fresh ? ['--fresh'] : [])], { createInput: '' })
+  }
+
+  // The renderer selects a format and access mode. The host supplies both
+  // paths and always passes --config so the CLI prints a snippet and exits.
+  async mcpConfig(projects, id, client, writable) {
+    if (!mcpClients.has(client) || typeof writable !== 'boolean') {
+      throw studioError('INVALID_REQUEST', '请选择支持的客户端和权限。')
+    }
+    const currentRoot = async () => {
+      const root = writable ? (await projects.writable(id)).folder.root : await projects.activeDirectory(id)
+      if (this.disposing || projects.disposed) throw studioError('STALE_SESSION', '工程已关闭。')
+      return root
+    }
+    const root = await currentRoot()
+    const engine = this.#engine()
+    if (!path.isAbsolute(root) || !path.isAbsolute(engine)) {
+      throw studioError('INVALID_PATH', '无法核对当前工程或引擎路径。')
+    }
+    const args = ['mcp', '--project', root, '--engine', engine, '--config', client]
+    if (writable) args.push('--write')
+    let text
+    try {
+      const result = await this.#cli(args, {structuredOutput:true})
+      if (!result.oversized && result.stdout.trim()) text = result.stdout
+    } catch {
+      // Never relay subprocess logs containing a previous session's paths.
+    }
+    if (await currentRoot() !== root) throw studioError('PROJECT_CHANGED', '请重新打开工程。')
+    if (!text) throw studioError('MCP_CONFIG_FAILED', '未能生成配置，请检查随附的引擎与创作工具。')
+    return text
+  }
+
   startExport(session, project, target, output) {
-    if (!project.entry || !project.entry.toLowerCase().endsWith('.ks')) {
+    if (!project.entry || !/\.ksn?$/i.test(project.entry)) {
       throw studioError('INVALID_PROJECT', 'Select an entry scene before exporting.')
     }
     if (target === 'windows' && os.platform() !== 'win32') {
@@ -469,7 +506,7 @@ class StudioGameTasks {
         const name = relative(item)
         if (name.startsWith('../') || !name) return null
         if (item.isDirectory()) continue
-        if (!item.isFile() || (/\.(?:lua|ks)$/iu.test(name) && name !== project.entry && name !== 'entry.lua')) return null
+        if (!item.isFile() || (/\.(?:lua|ksn?)$/iu.test(name) && name !== project.entry && name !== 'entry.lua')) return null
         const filename = path.join(item.parentPath, item.name)
         const status = await fs.lstat(filename)
         total += status.size
@@ -600,7 +637,7 @@ class StudioGameTasks {
         if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
         throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview closed during startup.')
       })
-      await Promise.race([ended, this.#waitForStory(running, preview)])
+      await Promise.race([ended, this.#waitForPreview(running, preview)])
       return { running: true }
     } catch (error) {
       await this.#cleanup(preview)
@@ -608,15 +645,18 @@ class StudioGameTasks {
     }
   }
 
-  async #waitForStory(running, preview) {
+  async #waitForPreview(running, preview) {
+    // The opening menu must be usable even if the author never presses Start.
+    // Wait for its first submitted frame, not the earlier package boot message.
+    const ready = /^(?:\[KAG Runner\] Started|\[Player menu\] Title ready): [^\r\n]+\r?\n/mu
     const deadline = Date.now() + 20000
     while (Date.now() < deadline && !preview.stopped && !preview.exited) {
-      if (running.getLogs().includes('[KAG Runner] Started:')) return
+      if (ready.test(running.getLogs())) return
       await pause(50)
     }
     if (preview.stopped) throw studioError('CANCELLED', 'Preview was stopped.')
     if (!preview.exited) await stopGame(running)
-    throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview did not start a story.')
+    throw studioError('PREVIEW_FAILED', running.getLogs().trim() || 'The preview did not start a story or display its title menu.')
   }
 
   async stopPreview() {
@@ -674,7 +714,8 @@ class StudioGameTasks {
       let report
       try { report = JSON.parse(result.stdout.trim().split('\n').at(-1)) } catch { /* Incomplete response */ }
       if (result.code !== 0 || report?.ok !== true) {
-        const known = ['INVALID_TEMPLATE', 'INVALID_STORY', 'INVALID_PROJECT_NAME', 'PROJECT_EXISTS', 'CREATE_FAILED']
+        const known = ['INVALID_TEMPLATE', 'INVALID_STORY', 'INVALID_PROJECT_NAME', 'PROJECT_EXISTS', 'CREATE_FAILED',
+          'KSN_CONFLICT', 'KSN_INVALID', 'PROJECT_CHANGED', 'LOCATION_CHANGED']
         if (report?.ok === false && known.includes(report.code) && typeof report.message === 'string') {
           throw studioError(report.code, report.message)
         }
