@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- As of 2026-12-21, the project licenses its own code, documentation, examples and assets solely under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). This applies to Caesura and Studio, including all historical source revisions and release packages, starting with the tag-only `v1.0.0-alpha`. The project has stopped offering the MIT license and withdraws prior MIT grants to the extent permitted by applicable law. This [notice](README.md#许可证) supersedes the previous supplemental offer. Original tags and packages are unchanged. Third-party components and assets retain their own licenses.
+- On 2026-12-28, Caesura adopted the [MIT + No Capture License (MITNC-1.1)](LICENSE) for project-owned work it may license under these terms. The exclusions now depend on conduct. Previously distributed MITNC-1.0 copies and third-party licenses are unchanged.
+- On 2026-12-21, the project announced that it would license its own code, documentation, examples and assets solely under the [MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/caesura-team/Caesura-AmeKAG/blob/a94f1f82115ee2f7620d1acfcf9052be8205c86e/LICENSE). That notice covered Caesura and Studio, including all historical source revisions and release packages, starting with the tag-only `v1.0.0-alpha`. The project stopped offering the MIT license and withdrew prior MIT grants only to the extent permitted by applicable law. That [notice](README.md#许可证) superseded the previous supplemental offer. Original tags and packages are unchanged. Third-party components and assets retain their own licenses.
 
 ## [1.3.0]
 

@@ -12,7 +12,7 @@
 
 [![CI](https://github.com/caesura-team/Caesura-AmeKAG/actions/workflows/ci.yml/badge.svg)](https://github.com/caesura-team/Caesura-AmeKAG/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/caesura-team/Caesura-AmeKAG)](https://github.com/caesura-team/Caesura-AmeKAG/releases)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Web%20%7C%20Android%20%7C%20iOS-2ea44f)
 
 [快速开始](#快速开始) · [教程与示例](#教程与示例) · [文档](#文档) · [平台支持](#平台支持) · [参与开发](#参与开发)
@@ -134,10 +134,12 @@ python scripts/caesura.py build my_vn --engine build/Debug/CaesuraAmeKAG.exe --c
 原生发行包的 `licenses/` 目录保留 FreeType、SoLoud 和 zstd 的许可文本。
 Portions of this software are copyright © 1996–2024 The FreeType Project (www.freetype.org). All rights reserved.
 
-Caesura 全项目的自有代码、文档、示例与素材采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，涵盖引擎、Studio、Web、移动端、扩展和工具。SPDX 标识为 `LicenseRef-MITNC-1.0`。复制或再分发时请保留版权和许可声明，并遵守第 2 条对 Anthropic, PBC 及其他所列主体的限制。第三方组件和素材沿用各自的许可证。
+自 2026-12-28 起，Caesura 对有权按新条款授权的自有代码、文档、示例与素材采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)，涵盖引擎、Studio、Web、移动端、扩展和工具。SPDX 标识为 `LicenseRef-MITNC-1.1`。第三方组件和素材沿用各自的许可证。
 
-**许可变更声明**（2026-12-21）
+[MITNC-1.1 上游文本](https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/LICENSE)按行为界定受排除的主体。复制或再分发时，请保留完整许可文本、版权声明、SPDX 标识和相关署名，并遵守第 2 条的限制。此次更新不改变已按 MITNC-1.0 分发的副本所附条款。
 
-自本声明发布之日起，项目方对上述自有内容仅按 [MITNC-1.0](LICENSE) 授权，停止提供 MIT 许可，并在适用法律允许的范围内撤回此前的 MIT 授权。本声明取代此前的补充授权说明。
+**历史许可变更声明（2026-12-21）**
 
-本声明涵盖当前及所有历史版本的源码和发布包，包括仅有标签的 [v1.0.0-alpha](https://github.com/caesura-team/Caesura-AmeKAG/tree/v1.0.0-alpha)、v1.0.0、v1.0.1、v1.1.0、v1.2.0、v1.2.1 和 v1.3.0。原始标签及发布包未改动，其中的 MIT 文本记录发布时的许可条款。此前授权能否撤回及撤回的效力由适用法律决定。
+2026-12-21，项目方宣布对上述自有内容仅按 [MITNC-1.0](https://github.com/caesura-team/Caesura-AmeKAG/blob/a94f1f82115ee2f7620d1acfcf9052be8205c86e/LICENSE) 授权，停止提供 MIT 许可，并在适用法律允许的范围内撤回此前的 MIT 授权。该声明取代此前的补充授权说明。
+
+该声明涵盖当时及此前所有版本的源码和发布包，包括仅有标签的 [v1.0.0-alpha](https://github.com/caesura-team/Caesura-AmeKAG/tree/v1.0.0-alpha)、v1.0.0、v1.0.1、v1.1.0、v1.2.0、v1.2.1 和 v1.3.0。原始标签及发布包未改动，其中的 MIT 文本记录发布时的许可条款。此前授权能否撤回及撤回的效力由适用法律决定。
