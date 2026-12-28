@@ -27,7 +27,7 @@ Caesura 是面向程序员与独立团队的源码可用视觉小说引擎。剧
 
 引擎内核为 C++20：bgfx 渲染、SDL3 窗口、SoLoud 音频、Lua 5.4 脚本 VM。模块、接口头和纯虚方法数量由[源码 API 普查](docs/api/api-stats.md)生成；这些统计不表示运行测试或覆盖率。
 
-**Caesura Studio 已备好作者试用候选。** Windows x64、Linux x86_64 和 Apple Silicon 均有桌面候选包。各平台的通过项及正式作者版的剩余验收见[当前计划](docs/plans/README.md)和[试用候选记录](docs/plans/2026-11-23-001-studio-pilot-evidence.md)。
+**[下载引擎和 Studio](https://github.com/caesura-team/Caesura-AmeKAG/releases)** · 编写剧本可直接安装 Studio 预览版，内含引擎与导出工具。使用命令行或集成到其他工具时，可单独下载引擎开发包。详见 [Studio 创作入门](docs/guides/studio-getting-started.md)和 [MCP 接入指南](docs/guides/engine-mcp.md)。
 
 ## 核心特性
 
@@ -54,7 +54,7 @@ Caesura 是面向程序员与独立团队的源码可用视觉小说引擎。剧
 
 > 完整入门（前置依赖、三平台差异、常见问题）：**[docs/guides/getting-started.md](docs/guides/getting-started.md)**
 
-**路径 A —— 引擎发布包**：从 [Releases](https://github.com/caesura-team/Caesura-AmeKAG/releases) 下载引擎发行版（各版本世代差异见入门指南）。已收到 Studio 试用安装包的作者可按 [Studio 创作入门](docs/guides/studio-getting-started.md) 开始。
+**路径 A · 使用发布包**　从 [Releases](https://github.com/caesura-team/Caesura-AmeKAG/releases) 下载对应平台的引擎或 Studio。新版剧本以 `.Ksn` 结尾。升级前请备份工程和存档，打开旧 `.ks` 工程后在生成的副本中检查剧情与素材引用。
 
 **Apple 芯片 Mac** 从 v1.2.1 起，打开 `Darwin-arm64.dmg`，把左侧的 `Caesura.app` 拖入右侧“应用程序”，再打开应用运行示例。要创建工程或使用命令行工具，请下载同版本的 `Darwin-arm64.tar.gz`。[安装、存档位置与旧版处理](docs/guides/getting-started.md#mac-finder)
 
