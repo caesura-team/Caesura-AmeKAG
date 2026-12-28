@@ -111,7 +111,7 @@ if '--editor' not in sys.argv:
         if mode != 'audio-missing': print('[Audio] Software mix stats: ' + json.dumps(stats))
     if mode == 'render-disabled': print('rendering disabled (BGFX_DEBUG_IFH)', flush=True)
     if mode == 'mutate-created-game' and (root/'BUILD-INFO.json').exists():
-        next((root/'projects').rglob('story.ks')).write_text('changed during game execution')
+        next((root/'projects').rglob('story.Ksn')).write_text('changed during game execution')
     raise SystemExit(0)
 if mode == 'early-exit': raise SystemExit(7)
 token = os.environ.get('CAESURA_EDITOR_TOKEN')
@@ -160,12 +160,12 @@ else:
     shutil.copy2(binary, target/binary.name)
     shutil.copy2(package/'fixture-mode.txt', target/'fixture-mode.txt')
     (target/'projects'/project.name).mkdir(parents=True)
-    shutil.copy2(project/'story.ks', target/'projects'/project.name/'story.ks')
+    shutil.copy2(project/'story.Ksn', target/'projects'/project.name/'story.Ksn')
     (target/'projects'/project.name/'caesura-boot.lua').write_text('-- synthetic boot fixture')
     info = {'kind':'caesura-game-only','schema':1,'engine_binary':binary.name,
             'precompile':{'status':'ok','scene_count':1},'precompile_failures':[],
-            'precompiled_scenes':['projects/'+project.name+'/story.ks'], 'scenes':['story.ks'],
-            'entry_scene':'projects/'+project.name+'/story.ks',
+            'precompiled_scenes':['projects/'+project.name+'/story.Ksn'], 'scenes':['story.Ksn'],
+            'entry_scene':'projects/'+project.name+'/story.Ksn',
             'boot_script':'projects/'+project.name+'/caesura-boot.lua',
             'assets_missing':[], 'capabilities':{'passed':True,'profile':{
              'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest()}}}
