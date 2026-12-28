@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
+MCP_GUIDE = Path("docs/guides/engine-mcp.md")
 sys.path.insert(0, str(ROOT / "scripts"))
 import macos_finder_bundle as finder
 from package_verification import inspect_inventory, PackageVerificationError
@@ -40,6 +41,7 @@ class FinderBundleTests(unittest.TestCase):
                      "tools/project_templates/manifest.json",
                      "web-editor/dist/index.html", "assets/icon-512.png", "projects/.gitkeep"):
             put(self.stage, name, name.encode())
+        put(self.stage, MCP_GUIDE, (ROOT / MCP_GUIDE).read_bytes())
         (self.stage / "CaesuraAmeKAG").chmod(0o755)
         (self.stage / "external/lua/lua").chmod(0o755)
         self.app = self.stage / "Caesura.app"
@@ -73,6 +75,45 @@ class FinderBundleTests(unittest.TestCase):
         kit = self.base / "kit"
         finder.project_toolkit(self.app, kit, BUILD)
         self.assertEqual(inspect_inventory(kit)["sha256"], before["sha256"])
+
+    def test_installed_mcp_guide_survives_app_and_toolkit_projection(self):
+        expected = (ROOT / MCP_GUIDE).read_bytes()
+        self.build()
+        self.assertEqual((self.resources / MCP_GUIDE).read_bytes(), expected)
+        kit = self.base / "kit"
+        finder.project_toolkit(self.app, kit, BUILD)
+        self.assertEqual((kit / MCP_GUIDE).read_bytes(), expected)
+
+    def test_missing_empty_or_unexpected_docs_leave_the_installation_intact(self):
+        guide = self.stage / MCP_GUIDE
+        for case in ("missing", "empty", "extra"):
+            with self.subTest(case=case):
+                if case == "missing":
+                    guide.unlink()
+                elif case == "empty":
+                    guide.write_bytes(b"")
+                else:
+                    guide.write_bytes((ROOT / MCP_GUIDE).read_bytes())
+                    put(self.stage, "docs/guides/other.dylib")
+                before = inspect_inventory(self.stage)
+                with self.assertRaisesRegex(ValueError, "docs"):
+                    finder.assemble(self.stage, BUILD)
+                self.assertEqual(inspect_inventory(self.stage), before)
+                self.assertFalse(self.app.exists())
+
+    def test_app_docs_are_checked_again_before_projecting_the_toolkit(self):
+        self.build()
+        extra = put(self.resources, "docs/extra/readme.md")
+        kit = self.base / "kit"
+        with self.assertRaisesRegex(ValueError, "docs"):
+            finder.project_toolkit(self.app, kit, BUILD)
+        self.assertFalse(kit.exists())
+        extra.unlink()
+        extra.parent.rmdir()
+        (self.resources / MCP_GUIDE).unlink()
+        with self.assertRaisesRegex(ValueError, "docs"):
+            finder.project_toolkit(self.app, kit, BUILD)
+        self.assertFalse(kit.exists())
 
     def test_wrong_stage_cannot_consume_an_ordinary_installation(self):
         ordinary = self.base / BUILD["archive_basename"]
