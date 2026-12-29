@@ -3,6 +3,10 @@
 -- inside a macro, Lua block, incomplete tag, or choice would change behavior.
 if ... ~= "studio_scene_outline" and arg and arg[1] == "semantics" then
     package.path = "scripts/?.lua;scripts/?/init.lua"
+    if arg[2] == "references" then
+        package.cpath = ""
+        return require("studio_semantics").serve_references()
+    end
     return require("studio_semantics").serve()
 end
 package.path = "scripts/?.lua;scripts/?/init.lua;" .. package.path

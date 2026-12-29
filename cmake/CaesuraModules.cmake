@@ -422,7 +422,26 @@ target_link_libraries(CaesuraStorage PRIVATE
     CaesuraDi CaesuraArchiveApi CaesuraSteamApi bgfx
 )
 
+# MCP can parse a saved script before the game VM exists. Embed the same
+# grammar as the player so no lookup reaches a caller-controlled directory.
+function(caesura_outline_grammar)
+    set(header "#pragma once\n")
+    string(REPEAT "0x..," 16 row)
+    foreach(module IN ITEMS Lpeg Tokenizer)
+        string(TOLOWER "${module}" stem)
+        set(source "${CMAKE_SOURCE_DIR}/scripts/${stem}.lua")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+        file(READ "${source}" bytes HEX)
+        string(REGEX REPLACE "(..)" "0x\\1," bytes "${bytes}")
+        string(REGEX REPLACE "(${row})" "\\1\n" bytes "${bytes}")
+        string(APPEND header "constexpr unsigned char Outline${module}[] = {\n${bytes}\n};\n")
+    endforeach()
+    file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/generated/CaesuraOutlineGrammar.h" CONTENT "${header}")
+endfunction()
+caesura_outline_grammar()
+
 add_library(CaesuraEntry STATIC
+    src/entry/SceneOutline.cpp
     src/entry/Engine.cpp
     src/entry/Engine_Assets.cpp
     src/entry/Engine_Backends.cpp
@@ -435,6 +454,7 @@ add_library(CaesuraEntry STATIC
     src/entry/ErrorUI.cpp
 )
 add_library(Caesura::Entry ALIAS CaesuraEntry)
+target_include_directories(CaesuraEntry PRIVATE "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(CaesuraEntry
     PUBLIC CaesuraBuildOptions
     PRIVATE

@@ -190,7 +190,7 @@ class NativePackageContract(unittest.TestCase):
     def test_deleting_required_inputs_refuses(self):
         paths = ("CaesuraAmeKAG.exe", "external/lua/lua.exe", "SDL3.dll", "scripts/config.lua",
                  "scripts/kag/init.lua", "scripts/kag/layer_state.lua", "scripts/caesura.py",
-                 "LICENSE", "scripts/caesura_mcp.py", "scripts/studio_ksn.py",
+                 "LICENSE", "scripts/caesura_mcp.py", "scripts/studio_ksn.py", "scripts/studio_text_transaction.py",
                  "scripts/caesura_build.py", "tools/project_templates/manifest.json", "demo/cjk_smoke.Ksn", "demo/entry.lua",
                  "assets/fonts/NotoSansCJKsc-Regular.otf", "web-editor/dist/index.html",
                  "editor/dist/index.html", "editor/dist/assets/index-fixture.js")

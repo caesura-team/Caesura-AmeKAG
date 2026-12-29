@@ -467,6 +467,8 @@ class EngineMcp(unittest.TestCase):
             client.call("scene_read", "INVALID_PATH", path="alias.Ksn")
             self.assertNotIn("outside_target", json.dumps(client.call("project_check")))
             client.call("route_explore", "ANALYSIS_FAILED")
+            client.call("scene_references", "ANALYSIS_FAILED", path="story.Ksn")
+            self.assertEqual(client.rpc("ping")["result"], {})
             (self.project / "caesura.project.json").write_text('{"entry":".draft.Ksn"}', encoding="utf8")
             client.call("project_info", "INVALID_ENTRY")
 
@@ -561,6 +563,787 @@ class EngineMcp(unittest.TestCase):
             self.assertEqual(report["visitedNodes"], 1)
             self.assertEqual(report["unvisitedCount"], 251)
             self.assertNotIn("unvisited", report)
+
+    def test_project_check_pages_do_not_lose_items_or_change_the_summary(self):
+        source = ('*start\r\n' + ''.join(f'[bg storage="assets/bg/no_{i:03d}.png"]\r\n'
+                                         for i in range(217)) + '[end]\r\n').encode()
+        self.story.write_bytes(source)
+        (self.project / "entry.lua").write_text("error('do not run author Lua')", encoding="utf8")
+        with self.server() as c:
+            c.initialize()
+            first = c.call("project_check")
+            self.assertEqual((len(first["diagnostics"]), first["totalDiagnostics"], first["errors"]),
+                             (200, 218, 217))
+            self.assertTrue(first["truncated"])
+            self.assertNotIn(str(self.project), json.dumps(first, ensure_ascii=False))
+            following = first["nextArguments"]
+            self.assertEqual((following["target"], following["limit"]), ("web", 200))
+            last = c.call("project_check", **following)
+            self.assertFalse(last["truncated"])
+            self.assertNotIn("nextArguments", last)
+            self.assertEqual((last["passed"], last["totalDiagnostics"], last["errors"]), (False, 218, 217))
+            rows = first["diagnostics"] + last["diagnostics"]
+            self.assertEqual([r["line"] for r in rows if r["code"] == "MEDIA_NOT_FOUND"], list(range(2, 219)))
+            self.assertEqual(rows[-1]["code"], "AUTHOR_LUA_UNANALYSED")
+            self.assertEqual(c.call("project_check", **following), last)
+        self.assertEqual(self.story.read_bytes(), source)
+
+    def test_project_check_native_pages_preserve_equal_diagnostics_and_reject_a_stale_scene(self):
+        # Both scenes report the same missing media. A saved text change need
+        # not affect any diagnostic, so comparing just the row list is unsafe.
+        source = '[ch text="甲"]\n[bg storage="assets/bg/missing.png"]\n[end]\n'
+        self.story.write_bytes(source.encode())
+        other = self.project / "风.Ksn"
+        other.write_bytes(source.encode())
+        with self.server() as c:
+            c.initialize()
+            first = c.call("project_check", target="native", limit=1)
+            args = first["nextArguments"]
+            self.assertEqual((args["target"], args["limit"]), ("native", 1))
+            last = c.call("project_check", **args)
+            one, = first["diagnostics"]
+            two, = last["diagnostics"]
+            self.assertEqual((one["path"], two["path"]), ("story.Ksn", other.name))
+            self.assertEqual(one["message"], two["message"])
+            self.assertEqual((last["errors"], last["target"], last["totalDiagnostics"]), (2, "native", 2))
+            self.assertFalse(last["truncated"])
+            self.assertNotIn("nextArguments", last)
+            before = other.stat()
+            other.write_bytes(source.replace("甲", "乙").encode())
+            os.utime(other, ns=(before.st_atime_ns, before.st_mtime_ns))
+            c.call("project_check", "REVISION_CONFLICT", **args)
+            refreshed = c.call("project_check", target="native", limit=1)
+            self.assertNotEqual(refreshed["nextArguments"], args)
+            self.assertEqual(refreshed["diagnostics"], [one])
+            self.assertEqual(c.call("project_check", **refreshed["nextArguments"])["diagnostics"], [two])
+
+    def test_project_check_continuation_tracks_inputs_and_diagnostic_changes(self):
+        self.story.write_text('[bg storage="assets/bg/miss.png"]\n[bg storage="assets/bg/second.png"]\n',
+                              encoding="utf8")
+        with self.server() as c:
+            c.initialize()
+            page = c.call("project_check", limit=1)
+            args = page["nextArguments"]
+            self.assertEqual(set(args), {"cursor", "limit", "target"})
+            c.call("project_check", "REVISION_CONFLICT", **{**args, "target": "native"})
+            c.call("project_check", "REVISION_CONFLICT", **{**args, "limit": 2})
+            cursor = args["cursor"]
+            changed = cursor[:-1] + ("1" if cursor[-1] == "0" else "0")
+            for stale in (changed, "0" * 8 + cursor[8:], "f" * 8 + cursor[8:]):
+                c.call("project_check", "REVISION_CONFLICT", **{**args, "cursor": stale})
+            hidden = self.project / ".draft.Ksn"
+            hidden.write_text("[bad]", encoding="utf8")
+            self.assertEqual(c.call("project_check", **args)["diagnostics"][0]["line"], 2)
+            asset = self.project / "assets/bg/second.png"
+            asset.parent.mkdir(parents=True)
+            asset.write_bytes(b"regular media fixture")
+            c.call("project_check", "REVISION_CONFLICT", **args)
+            one = c.call("project_check", limit=1)
+            self.assertEqual((one["totalDiagnostics"], one["errors"]), (1, 1))
+            self.assertFalse(one["truncated"])
+            self.assertNotIn("nextArguments", one)
+
+    def test_project_check_binds_page_size_and_unchanged_rows_after_manifest_edit(self):
+        self.story.write_bytes(b'[bg storage="one.png"]\n[bg storage="two.png"]\n[bg storage="three.png"]\n')
+        with self.server() as c:
+            c.initialize()
+            first = c.call("project_check", limit=2)
+            args = first["nextArguments"]
+            # Offset 2 is also a valid start for limit 1. The cursor is not.
+            c.call("project_check", "REVISION_CONFLICT", **{**args, "limit": 1})
+            self.assertEqual(c.call("project_check", **args)["diagnostics"][0]["line"], 3)
+            manifest = self.project / "caesura.project.json"
+            manifest.write_text('{"entry":"story.Ksn","description":"新版"}', encoding="utf8")
+            c.call("project_check", "REVISION_CONFLICT", **args)
+            fresh = c.call("project_check", limit=2)
+            self.assertEqual(fresh["diagnostics"], first["diagnostics"])
+            self.assertNotEqual(fresh["nextArguments"], args)
+
+    def test_project_check_counts_bad_utf8_toward_the_project_budget(self):
+        broken = b"\xff" * (2 * 1024 * 1024)
+        for number in range(17):
+            (self.project / f"{number:02}.Ksn").write_bytes(broken)
+        with self.server() as c:
+            c.initialize()
+            report = c.call("project_check")
+            codes = [row["code"] for row in report["diagnostics"]]
+            self.assertEqual(codes.count("PROJECT_TOO_LARGE"), 1)
+            self.assertEqual(codes.count("PROJECT_FILE_ENCODING"), 16)
+            self.assertFalse(report["passed"])
+            self.assertFalse(report["truncated"])
+
+    def test_project_check_cursor_can_resume_in_a_new_process_only_for_the_same_workspace(self):
+        self.story.write_bytes(b'[bg storage="missing.png"]\n' + b'[bg storage="second.png"]\n')
+        with self.server() as c:
+            c.initialize()
+            follow = c.call("project_check", limit=1)["nextArguments"]
+        with self.server() as c:
+            c.initialize()
+            page = c.call("project_check", **follow)
+            self.assertEqual(page["diagnostics"][0]["line"], 2)
+        clone = self.base / "副本"
+        clone.mkdir()
+        for name in ("story.Ksn", "caesura.project.json"):
+            (clone / name).write_bytes((self.project / name).read_bytes())
+        self.project = clone
+        with self.server() as c:
+            c.initialize()
+            c.call("project_check", "REVISION_CONFLICT", **follow)
+            fresh = c.call("project_check", limit=1)
+            self.assertEqual(c.call("project_check", **fresh["nextArguments"]), page)
+
+    def test_project_check_page_schema_is_strict_and_only_accepts_bounded_positions(self):
+        with self.server() as c:
+            tools = c.rpc("tools/list", _meta=META)["result"]["tools"]
+            check, = (tool for tool in tools if tool["name"] == "project_check")
+            self.assertTrue(check["annotations"]["readOnlyHint"])
+            fields = check["inputSchema"]["properties"]
+            self.assertEqual(fields["cursor"]["type"], "string")
+            size = fields["limit"]
+            self.assertEqual((size["type"], size["minimum"], size["maximum"], size["default"]),
+                             ("integer", 1, 200, 200))
+            invalid = [{"limit": v} for v in (0, 201, -1, None, False, "1", 1.25, 2 ** 64 - 1)]
+            invalid += [{"cursor": v} for v in (None, 1, [], "", "f" * 4096, "../other.Ksn", "a\0b")]
+            for args in invalid + [{"path": "story.Ksn"}, {"target": "all"}]:
+                reply = c.rpc("tools/call", _meta=META, name="project_check", arguments=args)
+                self.assertEqual(reply["error"]["code"], -32602, args)
+            page = c.rpc("tools/call", _meta=META, name="project_check", arguments={"limit": 200})["result"]
+            self.assertFalse(page["isError"])
+            self.assertTrue(page["structuredContent"]["passed"])
+            self.assertEqual(page["structuredContent"]["diagnostics"], [])
+            self.assertNotIn("nextArguments", page["structuredContent"])
+        self.assertEqual(self.story.read_bytes(), self.original.encode())
+
+    def test_outline_observes_kag_tokens_without_external_tools_or_author_code(self):
+        from unittest.mock import patch
+        content = ('\ufeff*first[ch text="标题"]\r\n'
+                   '; *comment\r  *second|题字\n'
+                   '"""台词\n*inside_block\n台词"""\r\n'
+                   '[ch text="对白\n*inside_quote\n结尾"]\n'
+                   '[ch text=[=[对白\n*inside_long\n结尾]=]]\n'
+                   '[iscript]\nlocal value = [[\n*inside_script\n]]\nerror("do not execute")\n[endscript]\n'
+                   '[macro name=box]\n*inside_macro\n[endmacro]\n'
+                   '[label name=command_label]\n[p]*after\n*branch-外章\n[end]\n')
+        self.story.write_bytes(content.encode())
+        for root in (self.project, self.base):
+            (root / "scripts").mkdir()
+            for name in ("tokenizer.lua", "lpeg.lua"):
+                (root / "scripts" / name).write_text('error("unexpected project module")', encoding="utf8")
+        missing = str(self.base / "unavailable.exe")
+        with patch.dict(os.environ, {"CAESURA_PYTHON": missing, "CAESURA_LUA": missing}), self.server() as c:
+            c.initialize()
+            c.call("project_check", "ANALYSIS_FAILED")
+            doc = c.call("scene_read", path="story.Ksn")
+            self.assertEqual(doc["text"], content)
+            result = c.call("scene_outline", path="story.Ksn")
+            self.assertEqual(result["revision"], doc["revision"])
+            self.assertEqual(result["labels"], [{"label": "first", "line": 1},
+                                                {"label": "second", "line": 3},
+                                                {"label": "after", "line": 23},
+                                                {"label": "branch", "line": 24}])
+            tail = c.call("scene_outline", path="story.Ksn", startLine=5)
+            self.assertEqual(tail["labels"], result["labels"][2:])
+        self.assertEqual(self.story.read_bytes(), content.encode())
+
+    def test_outline_paging_can_resume_multiple_labels_on_the_same_line(self):
+        self.story.write_bytes('\ufeff*open\r\n*p*q *r[p]*s\r*last\n'.encode())
+        with self.server() as c:
+            c.initialize()
+            args = dict(path="story.Ksn", limit=1)
+            collected = []
+            for name, line in [("open", 1), ("p", 2), ("q", 2), ("r", 2), ("s", 2), ("last", 3)]:
+                page = c.call("scene_outline", **args)
+                self.assertEqual(page["labels"], [{"label": name, "line": line}])
+                collected.extend(page["labels"])
+                args = page.get("nextArguments")
+                self.assertEqual(page["truncated"], bool(args))
+                if name == "q":
+                    stale = args.copy()
+            self.assertIsNone(args)
+            self.assertEqual(c.call("scene_outline", path="story.Ksn")["labels"], collected)
+            self.assertEqual(c.call("scene_outline", path="story.Ksn", startLine=2, limit=4)["labels"],
+                             collected[1:5])
+            self.story.write_bytes(b"*replacement\n")
+            c.call("scene_outline", "REVISION_CONFLICT", **stale)
+
+    def test_outline_continuation_scope_and_hidden_documents(self):
+        self.story.write_bytes(b"*first *second\n[p]\n*last")
+        (self.project / ".secret.Ksn").write_bytes(b"*private")
+        with self.server() as c:
+            c.initialize()
+            page = c.call("scene_outline", path="story.Ksn", limit=1)
+            follow = page["nextArguments"]
+            self.assertEqual((follow["startLine"], follow["startInLine"]), (1, 2))
+            for missing in ("expectedRevision", "startLine"):
+                args = {k: v for k, v in follow.items() if k != missing}
+                reply = c.rpc("tools/call", name="scene_outline", arguments=args)
+                self.assertEqual(reply["error"]["code"], -32602)
+            for value in (0, -1, False, "2", 1.5, None):
+                reply = c.rpc("tools/call", name="scene_outline", arguments={**follow, "startInLine": value})
+                self.assertEqual(reply["error"]["code"], -32602)
+            for line in (1, 2):
+                c.call("scene_outline", "LINE_OUT_OF_RANGE", **{**follow, "startLine": line, "startInLine": 3})
+            for path in (".secret.Ksn", "../outside.Ksn"):
+                c.call("scene_outline", "INVALID_PATH", path=path)
+            bad = c.rpc("tools/call", name="scene_search", arguments={"query": "first", "startInLine": 1})
+            self.assertEqual(bad["error"]["code"], -32602)
+            self.assertEqual(c.call("scene_outline", **follow)["labels"], [{"label": "second", "line": 1}])
+
+    def test_outline_rejects_incomplete_regions_and_recovers_in_the_same_process(self):
+        with self.server() as c:
+            c.initialize()
+            for region in ('"""incomplete', '[iscript]', '[macro name=box]', '[ch text="unfinished'):
+                with self.subTest(region=region):
+                    source = '*entry\n' + region + '\n*not_safe\n'
+                    self.story.write_bytes(source.encode())
+                    c.call("scene_outline", "OUTLINE_INCOMPLETE", path="story.Ksn")
+                    self.assertEqual(c.call("scene_read", path="story.Ksn")["text"], source)
+            self.story.write_bytes(b'; *not_a_label\n"""\n   \n"""\n*good\n[end]')
+            self.assertEqual(c.call("scene_outline", path="story.Ksn")["labels"], [{"label": "good", "line": 5}])
+
+    def test_outline_caps_pages_and_recovers_after_resource_limit(self):
+        with self.server() as c:
+            c.initialize()
+            self.story.write_bytes(("*a" * 1001).encode())
+            first = c.call("scene_outline", path="story.Ksn")
+            self.assertEqual(len(first["labels"]), 1000)
+            remaining = c.call("scene_outline", **first["nextArguments"])
+            self.assertEqual(remaining["labels"], [{"label": "a", "line": 1}])
+            self.assertFalse(remaining["truncated"])
+            self.story.write_bytes(b"*a" * (1024 * 1024))
+            c.call("scene_outline", "OUTLINE_LIMIT", path="story.Ksn")
+            self.story.write_bytes(b"*new\n")
+            self.assertEqual(c.call("scene_outline", path="story.Ksn")["labels"], [{"label": "new", "line": 1}])
+
+    def test_scene_references_use_resolved_paths_and_real_command_lines(self):
+        target = "assets/script/雨.ks"
+        folder = self.project / "assets/script"
+        folder.mkdir(parents=True)
+        (self.project / target).write_bytes('\ufeff*arrival\r\n[goto label=*arrival]\r[end]\n'.encode())
+        (folder / "雨.Ksn").write_bytes(b"*arrival\n[end]\n")
+        self.story.write_bytes(('\ufeff*arrival\r\n[call target="雨.ks::*arrival"]\r'
+                                '[jump storage="雨.ks"]\n[goto label="雨.ks::*arrival"]\n'
+                                '[link target="雨.ks::*arrival"]\n'
+                                '[select]\n[sel target="assets/script/雨.ks::*arrival" text="雨"]\n[endselect]\n'
+                                '[button target="assets/script/雨.ks" text="雨"][endbutton]\n'
+                                '[call\r\n target="雨.ks::*arrival"]\n'
+                                '[jump target="雨.Ksn::*arrival"]\n'
+                                '[jump target=*arrival]\n'
+                                '; [call target="雨.ks::*arrival"]\n'
+                                '"""\n[jump target="雨.ks"]\n"""\n'
+                                '[ch text=[=[人物说「雨.ks::*arrival」]=]]\n[end]\n').encode())
+        before = {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
+        with self.server() as c:
+            c.initialize()
+            chapter = c.call("scene_references", path=target)
+            self.assertEqual((chapter["targetState"], chapter["totalReferences"], chapter["totalDynamic"]),
+                             ("resolved", 7, 0))
+            self.assertEqual([(r["line"], r["command"], r["kind"], r["label"]) for r in chapter["references"]], [
+                (2, "call", "call", "arrival"), (3, "jump", "jump", None),
+                (4, "goto", "jump", "arrival"), (5, "link", "link", "arrival"),
+                (7, "sel", "choice", "arrival"), (9, "button", "choice", None),
+                (10, "call", "call", "arrival")])
+            self.assertTrue(all(r["path"] == "story.Ksn" and r["state"] == "resolved"
+                                for r in chapter["references"]))
+            anchor = c.call("scene_references", path=target, label="*arrival")
+            self.assertEqual(anchor, c.call("scene_references", path=target, label="arrival"))
+            self.assertEqual(anchor["totalReferences"], 6)
+            self.assertEqual([(r["path"], r["line"]) for r in anchor["references"]],
+                             [(target, 2)] + [("story.Ksn", n) for n in (2, 4, 5, 7, 10)])
+            other = c.call("scene_references", path="assets/script/雨.Ksn", label="arrival")
+            self.assertEqual([r["line"] for r in other["references"]], [12])
+        self.assertEqual(before, {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()})
+
+    def test_scene_references_distinguish_ambiguous_dynamic_and_missing(self):
+        chapter = self.project / "assets/script/harbor.Ksn"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_bytes(b'*same\n*same\n[label name=other]\n[end]\n')
+        self.story.write_bytes(b'[call target="harbor.Ksn::*same"]\n[jump target="harbor.Ksn::*absent"]\n'
+                               b'[jump target="&f.route"]\n[macro name=hop][call target="harbor.Ksn"][endmacro]\n'
+                               b'[iscript]\nerror("never run")\n[endscript]\n[call target="harbor.Ksn::*other"]')
+        with self.server() as c:
+            c.initialize()
+            target = "assets/script/harbor.Ksn"
+            report = c.call("scene_references", path=target)
+            self.assertEqual((report["totalReferences"], report["totalDynamic"], report["unanalysedFiles"]),
+                             (3, 2, 1))
+            self.assertEqual([r["state"] for r in report["references"]], ["ambiguous", "missing", "resolved"])
+            self.assertEqual([(r["state"], r["line"]) for r in report["dynamic"]], [("dynamic", 3), ("dynamic", 4)])
+            for label, state in (("same", "ambiguous"), ("absent", "missing"), ("other", "resolved")):
+                anchor = c.call("scene_references", path=target, label=label)
+                self.assertEqual(anchor["targetState"], state)
+                self.assertEqual([r["state"] for r in anchor["references"]], [state])
+                self.assertEqual(anchor["totalDynamic"], 2)
+            chapter.write_bytes(b'*first\n"""\n*same\n')
+            damaged = c.call("scene_references", path=target, label="same")
+            self.assertEqual(damaged["targetState"], "unreadable")
+            self.assertEqual(damaged["unanalysedFiles"], 2)
+            self.assertEqual(damaged["references"][0]["state"], "unreadable")
+
+    def test_scene_references_share_a_page_budget_and_recheck_sources(self):
+        target = "assets/script/port.Ksn"
+        chapter = self.project / target
+        chapter.parent.mkdir(parents=True)
+        chapter.write_bytes(b"*open\n[end]\n")
+        self.story.write_bytes(b'[call target="port.Ksn::*open"]\n' * 3 + b'[jump target="&f.next"]\n' * 2)
+        with self.server() as c:
+            c.initialize()
+            first = c.call("scene_references", path=target, limit=2)
+            self.assertEqual((len(first["references"]), first["dynamic"]), (2, []))
+            args = first["nextArguments"]
+            self.assertEqual((args["path"], args["limit"]), (target, 2))
+            second = c.call("scene_references", **args)
+            self.assertEqual([r["line"] for r in second["references"]], [3])
+            self.assertEqual([r["line"] for r in second["dynamic"]], [4])
+            last = c.call("scene_references", **second["nextArguments"])
+            self.assertEqual(last["references"], [])
+            self.assertEqual([r["line"] for r in last["dynamic"]], [5])
+            self.assertNotIn("nextArguments", last)
+            self.assertFalse(last["truncated"])
+            for page in (first, second, last):
+                self.assertEqual((page["totalReferences"], page["totalDynamic"]), (3, 2))
+            for change in ({"path": "story.Ksn"}, {"label": "open"}, {"limit": 1}):
+                c.call("scene_references", "REVISION_CONFLICT", **{**args, **change})
+            (self.project / ".secret.Ksn").write_bytes(b'[jump target="port.Ksn"]')
+            self.assertEqual(c.call("scene_references", **args), second)
+            chapter.write_bytes(b"*open\n; saved without changing links\n[end]\n")
+            c.call("scene_references", "REVISION_CONFLICT", **args)
+
+    def test_scene_references_use_workspace_visibility_not_the_export_ignore_list(self):
+        # A script in a backup folder is still visible in the editor. Hidden
+        # directories, links and node_modules are not part of this inventory.
+        folders = ("season.bak", "season.pyo", "__pycache__", "甲", "乙", "a", "Z", "équipe")
+        scene = b'[call target="dock.Ksn::*arrival"]\n'
+        for folder in (*folders, ".draft", "node_modules"):
+            origin = self.project / folder
+            origin.mkdir()
+            (origin / "chapter.Ksn").write_bytes(scene)
+        target = self.project / "assets/script/dock.Ksn"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"*arrival\n[end]\n")
+        with self.server() as c:
+            c.initialize()
+            documents = c.call("project_info")["documents"]
+            expected = [p for p in documents if p.endswith("/chapter.Ksn")]
+            self.assertEqual(len(expected), len(folders))
+            result = c.call("scene_references", path="assets/script/dock.Ksn", label="arrival")
+            self.assertEqual([row["path"] for row in result["references"]], expected)
+            self.assertEqual(result["totalReferences"], len(expected))
+            for folder in (".draft", "node_modules"):
+                c.call("scene_references", "INVALID_PATH", path=folder + "/chapter.Ksn")
+
+    def test_scene_references_follow_large_native_inventories_even_with_deep_paths(self):
+        scene = b'[call target="dock.Ksn"]\n'
+        target = self.project / "assets/script/dock.Ksn"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"[end]\n")
+        # Exercise multiple pipe writes and exceed the Windows command line.
+        for i in range(500):
+            name = f"{i:03}-{'a' * 140}.Ksn"
+            (self.project / name).write_bytes(scene if i in (0, 499) else b"")
+        if os.name == "nt":
+            # Python may see paths beyond the native engine's Windows limit.
+            # The actual project_info result governs on either kind of host.
+            deep = ("章" * 80 + "/") * 16 + "q" * 236 + ".Ksn"
+            self.assertEqual(len(deep.encode()), 4096)
+            path = Path("\\\\?\\" + str(self.project / deep))
+            path.parent.mkdir(parents=True)
+            path.write_bytes(scene)
+        with self.server() as c:
+            c.initialize()
+            info = c.call("project_info")
+            self.assertNotIn("sceneInventory", info)
+            docs = info["documents"]
+            self.assertGreater(sum(map(len, docs)), 65536)
+            expected = [p for p in docs if p.startswith(("000-", "499-", "章"))]
+            page = c.call("scene_references", path="assets/script/dock.Ksn", limit=1)
+            self.assertEqual(page["totalReferences"], len(expected))
+            self.assertEqual(page["references"][0]["path"], expected[0])
+            second = c.call("scene_references", **page["nextArguments"])
+            self.assertEqual(second["references"][0]["path"], expected[1])
+            (self.project / "another.Ksn").write_bytes(b"")
+            c.call("scene_references", "REVISION_CONFLICT", **page["nextArguments"])
+            for i in range(1024 - len(docs) - 1):
+                (self.project / f"extra{i}.ks").write_bytes(b"")
+            self.assertEqual(c.call("scene_references", path="story.Ksn")["totalReferences"], 0)
+            (self.project / "one-too-many.Ksn").write_bytes(b"")
+            c.call("scene_references", "REFERENCE_LIMIT", path="story.Ksn")
+            self.assertEqual(c.rpc("ping")["result"], {})
+
+    def test_scene_references_helper_requires_the_exact_native_inventory(self):
+        from hashlib import sha256
+        scripts = Path(__file__).resolve().parents[2] / "scripts"
+        sys.path.insert(0, str(scripts))
+        try:
+            from studio_export import _studio_folder_id
+        finally:
+            sys.path.pop(0)
+        native = b"story.Ksn\0"
+        (self.base / "private.Ksn").write_bytes(b'[jump target="&f.private"]\n')
+        (self.project / "extra.Ksn").write_bytes(b'[jump target="&f.extra"]\n')
+
+        def analyze(data, expected=native, status=0):
+            cmd = [sys.executable, "-I", "-B", "-X", "utf8", str(scripts / "caesura.py"),
+                   "agent-report", "scene_references", str(self.project), "--entry=story.Ksn",
+                   "--scene=story.Ksn", "--expected-source", _studio_folder_id(self.project.stat()),
+                   "--inventory", sha256(expected).hexdigest()]
+            result = subprocess.run(cmd, cwd=self.base, input=data, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertNotIn(b"f.private", result.stdout + result.stderr)
+            return json.loads(result.stdout) if not status else None
+
+        self.assertEqual(analyze(native)["totalDynamic"], 0)
+        for data in (b"", native[:-1], b"extra.Ksn\0" + native):
+            self.assertEqual(analyze(data)["code"], "REVISION_CONFLICT")
+        for data in (native + native, native + b"extra.Ksn\0", b"extra.Ksn\0"):
+            self.assertEqual(analyze(data, data)["code"], "REVISION_CONFLICT")
+        for name in (b"../private.Ksn", b"entry.lua", b".draft.Ksn", b"node_modules/x.ks"):
+            data = name + b"\0" + native
+            analyze(data, data, status=2)
+        if os.name == "nt" or sys.platform == "darwin":
+            with self.hidden_by_os(self.story):
+                self.assertEqual(analyze(native)["code"], "REVISION_CONFLICT")
+            folder = self.project / "folder"
+            folder.mkdir()
+            (folder / "inside.ks").write_bytes(b"[end]")
+            data = b"folder/inside.ks\0" + native
+            with self.hidden_by_os(folder):
+                self.assertEqual(analyze(data, data)["code"], "REVISION_CONFLICT")
+
+    def test_scene_references_reject_oversized_pages_but_allow_smaller_pages(self):
+        row = b'[jump target="&' + b'a' * 240000 + b'"]\n'
+        for i in range(3):
+            (self.project / f"{i}.Ksn").write_bytes(row * 3)
+        with self.server() as c:
+            c.initialize()
+            c.call("scene_references", "REFERENCE_LIMIT", path="story.Ksn")
+            args = {"path": "story.Ksn", "limit": 5}
+            for count in (5, 4):
+                result = c.call("scene_references", **args)
+                self.assertEqual(result["totalDynamic"], 9)
+                self.assertEqual(len(result["dynamic"]), count)
+                args = result.get("nextArguments")
+            self.assertIsNone(args)
+
+    def test_scene_references_are_read_only_and_scoped_to_visible_scripts(self):
+        with self.server() as c:
+            tools = c.rpc("tools/list", _meta=META)["result"]["tools"]
+            tool, = (t for t in tools if t["name"] == "scene_references")
+            self.assertTrue(tool["annotations"]["readOnlyHint"])
+            self.assertEqual(tool["inputSchema"]["required"], ["path"])
+            self.assertEqual(tool["inputSchema"]["properties"]["limit"]["maximum"], 100)
+            for args in ({"limit": 101}, {"limit": 0}, {"limit": True}, {"limit": 1.2},
+                         {"label": ""}, {"label": "*"}, {"label": "a::*b"}, {"label": None},
+                         {"cursor": "../path"}, {"target": "web"}, {"entry": "outside.Ksn"}):
+                reply = c.rpc("tools/call", _meta=META, name="scene_references",
+                              arguments={"path": "story.Ksn", **args})
+                self.assertEqual(reply["error"]["code"], -32602, args)
+            for path in ("../outside.Ksn", "story.ksn", ".hidden.Ksn", "entry.lua", "missing.Ksn"):
+                e = c.rpc("tools/call", _meta=META, name="scene_references", arguments={"path": path})
+                self.assertEqual(e["result"]["structuredContent"]["code"], "INVALID_PATH")
+            e = c.rpc("tools/call", _meta=META, name="scene_references", arguments={"path": "story.Ksn"})
+            self.assertEqual(e["result"]["structuredContent"]["totalReferences"], 0)
+
+    def media(self, path):
+        file = self.project / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(b"unparsed media")
+        return file
+
+    def test_asset_references_follow_studio_literals_and_positions(self):
+        path = "assets/fg/雨.png"
+        self.media(path)
+        cast = {"schema": 1, "assets": [{"id": "rain", "path": path, "kind": "fg"}], "roles": []}
+        theme = {"schema": 1, "title": path, "components": [{"id": "image", "asset": path}]}
+        prefix = '[ch text="🎐 assets/fg/雨.png"] [fg storage='
+        source = ('\ufeff; @caesura-cast-v1 ' + json.dumps(cast, ensure_ascii=False) + '\r\n'
+                  '; assets/fg/雨.png\r\n' + prefix + '"assets/fg/雨.png"]\r\n'
+                  '[ch name=Rain text="你好" sprite="assets/fg/雨.png"]\r\n'
+                  '[preload type=texture path="assets/fg/雨.png, other.png, assets/fg/雨.png"]\r\n'
+                  '[unlock type=cg id="assets/fg/雨.png"][unlock type=music id="assets/fg/雨.png"]\r\n'
+                  '[ui_theme data=[=[' + json.dumps(theme, ensure_ascii=False) + ']=]]\r\n'
+                  '[preload type=scene path="assets/fg/雨.png"]\r\n'
+                  '[fg storage="other.png" file="assets/fg/雨.png"]\r\n[end]\n')
+        self.story.write_bytes(source.encode())
+        with self.server() as client:
+            client.initialize()
+            result = client.call("asset_references", path=path)
+            self.assertEqual((result["path"], result["totalReferences"]), (path, 7))
+            rows = result["references"]
+            self.assertEqual([(r["line"], r["command"]) for r in rows],
+                             [(1, "cast"), (3, "fg"), (4, "ch"), (5, "preload"), (5, "preload"),
+                              (6, "unlock"), (7, "ui_theme")])
+            self.assertEqual(rows[1]["column"], len(prefix.encode("utf-16-le")) // 2 + 1)
+            self.assertLess(rows[3]["column"], rows[4]["column"])
+            self.assertTrue(all(set(row) == {"path", "line", "column", "command"} and row["path"] == "story.Ksn"
+                                for row in rows))
+            self.assertEqual([row["line"] for row in result["unproven"]], [8, 9])
+            self.assertEqual(result["unanalysedFiles"], 0)
+        self.assertEqual(self.story.read_bytes(), source.encode())
+
+    def test_asset_references_separate_dynamic_invalid_and_unreadable_scripts(self):
+        path = "assets/bg/dawn.png"
+        self.media(path)
+        self.story.write_bytes(b'[bg storage="assets/bg/dawn.png"]\n'
+                               b'[bg storage="&f.art"]\n[bg storage="../private.png"]\n'
+                               b'[bg storage="assets/bg/DAWN.png"]\n[custom storage="assets/bg/dawn.png"]\n'
+                               b'[macro name=paint][bg storage="assets/bg/dawn.png"][endmacro]\n'
+                               b'[iscript]\nerror("never execute author code")\n[endscript]\n')
+        (self.project / "broken.Ksn").write_bytes(b'[bg storage="assets/bg/dawn.png"]\n[if exp=true]')
+        (self.project / "invalid.ks").write_bytes(b'\xff')
+        (self.project / "entry.lua").write_bytes(b'error("never execute author code")')
+        with self.server() as client:
+            client.initialize()
+            result = client.call("asset_references", path=path)
+            self.assertEqual((result["totalReferences"], result["references"][0]["line"]), (1, 1))
+            self.assertEqual((result["unanalysedFiles"], result["authorLuaFiles"]), (2, 1))
+            warnings = result["unproven"]
+            self.assertEqual(len(warnings), result["totalUnproven"])
+            self.assertEqual([row["reason"] for row in warnings[:2]],
+                             ["invalid_scene_syntax", "invalid_scene_encoding"])
+            self.assertEqual([row["line"] for row in warnings[2:]], [2, 3, 4, 5, 6, 6, 7])
+            self.assertTrue({"dynamic_media_path_unproven", "case_variant_media_reference",
+                             "unsafe_or_empty_media_path", "unresolved_media_command",
+                             "embedded_lua_or_expression"}.issubset({row["reason"] for row in warnings}))
+            for private in ("f.art", "private.png", "never execute", "entry.lua", "DAWN.png"):
+                self.assertNotIn(private, json.dumps(result))
+
+    def test_asset_references_keep_unicode_spelling_variants_unproven(self):
+        from unicodedata import normalize
+        pairs = (("Été.PNG", "été.PNG"), ("Море.png", "море.png"), ("café.png", "cafe\u0301.png"))
+        for name, _ in pairs:
+            self.media("assets/bg/" + name)
+        body = ('[preload type=texture path="assets/bg/别的.png,assets/bg/été.PNG,assets/bg/море.png"]\n'
+                '[bg storage="assets/bg/cafe\u0301.png"]\n[bg storage="assets/bg/café.png"]\n'
+                '[ch text="assets/bg/été.PNG"]\n')
+        self.story.write_bytes(body.encode())
+        with self.server() as client:
+            client.initialize()
+            # Some hosts expose decomposed names even after an NFC write.
+            listed = {normalize("NFC", item["name"]): item["name"] for item in client.call("asset_list")["assets"]}
+            for i, (name, variant) in enumerate(pairs):
+                with self.subTest(name=name):
+                    exact = listed[name]
+                    if exact == variant:
+                        variant = name
+                    client.call("asset_references", "INVALID_PATH", path="assets/bg/" + variant)
+                    report = client.call("asset_references", path="assets/bg/" + exact)
+                    literal = 3 if exact == name else 2
+                    self.assertEqual([r["line"] for r in report["references"]], [literal] if i == 2 else [])
+                    warning = 1 if i < 2 else (2 if literal == 3 else 3)
+                    self.assertEqual([(r["reason"], r["line"]) for r in report["unproven"]],
+                                     [("case_variant_media_reference", warning)])
+                    for hidden in ("别的.png", variant, "candidates"):
+                        self.assertNotIn(hidden, json.dumps(report, ensure_ascii=False))
+
+    def test_asset_references_do_not_expand_repeated_unrelated_paths_into_warnings(self):
+        asset = "assets/bg/雨.png"
+        self.media(asset)
+        other = "assets/bg/" + ("x" * 210 + "/") * 10 + "晴.png"
+        self.story.write_bytes((f'[bg storage="{other}"]\n' * 500).encode())
+        with self.server() as client:
+            client.initialize()
+            page = client.call("asset_references", path=asset)
+            self.assertEqual((page["totalReferences"], page["totalUnproven"]), (0, 0))
+            self.assertFalse(page["truncated"])
+            values = ",".join(["&f.x"] * 14000)
+            self.story.write_bytes(f'[preload type=texture path="{values}"]'.encode())
+            page = client.call("asset_references", path=asset)
+            self.assertEqual(page["totalUnproven"], 1)
+            self.assertEqual(page["unproven"][0]["reason"], "dynamic_media_path_unproven")
+
+    def test_asset_references_share_pages_and_bind_original_sources_and_target(self):
+        path = "assets/voice/wharf.ogg"
+        self.media(path)
+        other = "assets/voice/another.ogg"
+        self.media(other)
+        self.story.write_bytes(b'[ch text="Hi" voice_en="assets/voice/wharf.ogg"]\n' * 3
+                               + b'[playvoice storage="&f.next"]\n' * 2)
+        with self.server() as client:
+            client.initialize()
+            first = client.call("asset_references", path=path, limit=2)
+            args = first["nextArguments"]
+            second = client.call("asset_references", **args)
+            last = client.call("asset_references", **second["nextArguments"])
+            for page in (first, second, last):
+                self.assertEqual((page["totalReferences"], page["totalUnproven"]), (3, 2))
+            self.assertEqual([r["line"] for r in first["references"] + second["references"]], [1, 2, 3])
+            self.assertEqual([r["line"] for r in second["unproven"] + last["unproven"]], [4, 5])
+            self.assertFalse(last["truncated"])
+            self.assertNotIn("nextArguments", last)
+            self.assertEqual(last["references"], [])
+            for changes in ({"path": other}, {"limit": 1}, {"cursor": "0" * 72}):
+                client.call("asset_references", "REVISION_CONFLICT", **{**args, **changes})
+            (self.project / ".hidden.Ksn").write_bytes(b'[playvoice storage="&hidden"]')
+            (self.project / path).write_bytes(b"replacement media bytes")
+            self.assertEqual(client.call("asset_references", **args), second)
+            author = self.project / "extra.lua"
+            author.write_bytes(b'error("do not execute")')
+            client.call("asset_references", "REVISION_CONFLICT", **args)
+            author.unlink()
+            self.story.write_bytes(self.story.read_bytes() + b"; unchanged references\n")
+            client.call("asset_references", "REVISION_CONFLICT", **args)
+            fresh = client.call("asset_references", path=path, limit=2)["nextArguments"]
+            (self.project / "new.Ksn").write_bytes(b"")
+            client.call("asset_references", "REVISION_CONFLICT", **fresh)
+
+    def test_asset_references_enforce_exact_paths_and_read_only_schema(self):
+        asset = "assets/se/sub/knock.WAV"
+        self.media(asset)
+        self.media("assets/se/.hidden/knock.WAV")
+        private = self.base / "outside.WAV"
+        private.write_bytes(b"private")
+        os.link(private, self.project / "assets/se/alias.WAV")
+        for mode in ((), ("--write",)):
+            with self.server(*mode) as client:
+                tools = client.rpc("tools/list", _meta=META)["result"]["tools"]
+                tool, = (t for t in tools if t["name"] == "asset_references")
+                self.assertTrue(tool["annotations"]["readOnlyHint"])
+                self.assertEqual(tool["inputSchema"]["required"], ["path"])
+                self.assertEqual(set(tool["inputSchema"]["properties"]), {"path", "limit", "cursor"})
+                for args in ({"limit": False}, {"limit": 101}, {"cursor": "bad"}, {"apply": True},
+                             {"rename": "other.wav"}, {"label": "anchor"}, {"path": None}, {"command": "cmd"}):
+                    reply = client.rpc("tools/call", _meta=META, name="asset_references",
+                                       arguments={"path": asset, **args})
+                    self.assertEqual(reply["error"]["code"], -32602)
+                client.initialize()
+                for name in ("story.Ksn", "assets/se/.hidden/knock.WAV", asset.lower(), "../outside.WAV",
+                             str(private), "assets/se/alias.WAV", "assets/se/no.WAV", asset.replace("/", "\\")):
+                    client.call("asset_references", "INVALID_PATH", path=name)
+                self.assertEqual(client.call("asset_references", path=asset)["totalReferences"], 0)
+        self.assertEqual(private.read_bytes(), b"private")
+
+    def test_asset_references_allow_empty_kag_inventory_and_large_media(self):
+        asset = "assets/bgm/loop.flac"
+        media = self.media(asset)
+        with media.open("r+b") as stream:
+            stream.truncate(64 * 1024 * 1024 + 1)
+        self.story.unlink()
+        (self.project / "caesura.project.json").unlink()
+        with self.server() as client:
+            client.initialize()
+            self.assertEqual(client.call("project_info")["documents"], [])
+            for count in (0, 1):
+                if count:
+                    (self.project / "entry.lua").write_bytes(b'error("do not execute")')
+                info = client.call("asset_references", path=asset)
+                self.assertEqual((info["references"], info["unproven"], info["authorLuaFiles"]), ([], [], count))
+                self.assertNotIn("nextArguments", info)
+        self.assertEqual(media.stat().st_size, 64 * 1024 * 1024 + 1)
+
+    if os.name == "nt":
+        def test_asset_references_do_not_need_read_access_to_media_or_author_lua(self):
+            import ctypes
+            from contextlib import ExitStack
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                                            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+            kernel.CreateFileW.restype = ctypes.c_void_p
+            kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            asset = "assets/bg/locked.png"
+            media = self.media(asset)
+            entry = self.project / "entry.lua"
+            entry.write_bytes(b'error("never run")')
+            self.story.write_bytes(b'[bg storage="assets/bg/locked.png"]\n')
+            with ExitStack() as locks:
+                for file in (media, entry):
+                    handle = kernel.CreateFileW(str(file), 0x80000000, 0, None, 3, 0x80, None)
+                    self.assertNotEqual(handle, ctypes.c_void_p(-1).value, ctypes.get_last_error())
+                    locks.callback(kernel.CloseHandle, handle)
+                    with self.assertRaises(PermissionError):
+                        file.read_bytes()
+                with self.server() as client:
+                    client.initialize()
+                    result = client.call("asset_references", path=asset)
+                    self.assertEqual((result["totalReferences"], result["authorLuaFiles"]), (1, 1))
+                    self.assertEqual(result["references"][0]["path"], "story.Ksn")
+
+    if os.name == "nt" or sys.platform == "darwin":
+        @contextmanager
+        def hidden_by_os(self, path):
+            import stat
+            if os.name == "nt":
+                import ctypes
+                set_attributes = ctypes.windll.kernel32.SetFileAttributesW
+                before = path.stat().st_file_attributes
+                self.assertTrue(set_attributes(str(path), before | stat.FILE_ATTRIBUTE_HIDDEN))
+                try:
+                    yield
+                finally:
+                    self.assertTrue(set_attributes(str(path), before))
+            else:
+                before = path.stat().st_flags
+                os.chflags(path, before | stat.UF_HIDDEN)
+                try:
+                    yield
+                finally:
+                    os.chflags(path, before)
+
+        def test_references_exclude_os_hidden_sources_and_targets_without_changing_lists(self):
+            asset = "assets/bg/sub/dock.png"
+            media = self.media(asset)
+            scene = "assets/script/port.Ksn"
+            chapter = self.project / scene
+            chapter.parent.mkdir(parents=True)
+            chapter.write_bytes(b"*open\n[end]\n")
+            body = b'[bg storage="assets/bg/sub/dock.png"][call target="port.Ksn::*open"]\n' * 2
+            self.story.write_bytes(body)
+            other = self.project / "extra"
+            other.mkdir()
+            side = other / "side.Ksn"
+            side.write_bytes(body)
+            lua = other / "local.lua"
+            lua.write_bytes(b'error("not a KAG input")')
+            with self.server() as client:
+                client.initialize()
+                info = client.call("project_info")
+                listed = client.call("asset_list")
+                before = client.call("scene_references", path=scene, limit=1)
+                assets = client.call("asset_references", path=asset, limit=1)
+                self.assertEqual((before["totalReferences"], assets["totalReferences"], assets["authorLuaFiles"]),
+                                 (4, 4, 1))
+                for hidden in (self.story, side, other):
+                    with self.subTest(hidden=hidden), self.hidden_by_os(hidden):
+                        self.assertEqual(client.call("project_info"), info)
+                        self.assertEqual(client.call("asset_list"), listed)
+                        selected = "story.Ksn" if hidden == self.story else "extra/side.Ksn"
+                        client.call("scene_references", "INVALID_PATH", path=selected)
+                        for tool, query, page in (("scene_references", scene, before),
+                                                  ("asset_references", asset, assets)):
+                            client.call(tool, "REVISION_CONFLICT", **page["nextArguments"])
+                            report = client.call(tool, path=query)
+                            self.assertEqual(report["totalReferences"], 2)
+                            self.assertNotIn(selected, json.dumps(report))
+                            if tool == "asset_references":
+                                self.assertEqual(report["authorLuaFiles"], int(hidden != other))
+                with self.subTest(hidden=lua), self.hidden_by_os(lua):
+                    self.assertEqual(client.call("asset_references", path=asset)["authorLuaFiles"], 0)
+                    client.call("asset_references", "REVISION_CONFLICT", **assets["nextArguments"])
+                for hidden in (media, media.parent, media.parent.parent, self.project / "assets"):
+                    with self.subTest(hidden=hidden), self.hidden_by_os(hidden):
+                        self.assertEqual(client.call("asset_list"), listed)
+                        client.call("asset_references", "INVALID_PATH", path=asset)
+                for hidden in (chapter, chapter.parent, self.project / "assets"):
+                    with self.subTest(hidden=hidden), self.hidden_by_os(hidden):
+                        self.assertEqual(client.call("project_info"), info)
+                        client.call("scene_references", "INVALID_PATH", path=scene)
+                with self.hidden_by_os(self.project / "caesura.project.json"):
+                    self.assertEqual(client.call("project_info"), info)
+                    client.call("scene_references", "INVALID_PATH", path=scene)
+                    client.call("asset_references", "INVALID_PATH", path=asset)
+                self.assertEqual(client.call("asset_references", path=asset, limit=1), assets)
+                self.assertEqual(client.call("scene_references", path=scene, limit=1), before)
+
+    def test_asset_references_report_semantic_limits_without_claiming_a_syntax_error(self):
+        path = "assets/bg/night.png"
+        self.media(path)
+        with self.server() as client:
+            client.initialize()
+            for source in (b"[p]" * 13108, b";" + b"," * 65537):
+                self.story.write_bytes(source)
+                client.call("asset_references", "REFERENCE_LIMIT", path=path)
+            self.story.write_bytes(b'[bg storage="assets/bg/night.png"]')
+            self.assertEqual(client.call("asset_references", path=path)["totalReferences"], 1)
 
     def test_real_check_and_bounded_route(self):
         with self.server() as c:

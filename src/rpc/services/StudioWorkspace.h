@@ -1,5 +1,7 @@
 #pragma once
 
+#include "McpServer.h"
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -24,7 +26,7 @@ std::optional<StudioProjectInfo> inspectStudioProject(const std::filesystem::pat
 
 // Serve a single explicitly selected author project until the parent closes stdin.
 int runMcpWorkspace(const std::filesystem::path& root, const std::filesystem::path& tools,
-                    carc::ICryptoEngine& crypto, std::string_view version, bool writable);
+                    carc::ICryptoEngine& crypto, std::string_view version, bool writable, LabelParser parseLabels);
 int runStudioWorkspace(const std::filesystem::path& root, carc::ICryptoEngine& crypto);
 
 } // namespace Caesura::rpc::service

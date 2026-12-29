@@ -11,6 +11,7 @@
 #include "rpc/services/ProjectService.h"
 #include "rpc/services/PackagingService.h"
 #include "entry/Engine.h"
+#include "entry/SceneOutline.h"
 #include "script/vm/LuaManager.h"
 #include <httplib.h>
 #include <nlohmann_json.hpp>
@@ -38,6 +39,8 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -48,6 +51,16 @@ extern "C" {
 }
 
 using namespace Caesura;
+
+TEST_CASE("MCP outline respects a host deadline and the next parse remains independent") {
+    using Clock = std::chrono::steady_clock;
+    constexpr std::string_view source = "*start\n[p]*after\n";
+    CHECK_THROWS_AS(sceneLabelRanges(source, Clock::time_point::min()), std::length_error);
+    const auto labels = sceneLabelRanges(source, Clock::time_point::max());
+    REQUIRE(labels.size() == 2);
+    const auto [first, end] = labels.back();
+    CHECK(source.substr(first, end - first) == "after");
+}
 
 namespace {
 
