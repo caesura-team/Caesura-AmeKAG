@@ -16,6 +16,7 @@
 #include "platform/api/ILifecycleService.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -1244,6 +1245,125 @@ TEST_CASE("U17 Platform: SDL window dimensions follow external resize without ba
     CHECK(backend.getWindowWidth() == actualWidth);
     CHECK(backend.getWindowHeight() == actualHeight);
     backend.shutdown();
+}
+
+TEST_CASE("Entry: only a player may show its SDL window during initialization") {
+    REQUIRE((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0);
+    U17ScopedSDLHint video(SDL_HINT_VIDEO_DRIVER, "dummy");
+    U17ScopedSDLHint audioDriver(SDL_HINT_AUDIO_DRIVER, "dummy");
+    Caesura::Test::LifecycleProbe render, audio;
+    EngineConfig cfg;
+    bool preinitialized = false;
+    SUBCASE("hidden editor and Studio preview") { cfg.editorMode = true; }
+    SUBCASE("editor adopts an existing player window") {
+        cfg.editorMode = true;
+        preinitialized = true;
+    }
+    SUBCASE("editor with headless flag still owns a hidden window") {
+        cfg.editorMode = true;
+        cfg.headless = true;
+    }
+    SUBCASE("pure headless has no window") { cfg.headless = true; }
+    SUBCASE("normal player is visible") {}
+    const bool editor = cfg.editorMode;
+    const bool noWindow = cfg.headless && !editor;
+    auto* platform = noWindow ? nullptr : new SDL3PlatformBackend;
+    cfg.platform = platform;
+    SDL_Window* existing = nullptr;
+    if (preinitialized) {
+        REQUIRE(platform->init("existing window", cfg.width, cfg.height));
+        existing = platform->window();
+        REQUIRE(existing != nullptr);
+        REQUIRE((SDL_GetWindowFlags(existing) & SDL_WINDOW_HIDDEN) == 0);
+    }
+    cfg.render = new U17LogicalRender(render);
+    cfg.audio = new Caesura::Test::AudioBackend(audio);
+    cfg.gpuMonitor = new TestGpuMonitor;
+    Engine engine(std::move(cfg));
+    {
+        // Final flags alone miss a show followed immediately by a hide.
+        struct WindowWatch {
+            std::atomic<SDL_WindowID> shown{0};
+            std::atomic<SDL_WindowID> lastWindowEvent{0};
+            static bool SDLCALL observe(void* data, SDL_Event* event) {
+                if (event->type >= SDL_EVENT_WINDOW_FIRST && event->type <= SDL_EVENT_WINDOW_LAST)
+                    static_cast<WindowWatch*>(data)->lastWindowEvent.store(event->window.windowID);
+                if (event->type == SDL_EVENT_WINDOW_SHOWN)
+                    static_cast<WindowWatch*>(data)->shown.store(event->window.windowID);
+                return true;
+            }
+            WindowWatch() { REQUIRE(SDL_AddEventWatch(observe, this)); }
+            ~WindowWatch() { SDL_RemoveEventWatch(observe, this); }
+        } watch;
+        REQUIRE(engine.init());
+        if (noWindow) {
+            CHECK(SDL_WasInit(SDL_INIT_VIDEO) == 0);
+            CHECK(watch.lastWindowEvent.load() == 0);
+            CHECK(getSDLWindow(BackendRegistry::instance().getPlatformBackend()) == nullptr);
+        } else {
+            REQUIRE(std::strcmp(SDL_GetCurrentVideoDriver(), "dummy") == 0);
+            REQUIRE(platform->window() != nullptr);
+            if (existing) CHECK(platform->window() == existing);
+            const auto id = SDL_GetWindowID(platform->window());
+            REQUIRE(id != 0);
+            CHECK(((SDL_GetWindowFlags(platform->window()) & SDL_WINDOW_HIDDEN) != 0) == editor);
+            CHECK(watch.shown.load() == (editor ? 0u : id));
+        }
+        CHECK(render.initCalls == 1);
+    }
+    engine.shutdown();
+    checkEngineRegistryCleared();
+}
+
+TEST_CASE("Entry: editor honours virtual SDL initialization without leaking visibility into restarts") {
+    REQUIRE(SDL_WasInit(SDL_INIT_VIDEO) == 0);
+    U17ScopedSDLHint video(SDL_HINT_VIDEO_DRIVER, "dummy");
+    U17ScopedSDLHint audioDriver(SDL_HINT_AUDIO_DRIVER, "dummy");
+    struct InjectedSDL final : SDL3PlatformBackend {
+        int calls = 0;
+        bool reject = false;
+        bool initiallyHidden = false;
+        bool init(const char* title, int width, int height) override {
+            ++calls;
+            if (reject || !SDL3PlatformBackend::init(title, width, height)) return false;
+            initiallyHidden = (SDL_GetWindowFlags(window()) & SDL_WINDOW_HIDDEN) != 0;
+            return true;
+        }
+    };
+    Caesura::Test::LifecycleProbe render, audio;
+    EngineConfig cfg;
+    cfg.editorMode = true;
+    auto* platform = new InjectedSDL;
+    cfg.platform = platform;
+    cfg.render = new U17LogicalRender(render);
+    cfg.audio = new Caesura::Test::AudioBackend(audio);
+    cfg.gpuMonitor = new TestGpuMonitor;
+    SUBCASE("override fails before SDL initialization") { platform->reject = true; }
+    SUBCASE("override delegates to SDL") {}
+    Engine engine(std::move(cfg));
+    REQUIRE(engine.init() == !platform->reject);
+    CHECK(platform->calls == 1);
+    if (platform->reject) {
+        CHECK(platform->window() == nullptr);
+        CHECK(render.initCalls == 0);
+    } else {
+        auto* window = platform->window();
+        REQUIRE(window != nullptr);
+        CHECK(platform->initiallyHidden);
+        REQUIRE(platform->init("already initialized", 128, 64));
+        CHECK(platform->window() == window);
+        CHECK((SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN) != 0);
+    }
+    engine.shutdown();
+    // Engine still owns the injected backend until destruction.
+    U17ScopedSDLHint restartVideo(SDL_HINT_VIDEO_DRIVER, "dummy");
+    U17ScopedSDLHint restartAudio(SDL_HINT_AUDIO_DRIVER, "dummy");
+    platform->reject = false;
+    REQUIRE(platform->init("new player window", 128, 64));
+    REQUIRE(std::strcmp(SDL_GetCurrentVideoDriver(), "dummy") == 0);
+    CHECK((SDL_GetWindowFlags(platform->window()) & SDL_WINDOW_HIDDEN) == 0);
+    platform->shutdown();
+    checkEngineRegistryCleared();
 }
 
 TEST_CASE("U17 Entry: queued click keeps its event coordinates after resize and later motion") {

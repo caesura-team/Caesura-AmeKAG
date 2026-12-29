@@ -43,6 +43,7 @@ public:
     bool isTextInputActive() const override;
 
     // -- SDL3-specific accessors (for C++ engine internals) -----------------
+    void setInitialWindowHidden(bool hidden) noexcept { m_initialWindowHidden = hidden; }
     SDL_Window* window()     const { return m_window; }
     SDL_Event&  lastEvent()        { return m_lastEvent; }
 
@@ -55,6 +56,7 @@ private:
     int  m_width  = 1280;
     int  m_height = 720;
     bool m_initialized = false;
+    bool m_initialWindowHidden = false;
     SDL_Event m_lastEvent;
 };
 

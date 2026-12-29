@@ -25,12 +25,13 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
+    bool createHidden = m_initialWindowHidden;
 #if defined(SDL_PLATFORM_IOS)
     const bool useUIKit = SDL_strcmp(SDL_GetCurrentVideoDriver(), "uikit") == 0;
     if (useUIKit) {
         // Attaching the Metal view replaces UIKit's initial view controller.
         // Do this before the first presentation, while the window is hidden.
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
+        createHidden = true;
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_METAL_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
@@ -38,6 +39,14 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
 #endif
     {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    }
+    // SDL otherwise shows the window during creation. Never fall back
+    // to a visible preview or present UIKit before Metal is attached.
+    if (createHidden && !SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true)) {
+        fprintf(stderr, "[SDL3] Hidden window setup failed: %s\n", SDL_GetError());
+        SDL_DestroyProperties(props);
+        SDL_Quit();
+        return false;
     }
 #if defined(__ANDROID__)
     // Device-day: bgfx GLES uses the SDL-owned EGL context; the window must
@@ -76,7 +85,7 @@ bool SDL3PlatformBackend::init(const char* title, int width, int height) {
         }
     }
 #endif
-    SDL_ShowWindow(m_window);
+    if (!m_initialWindowHidden) SDL_ShowWindow(m_window);
     m_initialized = true;
     printf("[SDL3] Platform backend initialized: %dx%d \"%s\"\n", width, height, title);
     return true;
