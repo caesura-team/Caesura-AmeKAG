@@ -104,7 +104,20 @@ local TRANSLATABLE_PARAMS = {
 -- -----------------------------------------------------------------------------
 -- Core Semantic Analysis
 -- -----------------------------------------------------------------------------
-local function navigation_target(value)
+local function navigation_target(node, in_macro)
+    local value = node.target
+    if in_macro then
+        -- Only a runtime navigation operand can defer a link. Legacy tooling
+        -- fallbacks (e.g. jump.file) must not hide a real positional target.
+        local params = node.params
+        local jump = node.cmd == "jump" or node.cmd == "goto"
+        local operand = params.target or (jump and params.label) or params.storage or params[1]
+        if type(operand) == "string" then
+            -- Mirror the compiler's substitutions, including embedded fragments.
+            if operand:find("%%[%w_]+%%") then return operand, true end
+            value = operand
+        end
+    end
     if type(value) ~= "string" or value == "" then return "" end
     if value:sub(1,1) == "*" or compiler.split_scene_target(value) then return value end
     return "*" .. value
@@ -139,6 +152,7 @@ function semantic.parse(ks_text, filename)
     }
     
     local block_stack = {} -- for tracking [select], [if], [while], [for]
+    local macro_stack, target_scopes = {}, {}
     
     for idx, tok in ipairs(raw_tokens) do
         local line, col = line_mapper:offset_to_pos(tok.offset)
@@ -237,9 +251,21 @@ function semantic.parse(ks_text, filename)
             end
             
             -- 1. Control Flow & Story Topology
-            if cmd == "jump" or cmd == "goto" then
+            if cmd == "macro" then
+                -- Both [macro name=hop] and [macro hop] are valid. Only a
+                -- matching endmacro can confirm the scope of a placeholder.
+                local name = node.params.name or node.params[1]
+                local parent = macro_stack[#macro_stack]
+                macro_stack[#macro_stack + 1] = {
+                    named = (not parent or parent.named) and type(name) == "string"
+                        and name:match("^[a-zA-Z_][a-zA-Z_0-9]*$"),
+                }
+            elseif cmd == "endmacro" and #macro_stack > 0 then
+                local body = table.remove(macro_stack)
+                body.closed = true
+            elseif cmd == "jump" or cmd == "goto" then
                 local storage = node.params.storage or node.params.file
-                local tgt = navigation_target(node.params.target or node.params.label or storage or node.params[1])
+                local tgt = node.params.target or node.params.label or storage or node.params[1]
                 local cond = node.params.cond or node.params.exp
                 
                 node.target = tgt
@@ -260,7 +286,7 @@ function semantic.parse(ks_text, filename)
                 
             elseif cmd == "call" then
                 local storage = node.params.storage
-                local tgt = navigation_target(node.params.target or storage or node.params.label or node.params[1])
+                local tgt = node.params.target or storage or node.params.label or node.params[1]
                 
                 node.target = tgt
                 node.storage = storage
@@ -294,8 +320,8 @@ function semantic.parse(ks_text, filename)
                 end
                 
             elseif cmd == "sel" or cmd == "button" or cmd == "link" then
-                local tgt = navigation_target(node.params.target or node.params.storage
-                    or node.params.label or node.params.jump or node.params[1])
+                local tgt = node.params.target or node.params.storage
+                    or node.params.label or node.params.jump or node.params[1]
                 local txt = node.params.text or node.params.label or node.params.title or "Choice"
                 
                 node.target = tgt
@@ -371,6 +397,13 @@ function semantic.parse(ks_text, filename)
                 end
             end
             
+            -- Closing the outermost definition proves every enclosing macro
+            -- was closed. Keep scope metadata out of the exported AST.
+            local body = macro_stack[#macro_stack]
+            if body and body.named and node.target then
+                target_scopes[idx] = macro_stack[1]
+            end
+
             -- 2. Translatable Command Attributes
             local trans_rules = TRANSLATABLE_PARAMS[cmd]
             if trans_rules then
@@ -429,10 +462,28 @@ function semantic.parse(ks_text, filename)
     -- -------------------------------------------------------------------------
     local referenced_targets = {}
     local flow_edges = {}
+    local has_macro_targets = false
+
+    local function local_target(ref)
+        local node = nodes[ref.node_id]
+        local scope = target_scopes[ref.node_id]
+        ref.target, ref.dynamic = navigation_target(node, scope and scope.closed)
+        node.target, node.dynamic = ref.target, ref.dynamic
+        if ref.dynamic then
+            has_macro_targets = true
+            diagnostics[#diagnostics + 1] = {
+                line = ref.line, col = ref.col, severity = "WARN", code = "DYNAMIC_MACRO_TARGET",
+                message = string.format("[%s] target '%s' depends on macro arguments. Check it after expansion.",
+                    node.cmd, ref.target),
+            }
+            return false
+        end
+        return ref.target:sub(1, 1) == "*"
+    end
     
     -- Choice edges
     for _, ch in ipairs(choices) do
-        if ch.target and ch.target:sub(1,1) == "*" then
+        if local_target(ch) then
             referenced_targets[ch.target] = true
             flow_edges[#flow_edges + 1] = {
                 from = ch.from,
@@ -453,7 +504,7 @@ function semantic.parse(ks_text, filename)
     
     -- Jump edges
     for _, jmp in ipairs(jumps) do
-        if jmp.target and jmp.target:sub(1,1) == "*" then
+        if local_target(jmp) then
             referenced_targets[jmp.target] = true
             flow_edges[#flow_edges + 1] = {
                 from = jmp.from,
@@ -474,7 +525,7 @@ function semantic.parse(ks_text, filename)
     
     -- Call edges
     for _, call in ipairs(calls) do
-        if call.target and call.target:sub(1,1) == "*" then
+        if local_target(call) then
             referenced_targets[call.target] = true
             flow_edges[#flow_edges + 1] = {
                 from = call.from,
@@ -497,7 +548,9 @@ function semantic.parse(ks_text, filename)
         if not lbl_data.is_entry and not referenced_targets[lbl_name] then
             diagnostics[#diagnostics + 1] = {
                 line = lbl_data.line, col = lbl_data.col, severity = "WARN", code = "UNREFERENCED_LABEL",
-                message = string.format("Label '%s' is defined at line %d but never jumped or called to", lbl_name, lbl_data.line),
+                message = string.format(has_macro_targets
+                    and "Label '%s' at line %d has no static reference. Check macro invocations."
+                    or "Label '%s' is defined at line %d but never jumped or called to", lbl_name, lbl_data.line),
             }
         end
     end

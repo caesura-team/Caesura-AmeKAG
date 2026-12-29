@@ -114,6 +114,7 @@ elseif cmd == "flow" then
     local all_json_models = {}
     local total_errors = 0
     local total_warns = 0
+    local has_macro_targets = false
     
     for _, fpath in ipairs(files) do
         local m = semantic.parse_file(fpath)
@@ -127,6 +128,7 @@ elseif cmd == "flow" then
                     print(string.format("[%s:L%d] ERROR (%s): %s", m.basename, diag.line, diag.code, diag.message))
                 elseif diag.severity == "WARN" then
                     total_warns = total_warns + 1
+                    if diag.code == "DYNAMIC_MACRO_TARGET" then has_macro_targets = true end
                     print(string.format("[%s:L%d] WARN (%s): %s", m.basename, diag.line, diag.code, diag.message))
                 end
             end
@@ -135,7 +137,9 @@ elseif cmd == "flow" then
     
     if flags.lint then
         print(string.format("\n=== Story Flow Diagnostics (%d scenes) ===", #files))
-        if total_errors == 0 then
+        if total_errors == 0 and has_macro_targets then
+            print("No broken static targets found. Check macro targets after expansion.")
+        elseif total_errors == 0 then
             print("OK: All story jumps, calls, and branches are sound with zero broken targets.")
         else
             print(string.format("Diagnostics found %d errors, %d warnings.", total_errors, total_warns))

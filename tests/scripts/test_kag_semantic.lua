@@ -112,6 +112,106 @@ for _, d in ipairs(m4.diagnostics) do
 end
 check(has_broken_error, "Broken jump target detected by diagnostics")
 
+-- A placeholder in a named macro body is not a static label. Do not
+-- execute macros to build the graph or change the compiler's input.
+do
+    local function count(model, code)
+        local n = 0
+        for _, d in ipairs(model.diagnostics) do
+            if d.code == code then n = n + 1 end
+        end
+        return n
+    end
+    local scene = "tests/fixtures/macro_target.Ksn"
+    local model = semantic.parse_file(scene)
+    local jump = model.jumps[1]
+    local node = model.nodes[jump.node_id]
+    check(jump.target == "%dest%" and jump.dynamic and node.dynamic
+        and node.params.target == "%dest%" and node.target == "%dest%",
+        "Macro target retains its literal argument and is marked dynamic")
+    check(jump.line == 2 and jump.col == 17 and node.line == jump.line and node.col == jump.col,
+        "Macro target retains the command position")
+    local warning
+    for _, d in ipairs(model.diagnostics) do
+        if d.code == "DYNAMIC_MACRO_TARGET" then warning = d end
+    end
+    check(warning and warning.line == 2 and warning.col == 17 and warning.severity == "WARN"
+        and count(model, "BROKEN_JUMP_TARGET") == 0, "Lint defers the argument to expansion without a broken label")
+    check(#model.flow_graph.edges == 0 and not semantic.to_mermaid(model):find('|"jump"|', 1, true),
+        "The graph invents neither a placeholder edge nor a resolved call-site edge")
+    local lines = {}
+    local cli = setmetatable({
+        arg = {[0] = "scripts/kag_semantic.lua", "flow", scene, "--format", "json", "--lint"},
+        print = function(line) lines[#lines + 1] = line end,
+    }, {__index = _G})
+    assert(loadfile(cli.arg[0], "t", cli))()
+    local output = table.concat(lines, "\n")
+    check(output:find("DYNAMIC_MACRO_TARGET", 1, true) and output:find("after expansion", 1, true)
+        and not output:find("All story jumps", 1, true) and not output:find("*%dest%", 1, true),
+        "Flow lint reports deferred targets without declaring every transfer resolved")
+    local compiled = require("kag.compiler").compile_from_ast(model)
+    local found = false
+    for _, token in ipairs(compiled) do
+        if token[1] == "jump" and token[2].target == "*ok" then found = true end
+    end
+    check(found, "Compiler still inlines the macro argument into the real call site")
+
+    local nested = semantic.parse('[macro wrap args="suffix"]\n[goto "*chapter_%suffix%"]\n'
+        .. '[macro name=inner][call target="%1%"][endmacro]\n'
+        .. '[select][sel text="Read" target="*part%2%"][endselect]\n'
+        .. '[button text="More" target="%item_2%"][link target="%link%"]\n'
+        .. '[jump target="*missing"][endmacro]\n[jump target="*known"]\n*known', "nested.Ksn")
+    check(count(nested, "DYNAMIC_MACRO_TARGET") == 5 and nested.calls[1].target == "%1%"
+        and nested.choices[1].target == "*part%2%" and nested.jumps[1].target == "*chapter_%suffix%",
+        "Nested named and positional arguments, including fragments, stay unresolved")
+    check(count(nested, "BROKEN_JUMP_TARGET") == 1 and #nested.flow_graph.edges == 2
+        and nested.flow_graph.edges[1].to == "*missing" and nested.flow_graph.edges[2].to == "*known",
+        "Real missing and valid static jumps still appear inside and after macros")
+
+    for _, command in ipairs({
+        'jump *missing file="%dest%"', 'goto *missing file="%dest%"', 'call *missing label="%dest%"',
+        'button *missing text="Go" label="%dest%"', 'sel *missing jump="%dest%"', 'link *missing label="%dest%"',
+    }) do
+        local mixed = semantic.parse('[macro hop][' .. command .. '][endmacro]', "mixed.Ksn")
+        check(count(mixed, "DYNAMIC_MACRO_TARGET") == 0 and #mixed.flow_graph.edges == 1
+            and mixed.flow_graph.edges[1].to == "*missing" and mixed.diagnostics[1].severity == "ERROR",
+            "A placeholder in an unrelated field cannot hide the actual target: " .. command)
+    end
+    local actual = semantic.parse('[macro hop][jump *missing storage="%dest%"]'
+        .. '[call "%1%" label="*ignored"][button target="*missing" storage="%ignored%"][endmacro]')
+    check(count(actual, "DYNAMIC_MACRO_TARGET") == 2 and actual.calls[1].target == "%1%"
+        and count(actual, "BROKEN_CHOICE_TARGET") == 1 and #actual.flow_graph.edges == 1,
+        "Only the operand selected by the runtime decides whether the target is dynamic")
+    local empty_alias = semantic.parse('[macro hop][jump "%dest%" file=""][call "%1%" label=""][endmacro]')
+    check(count(empty_alias, "DYNAMIC_MACRO_TARGET") == 2,
+        "Empty legacy fields do not hide positional placeholders")
+    local overlap = semantic.parse('[macro hop][jump *missing file="*ok"][call *missing label="*ok"]'
+        .. '[jump *ok file="*missing"][endmacro]\n*ok')
+    check(count(overlap, "BROKEN_JUMP_TARGET") == 1 and count(overlap, "BROKEN_CALL_TARGET") == 1
+        and overlap.jumps[1].target == "*missing" and overlap.jumps[2].target == "*ok",
+        "Static operands in a macro use the same target priority as its placeholders")
+
+    for _, source in ipairs({
+        '[jump target="%dest%"]', '[macro][jump target="%dest%"][endmacro]',
+        '[macro name=""][jump target="%dest%"][endmacro]', '[macro bad-name][jump target="%dest%"][endmacro]',
+        '[macro hop][jump target="%dest%"]', '[macro hop][endmacro][jump target="%dest%"]',
+        '[macro outer][macro inner][jump target="%dest%"][endmacro]',
+        '[macro][macro inner][jump target="%dest%"][endmacro][endmacro]',
+        '[macro hop][jump file="%dest%"][endmacro]',
+        '; [macro hop]\n[jump target="%dest%"][endmacro]',
+        '[macro hop][jump target="*missing%"][endmacro]', '[macro hop][jump target="*missing%%"][endmacro]',
+        '[macro hop][jump target="%bad-name%"][endmacro]', '[macro hop][jump target="%f.route%"][endmacro]',
+        '[macro hop][jump target="$f.route"][endmacro]', '[macro hop][jump target="&f.route"][endmacro]',
+    }) do
+        local invalid = semantic.parse(source, "invalid.Ksn")
+        check(count(invalid, "DYNAMIC_MACRO_TARGET") == 0 and count(invalid, "BROKEN_JUMP_TARGET") == 1,
+            "Unresolved literal remains an error: " .. source)
+    end
+    local unsupported = semantic.parse('[macro hop][call label="%dest%"][button jump="%dest%"][endmacro]')
+    check(count(unsupported, "BROKEN_CALL_TARGET") == 1 and count(unsupported, "BROKEN_CHOICE_TARGET") == 1,
+        "Fields ignored by the runtime cannot make an unsupported target dynamic")
+end
+
 -- 5. Diagnostics: Unclosed select block
 local ks5 = [[
 *start

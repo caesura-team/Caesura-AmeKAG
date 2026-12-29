@@ -265,6 +265,145 @@ function lsp.hover(cmd, param)
     return { title = title, text = table.concat(lines, "\n") }
 end
 
+local block_end = {
+    ["if"] = "endif", ["while"] = "endwhile", ["for"] = "endfor",
+    switch = "endswitch", select = "endselect",
+}
+local transfers = { jump=true, ["goto"]=true, call=true, link=true, sel=true, button=true }
+local inline_budget = 1000 -- compiler.lua MACRO_INLINE_BUDGET
+
+-- Only the single-assignment form proves that exp is data: [set] infers a
+-- literal type from value, without compiling it. Do not infer uses through
+-- nested commands, interpolation, or any other body shape.
+local function stores_exp(tokens, index, params, normalize)
+    if not params.args or not ("," .. params.args .. ","):find(",%s*exp%s*,") then return false end
+    local body, close = tokens[index + 1], tokens[index + 2]
+    if not close or close.cmd ~= "endmacro" or body.cmd ~= "set" or #body.params ~= 2 then return false end
+    local data = normalize("set", body.params)
+    return data.value == "%exp%" and type(data.var) == "string" and data.var:match("^[%w_%.]+$") ~= nil
+end
+
+-- Scan in source order without adding document names to the shared command index.
+local function macro_tracker(text, tokens, normalize)
+    if not text:find("macro", 1, true) then return end
+    -- A later erase or redefinition anywhere outside a recorded body
+    -- prevents compiler.inlineStaticMacros from binding earlier calls too.
+    -- Collect just those facts, without expanding or executing the script.
+    local names, declared, runtime = {}, {}, {}
+    local name_args, supplied, data_exp = {}, {}, {}
+    local depth, owner, limit = 0, nil, #text + 1
+    for i, tok in ipairs(tokens) do
+        local cmd = tok.cmd
+        -- As in studio_semantics, an incomplete raw block falls back to
+        -- ordinary commands/text. Its apparent tags are no longer evidence.
+        if cmd == "iscript" or cmd == "endscript"
+            or (tok.type == "text" and text:sub(tok.offset, tok.offset + 2) == '"""') then
+            limit = tok.offset
+            break
+        end
+        if cmd == "macro" or cmd == "erasemacro" then
+            local params = normalize(cmd, tok.params)
+            local name = params.name or params[1]
+            if type(name) ~= "string" or name == "" then name = nil end
+            names[tok] = name
+            if name and depth == 0 and (cmd == "erasemacro" or declared[name]) then
+                runtime[name] = true
+            end
+            if cmd == "macro" then
+                if name then declared[name] = true end
+                if depth == 0 then
+                    owner = name
+                    if name then data_exp[name] = stores_exp(tokens, i, params, normalize) end
+                elseif owner then
+                    runtime[owner] = true
+                    local key = depth == 1 and name and name:match("^%%([%w_]+)%%$")
+                    if key then
+                        name_args[owner] = name_args[owner] or {}
+                        name_args[owner][tonumber(key) or key] = true
+                    end
+                end
+                depth = depth + 1
+            end
+        elseif cmd == "endmacro" and depth > 0 then
+            depth = depth - 1
+        elseif depth == 0 and name_args[cmd] then
+            -- A literal matching an entire nested name placeholder is only
+            -- a candidate. A recorded body may refer to it before this call.
+            for key, value in pairs(normalize(cmd, tok.params)) do
+                if name_args[cmd][key] then supplied[value] = supplied[value] or tok.offset end
+            end
+        end
+    end
+
+    local bindings, nested, blocks, effects = {}, {}, {}, {}
+    local pending, transfer, barrier, candidates = nil, false, 0, 0
+    depth = 0
+    return function(tok)
+        if tok.offset >= limit then return end
+        local cmd, name = tok.cmd, names[tok]
+        local opaque = tok.type == "iscript" or cmd == "eval" or cmd == "emb" or cmd == "call"
+        if cmd == "macro" then
+            if depth == 0 then
+                pending = { name = name, at = tok.offset, conditional = #blocks > 0 }
+            elseif depth == 1 and name and not (nested[name] and nested[name].called) then
+                nested[name] = pending
+            end
+            depth = depth + 1
+        elseif cmd == "endmacro" and depth > 0 then
+            depth = depth - 1
+            if depth == 0 and pending.name and (not pending.conditional or not bindings[pending.name]) then
+                bindings[pending.name] = pending
+            end
+        elseif depth > 0 then
+            -- Recording a body does not apply its changes. A later invocation
+            -- can affect runtime bindings, even through another macro.
+            if depth == 1 and pending.name then
+                -- An unresolved tag can acquire a handler before expansion.
+                if transfers[cmd] or declared[cmd] or (cmd and not ensure_index()[cmd]) then
+                    effects[pending.name] = "transfer"
+                elseif opaque or cmd == "erasemacro" then
+                    effects[pending.name] = effects[pending.name] or "mutation"
+                end
+            end
+        else
+            if transfers[cmd] then transfer = true end
+            if opaque or (transfer and (tok.type == "label" or cmd == "label")) then
+                barrier = tok.offset
+            end
+            if cmd == "erasemacro" then
+                if name and #blocks == 0 then
+                    bindings[name], nested[name] = nil, nil
+                    if supplied[name] and supplied[name] < tok.offset then supplied[name] = nil end
+                elseif bindings[name] then
+                    bindings[name].conditional = true
+                end
+            elseif block_end[cmd] then
+                blocks[#blocks + 1] = block_end[cmd]
+            elseif cmd and blocks[#blocks] == cmd then
+                blocks[#blocks] = nil
+            end
+        end
+        local binding = bindings[cmd]
+        local introduced = (nested[cmd] and (depth > 0 or nested[cmd].called))
+            or (supplied[cmd] and (depth > 0 or supplied[cmd] < tok.offset))
+        if not binding and not introduced then return end
+        -- Count potential inline sites without predicting any expansions.
+        -- Direct sequential calls still have their binding after this limit.
+        if binding and not runtime[cmd] and not binding.conditional then candidates = candidates + 1 end
+        local late = runtime[cmd] or candidates > inline_budget
+        local uncertain = not binding or binding.conditional or (late and (depth > 0 or binding.at < barrier))
+        if depth == 0 then
+            if binding then binding.called = true end
+            if introduced or effects[cmd] then barrier = tok.offset end
+            if introduced or effects[cmd] == "transfer" then transfer = true end
+        end
+        if uncertain then return "uncertain" end
+        local literal = data_exp[cmd] and not late and not introduced and not declared.set
+            and depth == 0 and #blocks == 0 and binding.at > barrier and not ensure_index()[cmd]
+        return "known", literal
+    end
+end
+
 --- lsp.diagnostics(text) → [{line, col, message, severity}] using the
 --  tokenizer + contract validation (lightweight ks_check).
 --  severity: 1 = error, 2 = warning (Monaco MarkerSeverity).
@@ -314,7 +453,10 @@ function lsp.diagnostics(text)
         addIssue(first, "parse stream stopped before end of input", 1)
     end
 
+    local track_macro = macro_tracker(text, tokens, normalize)
     for _, tok in ipairs(tokens) do
+        local local_macro, literal_exp
+        if track_macro then local_macro, literal_exp = track_macro(tok) end
         if tok.type == "command" then
             local cmd = tok.cmd
             local specs = contracts[cmd]
@@ -330,7 +472,7 @@ function lsp.diagnostics(text)
                         exp = pair[2]
                     end
                 end
-                if type(exp) == "string" and exp ~= "" then
+                if not literal_exp and type(exp) == "string" and exp ~= "" then
                     local exprLang = require("kag.expr")
                     local fn = nil
                     if cmd == "eval" or cmd == "emb" then
@@ -468,10 +610,11 @@ function lsp.diagnostics(text)
                             "unknown param '" .. pname .. "' for [" .. cmd .. "]" .. hint, 2)
                     end
                 end
-            else
-                -- unknown command (not flow, not alias): warn like ks_check
-                local known = ensure_index()[cmd]
-                if not known then
+            elseif not ensure_index()[cmd] then
+                if local_macro == "uncertain" then
+                    addIssue(tok.offset, "local KAG macro '" .. cmd
+                        .. "' may be undefined here. Check control flow and macro changes.", 2)
+                elseif not local_macro then
                     addIssue(tok.offset,
                         "unknown KAG command '" .. cmd .. "' (will render as text)", 2)
                 end
