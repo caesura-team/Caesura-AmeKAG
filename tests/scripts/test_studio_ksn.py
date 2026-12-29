@@ -136,6 +136,92 @@ class LegacyImport(unittest.TestCase):
                          .replace(b"[[story.ks]]", b"[[story.Ksn]]")
                          .replace(b'"/story.ks"', b'"/story.Ksn"'))
 
+    def test_label_comments_and_quotes_are_classified_at_token_boundaries(self):
+        chapter = self.old / "assets/script/Chapter.KS"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_bytes(b"*door\n[return]\n")
+        body = ('\ufeff*start ; [jump Chapter.KS] is a comment\r\n'
+                '甲*another; [call Chapter.KS] is another comment\n'
+                '[p] ; [link Chapter.KS] is also a comment\r'
+                '*label """\n[jump Chapter.KS]\n"""\r\n'
+                '分隔符 """ 是三个连续引号。[call chapter.ks::*door]\r\n'
+                '对白里的三引号 """ 不会跨行。\n'
+                '[jump target=chapter.ks::*door]\n')
+        self.script.write_bytes(body.encode())
+        self.invoke()
+        expected = body.replace('chapter.ks::*door', 'Chapter.Ksn::*door')
+        self.assertEqual((self.target / "story.Ksn").read_bytes(), expected.encode())
+
+    def test_prose_triple_quotes_do_not_hide_a_later_transfer(self):
+        chapter = self.old / "assets/script/Chapter.ks"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_bytes(b"*door\n[return]\n")
+        source = '*start\r\n用三个引号 """ 书写多行对话。\n[call Chapter.ks::*door]\n[end]\n'
+        self.script.write_bytes(source.encode())
+        self.invoke()
+        self.assertEqual((self.target / "story.Ksn").read_bytes(),
+                         source.replace('Chapter.ks', 'Chapter.Ksn').encode())
+
+    def test_lua_comments_cannot_turn_dialogue_into_loader_paths(self):
+        boot = (b'say( -- path =\r\n "story.ks")\n'
+                b'local path = "story.ks" .. ".backup"\r\n'
+                b'local scene = [=[story.ks]=] -- continued below\n .. suffix\n'
+                b'local other = load_scene("story.ks" --[=[note]=] .. ".txt")\n'
+                b'--[=[local path = "story.ks"]=]\n'
+                b'local story_path = dir .. "/story.ks"\r\n'
+                b'file_exists( -- check the entry\n "story.ks")\n'
+                b'local entry = --[[selected]] "story.ks"\n')
+        (self.old / "entry.lua").write_bytes(boot)
+        self.invoke()
+        expected = (boot.replace(b'"/story.ks"', b'"/story.Ksn"')
+                    .replace(b'check the entry\n "story.ks"', b'check the entry\n "story.Ksn"')
+                    .replace(b'--[[selected]] "story.ks"', b'--[[selected]] "story.Ksn"'))
+        self.assertEqual((self.target / "entry.lua").read_bytes(), expected)
+
+    def test_legacy_line_commands_start_after_bom_or_cr_and_stop_at_the_line_end(self):
+        chapter = self.old / "assets/script/Chapter.ks"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_bytes(b"*door\n[return]\n")
+        source = ('\ufeff@call Chapter.ks::*door\r@jump target=Chapter.ks\r\n'
+                  '保留对白 @jump target=Chapter.ks\n'
+                  '@jump target=\r\n[call Chapter.ks]\n')
+        self.script.write_bytes(source.encode())
+        self.invoke()
+        expected = (source.replace('@call Chapter.ks', '@call Chapter.Ksn')
+                    .replace('\r@jump target=Chapter.ks', '\r@jump target=Chapter.Ksn')
+                    .replace('[call Chapter.ks]', '[call Chapter.Ksn]'))
+        self.assertEqual((self.target / "story.Ksn").read_bytes(), expected.encode())
+
+    def test_line_text_does_not_consume_following_bracket_transfers(self):
+        chapter = self.old / "assets/script/Chapter.ks"
+        chapter.parent.mkdir(parents=True)
+        chapter.write_bytes(b"*door\n[return]\n")
+        source = ('@Alice 你好 [jump target=chapter.ks::*door]\r\n'
+                  '@Bob 现在[call chapter.ks]\r\n'
+                  '@ch text="[jump chapter.ks]"\r\n'
+                  '@call chapter.ks [jump chapter.ks]\r\n')
+        self.script.write_bytes(source.encode())
+        self.invoke()
+        expected = ('@Alice 你好 [jump target=Chapter.Ksn::*door]\r\n'
+                    '@Bob 现在[call Chapter.Ksn]\r\n'
+                    '@ch text="[jump chapter.ks]"\r\n'
+                    '@call Chapter.Ksn [jump Chapter.Ksn]\r\n')
+        self.assertEqual((self.target / "story.Ksn").read_bytes(), expected.encode())
+
+    def test_lua_loader_uses_code_outside_comments_and_multiline_strings(self):
+        dialogue = (b'say("dialogue\\z\r\n  path = \'story.ks\'")\r\n'
+                    b'say("text\\\r\n  path = \'story.ks\'")\r\n'
+                    b'say("open")\r\n'
+                    b'not_a_loader("story.ks")\r\n'
+                    b'local start, sep = "Hint", ":"\n'
+                    b'print(start..sep.."story.ks")\n')
+        loaders = (b'kag_runner.start( --' + b'X' * 200 + b'\n "story.ks")\n'
+                   b'kag_runner.start "story.ks"\n'
+                   b'kag_runner.start[[story.ks]]\n')
+        (self.old / "entry.lua").write_bytes(dialogue + loaders)
+        self.invoke()
+        self.assertEqual((self.target / "entry.lua").read_bytes(), dialogue + loaders.replace(b'story.ks', b'story.Ksn'))
+
     def test_standalone_import_with_exact_case_and_no_siblings(self):
         source = self.old / "第 一幕.KS"
         source.write_bytes(b"\xef\xbb\xbf*start\r\n[end]\n")
