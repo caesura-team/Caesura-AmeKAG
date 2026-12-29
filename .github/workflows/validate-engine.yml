@@ -1113,7 +1113,11 @@ jobs:
   ios-compile:
     name: iOS CMake probe (gate)
     if: *full-run
-    runs-on: macos-latest
+    # Cross-compile for iPhone on Intel. Reserve Apple Silicon runners for desktop
+    # jobs that actually launch the arm64 engine and its Finder app.
+    runs-on: macos-26-intel
+    env:
+      EXPECTED_RUNNER_ARCH: X64
     timeout-minutes: 30
     steps:
     - *checkout-source
@@ -1133,7 +1137,7 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/sdl3-ios
-        key: sdl3-ios-static-3.2.4-${{ runner.os }}-${{ steps.ios-target.outputs.sdk }}-${{ steps.ios-target.outputs.minimum }}
+        key: sdl3-ios-static-3.2.4-ninja-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-target.outputs.sdk }}-${{ steps.ios-target.outputs.minimum }}
     - name: Build static SDL3 for iOS
       if: steps.cache-sdl3-ios.outputs.cache-hit != 'true'
       shell: bash
@@ -1142,8 +1146,10 @@ jobs:
         SDL_SRC="$RUNNER_TEMP/sdl-src"
         SDL_INSTALL="$RUNNER_TEMP/sdl3-ios"
         git clone --depth 1 --branch release-3.2.4 https://github.com/libsdl-org/SDL.git "$SDL_SRC"
+        # Avoid starting Xcode for each of SDL's CMake feature probes.
+        # The player below still uses Xcode and the same device SDK.
         cmake -S "$SDL_SRC" -B "$SDL_SRC/build-ios" \
-          -G Xcode \
+          -G Ninja \
           -DCMAKE_SYSTEM_NAME=iOS \
           "-DCMAKE_C_FLAGS=-ffile-prefix-map=$SDL_SRC=SDL3" "-DCMAKE_OBJC_FLAGS=-ffile-prefix-map=$SDL_SRC=SDL3" \
           -DCMAKE_OSX_ARCHITECTURES=arm64 \
@@ -1152,21 +1158,22 @@ jobs:
           -DCMAKE_BUILD_TYPE=Release \
           -DSDL_STATIC=ON -DSDL_SHARED=OFF \
           -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_DOCS=OFF \
-          -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
           -DCMAKE_INSTALL_PREFIX="$SDL_INSTALL"
-        cmake --build "$SDL_SRC/build-ios" --config Release --parallel 3 \
-          -- CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+        cmake --build "$SDL_SRC/build-ios" --parallel 3
         cmake --install "$SDL_SRC/build-ios" --config Release
     - name: Set SDL3 environment
       shell: bash
       run: |
-        echo "SDL3_DIR=$RUNNER_TEMP/sdl3-ios/lib/cmake/SDL3" >> "$GITHUB_ENV"
+        set -euo pipefail
+        SDL_INSTALL="$RUNNER_TEMP/sdl3-ios"
+        test "$(xcrun lipo -archs "$SDL_INSTALL/lib/libSDL3.a")" = arm64
+        echo "SDL3_DIR=$SDL_INSTALL/lib/cmake/SDL3" >> "$GITHUB_ENV"
     - name: Cache OpenSSL iOS prebuilt slice
       id: cache-openssl-ios
       uses: actions/cache@v4
       with:
         path: ${{ runner.temp }}/openssl-ios
-        key: openssl-ios-3.3.2-${{ runner.os }}-${{ steps.ios-target.outputs.sdk }}-${{ steps.ios-target.outputs.minimum }}
+        key: openssl-ios-3.3.2-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-target.outputs.sdk }}-${{ steps.ios-target.outputs.minimum }}
     - name: Build OpenSSL source for iOS (archive crypto dep)
       if: steps.cache-openssl-ios.outputs.cache-hit != 'true'
       shell: bash
@@ -1212,7 +1219,13 @@ jobs:
           -- CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
     - name: Check unsigned iOS player bundle
       shell: bash
-      run: python3 scripts/verify_apple_player.py --platform ios build-ios/Release-iphoneos/CaesuraAmeKAG.app
+      run: |
+        set -euo pipefail
+        app="build-ios/Release-iphoneos/CaesuraAmeKAG.app"
+        python3 scripts/verify_apple_player.py --platform ios "$app"
+        executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")"
+        test "$(xcrun lipo -archs "$app/$executable")" = arm64
+        echo "Verified arm64 iPhoneOS player on $RUNNER_ARCH host"
   android-static:
     name: Android static contract (no NDK)
     runs-on: ubuntu-latest

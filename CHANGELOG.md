@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0]
+
+### Upgrading
+
+- Back up your project and saves before upgrading. Studio 0.2.1 Preview opens a legacy project in a sibling `-Ksn` folder. Check dynamically constructed paths and custom Lua in the copy. Keep the game ID when updating a published game.
+- Open **MCP** in the Studio command palette to generate a read-only configuration for the current project. Regenerate it after moving the project or the engine.
+
 ### Added
 
 - Studio creates KAG Neo scripts with the exact `.Ksn` suffix. Opening a legacy `.ks` project creates a separate converted copy and preserves the original. The CLI supports `import-ks` for a project or one file.
@@ -17,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- macOS Finder bundles now include the MCP guide. The packager checks its location both during assembly and when restoring the toolkit.
+- Studio preserves each chapter's undo history when a cross-file replacement opens another tab.
 - The Web packer now lets Node finish writing output and shut down normally after a successful export. This avoids forcing an exit after the completion message.
 - Android ARM64 builds support 16 KiB load alignment. Studio checks both the engine and SDL3 before a Release build. Older runtime pairs can still be used for debugging.
 - Loading or rolling back a scene can reuse an idle texture for the same font. Each selection starts with fresh glyph space, and pending draws keep their original pixels.

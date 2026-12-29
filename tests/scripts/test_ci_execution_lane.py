@@ -724,6 +724,37 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("${{ env.PACKAGE_WORK }}-evidence/", paths)
         self.assertFalse(any(p.startswith("${{ env.PACKAGE_WORK }}/") for p in paths))
 
+    def test_ios_uses_a_separate_host_pool_and_checks_the_device_binary(self):
+        ios = self.jobs["ios-compile"]
+        self.assertEqual(ios["runs-on"], "macos-26-intel")
+        self.assertEqual(ios["env"]["EXPECTED_RUNNER_ARCH"], "X64")
+        for desktop in ("build-macos", "release-macos"):
+            self.assertEqual(self.jobs[desktop]["env"]["EXPECTED_RUNNER_ARCH"], "ARM64")
+        commands = "\n".join(step.get("run", "") for step in ios["steps"])
+        self.assertEqual(commands.count("-DCMAKE_OSX_ARCHITECTURES=arm64"), 2)
+        self.assertEqual(commands.count("-DCMAKE_OSX_SYSROOT=iphoneos"), 2)
+        self.assertIn("Configure ios64-xcrun", commands)
+        self.assertIn("scripts/verify_apple_player.py --platform ios", commands)
+        self.assertIn('test "$(xcrun lipo -archs "$app/$executable")" = arm64', commands)
+        for step in ios["steps"]:
+            self.assertNotIn("continue-on-error", step)
+            if step.get("uses", "").startswith("actions/cache@"):
+                self.assertIn("runner.arch", step["with"]["key"])
+
+    def test_ios_static_dependency_uses_ninja_without_changing_player_checks(self):
+        ios = self.jobs["ios-compile"]
+        self.assertEqual(ios["timeout-minutes"], 30)
+        steps = {s["name"]: s for s in ios["steps"] if "name" in s}
+        sdl = steps["Build static SDL3 for iOS"]["run"]
+        self.assertIn("-G Ninja", sdl)
+        self.assertIn("-DCMAKE_BUILD_TYPE=Release", sdl)
+        self.assertIn("-DSDL_STATIC=ON -DSDL_SHARED=OFF", sdl)
+        self.assertNotIn("CODE_SIGNING", sdl)
+        self.assertIn('test "$(xcrun lipo -archs "$SDL_INSTALL/lib/libSDL3.a")" = arm64',
+                      steps["Set SDL3 environment"]["run"])
+        self.assertIn("-G Xcode", steps["Configure iOS player and tests"]["run"])
+        self.assertIn("CODE_SIGNING_ALLOWED=NO", steps["Build module graph"]["run"])
+
     def test_existing_hard_gates_include_android_compile(self):
         policy = json.loads((ROOT / "scripts/release_input_policy.json").read_text(encoding="utf-8"))
         self.assertEqual(policy["required_jobs"].get("android-compile"),
