@@ -5,6 +5,7 @@
     "tests/probes",
     "tests/SyncTestAssets.cmake",
     "tests/scripts",
+    "tests/fixtures/macro_target.Ksn",
     "tests/audio",
     "tests/projects",
     "tests/golden_saves",
