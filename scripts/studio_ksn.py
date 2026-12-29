@@ -257,20 +257,49 @@ def _snapshot(source, single):
     return _output_tree(source, ignore_junk=True, strict_walk=True)
 
 
+class ImportConflict(ProjectError):
+    def __init__(self, first, second):
+        super().__init__("KSN_CONFLICT")
+        self.paths = sorted({first, second})
+
+
+class ImportPlanError(ProjectError):
+    messages = {
+        "KSN_PLAN_INVALID": "请在预检时使用 --dry-run --with-plan-id，正式导入时用 --expect-plan 指定一个有效的计划标识。",
+        "KSN_PLAN_CHANGED": "当前导入计划与已审核的计划不一致。请重新预检并核对来源、目标和导入方式。",
+    }
+
+
 def _mapping(tree):
     mapping = {}
-    occupied = {_fold(RECEIPT)}
+    occupied = {_fold(RECEIPT): RECEIPT}
     for path in tree["directories"] + sorted(tree["files"]):
         target = path
         if path in tree["files"] and path.lower().endswith((".ks", ".ksn")):
             target = mapping[path] = _name(path)
         key = _fold(target)
         if key in occupied:
-            raise ProjectError("KSN_CONFLICT")
-        occupied.add(key)
+            raise ImportConflict(occupied[key], path)
+        occupied[key] = path
     if not mapping:
         raise ProjectError("KSN_INVALID")
     return mapping
+
+
+def _check_new_names(tree, mapping, parent):
+    # The generated manifest is part of the same portable namespace as the
+    # copied files. Only the canonical regular file can supply its contents.
+    if (any(_fold(path) == MANIFEST for path in tree["directories"]) or
+            any(path != MANIFEST and _fold(path) == MANIFEST for path in tree["files"])):
+        raise ProjectError("KSN_INVALID")
+    # Expanding .ks to .Ksn can exceed the destination's component limit.
+    # Do not reserve a file to discover this during a read-only preview.
+    limit = 255 if os.name == "nt" else os.pathconf(parent, "PC_NAME_MAX")
+    for target in mapping.values():
+        name = Path(target).name
+        size = len(name.encode("utf-16-le")) // 2 if os.name == "nt" else len(os.fsencode(name))
+        if limit > 0 and size > limit:
+            raise ProjectError("KSN_INVALID")
 
 
 def _entry(meta, files, mapping):
@@ -295,41 +324,31 @@ def _reuse(target, origin, fingerprint):
     if not marker.is_file() or marker.stat().st_size > 4096:
         raise ProjectError("PROJECT_EXISTS")
     try:
-        info = _json(marker.read_bytes())
+        data = marker.read_bytes()
+        info = _json(data)
     except (ProjectError, ValueError, OSError, RecursionError) as error:
         raise ProjectError("PROJECT_EXISTS") from error
     if info.get("origin") != origin or info.get("folderId") != identity or info.get("schema") != 1:
         raise ProjectError("PROJECT_EXISTS")
     if info.get("snapshot") != fingerprint:
         raise ProjectError("PROJECT_CHANGED")
-    return identity
+    return identity, _digest(data)
 
 
-def _populate(stage, folder, tree, mapping, default_name, receipt):
+def _convert(folder, tree, mapping, default_name, *, write=None, copy=None):
+    """Use the same bounded reads and rendered bytes for preview and publication."""
     refs = _References(mapping)
-    expected = {"files": {}, "directories": tree["directories"]}
-
-    def write(name, data):
-        with (stage / name).open("xb") as writer:
-            writer.write(data)
-        expected["files"][name] = _digest(data)
-
-    for name in tree["directories"]:
-        _no_output_links((stage / name).parent)
-        (stage / name).mkdir()
     manifest = {"name": default_name}
+    rewrites = []
     for name, digest in tree["files"].items():
         src = folder / name
-        dst = mapping.get(name, name)
         _no_output_links(src)
-        _no_output_links((stage / dst).parent)
         with src.open("rb") as reader:
             if not os.path.samestat(src.lstat(), os.fstat(reader.fileno())):
                 raise ProjectError("PROJECT_CHANGED")
             if name != MANIFEST and name not in mapping and not name.lower().endswith(".lua"):
-                with (stage / dst).open("xb") as writer:
-                    shutil.copyfileobj(reader, writer)
-                expected["files"][dst] = digest
+                if copy is not None:
+                    copy(name, reader, digest)
                 continue
             data = reader.read(MAX_STORY + 1)
         if len(data) > MAX_STORY:
@@ -339,16 +358,58 @@ def _populate(stage, folder, tree, mapping, default_name, receipt):
         if name == MANIFEST:
             manifest = _json(data)
         else:
-            write(dst, refs.rewrite(name, data))
+            dst = mapping.get(name, name)
+            rendered = refs.rewrite(name, data)
+            if rendered != data:
+                rewrites.append(dst)
+            if write is not None:
+                write(dst, rendered)
     manifest["entry"] = _entry(manifest, tree["files"], mapping)
-    write(MANIFEST, _encode(manifest))
+    payload = _encode(manifest)
+    if write is not None:
+        write(MANIFEST, payload)
+    return manifest["entry"], sorted(rewrites)
+
+
+def _populate(stage, folder, tree, mapping, default_name, receipt, reviewed_files=None):
+    expected = {"files": {}, "directories": tree["directories"]}
+
+    def write(name, data):
+        _no_output_links((stage / name).parent)
+        with (stage / name).open("xb") as writer:
+            writer.write(data)
+        expected["files"][name] = _digest(data)
+
+    def copy(name, reader, digest):
+        _no_output_links((stage / name).parent)
+        with (stage / name).open("xb") as writer:
+            shutil.copyfileobj(reader, writer)
+        expected["files"][name] = digest
+
+    for name in tree["directories"]:
+        _no_output_links((stage / name).parent)
+        (stage / name).mkdir()
+    _convert(folder, tree, mapping, default_name, write=write, copy=copy)
+    if reviewed_files is not None and expected["files"] != reviewed_files:
+        raise ImportPlanError("KSN_PLAN_CHANGED")
     write(RECEIPT, _encode(receipt))
     if _output_tree(stage) != expected:
         raise ProjectError("PROJECT_CHANGED")
 
 
-def import_ks(source, requested, *, expected_source=None, expected_parent=None, fresh=False):
+def _contains_path(ancestor_state, path):
+    # A Windows extended path and its ordinary spelling can identify the same
+    # directory even when neither path is lexically relative to the other.
+    return any(os.path.samestat(ancestor_state, item.stat()) for item in (path, *path.parents))
+
+
+def import_ks(source, requested, *, expected_source=None, expected_parent=None, fresh=False, dry_run=False,
+              with_plan_id=False, expected_plan=None):
     """Pin both directories. Publish once, or reuse an edited copy of the same snapshot."""
+    if ((with_plan_id and not dry_run) or
+            (expected_plan is not None and (dry_run or not re.fullmatch("[0-9a-f]{64}", expected_plan)))):
+        raise ImportPlanError("KSN_PLAN_INVALID")
+    checked = with_plan_id or expected_plan is not None
     source = Path(os.path.abspath(source))
     requested = Path(os.path.abspath(requested))
     _project_name(requested.name, requested)
@@ -356,33 +417,85 @@ def import_ks(source, requested, *, expected_source=None, expected_parent=None, 
     single = not source.is_dir()
     folder = source.parent if single else source
     owner = folder.stat()
+    selected_file = source.stat() if checked and single else None
     _expect_folder(owner, expected_source)
     parent = _output_directory(requested.parent)
     parent_state = parent.stat()
     _expect_folder(parent_state, expected_parent)
+    if not parent.is_dir():
+        raise ProjectError("KSN_INVALID")
     target = parent / requested.name
     _no_output_links(target)
-    if (not single and target.is_relative_to(folder)) or source.is_relative_to(target):
+    if ((not single and _contains_path(owner, parent))
+            or (os.path.lexists(target) and _contains_path(target.stat(), source))):
         raise ProjectError("KSN_INVALID")
     tree = _snapshot(source, single)
     mapping = _mapping(tree)
     origin = _digest(_encode([_studio_folder_id(owner), source.name if single else None]))
     fingerprint = _digest(_encode([sorted(tree["directories"]), sorted(tree["files"].items())]))
+
+    def plan_id(report, outputs):
+        # Bind one reviewed operation. This digest conveys no access rights.
+        value = _digest(_encode(["import-ks-v1", str(source), origin, fingerprint,
+                                 _studio_folder_id(selected_file) if selected_file is not None else None,
+                                 str(requested), _studio_folder_id(parent_state), fresh, report, outputs]))
+        if expected_plan is not None and value != expected_plan:
+            raise ImportPlanError("KSN_PLAN_CHANGED")
+        return value
+
+    def verify_inputs():
+        if (_snapshot(source, single) != tree or not os.path.samestat(folder.stat(), owner)
+                or (selected_file is not None and not os.path.samestat(source.stat(), selected_file))
+                or not os.path.samestat(parent.stat(), parent_state)):
+            raise ProjectError("PROJECT_CHANGED")
+        _no_output_links(target)
+
     if os.path.lexists(target):
         if fresh:
             raise ProjectError("PROJECT_EXISTS")
-        return _reuse(target, origin, fingerprint)
+        identity, receipt_digest = _reuse(target, origin, fingerprint)
+        report = {"action": "reuse", "scenes": [], "rewrites": []}
+        if checked:
+            # The author's edits belong to the existing copy. Only pin its
+            # directory and receipt; never scan or rewrite its working files.
+            report["planId"] = plan_id(report, [identity, receipt_digest])
+            verify_inputs()
+            if _reuse(target, origin, fingerprint) != (identity, receipt_digest):
+                raise ImportPlanError("KSN_PLAN_CHANGED")
+        return report if dry_run else identity
+
+    _check_new_names(tree, mapping, parent)
+    default_name = source.stem if single else source.name
+    reviewed_files = None
+    if dry_run or checked:
+        # Unchanged assets already have digests. Override the converted
+        # scripts, Lua and generated manifest with their final byte digests.
+        if checked:
+            reviewed_files = {k: v for k, v in tree["files"].items() if k not in mapping}
+
+        def capture(name, data):
+            reviewed_files[name] = _digest(data)
+
+        entry, rewrites = _convert(folder, tree, mapping, default_name, write=capture if checked else None)
+        report = {"action": "create", "entry": entry, "rewrites": rewrites,
+                  "scenes": [{"source": name, "target": dst} for name, dst in mapping.items()]}
+        if checked:
+            report["planId"] = plan_id(report, sorted(reviewed_files.items()))
+        verify_inputs()
+        if os.path.lexists(target):
+            raise ProjectError("PROJECT_EXISTS")
+        if dry_run:
+            return report
+
     stage = _reserve_output_directory(parent, CREATE_PREFIX)
     reservation = stage.stat()
     identity = _studio_folder_id(reservation)
     try:
-        _populate(stage, folder, tree, mapping, source.stem if single else source.name,
-                  {"schema": 1, "origin": origin, "snapshot": fingerprint, "folderId": identity})
-        if (_snapshot(source, single) != tree or not os.path.samestat(folder.stat(), owner)
-                or not os.path.samestat(parent.stat(), parent_state)
-                or not os.path.samestat(stage.stat(), reservation)):
+        _populate(stage, folder, tree, mapping, default_name,
+                  {"schema": 1, "origin": origin, "snapshot": fingerprint, "folderId": identity}, reviewed_files)
+        verify_inputs()
+        if not os.path.samestat(stage.stat(), reservation):
             raise ProjectError("PROJECT_CHANGED")
-        _no_output_links(target)
         try:
             _publish_project(stage, target)
         except FileExistsError as error:
