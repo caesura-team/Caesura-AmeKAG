@@ -354,8 +354,14 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         "${CMAKE_SOURCE_DIR}/web/dist/capabilities-build.json")
     if("index.html" IN_LIST _desktop_web_markers)
         if(_in_checkout OR NOT "capabilities-build.json" IN_LIST _desktop_web_markers)
-            add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory
+            # This target also runs when native objects are already current.
+            if(CMAKE_VERSION VERSION_LESS 3.26)
+                set(_web_copy copy_directory)
+            else()
+                set(_web_copy copy_directory_if_different)
+            endif()
+            add_custom_command(TARGET CaesuraDesktopScripts POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E ${_web_copy}
                 "${CMAKE_SOURCE_DIR}/web/dist"
                 "$<TARGET_FILE_DIR:${PROJECT_NAME}>/web/dist"
                 COMMENT "Copying web player to output directory..."

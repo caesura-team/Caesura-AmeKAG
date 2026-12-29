@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class AndroidOutputCopyTests(unittest.TestCase):
-    def run_copy(self, *, android, projects, template=False, late_player=False, late_profile=False):
+    def run_copy(self, *, android, projects, template=False, late_player=False, late_profile=False, refresh=False):
         cmake = shutil.which('cmake')
         self.assertIsNotNone(cmake, 'Actual CMake is required')
         generator = []
@@ -82,6 +82,8 @@ class AndroidOutputCopyTests(unittest.TestCase):
         if late_player or late_profile:
             steps.append(('bootstrap', build))
         steps.append(('build', build))
+        if refresh:
+            steps.append(('refresh', [*build, '--target', 'CaesuraDesktopScripts']))
         if late_profile:
             # Regenerate the build graph, without staging a fake player profile.
             steps.append(('profile', [*build, '--target', 'CaesuraDesktopScripts']))
@@ -91,6 +93,11 @@ class AndroidOutputCopyTests(unittest.TestCase):
                 index = source / 'web/dist/index.html'
                 index.parent.mkdir(parents=True)
                 index.write_bytes(expected['web/dist/index.html'])
+            if name == 'refresh':
+                index = 'web/dist/index.html'
+                self.assertEqual((attempt / 'build/output' / index).read_bytes(), expected[index])
+                expected[index] = b'updated player, no native relink'
+                (source / index).write_bytes(expected[index])
             if name == 'profile':
                 self.assertEqual((attempt / 'build/verified-stage').read_text(), '0')
                 (source / 'web/dist/capabilities-build.json').write_text('{}', encoding='utf-8')
@@ -123,6 +130,9 @@ class AndroidOutputCopyTests(unittest.TestCase):
 
     def test_detached_player_switches_to_verified_staging_when_profile_appears(self):
         self.run_copy(android=False, projects=True, late_profile=True)
+
+    def test_refreshes_web_inputs_without_a_native_relink(self):
+        self.run_copy(android=False, projects=True, refresh=True)
 
     def test_detached_editor_templates_do_not_overwrite_existing_projects(self):
         self.run_copy(android=False, projects=True, template=True)
