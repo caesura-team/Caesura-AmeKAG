@@ -82,7 +82,7 @@ Lua工具脚本由真正的Lua解释器运行：源码构建使用`build/lua/Deb
 3. **编辑**：同路径 A。
 4. **运行**：从仓库根 `./build/Debug/CaesuraAmeKAG.exe`；静态校验
    `build/lua/Debug/lua.exe scripts/ks_check.lua my_vn/story.Ksn`；无 GPU 逻辑验证：
-   `SAMPLE_STORY=my_vn/story.ks build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua`
+   `SAMPLE_STORY=my_vn/story.Ksn build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua`
    （输出 `RESULT DONE:<帧数>`，退出码 0）。**`kag_runner.lua` 是模块不是入口脚本，
    不能 `lua scripts/kag_runner.lua <scene>` 直跑**（裸 lua 缺 `scripts/` 的
    package.path，且无人驱动帧循环）；`my_vn/entry.lua` 已自带入口自定位
@@ -502,7 +502,7 @@ build/lua/Debug/lua.exe scripts/ks_check.lua my_first_scene.Ksn
 #    ——注意不能 `lua scripts/kag_runner.lua <scene>` 直跑：kag_runner.lua 是模块，
 #       裸 lua 的默认 package.path 不含 scripts/，且没有驱动帧循环；
 #       本驱动自带 package.path 前缀与 mock 绑定，跑到 [end] 输出 RESULT DONE。
-SAMPLE_STORY=my_first_scene.ks build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua
+SAMPLE_STORY=my_first_scene.Ksn build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua
 #    预期输出尾部：RESULT DONE:<帧数>（退出码 0；FRAME_LIMIT = 剧本卡死）
 
 # 3) 在引擎里跑：把 .Ksn 放进 scripts/ 或 demo/，从引擎入口引用；
