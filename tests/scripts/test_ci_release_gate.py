@@ -323,6 +323,51 @@ class GateTests(unittest.TestCase):
             self.outputs[key]=original
         self.assertFalse(self.calls)
 
+    def failed_cli(self, *, event='workflow_dispatch', actions='true', stderr=None, digest=None, token=None):
+        self.count+=1;self.work=self.root/('cli-fail-'+str(self.count))
+        argv=['--repo',str(self.repo),'--expected',str(self.expected_path),'--policy',str(self.policy_path),
+              '--policy-sha256',digest or sha(self.policy_path),'--producer-outputs',str(self.outputs_path),'--work',str(self.work)]
+        env={'GITHUB_ACTIONS':actions,'GITHUB_EVENT_NAME':event,'GITHUB_TOKEN':self.token if token is None else token}
+        stdout=io.StringIO();stderr=io.StringIO() if stderr is None else stderr
+        with patch.object(os,'environ',{**os.environ,**env}),contextlib.redirect_stdout(stdout),contextlib.redirect_stderr(stderr):
+            code=gate.main(argv,api_factory=self.api_factory,downloader=self.downloader)
+        receipt=self.failure('inputs')
+        self.assertEqual(code,1)
+        self.assertEqual(json.loads(stdout.getvalue()),dict(status='FAIL',release_ready=False,error=receipt['errors'][0]))
+        self.assertEqual(receipt['downloads'],{});self.assertEqual(self.api_count,0);self.assertFalse(self.calls)
+        return receipt['errors'],stderr.getvalue()
+
+    def test_empty_producer_outputs_give_one_fixed_actions_hint_only_for_full_runs(self):
+        self.outputs={};self.write_inputs()
+        error=['Artifact ID must be a canonical positive decimal string']
+        hint='No artifact outputs were received. Check Validate engine first for failed, cancelled, or skipped jobs.\n'
+        for event in ('push','workflow_dispatch'):
+            with self.subTest(event=event):self.assertEqual(self.failed_cli(event=event),(error,hint))
+        for env in ({'event':'pull_request'},{'event':''},{'event':'other'},{'actions':'false'},{'actions':''}):
+            with self.subTest(env=env):self.assertEqual(self.failed_cli(**env),(error,''))
+        broken=io.StringIO()
+        with patch.object(broken,'write',side_effect=OSError('stderr unavailable')) as write:
+            self.assertEqual(self.failed_cli(stderr=broken),(error,''))
+            write.assert_called_once_with(hint)
+        for key,value in (('called_workflow_path','.github/workflows/other.yml'),('source_mode','pull-request-merge')):
+            with self.subTest(key=key),patch.dict(self.expected,{key:value}):
+                self.write_inputs()
+                self.assertEqual(self.failed_cli(),(error,''))
+
+    def test_partial_or_forged_outputs_and_input_errors_never_give_empty_outputs_hint(self):
+        for value in ({'untrusted':'::error::'+self.token},dict(self.outputs,native_artifact_id='0001'),
+                      {k:v for k,v in self.outputs.items() if k!='native_artifact_id'}):
+            self.outputs_path.write_text(json.dumps(value),encoding='utf-8')
+            self.assertEqual(self.failed_cli(),(['Artifact ID must be a canonical positive decimal string'],''))
+        for raw in ('[]','{','{"x":1,"x":2}'):
+            self.outputs_path.write_text(raw,encoding='utf-8')
+            self.assertEqual(self.failed_cli()[1],'')
+        self.outputs={};self.write_inputs()
+        self.assertEqual(self.failed_cli(digest='0'*64)[1],'')
+        self.assertEqual(self.failed_cli(token='')[1],'')
+        self.policy['output_prefixes']['execution']='native';self.write_inputs()
+        self.assertEqual(self.failed_cli(),(['Output prefixes must be distinct'],''))
+
     def test_roles_and_duplicate_ids_fail_before_api(self):
         for mutate in (lambda:self.outputs.pop('native_artifact_id'),lambda:self.outputs.update(extra='value'),lambda:self.outputs.update(native_debug_artifact_id=self.outputs['native_artifact_id']),lambda:self.policy['output_prefixes'].update(execution='native')):
             old=copy.deepcopy((self.outputs,self.policy));mutate();self.write_inputs()
