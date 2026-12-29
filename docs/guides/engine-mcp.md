@@ -73,6 +73,7 @@ python scripts/caesura.py mcp --project "$project" --config codex
 
 调用 `scene_outline`，例如传入 `{"path":"story.Ksn","limit":20}`。提纲使用引擎内置的 KAG 分词器，识别命令后面的标签及同一行里的多个标签。对白、注释、内嵌脚本和宏定义体中的星号不会被当作章节入口。`[label name=…]` 形式的命令和运行时宏展开产生的标签不在这份星号提纲中。
 
+- 星号标签的名称以英文字母或下划线开头，后面可以使用英文字母、数字和下划线。例如用 `*chapter_1` 标记第一章，中文章名放在对白或注释中。`*第一章` 不能作为跳转标签。
 - 行号从 1 开始。即使指定 `startLine`，引擎也会从头识别语法上下文。翻页时原样使用 `nextArguments`，其中可能包含 `startInLine`，用于定位同一行中的下一个标签。文件变更后应重新获取提纲。
 - `OUTLINE_INCOMPLETE` 表示无法完整提取标签，请用 `scene_read` 核对语法、对白引号和脚本或宏的结束标记。`OUTLINE_LIMIT` 表示分析超过资源限制，仍可分段读取或按原文搜索。提纲提取不依赖外部解释器，不执行工程里的 Lua。
 
