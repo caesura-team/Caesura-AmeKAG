@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - MCP now reports every unvisited position counted by the explorer, including positions beyond the first 200 examples.
+- Legacy imports preserve dialogue, comments and dynamic Lua suffixes while converting literal chapter paths. Three quotation marks in prose no longer hide a later call or jump.
+- Route exploration handles complete multiline dialogue and empty blocks, preserves the source location of the next command and flags unfinished blocks for review.
 - Desktop builds detect a Web player created after configuration and refresh its files even when the native executable does not need to relink.
 - macOS Finder bundles now include the MCP guide. The packager checks its location both during assembly and when restoring the toolkit.
 - Studio preserves each chapter's undo history when a cross-file replacement opens another tab.
