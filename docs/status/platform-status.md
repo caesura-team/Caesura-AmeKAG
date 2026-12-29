@@ -4,8 +4,8 @@
 # Caesura (AmeKAG) — Unified Platform Status Matrix
 
 > **Single Source of Truth**: [`docs/status/platform-matrix.yaml`](platform-matrix.yaml)<br>
-> **Documentation Synchronization Commit**: `34f4b35d73a3e98d1116915b3567b29f8b567a17`<br>
-> **Generated At**: `2026-12-29T05:21:56.274294+00:00`<br>
+> **Documentation Synchronization Commit**: `3d52ac705cfdcab3e5446abd63a6bcdbe6abce31`<br>
+> **Generated At**: `2026-12-29T10:23:03.650883+00:00`<br>
 > **Recorded Evidence Validation**: `NOT_REVERIFIED` — schema and document references checked; original logs, packages and devices are not revalidated by this table.
 > Capability statuses below preserve their recorded commits and dates. The synchronization commit is not an execution identity or release approval.
 
