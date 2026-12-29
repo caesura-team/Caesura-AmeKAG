@@ -345,8 +345,15 @@ if(NOT ANDROID AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
         )
         add_dependencies(${PROJECT_NAME} CaesuraEditorTemplates)
     endif()
-    if(EXISTS "${CMAKE_SOURCE_DIR}/web/dist/index.html")
-        if(_in_checkout OR NOT EXISTS "${CMAKE_SOURCE_DIR}/web/dist/capabilities-build.json")
+    # The native Lua binary may be built before the Web player. Watch only
+    # these two markers so the next build selects the correct staging target
+    # when the player is first built or gains a verified capability profile.
+    file(GLOB _desktop_web_markers CONFIGURE_DEPENDS LIST_DIRECTORIES false
+        RELATIVE "${CMAKE_SOURCE_DIR}/web/dist"
+        "${CMAKE_SOURCE_DIR}/web/dist/index.html"
+        "${CMAKE_SOURCE_DIR}/web/dist/capabilities-build.json")
+    if("index.html" IN_LIST _desktop_web_markers)
+        if(_in_checkout OR NOT "capabilities-build.json" IN_LIST _desktop_web_markers)
             add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/web/dist"
