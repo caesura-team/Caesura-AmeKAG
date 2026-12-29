@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,15 +63,16 @@ Json objectSchema(std::initializer_list<std::pair<std::string, std::string>> fie
 constexpr std::size_t SearchLimit = 100;
 constexpr std::size_t OutlineLimit = 1000;
 constexpr std::size_t ReadLimit = 500;
+constexpr std::size_t DefaultRouteTokens = 500;
 
-Json lineField(const char* description, std::size_t maximum = 2'147'483'647) {
+Json positiveInteger(const char* description, std::size_t maximum = std::numeric_limits<std::int32_t>::max()) {
     return {{"type", "integer"}, {"description", description}, {"minimum", 1}, {"maximum", maximum}};
 }
 
 Json pageSchema(Json schema, std::size_t limit, const char* description) {
     auto& fields = schema["properties"];
-    fields["startLine"] = lineField("One-based first line to include in this scene.");
-    fields["limit"] = lineField(description, limit);
+    fields["startLine"] = positiveInteger("One-based first line to include in this scene.");
+    fields["limit"] = positiveInteger(description, limit);
     fields["expectedRevision"] = {{"type", "string"}, {"description", "If set, require this revision of the starting scene."}};
     return schema;
 }
@@ -195,15 +197,19 @@ Json catalogue(bool writable) {
     auto check = objectSchema({{"target", "Check saved scripts for web (default) or native."}}, {});
     check["properties"]["target"]["enum"] = {"web", "native"};
     add("project_check", "Run the engine's saved project diagnostics. Returns errors, locations and warnings.", check);
-    add("route_explore", "Exercise bounded story branches from the entry using the isolated Studio route explorer. "
-        "Review unsupported or partial routes before making claims about endings.", objectSchema({}, {}));
+    auto routes = objectSchema({}, {});
+    auto& tokens = routes["properties"]["maxTokens"];
+    tokens = positiveInteger("KAG instructions per route. Increase only for a tokens stop on a long route.", 2000);
+    tokens["default"] = DefaultRouteTokens;
+    add("route_explore", "Exercise story branches from the entry. Inspect partial routes and stop reasons. "
+        "The time, choice depth and state limits remain fixed.", std::move(routes));
     if (writable) {
         add("scene_create", "Create a new .Ksn scene without overwriting a file or changing an existing entry.",
             objectSchema({path, text}, {"path", "text"}), true);
         auto replace = objectSchema({path, revision, {"oldText", "Exact source fragment occurring once in scope."},
                                      {"newText", "Text to insert in its place."}},
                                     {"path", "expectedRevision", "oldText", "newText"});
-        replace["properties"]["line"] = lineField("Restrict the match to one line without changing its line break.");
+        replace["properties"]["line"] = positiveInteger("Restrict the match to one line without changing its line break.");
         add("scene_replace", "Replace one unambiguous literal in a .Ksn scene or on a single one-based line.",
             std::move(replace), true);
         add("scene_save", "Replace an entire .Ksn scene only if its current revision matches.",
@@ -413,9 +419,13 @@ class Session {
         if (name == "project_check" || name == "route_explore") {
             // The subprocess interface has two fixed verbs. No command,
             // executable, script content, or filesystem root comes from the client.
-            const auto result = runAuthorTool(m_tools, {"agent-report", name, raw.at("root").get<std::string>(),
+            std::vector<std::string> command = {"agent-report", name, raw.at("root").get<std::string>(),
                 "--expected-source", raw.at("folderId").get<std::string>(),
-                "--target", args.value("target", "web"), "--entry=" + info.at("entry").get<std::string>()});
+                "--target", args.value("target", "web"), "--entry=" + info.at("entry").get<std::string>()};
+            if (name == "route_explore") {
+                command.push_back("--max-tokens=" + std::to_string(args.value("maxTokens", DefaultRouteTokens)));
+            }
+            const auto result = runAuthorTool(m_tools, command);
             auto report = Json::parse(result.output, nullptr, false);
             if (result.status || !report.is_object()) {
                 throw Failure{"ANALYSIS_FAILED", "Check the project entry, author toolchain and project size."};

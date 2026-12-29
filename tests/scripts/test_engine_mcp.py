@@ -507,6 +507,61 @@ class EngineMcp(unittest.TestCase):
             client.call("scene_create", path="assets/script/second.Ksn", text="*start")
             self.assertEqual(client.call("project_info")["entry"], "main.Ksn")
 
+    def test_route_length_is_opt_in_and_each_call_retains_the_other_budgets(self):
+        # Long enough to stop before the ending with the normal agent budget.
+        self.story.write_bytes(b"*start\n" + b"[wait ms=1]\n" * 510 + b"[end]\n")
+        original = self.story.read_bytes()
+        (self.project / "entry.lua").write_text('error("do not execute author code")', encoding="utf8")
+        with self.server() as c:
+            c.initialize()
+            short = c.call("route_explore")
+            self.assertEqual(short["status"], "partial")
+            self.assertEqual(short["limits"], {"maxDepth": 12, "maxStates": 64, "maxTokens": 500, "timeMs": 5000})
+            self.assertEqual(short["results"][0]["reason"], "tokens")
+            extended = c.call("route_explore", maxTokens=2000)
+            self.assertEqual(extended["limits"], {**short["limits"], "maxTokens": 2000})
+            self.assertEqual(extended["status"], "complete")
+            ending, = extended["results"]
+            self.assertEqual(ending["status"], "ending")
+            self.assertGreater(ending["stepCount"], 500)
+            self.assertLessEqual(ending["stepCount"], 2000)
+            self.assertEqual(short["results"][0]["stepCount"], 500)
+            self.assertNotIn("steps", ending)
+            self.assertNotIn("proof", ending)
+            minimal = c.call("route_explore", maxTokens=1)
+            self.assertEqual((minimal["status"], minimal["results"][0]["stepCount"]), ("partial", 1))
+            self.assertEqual(c.call("route_explore")["limits"]["maxTokens"], 500)
+        self.assertEqual(self.story.read_bytes(), original)
+
+    def test_route_budget_schema_and_read_only_isolation(self):
+        with self.server() as c:
+            tools = c.rpc("tools/list", _meta=META)["result"]["tools"]
+            tool, = (t for t in tools if t["name"] == "route_explore")
+            self.assertTrue(tool["annotations"]["readOnlyHint"])
+            field = tool["inputSchema"]["properties"]["maxTokens"]
+            self.assertEqual((field["type"], field["minimum"], field["default"], field["maximum"]),
+                             ("integer", 1, 500, 2000))
+            invalid = [{"maxTokens": x} for x in (0, -1, 2001, False, 1.5, "500", None, 2 ** 64 - 1)]
+            for args in [*invalid, {"timeMs": 10000}, {"maxStates": 128}, {"script": "entry.lua"}]:
+                reply = c.rpc("tools/call", _meta=META, name="route_explore", arguments=args)
+                self.assertEqual(reply["error"]["code"], -32602, args)
+            wrong_tool = c.rpc("tools/call", _meta=META, name="project_check", arguments={"maxTokens": 1})
+            self.assertEqual(wrong_tool["error"]["code"], -32602)
+            result = c.rpc("tools/call", _meta=META, name="route_explore", arguments={"maxTokens": 1})["result"]
+            self.assertEqual(result["structuredContent"]["limits"]["maxTokens"], 1)
+        self.assertEqual(self.story.read_bytes(), self.original.encode())
+
+    def test_unvisited_total_is_not_the_number_of_examples_in_the_trace(self):
+        # Lua retains at most 200 examples but still counts all parsed positions.
+        self.story.write_bytes(b"[end]\n" + b"[wait ms=1]\n" * 251)
+        with self.server() as c:
+            c.initialize()
+            report = c.call("route_explore")
+            self.assertEqual(report["results"][0]["status"], "ending")
+            self.assertEqual(report["visitedNodes"], 1)
+            self.assertEqual(report["unvisitedCount"], 251)
+            self.assertNotIn("unvisited", report)
+
     def test_real_check_and_bounded_route(self):
         with self.server() as c:
             c.initialize()

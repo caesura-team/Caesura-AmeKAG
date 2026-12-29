@@ -47,7 +47,13 @@ python scripts/caesura.py mcp --project "$project" --config codex
 
 `caesura://project/info` 和 `caesura://project/guide` 提供工程概览和剧本用法。支持提示模板的客户端还可选择 `review_story`。
 
-演练沿用 Studio 的隔离运行环境，只读取剧本，不执行作者的 `entry.lua`。每次限制 64 个状态、12 层选择和每条路线 500 个指令。遇到外部功能、动态脚本或预算限制时，先查看返回状态，再到 Studio 预览确认。演练结果不能替代实际播放器、画面或声音验收。
+演练沿用 Studio 的隔离运行环境，只读取剧本，不执行作者的 `entry.lua`。每次最多检查 64 个状态和 12 层选择，时间预算为 5 秒。每条路线默认最多执行 500 条 KAG 指令。
+
+### 长路线没有走到结局时
+
+先用空参数 `{}` 调用 `route_explore`。如果某条路线返回 `status: "budget"` 且 `reason: "tokens"`，可以用 `{"maxTokens": 1000}` 从工程入口重新演练。这个值表示每条路线的 KAG 指令上限，接受 1 到 2,000 的整数，只对本次调用生效。
+
+查看 `results` 中各路线的 `stepCount`、`choices` 和 `where`，核对实际记录的步数、选择和停止位置。`unvisitedCount` 是已解析但未访问的位置总数，不受内部示例清单 200 项的限制。未解析的文件会单独列在 `unparsed` 中。遇到时间限制、外部功能或动态脚本时，仍需在 Studio 预览确认。即使演练抵达结局，也需要在播放器里核对画面和声音。
 
 ## 长剧本与重复台词
 

@@ -20,10 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Studio creates KAG Neo scripts with the exact `.Ksn` suffix. Opening a legacy `.ks` project creates a separate converted copy and preserves the original. The CLI supports `import-ks` for a project or one file.
 - The engine serves a local MCP workspace with `--mcp`. Agents can inspect saved scripts and assets, check a project and explore routes. Revision-checked edits require `--write`.
+- MCP clients can page through scene text, search hits and labels. Use a line number to revise one occurrence of repeated dialogue while preserving the original line endings.
+- Route exploration reports the steps recorded per path. Long stories can opt into up to 2,000 KAG instructions per route. The default remains 500.
 - Desktop and mobile game exports carry the engine license in `assets/licenses/Caesura.txt`.
 
 ### Fixed
 
+- MCP now reports every unvisited position counted by the explorer, including positions beyond the first 200 examples.
+- Desktop builds detect a Web player created after configuration and refresh its files even when the native executable does not need to relink.
 - macOS Finder bundles now include the MCP guide. The packager checks its location both during assembly and when restoring the toolkit.
 - Studio preserves each chapter's undo history when a cross-file replacement opens another tab.
 - The Web packer now lets Node finish writing output and shut down normally after a successful export. This avoids forcing an exit after the completion message.

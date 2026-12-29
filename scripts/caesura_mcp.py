@@ -44,8 +44,10 @@ def launch(args):
         return 1
 
 
-def explore(root, entry):
+def explore(root, entry, *, max_tokens):
     """Match Studio's strict JSON-lines protocol. Never run an author's entry.lua."""
+    if type(max_tokens) is not int or not 1 <= max_tokens <= 2000:
+        raise ValueError("Invalid route token limit")
     files, parts = [], []
     total = 0
     for scene in sorted(_source_files(root, visible=True)):
@@ -69,16 +71,18 @@ def explore(root, entry):
     if not any(row["path"] == entry for row in files):
         raise ValueError("No KAG Neo entry")
     header = dict(schema=1, mode="explore", entry=entry, files=files, seed=1,
-                  maxTokens=500, maxStates=64, maxDepth=12, timeMs=5000)
+                  maxTokens=max_tokens, maxStates=64, maxDepth=12, timeMs=5000)
     payload = "".join(json.dumps(v, ensure_ascii=False) + "\n" for v in [header, *parts]).encode()
     proc = subprocess.run([build.find_lua(), "-E", "scripts/studio_route_explorer.lua"],
                           input=payload, cwd=build.ROOT, capture_output=True, check=True, timeout=15)
     result = json.loads(proc.stdout)
     # Report the observed endpoints, not a claim of exhaustive coverage.
-    routes = result["results"]
-    result["results"] = [{k: v for k, v in row.items() if k not in ("steps", "proof")} for row in routes]
+    for row in result["results"]:
+        row["stepCount"] = len(row.pop("steps"))
+        row.pop("proof", None)
     result["visitedNodes"] = len(result.pop("nodes"))
-    result["unvisitedCount"] = len(result.pop("unvisited"))
+    # Only the examples are capped at 200. Keep the full count from the explorer.
+    result.pop("unvisited", None)
     result.pop("edges", None)
     return result
 
@@ -101,7 +105,7 @@ def report(args):
             data["totalDiagnostics"] = len(data["diagnostics"])
             data["diagnostics"] = data["diagnostics"][:200]
         else:
-            data = explore(root, args.entry)
+            data = explore(root, args.entry, max_tokens=args.max_tokens)
         build._no_output_links(root)
         if _studio_folder_id(root.stat()) != args.expected_source:
             return 2
@@ -128,4 +132,5 @@ def register(subparsers):
     internal.add_argument("--entry", required=True)
     internal.add_argument("--expected-source", required=True)
     internal.add_argument("--target", choices=("native", "web"), default="web")
+    internal.add_argument("--max-tokens", type=int, default=500, help="KAG instructions per route (1 to 2000)")
     internal.set_defaults(func=report)
