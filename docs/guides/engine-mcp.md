@@ -38,9 +38,9 @@ python scripts/caesura.py mcp --project "$project" --config codex
 | 工具 | 结果与用途 |
 |---|---|
 | `project_info` | 工程名、入口、剧本相对路径和当前写入开关 |
-| `scene_read` | 一个已保存剧本的 UTF-8 原文和版本标识 `revision` |
-| `scene_search` | 按原文搜索，至多返回 100 个匹配行，可限一个文件 |
-| `scene_outline` | 按行列出以星号开头的标签，供定位章节 |
+| `scene_read` | 读取已保存的 UTF-8 原文和版本标识 `revision`，也可按行分段读取 |
+| `scene_search` | 查找含有原文片段的行，可限单个文件，每页最多 100 行 |
+| `scene_outline` | 按行列出以星号开头的标签，每页最多 1,000 个 |
 | `asset_list` | 枚举背景、人物、音乐、音效和语音的相对路径 |
 | `project_check` | 调用 Studio 的已保存工程检查，`target` 可为 `web` 或 `native` |
 | `route_explore` | 从入口演练可达分支，报告实际抵达的位置、未覆盖部分与停止原因 |
@@ -49,15 +49,41 @@ python scripts/caesura.py mcp --project "$project" --config codex
 
 演练沿用 Studio 的隔离运行环境，只读取剧本，不执行作者的 `entry.lua`。每次限制 64 个状态、12 层选择和每条路线 500 个指令。遇到外部功能、动态脚本或预算限制时，先查看返回状态，再到 Studio 预览确认。演练结果不能替代实际播放器、画面或声音验收。
 
+## 长剧本与重复台词
+
+假设想改掉 `story.Ksn` 里第二次出现的「明天见」。先调用 `scene_search`，传入下面的参数。
+
+```json
+{"path":"story.Ksn","query":"明天见","limit":10}
+```
+
+结果中每个匹配行都有 `path`、`line`、`revision` 和一段上下文。行号从 1 开始，同一行出现多次只列一次。搜索整个工程时省略 `path`。要从特定文件继续往后搜索，用 `startPath`，它与 `path` 不能同时使用。
+
+假如目标在第 82 行，可以把匹配结果的 `revision` 填入 `expectedRevision`，调用 `scene_read` 核对前后各两行。
+
+```json
+{"path":"story.Ksn","startLine":80,"limit":5,"expectedRevision":"填入匹配行的版本标识"}
+```
+
+- **读取范围。** 不传 `startLine` 和 `limit` 时仍返回整份原文。只传起始行时默认读取 100 行，每次最多 500 行。分段读取会标明实际的起止行、`totalLines` 和 `partial`。保留 BOM 和原有行尾，文件末尾的换行符不会多算一行。空文件按一行处理。
+- **继续翻页。** 读取、搜索和提纲都可把结果中的 `nextArguments` 原样传给同一个工具，直到该字段消失。搜索每次最多检查 32 MiB 的剧本。即使这页没有匹配，也要查看是否有下一页。若满页后遇到无效 UTF-8 或超过 2 MiB 的文件，`blocked` 会给出路径和原因。此时引擎还未读到该文件的版本，`nextArguments` 不含 `expectedRevision`。先修复文件，再用这组参数从该文件开头继续。
+- **版本变化。** 翻页时会校验继续读取的那份文件的版本。跨文件搜索按当前磁盘内容进行。如果工程中途增删文件或其他章节已修改，需要从头重查。遇到 `REVISION_CONFLICT`，重新定位目标行。
+
 ## 允许改稿
 
 先在 Studio 保存或处理未保存的草稿。将 `--write` 加到配置生成命令并替换对应服务器配置，重新连接后检查 `project_info.writable`。建议先提交一个可恢复的 Git 版本。
 
 - `scene_create` 只新建以 `.Ksn` 结尾的文件。已有文件不能被覆盖。
-- `scene_replace` 要求 `oldText` 在文件中恰好出现一次，其余字节保持原样。
-- `scene_save` 替换整份剧本，要保留文件头和换行。仅改一句时用局部替换更稳妥。
+- `scene_replace` 默认要求 `oldText` 在文件中恰好出现一次。要只改第 82 行，传入 `line` 后只在该行内检查唯一性。行内替换不能包含换行符，也不能把独立的 CR 和 LF 合并成一个行尾。找不到或匹配多次时文件保持原样。
+- `scene_save` 替换整份剧本。只能在核对完整文件后使用，保留文件头和换行。不能把 `partial: true` 的片段当作完整文件保存。
 
-后两项都要求将上次读取的 `revision` 作为 `expectedRevision` 传回。其他 Agent 或编辑器先保存时，调用可能返回 `REVISION_CONFLICT`。应重新读取、比对并确认需要合并的改动，不能直接拿新版本号覆盖。工程目录被替换后需要重新连接。文件路径使用正斜线，不接受绝对文件路径、越界路径或链接。
+核对第 82 行后，可用 `scene_replace` 只改这一处。
+
+```json
+{"path":"story.Ksn","line":82,"oldText":"明天见","newText":"明早码头见","expectedRevision":"填入刚读取的版本标识"}
+```
+
+替换和整份保存都要求将上次读取的 `revision` 作为 `expectedRevision` 传回。其他 Agent 或编辑器先保存时，调用可能返回 `REVISION_CONFLICT`。应重新读取、比对并确认需要合并的改动，不能直接拿新版本号覆盖。工程目录被替换后需要重新连接。文件路径使用正斜线，不接受绝对文件路径、越界路径或链接。
 
 ## 旧工程与排错
 

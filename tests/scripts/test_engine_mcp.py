@@ -144,6 +144,202 @@ class EngineMcp(unittest.TestCase):
             self.assertNotIn("run_lua", tools)
         self.assertEqual(self.story.read_bytes(), self.original.encode())
 
+    def test_scene_windows_round_trip_exact_bytes_and_pin_following_pages(self):
+        lines = ['\ufeff*start\r\n', '\n', '[ch text="潮汐 🌙"]\r', '终点\r\n', '[end]']
+        original = ''.join(lines).encode()
+        self.story.write_bytes(original)
+        with self.server() as c:
+            c.initialize()
+            full = c.call("scene_read", path="story.Ksn")
+            first = c.call("scene_read", path="story.Ksn", limit=2)
+            self.assertEqual(first["revision"], full["revision"])
+            self.assertEqual((first["startLine"], first["endLine"], first["totalLines"]), (1, 2, 5))
+            self.assertTrue(first["partial"])
+            self.assertEqual(first["text"], ''.join(lines[:2]))
+            page = c.call("scene_read", **first["nextArguments"])
+            self.assertEqual((page["startLine"], page["endLine"]), (3, 4))
+            last = c.call("scene_read", **page["nextArguments"])
+            self.assertTrue(last["partial"])
+            self.assertNotIn("nextArguments", last)
+            self.assertEqual((first["text"] + page["text"] + last["text"]).encode(), original)
+            c.call("scene_read", "LINE_OUT_OF_RANGE", path="story.Ksn", startLine=6)
+            self.story.write_bytes(b"*new\n" + original)
+            c.call("scene_read", "REVISION_CONFLICT", **first["nextArguments"])
+
+    def test_empty_and_terminated_line_windows(self):
+        with self.server() as c:
+            c.initialize()
+            for content in ("", "\ufeff", "\n", "*start\r", "🌊\r\n"):
+                with self.subTest(content=content):
+                    self.story.write_bytes(content.encode())
+                    result = c.call("scene_read", path="story.Ksn", startLine=1)
+                    self.assertEqual(result["text"], content)
+                    self.assertEqual((result["endLine"], result["totalLines"]), (1, 1))
+                    self.assertFalse(result["partial"])
+                    self.assertNotIn("nextArguments", result)
+                    c.call("scene_read", "LINE_OUT_OF_RANGE", path="story.Ksn", startLine=2)
+
+    def test_exact_search_cap_does_not_invent_an_extra_page(self):
+        self.story.write_bytes(('同一句。\n' * 100).encode())
+        with self.server() as c:
+            c.initialize()
+            page = c.call("scene_search", query="同一句")
+            self.assertEqual(len(page["matches"]), 100)
+            self.assertFalse(page["truncated"])
+            self.assertNotIn("nextArguments", page)
+            self.story.write_bytes(('同一句。\n' * 105).encode())
+            first = c.call("scene_search", path="story.Ksn", query="同一句")
+            self.assertTrue(first["truncated"])
+            last = c.call("scene_search", **first["nextArguments"])
+            self.assertEqual([m["line"] for m in last["matches"]], list(range(101, 106)))
+            self.assertFalse(last["truncated"])
+            self.assertNotIn("nextArguments", last)
+
+    def test_search_continues_across_files_and_detects_stale_positions(self):
+        other = self.project / "雨.Ksn"
+        other.write_bytes('无\r\n旧句。🌙\r旧句。'.encode())
+        with self.server() as c:
+            c.initialize()
+            first = c.call("scene_search", query="旧句", limit=1)
+            self.assertEqual([(r["path"], r["line"]) for r in first["matches"]], [("story.Ksn", 2)])
+            args = first["nextArguments"]
+            self.assertEqual((args["startPath"], args["startLine"]), ("雨.Ksn", 2))
+            second = c.call("scene_search", **args)
+            match, = second["matches"]
+            self.assertEqual((match["path"], match["line"], match["text"]), ("雨.Ksn", 2, "旧句。🌙"))
+            page = c.call("scene_read", path=match["path"], startLine=match["line"],
+                          expectedRevision=match["revision"], limit=1)
+            self.assertEqual(page["text"], "旧句。🌙\r")
+            third = c.call("scene_search", **second["nextArguments"])
+            self.assertEqual([row["line"] for row in third["matches"]], [3])
+            self.assertFalse(third["truncated"])
+            self.assertEqual(c.call("scene_search", path="story.Ksn", query="旧句")["matches"], first["matches"])
+            other.write_bytes("旧句。\n".encode())
+            c.call("scene_search", "REVISION_CONFLICT", **args)
+            c.call("scene_read", "REVISION_CONFLICT", path=match["path"], startLine=2,
+                   expectedRevision=match["revision"])
+
+    def test_outline_pages_count_labels_not_physical_lines(self):
+        self.story.write_bytes('\ufeff*a|首页\r\n  *b\r\n无\r*c;结局\n[end]\n'.encode())
+        with self.server() as c:
+            c.initialize()
+            first = c.call("scene_outline", path="story.Ksn", limit=2)
+            self.assertEqual(first["labels"], [{"label": "a", "line": 1}, {"label": "b", "line": 2}])
+            last = c.call("scene_outline", **first["nextArguments"])
+            self.assertEqual(last["labels"], [{"label": "c", "line": 4}])
+            self.assertFalse(last["truncated"])
+            self.assertNotIn("nextArguments", last)
+            self.story.write_bytes(b"*other\n")
+            c.call("scene_outline", "REVISION_CONFLICT", **first["nextArguments"])
+
+    def test_revision_checked_replacement_only_changes_the_selected_line(self):
+        text = '\ufeff重复\r\n重复\n相同相同\r重复\r\n[end]\n'
+        self.story.write_bytes(text.encode())
+        with self.server("--write") as c:
+            c.initialize()
+            rev = c.call("scene_read", path="story.Ksn")["revision"]
+            args = dict(path="story.Ksn", expectedRevision=rev, oldText="重复", newText="改稿 🌙")
+            c.call("scene_replace", "MATCH_COUNT", **args)
+            c.call("scene_replace", "MATCH_COUNT", line=3, **args)
+            c.call("scene_replace", "MATCH_COUNT", line=3, **{**args, "oldText": "相同"})
+            c.call("scene_replace", "LINE_OUT_OF_RANGE", line=6, **args)
+            for key, value in (("newText", "a\nb"), ("oldText", "重复\r"), ("newText", "a\rb")):
+                rejected = c.rpc("tools/call", name="scene_replace", arguments={**args, "line": 1, key: value})
+                self.assertEqual(rejected["error"]["code"], -32602)
+            self.assertEqual(self.story.read_bytes(), text.encode())
+            result = c.call("scene_replace", line=2, **args)
+            expected = '\ufeff重复\r\n改稿 🌙\n相同相同\r重复\r\n[end]\n'
+            self.assertEqual(self.story.read_bytes(), expected.encode())
+            c.call("scene_replace", "REVISION_CONFLICT", line=4, **args)
+            c.call("scene_replace", line=1, **{**args, "expectedRevision": result["revision"]})
+            self.assertEqual(self.story.read_bytes(), expected.replace("重复", "改稿 🌙", 1).encode())
+
+    def test_page_parameters_are_strict_and_cannot_widen_file_access(self):
+        (self.base / "outside.Ksn").write_text("hidden", encoding="utf8")
+        with self.server("--write") as c:
+            c.initialize()
+            catalog = {t["name"]: t["inputSchema"] for t in c.rpc("tools/list")["result"]["tools"]}
+            for tool, parameter, maximum in (("scene_read", "limit", 500), ("scene_search", "limit", 100),
+                                             ("scene_outline", "limit", 1000), ("scene_replace", "line", 2147483647)):
+                field = catalog[tool]["properties"][parameter]
+                self.assertEqual((field["type"], field["minimum"], field["maximum"]), ("integer", 1, maximum))
+                for value in (False, 0, -1, 1.25, "3", None, maximum + 1, 2 ** 64 - 1):
+                    args = {"path": "story.Ksn", parameter: value}
+                    if tool == "scene_search":
+                        args["query"] = "旧句"
+                    if tool == "scene_replace":
+                        args.update(oldText="旧句", newText="改稿", expectedRevision="old")
+                    rejected = c.rpc("tools/call", name=tool, arguments=args)
+                    self.assertEqual(rejected["error"]["code"], -32602, (tool, value))
+            for extra in ({"startLine": 2}, {"expectedRevision": "old"},
+                          {"path": "story.Ksn", "startPath": "story.Ksn"}):
+                self.assertEqual(c.rpc("tools/call", name="scene_search",
+                                       arguments={"query": "旧句", **extra})["error"]["code"], -32602)
+            for path in ("../outside.Ksn", ".git/secret.Ksn", "other.Ksn", "story.ksn"):
+                c.call("scene_search", "INVALID_PATH", startPath=path, query="hidden")
+            self.assertEqual(c.call("scene_read", path="story.Ksn")["text"], self.original)
+        self.assertEqual(self.story.read_bytes(), self.original.encode())
+
+    def test_emptying_a_line_never_joins_separate_carriage_return_and_line_feed(self):
+        with self.server("--write") as c:
+            c.initialize()
+            for before, after in ((b"A\rB\nC", None), (b"A\nB\nC", b"A\n\nC"), (b"A\rB\r\nC", b"A\r\r\nC")):
+                with self.subTest(before=before):
+                    self.story.write_bytes(before)
+                    args = dict(path="story.Ksn", line=2, oldText="B", newText="",
+                                expectedRevision=c.call("scene_read", path="story.Ksn")["revision"])
+                    c.call("scene_replace", "LINE_BREAK_CONFLICT" if after is None else None, **args)
+                    self.assertEqual(self.story.read_bytes(), before if after is None else after)
+                    self.assertEqual(c.call("scene_read", path="story.Ksn", startLine=3)["text"], "C")
+
+    def test_unreadable_next_scene_cannot_discard_a_complete_page(self):
+        other = self.project / "雨.Ksn"
+        other.write_bytes(b"\xff")
+        with self.server() as c:
+            c.initialize()
+            page = c.call("scene_search", query="旧句", limit=1)
+            self.assertEqual([m["line"] for m in page["matches"]], [2])
+            self.assertTrue(page["truncated"])
+            self.assertEqual(page["blocked"], {"code": "INVALID_UTF8", "path": "雨.Ksn"})
+            c.call("scene_search", "INVALID_UTF8", **page["nextArguments"])
+            other.write_bytes("旧句 🌙".encode())
+            final = c.call("scene_search", **page["nextArguments"])
+            self.assertEqual(final["matches"][0]["text"], "旧句 🌙")
+            self.assertFalse(final["truncated"])
+
+    def test_oversized_file_after_a_full_page_is_explicit_and_repairable(self):
+        other = self.project / "雨.Ksn"
+        other.write_bytes(b"z" * (2 * 1024 * 1024 + 1))
+        with self.server() as c:
+            c.initialize()
+            page = c.call("scene_search", query="旧句", limit=1)
+            self.assertEqual(page["blocked"], {"code": "TOO_LARGE", "path": "雨.Ksn"})
+            self.assertEqual(len(page["matches"]), 1)
+            self.assertNotIn("expectedRevision", page["nextArguments"])
+            c.call("scene_search", "TOO_LARGE", **page["nextArguments"])
+            other.write_bytes(b"*other\n")
+            repaired = c.call("scene_search", **page["nextArguments"])
+            self.assertEqual(repaired, {"truncated": False, "matches": []})
+
+    def test_search_byte_budget_returns_a_resumable_position_even_without_matches(self):
+        # The first 32 MiB exactly fill one project-wide search budget.
+        data = b"x" * (2 * 1024 * 1024)
+        for i in range(16):
+            (self.project / f"{i:02}.Ksn").write_bytes(data)
+        with self.server() as c:
+            c.initialize()
+            page = c.call("scene_search", query="旧句")
+            self.assertEqual(page["matches"], [])
+            self.assertTrue(page["truncated"])
+            args = page["nextArguments"]
+            self.assertEqual((args["startPath"], args["startLine"]), ("story.Ksn", 1))
+            self.assertEqual(args["expectedRevision"], c.call("scene_read", path="story.Ksn")["revision"])
+            result = c.call("scene_search", **args)
+            self.assertEqual([m["line"] for m in result["matches"]], [2])
+            self.assertFalse(result["truncated"])
+            self.story.write_bytes(b"*new\n")
+            c.call("scene_search", "REVISION_CONFLICT", **args)
+
     def test_stateless_requests_and_recovery_after_invalid_frames(self):
         with self.server() as c:
             c.p.stdin.write(b'{broken\n')

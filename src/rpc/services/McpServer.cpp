@@ -59,6 +59,115 @@ Json objectSchema(std::initializer_list<std::pair<std::string, std::string>> fie
             {"additionalProperties", false}};
 }
 
+constexpr std::size_t SearchLimit = 100;
+constexpr std::size_t OutlineLimit = 1000;
+constexpr std::size_t ReadLimit = 500;
+
+Json lineField(const char* description, std::size_t maximum = 2'147'483'647) {
+    return {{"type", "integer"}, {"description", description}, {"minimum", 1}, {"maximum", maximum}};
+}
+
+Json pageSchema(Json schema, std::size_t limit, const char* description) {
+    auto& fields = schema["properties"];
+    fields["startLine"] = lineField("One-based first line to include in this scene.");
+    fields["limit"] = lineField(description, limit);
+    fields["expectedRevision"] = {{"type", "string"}, {"description", "If set, require this revision of the starting scene."}};
+    return schema;
+}
+
+// Keep byte offsets into the original document. Only the view used to search
+// or replace a line omits the leading BOM and the line terminator.
+class SceneLines {
+    const std::string_view m_source;
+
+public:
+    std::size_t number = 0;
+    std::size_t begin = 0;
+    std::size_t after = 0;
+    std::string_view body;
+
+    SceneLines(std::string_view source, std::size_t first) : m_source(source) {
+        while (number < first) {
+            if (!advance()) throw Failure{"LINE_OUT_OF_RANGE", "Choose an existing line in the scene."};
+        }
+    }
+
+    bool advance() {
+        // An empty document has one empty line. A final newline belongs
+        // to the preceding line and never creates an extra page.
+        if (number && after == m_source.size()) return false;
+        ++number;
+        begin = after;
+        const auto end = m_source.find_first_of("\r\n", begin);
+        body = m_source.substr(begin, end - begin);
+        if (begin == 0 && body.starts_with("\xef\xbb\xbf")) body.remove_prefix(3);
+        after = end == m_source.npos ? m_source.size() : end + 1;
+        if (after < m_source.size() && m_source[end] == '\r' && m_source[after] == '\n') ++after;
+        return true;
+    }
+};
+
+void checkRevision(const Json& args, const Json& document) {
+    if (args.contains("expectedRevision") && args.at("expectedRevision") != document.at("revision")) {
+        throw Failure{"REVISION_CONFLICT", "The scene changed. Read it again before continuing."};
+    }
+}
+
+Json continuation(Json args, const Json& doc, std::size_t line) {
+    if (!args.contains("path")) args["startPath"] = doc.at("path");
+    args["startLine"] = line;
+    args["expectedRevision"] = doc.at("revision");
+    return args;
+}
+
+Json sceneWindow(const Json& args, Json doc) {
+    checkRevision(args, doc);
+    if (!args.contains("startLine") && !args.contains("limit")) return doc;
+    const auto first = args.value("startLine", std::size_t{1});
+    const auto limit = args.value("limit", std::size_t{100});
+    const auto& text = doc.at("text").get_ref<const std::string&>();
+    SceneLines row(text, first);
+    const auto begin = row.begin;
+    std::size_t end = row.after;
+    std::size_t last = row.number;
+    while (row.advance()) {
+        if (row.number - first < limit) {
+            last = row.number;
+            end = row.after;
+        }
+    }
+    doc["startLine"] = first;
+    doc["endLine"] = last;
+    doc["totalLines"] = row.number;
+    doc["partial"] = first > 1 || last < row.number;
+    if (last < row.number) doc["nextArguments"] = continuation(args, doc, last + 1);
+    doc["text"] = text.substr(begin, end - begin);
+    return doc;
+}
+
+void replaceOnce(std::string& text, const Json& args) {
+    const auto from = stringField(args, "oldText");
+    const auto to = stringField(args, "newText");
+    std::string_view range = text;
+    if (args.contains("line")) {
+        if (from.find_first_of("\r\n") != from.npos || to.find_first_of("\r\n") != to.npos) {
+            invalid("A line-scoped replacement cannot contain line breaks");
+        }
+        range = SceneLines(text, args.at("line").get<std::size_t>()).body;
+    }
+    const auto pos = range.find(from);
+    if (from.empty() || pos == range.npos || range.find(from, pos + 1) != range.npos) {
+        throw Failure{"MATCH_COUNT", "oldText must match exactly once in the selected text. Include more context."};
+    }
+    const auto offset = static_cast<std::size_t>(range.data() - text.data()) + pos;
+    // Deleting B from A\rB\nC would fuse two distinct line endings into one CRLF.
+    if (args.contains("line") && to.empty() && offset && text[offset - 1] == '\r' &&
+        offset + from.size() < text.size() && text[offset + from.size()] == '\n') {
+        throw Failure{"LINE_BREAK_CONFLICT", "Clearing this line would merge two line breaks. Review the full scene."};
+    }
+    text.replace(offset, from.size(), to);
+}
+
 Json catalogue(bool writable) {
     Json tools = Json::array();
     auto add = [&](const char* name, const char* description, Json schema, bool write = false) {
@@ -71,12 +180,16 @@ Json catalogue(bool writable) {
     const auto text = std::make_pair("text", "Full UTF-8 source. Preserve the BOM and line endings when applicable.");
     add("project_info", "Inspect the open project, entry and exact scene paths. Includes write mode.",
         objectSchema({}, {}));
-    add("scene_read", "Read a saved scene, including its current revision. Use this before editing.",
-        objectSchema({path}, {"path"}));
-    add("scene_outline", "Find labels and their one-based source lines in a scene.",
-        objectSchema({path}, {"path"}));
-    add("scene_search", "Find a literal string in one scene or across the project. Up to 100 matching lines.",
-        objectSchema({{"query", "A non-empty literal string, not a regular expression."}, path}, {"query"}));
+    add("scene_read", "Read a saved scene. Use startLine and limit for excerpts (default 100 lines). "
+        "For another page pass nextArguments unchanged. Never use an excerpt for scene_save.",
+        pageSchema(objectSchema({path}, {"path"}), ReadLimit, "Maximum lines to read. Omit both range fields for full text."));
+    add("scene_outline", "Find labels with one-based line numbers. Pass nextArguments back to continue.",
+        pageSchema(objectSchema({path}, {"path"}), OutlineLimit, "Maximum labels per page (default 1000)."));
+    auto search = objectSchema({{"query", "A non-empty literal string, not a regular expression."}, path,
+        {"startPath", "First exact scene in a project-wide search. Do not combine with path."}}, {"query"});
+    add("scene_search", "Find matching lines in one scene or across the project. Pass nextArguments back to continue. "
+        "Use path or startPath with startLine or expectedRevision.",
+        pageSchema(std::move(search), SearchLimit, "Maximum matching lines per page (default 100)."));
     add("asset_list", "List project media names, kinds and paths without reading asset content.",
         objectSchema({}, {}));
     auto check = objectSchema({{"target", "Check saved scripts for web (default) or native."}}, {});
@@ -87,10 +200,12 @@ Json catalogue(bool writable) {
     if (writable) {
         add("scene_create", "Create a new .Ksn scene without overwriting a file or changing an existing entry.",
             objectSchema({path, text}, {"path", "text"}), true);
-        add("scene_replace", "Replace one unambiguous literal in a .Ksn scene, preserving surrounding bytes.",
-            objectSchema({path, revision, {"oldText", "Exact source fragment occurring once."},
-                          {"newText", "Text to insert in its place."}},
-                         {"path", "expectedRevision", "oldText", "newText"}), true);
+        auto replace = objectSchema({path, revision, {"oldText", "Exact source fragment occurring once in scope."},
+                                     {"newText", "Text to insert in its place."}},
+                                    {"path", "expectedRevision", "oldText", "newText"});
+        replace["properties"]["line"] = lineField("Restrict the match to one line without changing its line break.");
+        add("scene_replace", "Replace one unambiguous literal in a .Ksn scene or on a single one-based line.",
+            std::move(replace), true);
         add("scene_save", "Replace an entire .Ksn scene only if its current revision matches.",
             objectSchema({path, revision, text}, {"path", "expectedRevision", "text"}), true);
     }
@@ -104,8 +219,14 @@ void validate(const Json& args, const Json& schema) {
         if (!args.contains(key.get<std::string>())) invalid("Missing required argument " + key.get<std::string>());
     }
     for (auto it = args.begin(); it != args.end(); ++it) {
-        if (!properties.contains(it.key()) || !it.value().is_string()) invalid("Unknown or invalid tool argument");
+        if (!properties.contains(it.key())) invalid("Unknown tool argument");
         const auto& property = properties[it.key()];
+        if (property.at("type") == "integer") {
+            if (!it.value().is_number_unsigned() || it.value() < property.at("minimum") ||
+                it.value() > property.at("maximum")) invalid("Expected a positive integer in range: " + it.key());
+        } else if (!it.value().is_string()) {
+            invalid("Expected string: " + it.key());
+        }
         if (property.contains("enum")) {
             const auto& options = property.at("enum");
             if (std::find(options.begin(), options.end(), it.value()) == options.end()) invalid("Invalid choice");
@@ -185,17 +306,10 @@ class Session {
             if (info.at("entry") != "") params["expectedEntry"] = info.at("entry");
         } else {
             const auto snapshot = read(path, info);
-            if (input.at("expectedRevision") != snapshot.at("revision")) {
-                throw Failure{"REVISION_CONFLICT", "The scene changed. Read it again before editing."};
-            }
+            checkRevision(input, snapshot);
             if (name == "scene_replace") {
                 auto text = snapshot.at("text").get<std::string>();
-                const auto from = stringField(input, "oldText");
-                const auto pos = text.find(from);
-                if (from.empty() || pos == std::string::npos || text.find(from, pos + 1) != std::string::npos) {
-                    throw Failure{"MATCH_COUNT", "oldText must match exactly once. Include more context."};
-                }
-                text.replace(pos, from.size(), stringField(input, "newText"));
+                replaceOnce(text, input);
                 params = {{"path", path}, {"text", std::move(text)}, {"expectedRevision", input.at("expectedRevision")}};
             }
         }
@@ -208,52 +322,80 @@ class Session {
         const bool outline = name == "scene_outline";
         const auto query = args.value("query", "");
         if (!outline && (query.empty() || query.size() > 1024)) invalid("Use a literal query of 1 to 1024 bytes");
-        Json matches = Json::array();
-        const auto paths = args.contains("path") ? Json::array({args.at("path")}) : info.at("documents");
+        const bool single = args.contains("path");
+        if (single && args.contains("startPath")) invalid("Choose path or startPath, not both");
+        if (!single && !args.contains("startPath") && (args.contains("startLine") || args.contains("expectedRevision"))) {
+            invalid("Choose a starting scene with path or startPath");
+        }
+        const auto& paths = info.at("documents");
+        auto first = paths.begin();
+        if (single || args.contains("startPath")) {
+            first = std::find(paths.begin(), paths.end(), args.at(single ? "path" : "startPath"));
+            if (first == paths.end()) throw Failure{"INVALID_PATH", "Choose an exact scene path from project_info."};
+        }
+        const auto limit = args.value("limit", outline ? OutlineLimit : SearchLimit);
+        Json result = {{"truncated", false}, {outline ? "labels" : "matches", Json::array()}};
+        auto& matches = result.at(outline ? "labels" : "matches");
         std::size_t bytes = 0;
-        bool truncated = false;
-        for (const auto& file : paths) {
-            const auto path = file.get<std::string>();
-            if (!allowed(path)) {
-                if (args.contains("path")) throw Failure{"INVALID_PATH", "Expected a scene path."};
-                continue;
+        for (auto file = first; file != paths.end(); ++file) {
+            const auto& path = file->get_ref<const std::string&>();
+            Json doc;
+            try {
+                doc = read(path, info);
+            } catch (const Failure& error) {
+                // Looking ahead for another match must not discard a full page.
+                // No revision is available until this file can be read.
+                if (matches.size() != limit || (error.code != "INVALID_UTF8" && error.code != "TOO_LARGE")) throw;
+                Json retry = {{"query", query}, {"limit", limit}, {"startPath", path}};
+                result["truncated"] = true;
+                result["blocked"] = {{"path", path}, {"code", error.code}};
+                result["nextArguments"] = std::move(retry);
+                return result;
             }
-            auto doc = read(path, info);
+            if (file == first) checkRevision(args, doc);
+            if (outline) result["revision"] = doc.at("revision");
             const auto& source = doc.at("text").get_ref<const std::string&>();
             bytes += source.size();
             if (bytes > 32 * 1024 * 1024) {
-                truncated = true;
-                break;
+                result["truncated"] = true;
+                result["nextArguments"] = continuation(args, doc, 1);
+                return result;
             }
-            std::size_t first = source.starts_with("\xef\xbb\xbf") ? 3 : 0;
-            for (std::size_t line = 1; first < source.size(); ++line) {
-                const auto last = source.find_first_of("\r\n", first);
-                std::string_view row = std::string_view(source).substr(first, last - first);
+            SceneLines row(source, file == first ? args.value("startLine", std::size_t{1}) : 1);
+            do {
+                const auto text = row.body;
+                std::string_view label;
+                std::size_t pos = 0;
                 if (outline) {
-                    const auto begin = row.find_first_not_of(" \t");
-                    if (begin != row.npos && row[begin] == '*') {
-                        auto label = row.substr(begin + 1);
-                        label = label.substr(0, label.find_first_of(" \t|;"));
-                        if (!label.empty()) matches.push_back({{"label", std::string(label)}, {"line", line}});
-                    }
-                } else if (const auto pos = row.find(query); pos != row.npos) {
+                    const auto begin = text.find_first_not_of(" \t");
+                    if (begin == text.npos || text[begin] != '*') continue;
+                    label = text.substr(begin + 1);
+                    label = label.substr(0, label.find_first_of(" \t|;"));
+                    if (label.empty()) continue;
+                } else {
+                    pos = text.find(query);
+                    if (pos == text.npos) continue;
+                }
+                // Look ahead to an actual match. Filling a page exactly at EOF is not truncation.
+                if (matches.size() == limit) {
+                    result["truncated"] = true;
+                    result["nextArguments"] = continuation(args, doc, row.number);
+                    return result;
+                }
+                if (outline) {
+                    matches.push_back({{"label", std::string(label)}, {"line", row.number}});
+                } else {
                     std::size_t start = pos > 120 ? pos - 120 : 0;
-                    std::size_t end = std::min(row.size(), pos + query.size() + 240);
-                    while (start && (row[start] & 0xc0) == 0x80) --start;
-                    while (end < row.size() && (row[end] & 0xc0) == 0x80) ++end;
-                    matches.push_back({{"path", path}, {"line", line}, {"text", std::string(row.substr(start, end - start))}});
+                    std::size_t end = std::min(text.size(), pos + query.size() + 240);
+                    while (start && (text[start] & 0xc0) == 0x80) --start;
+                    while (end < text.size() && (text[end] & 0xc0) == 0x80) ++end;
+                    matches.push_back({{"path", path}, {"line", row.number}, {"revision", doc.at("revision")},
+                                       {"text", std::string(text.substr(start, end - start))}});
                 }
-                if (matches.size() >= (outline ? 1000u : 100u)) {
-                    truncated = true;
-                    break;
-                }
-                if (last == source.npos) break;
-                first = last + 1;
-                if (source[last] == '\r' && first < source.size() && source[first] == '\n') ++first;
-            }
-            if (truncated) break;
+            } while (row.advance());
+            if (single) break;
         }
-        return {{outline ? "labels" : "matches", std::move(matches)}, {"truncated", truncated}};
+        return result;
     }
 
     Json call(const std::string& name, const Json& args) const {
@@ -266,7 +408,7 @@ class Session {
         const auto info = summary(raw);
         if (name == "project_info") return info;
         if (name == "asset_list") return workspace("assets.list");
-        if (name == "scene_read") return read(stringField(args, "path"), info);
+        if (name == "scene_read") return sceneWindow(args, read(stringField(args, "path"), info));
         if (name == "scene_search" || name == "scene_outline") return scan(name, args, info);
         if (name == "project_check" || name == "route_explore") {
             // The subprocess interface has two fixed verbs. No command,
