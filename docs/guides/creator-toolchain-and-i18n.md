@@ -111,7 +111,24 @@ Story Flow 直接消费统一 AST 中的 `labels`、`jumps`、`calls`、`choices
 - **标签与结局节点**：自动识别 `*label` 与 `[ending]` 命令，标注行号与节点类型；
 - **玩家选择边**：提取 `[select]` / `[sel]` / `[button]` 中的分支选项与指向的目标标签；
 - **控制转移边**：解析 `[jump]`（虚线边）与 `[call]`（双线边），附带条件表达式（`[if ...]`）；
-- **静态诊断**：实时验证所有跳转目标是否存在，提示未被任何指令引用的孤儿标签。
+- **静态诊断** 会检查能确定的本地标签，并提示没有静态引用的标签。
+
+#### 宏参数决定的目标
+
+下面的宏在调用时才取得目标标签。
+
+```kag
+[macro name=hop][jump target="%dest%"][endmacro]
+[hop dest="*ok"]
+*ok
+[end]
+```
+
+在已命名且完整闭合的宏中，如果跳转、调用或选项的目标包含 `%dest%`、`%1%` 或 `*chapter_%part%` 这样的占位符，`lint` 会在命令的位置给出 `DYNAMIC_MACRO_TARGET` 警告。嵌套宏的外层定义也须完整闭合。语义 JSON 保留目标原文和位置，并标记 `"dynamic": true`。流程图不会把 `%dest%` 当成标签，也不推断每个调用会到达哪里。仅由宏参数指向的标签仍可能收到 `UNREFERENCED_LABEL` 提示，请结合调用点核对。
+
+写死的 `*missing` 仍会触发断链错误，即使其他字段含有占位符。宏外的 `%dest%`、普通百分号和未闭合宏不会免除检查。`$f.route` 与 `&f.route` 不能用作运行时求值的跳转目标。
+
+只有警告时，`lint` 退出码为 0，发现错误时为 1。`flow --lint` 会把诊断和摘要写到标准输出。需要程序读取纯流程图 JSON 时使用 `flow --format json`，或用 `-o` 将图单独写入文件。
 
 ### 3.2 调用方式（Lua 原生 & Python 封装）
 
@@ -238,7 +255,7 @@ python scripts/lint_i18n.py --dir assets/i18n/ --langs zh en ja
 | **统一语义层架构设计** | [`docs/design/kag-unified-semantic-layer.md`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/docs/design/kag-unified-semantic-layer.md) | 统一语义分析层架构拓扑与漂移消除说明 |
 | **CLI 前端工具** | [`scripts/kag_semantic.lua`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/scripts/kag_semantic.lua) | 统一 AST CLI 工具实现（flow / i18n / json / lint） |
 | **语义分析核心模块** | [`scripts/kag/semantic.lua`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/scripts/kag/semantic.lua) | AST 生成、拓扑提取、确定性 Hash 与导出器实现 |
-| **单元测试套件** | [`tests/scripts/test_kag_semantic.lua`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/tests/scripts/test_kag_semantic.lua) | 29 项单元测试，覆盖控制流、分支、i18n 与导出器 |
+| **语义与 CLI 回归** | [`tests/scripts/test_kag_semantic.lua`](../../tests/scripts/test_kag_semantic.lua) | 检查静态控制流、宏参数目标、分支、i18n 与导出器 |
 | **流向图生成脚本** | [`scripts/generate_story_flow.py`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/scripts/generate_story_flow.py) | Python 包装器，委托至 `kag_semantic.lua flow` |
 | **多语言提取脚本** | [`scripts/extract_i18n.py`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/scripts/extract_i18n.py) | Python 包装器，委托至 `kag_semantic.lua i18n` |
 | **多语言编译脚本** | [`scripts/import_i18n.py`](file:///d:/%E6%96%87%E4%BB%B6%E5%AD%98%E6%94%BE%E5%A4%84/code/Caesura%28AmeKAG%29/scripts/import_i18n.py) | 将 CSV / PO 转换为运行时 JSON 字典 |

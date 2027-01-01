@@ -131,9 +131,9 @@ tests/scripts/sample_game_headless.lua。
       ```
 - [ ] **all endings reachable** — 三个结局标签均可达：
       ```bash
-      SAMPLE_STORY=demo/example_game/story.ks SAMPLE_ENDING=ending_zero      external/lua/lua.exe tests/scripts/sample_game_headless.lua
-      SAMPLE_STORY=demo/example_game/story.ks SAMPLE_ENDING=ending_companion external/lua/lua.exe tests/scripts/sample_game_headless.lua
-      SAMPLE_STORY=demo/example_game/story.ks SAMPLE_ENDING=ending_promise    external/lua/lua.exe tests/scripts/sample_game_headless.lua
+      SAMPLE_STORY=demo/example_game/story.Ksn SAMPLE_ENDING=ending_zero      build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua
+      SAMPLE_STORY=demo/example_game/story.Ksn SAMPLE_ENDING=ending_companion build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua
+      SAMPLE_STORY=demo/example_game/story.Ksn SAMPLE_ENDING=ending_promise    build/lua/Debug/lua.exe tests/scripts/sample_game_headless.lua
       # 每条 RESULT DONE 即通过
       ```
 - [ ] **saves work** — demo 内 [save] 槽位读写正常（storage 回归无）。

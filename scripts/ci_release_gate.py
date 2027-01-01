@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import uuid
 
 import aggregate_release_inputs as aggregate
@@ -80,6 +81,15 @@ def _outputs(expected,policy,outputs):
               and package['required_files'].get('artifact.tar')=='file','Pages needs an independently accepted Web tar')
         _need(roles[role]==roles[package_role],'Pages and accepted package must share the same producer job role')
     _need(all(isinstance(p,str) and re.fullmatch('[a-z][a-z0-9_]{0,99}',p) for p in prefixes.values()) and len(set(prefixes.values()))==len(prefixes),'Output prefixes must be distinct')
+    # Full validation archives stdout. Keep the existing first failure and receipt.
+    if (outputs=={} and expected.get('source_mode')=='head'
+            and expected.get('called_workflow_path')=='.github/workflows/validate-engine.yml'
+            and os.environ.get('GITHUB_ACTIONS')=='true'
+            and os.environ.get('GITHUB_EVENT_NAME') in ('push','workflow_dispatch')):
+        try:
+            sys.stderr.write('No artifact outputs were received. Check Validate engine first for failed, cancelled, or skipped jobs.\n')
+        except Exception:
+            pass  # A broken log stream must not replace the gate error.
     producers={'schema_version':1,'artifacts':{}};claims={};keys=set()
     for role,prefix in prefixes.items():
         names=['artifact_id','artifact_digest','manifest_sha256']+(['receipt_sha256','run_uuid'] if role in executions else [])

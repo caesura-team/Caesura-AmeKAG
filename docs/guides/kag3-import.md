@@ -10,6 +10,59 @@ KAG Neo 剧本使用 **`.Ksn`** 后缀，首字母 `K` 大写。选择工具时�
 
 完整工程包含素材和其他章节时，请选择工程目录。单文件导入只复制所选剧本。重复打开来源未变的旧工程会复用已验证的副本，保留你在副本上的编辑。如果原件后来有变更、目标目录无法核对，或两个脚本改名后同名，导入会停止。可用 `--out` 指定另一个空闲名称。
 
+## 先预检已有的 Caesura 工程
+
+在引擎根目录执行以下命令。单个剧本可以把 `MyGame` 换成文件路径。
+
+```powershell
+python scripts/caesura.py import-ks MyGame --dry-run
+```
+
+预检与正式导入共用路径映射、正文改写和副本核对流程。它向标准输出写一份 UTF-8 JSON，不创建工程、临时目录或回执，也不修改已有副本。检查通过时退出码为 0。
+
+| `action` | 预检结果 | 如何处理 |
+| --- | --- | --- |
+| `create` | 会在 `destination` 新建副本，`entry` 给出入口 | 核对文件清单后去掉 `--dry-run` 执行 |
+| `reuse` | 识别到同一来源的已有副本，保留其中的编辑。两份待处理清单均为空 | 可直接打开该副本 |
+| `blocked` | 检查未通过，`ok` 为 `false`，退出码为 1 | 查看 `code` 和 `message`。转换后重名时，`conflicts` 列出首先发现的冲突路径 |
+
+`scenes` 列出每份剧本在来源和副本中的相对路径，如 `{"source":"story.ks","target":"story.Ksn"}`。`rewrites` 只列出正文实际变化的剧本和 Lua 文件在副本中的路径。仅改后缀、原样复制的素材以及自动生成的工程清单与回执都不计入正文改写。动态拼接的路径、无法确认的跨章引用和不完整语句仍需人工检查。
+
+`--out` 的相对路径以当前工作目录为准，报告中的 `destination` 给出绝对路径。请选择一个已存在的父目录。完整工程的副本须放在原工程之外，不能占用原工程本身或它的上级目录。`--fresh` 要求目标尚不存在。
+
+```powershell
+python scripts/caesura.py import-ks MyGame --out MyGame-review --fresh --dry-run
+```
+
+核对报告后，去掉 `--dry-run` 即可正式导入。成功时命令行只打印副本路径，本例为 `MyGame-review`。使用 `--fresh` 时，目标已存在会返回 `PROJECT_EXISTS`。不带 `--fresh` 再次导入时，如果原件自上次导入后有变动，会返回 `PROJECT_CHANGED`。请保留已有编辑，另选目录导入后再比较。
+
+`writeAccessChecked` 固定为 `false`。预检只读取文件，无法保证目标有写权限、剩余空间足够或文件在正式导入前保持不变。正式导入时会重新检查。
+
+### 只执行核对过的计划
+
+如果审核和导入分两次进行，预检时加上 `--with-plan-id`。下面的 PowerShell 命令把报告保存在当前会话，便于查看入口、目标、剧本映射和正文改写。
+
+```powershell
+$plan = python scripts/caesura.py import-ks MyGame --out MyGame-review --fresh --dry-run --with-plan-id | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $plan.ok -or -not $plan.planId) { throw "预检失败，请检查报告。" }
+$plan | ConvertTo-Json -Depth 5
+```
+
+确认报告后，在同一个 PowerShell 窗口单独执行下面的命令。保持来源、目标和 `--fresh` 选择一致。
+
+```powershell
+python scripts/caesura.py import-ks MyGame --out MyGame-review --fresh --expect-plan $plan.planId
+```
+
+只有成功的带标识预检才返回 `planId`，由 64 个小写十六进制字符组成。标识用于核对版本，不授予读写权限。导入器不保存标识，普通 `--dry-run` 和不带标识的正式导入仍按原方式工作。
+
+- **新建副本** 会核对来源路径和身份、导入范围内的文件名与内容、入口、转换结果、目标路径及父目录身份。即使文件大小和修改时间没变，正文或素材发生变化也会使计划失效。单文件导入只检查选中的剧本。
+- **复用副本** 时，两条命令都去掉 `--fresh`。工具核对来源、同一副本目录的身份及导入回执，不扫描副本正文。预检后在副本中继续编辑的内容会保留，标识不保证这些编辑未变。新建计划不能用于复用，复用计划也不能用于重建。
+- **暂存前**，正式导入会重新核对计划。标识格式或选项组合有误时返回 `KSN_PLAN_INVALID`，计划不符时返回 `KSN_PLAN_CHANGED`。来源与已有副本不符、目标已占用或文件名冲突时，仍可能返回 `PROJECT_CHANGED`、`PROJECT_EXISTS` 或 `KSN_CONFLICT`。这一阶段检查失败不会创建临时目录。
+- **开始暂存后**，工具会核对已写入临时目录的文件，并在发布前复查原工程和目录身份。发现内容或目录有变时，可能返回 `KSN_PLAN_CHANGED` 或 `PROJECT_CHANGED`。如果目标被其他进程抢先创建，则可能返回 `PROJECT_EXISTS`。此时工具会停止发布并尝试清理本次暂存目录，不覆盖原工程或已有目标。
+
+以上检查失败时退出码为 1。请先核对变更、解决冲突，再重新预检。
+
 ## 为什么需要导入器
 
 Caesura 的 tokenizer 是 KAG3 语法的超集，运行时也有兼容别名层（`[bgm]`/
@@ -123,5 +176,7 @@ converted scene references: 2
 3. 若迁移的是旧 Caesura 游戏，请用旧槽位的副本验证当前页、调用返回点和回看内容。原版 KAG3 存档格式不同，导入器只处理剧本。详见[作品迁移指南](./kag3-migration.md)。
 
 ## 回归覆盖
+
+`tests/scripts/test_studio_ksn.py` 通过真实命令行核对旧 Caesura 工程的预检清单与导入结果，并检查拒绝嵌套目标、保留编辑和冲突时不写入。
 
 `tests/scripts/test_kag3_import.lua` 检查转换与原文保留。独立套件的 `test_kag3_import_e2e.lua` 运行转换后的命令，验证带标签的跨章调用和返回。`test_carc_extract_cli.py` 使用实际命令行工具覆盖归档读取、批量冲突、严格模式和独占创建。

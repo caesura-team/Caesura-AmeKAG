@@ -9,7 +9,7 @@ function M.install()
     -- old generic mock returns boolean handles to the layer tree.
     local config = require('config')
     local hw = {frame=0, next_id=1000, handles={}, completed={}, pending={},
-        captures=0, transitions=0, width=config.window_width, height=config.window_height}
+        captures=0, transitions=0, scene_blur=0, width=config.window_width, height=config.window_height}
     local function allocate(kind, value)
         hw.next_id = hw.next_id + 1
         hw.handles[hw.next_id] = {kind=kind, value=value}
@@ -30,7 +30,7 @@ function M.install()
     local noops = {cancel_transition=true, cancel_async_loads=true,
         set_view_name=true, text_reset_state=true, clear_text=true,
         set_font=true, text_set_font=true, set_screen_offset=true,
-        set_color_filter=true, clear_postfx=true, destroy_postfx=true}
+        set_color_filter=true, destroy_postfx=true}
     local draws = {submit_batch=true, draw_viewport=true, fill_viewport=true,
         render_text=true, render_ruby=true, submit_blend=true, submit_vfx=true}
     local function render(method, ...)
@@ -61,8 +61,19 @@ function M.install()
         elseif method == 'is_valid_handle' then return hw.handles[a[2]] ~= nil
         elseif method == 'line_height' then return 24
         elseif method == 'get_resolution' then return hw.width, hw.height
-        elseif method == 'is_postfx_active' or method == 'is_postfx_supported' then return false
+        elseif method == 'is_postfx_active' then return hw.scene_blur > 0
+        elseif method == 'is_postfx_supported' then return false
         elseif method == 'set_postfx' then return 0
+        elseif method == 'set_scene_blur' then
+            -- Match the native radius bounds. The scene effect is independent
+            -- of the optional postfx chain and persists until explicitly reset.
+            local radius = a[1]
+            if type(radius) ~= 'number' or not (radius >= 0 and radius <= 255) then return false end
+            hw.scene_blur = radius
+            return true
+        elseif method == 'clear_postfx' then
+            hw.scene_blur = 0
+            return true
         elseif noops[method] then return true
         elseif draws[method] then return record(method, ...)
         end
@@ -104,6 +115,8 @@ function M.install()
         require('layers').render()
         local ok, reason = runner.render()
         assert(ok, 'headless render failed: '..tostring(reason))
+        -- Updates set the radius before pump() opens a fresh submission list.
+        if hw.scene_blur > 0 then record('set_scene_blur', hw.scene_blur) end
         -- Completion belongs to the host frame boundary, never capture_scene.
         hw.frame = hw.frame + 1
         hw.completed = hw.pending

@@ -13,6 +13,7 @@ extern "C" {
 #include "audio/api/IAudioBackend.h"
 #include "entry/api/IEngineHostSnapshot.h"
 #include "entry/PlayerProfile.h"
+#include "entry/SceneOutline.h"
 #include "job/api/IJobSystem.h"
 #include "render/api/IMeshRenderer.h"
 #include "audio/SoLoudAudioEngine.h"
@@ -44,6 +45,7 @@ extern "C" {
 #include "rpc/api/IRpcDispatcher.h"
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -1374,7 +1376,12 @@ extern "C" int main(int argc, char* argv[]) {
                 if (tools.filename().empty()) tools = tools.parent_path();
             }
             auto crypto = Caesura::createCryptoEngine();
-            return Caesura::rpc::service::runMcpWorkspace(root, tools, *crypto, CAESURA_VERSION, writable);
+            const auto outline = [](std::string_view source) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                return Caesura::sceneLabelRanges(source, deadline);
+            };
+            return Caesura::rpc::service::runMcpWorkspace(
+                root, tools, *crypto, CAESURA_VERSION, writable, outline);
         }
         if (a == "--studio-workspace") {
             if (argc != 3 || i != 1) {

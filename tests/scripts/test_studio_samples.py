@@ -17,6 +17,50 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from caesura_build import collect_scenes, find_lua, run_capability_check, scan_asset_dependencies
 
 
+class HeadlessSample(unittest.TestCase):
+    def test_full_story_reaches_end_without_an_ending_jump(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("SAMPLE_")}
+        story = "demo/example_game/story.Ksn"
+        result = subprocess.run([find_lua(), "tests/scripts/sample_game_headless.lua"], cwd=ROOT,
+                                env={**env, "SAMPLE_STORY": story}, capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=60)
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log[-3000:])
+        self.assertNotIn("ENDING_JUMP:", log)
+        self.assertRegex(result.stdout,
+                         r"(?m)^RESULT DONE:\d+ token=\d+ clicks=[1-9]\d* scene=demo/example_game/story\.Ksn$")
+
+    def test_symbolic_scene_blur_is_bound_to_the_rendered_frame(self):
+        source = """
+            package.loaded.config = {window_width = 800, window_height = 600}
+            package.loaded.layers = {render = function() end}
+            local hw = dofile('tests/scripts/headless_render_fixture.lua').install()
+            local render = _CAESURA_BACKEND.render
+            local runner = {render = function() return true end, get_ctx = function() end}
+            assert(not render('is_postfx_active'))
+            assert(render('set_scene_blur', 0.25) and render('is_postfx_active'))
+            for _, radius in ipairs({-1, 256, 0/0, math.huge, '4'}) do
+                assert(render('set_scene_blur', radius) == false)
+            end
+            hw.pump(runner)
+            local first = hw.completed
+            assert(first[1][1] == 'set_scene_blur' and first[1][2] == 0.25)
+            hw.pump(runner)
+            assert(hw.completed[1][2] == 0.25)
+            assert(render('set_scene_blur', 0) and not render('is_postfx_active'))
+            hw.pump(runner)
+            assert(#hw.completed == 0 and first[1][2] == 0.25)
+            assert(render('set_scene_blur', 255) and render('clear_postfx'))
+            hw.pump(runner)
+            assert(#hw.completed == 0 and not render('is_postfx_active'))
+            local ok, err = pcall(render, 'unsupported_effect')
+            assert(not ok and err:find('unsupported headless render boundary', 1, true))
+        """
+        result = subprocess.run([find_lua(), "-"], cwd=ROOT, input=source,
+                                capture_output=True, encoding="utf-8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class StudioSamples(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="caesura-studio-samples-")

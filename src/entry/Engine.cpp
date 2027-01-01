@@ -153,6 +153,7 @@ void removeDebugPauseProbe(lua_State* L) {
 std::unique_ptr<IGpuMonitor> createGpuMonitor(bool headless);
 std::unique_ptr<IDisplayService> createDisplayService(
     const EngineConfig& config, const IPlatformBackend* platformBackend);
+bool initializePlatformBackend(IPlatformBackend& platform, const EngineConfig& config, const char* title);
 SDL_Window* getSDLWindow(const IPlatformBackend* platformBackend);
 std::unique_ptr<ISteamBackend> createDefaultSteamIntegration();
 std::unique_ptr<IAudioBackend> createHeadlessAudioBackend();
@@ -382,7 +383,7 @@ bool Engine::initPlatformPhase() {
                     "Platform, render, and audio backends are required.");
         return false;
     }
-    if (!m_platformBackend->init(title, width, height)) {
+    if (!initializePlatformBackend(*m_platformBackend, m_config, title)) {
         DEBUG_ERROR(SubSys::Engine, ErrCode::Engine_PlatformInitFailed,
                     "Platform backend init failed.");
         return false;
@@ -441,6 +442,7 @@ bool Engine::initPlatformPhase() {
     SDL_AddEventWatch(&Engine::appLifecycleWatch, this);
 
     SDL_Window* sdlWindow = getSDLWindow(m_platformBackend.get());
+    // An injected backend may already own an initialized window.
     if (m_config.editorMode && sdlWindow) {
         SDL_HideWindow(sdlWindow);
     }

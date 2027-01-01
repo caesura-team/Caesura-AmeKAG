@@ -105,6 +105,172 @@ check("diagnostics clean for [ch]", #d3 == 0)
 local d4 = lsp.diagnostics("line1\nline2\n[bad_cmd_here]\n")
 check("diagnostics line number", #d4 == 1 and d4[1].line == 3)
 
+do
+    local function unknown(issues, index, name, line)
+        local issue = issues[index]
+        return issue and issue.severity == 2 and issue.line == line
+            and issue.message:find("unknown KAG command '" .. name .. "'", 1, true)
+    end
+    local function uncertain(issues, index, name, line)
+        local issue = issues[index]
+        return issue and issue.severity == 2 and issue.line == line
+            and issue.message:find("local KAG macro '" .. name .. "' may be undefined", 1, true)
+            and not issue.message:find("will render as text", 1, true)
+    end
+
+    local hop = '*main\n[set var=f.route value="*ok"]\n'
+        .. '[macro name=hop][jump target="%dest%"][endmacro]\n[hop dest="*ok"]\n'
+        .. '[set var=f.branch value="fallthrough"]\n[end]\n*ok\n[set var=f.branch value="arrived"]\n[end]\n'
+    check("diagnostics accepts a defined local jump macro", lsp.json("diagnostics", hop) == "[]")
+    check("macro declarations do not escape the document", unknown(lsp.diagnostics("[hop]"), 1, "hop", 1))
+    check("diagnostics does not register macros for completion", #lsp.completion("[hop") == 0)
+
+    local order = lsp.diagnostics('[hop]\n[macro args="dest" hop][endmacro][hop]\n'
+        .. '[erasemacro name=hop][hop]\n[macro name=hop][endmacro][hop]\n[erasemacro hop][hop]')
+    check("only earlier completed definitions count, including after erase and redefinition",
+        #order == 3 and unknown(order, 1, "hop", 1) and unknown(order, 2, "hop", 3)
+        and unknown(order, 3, "hop", 5))
+    local names = lsp.diagnostics('[macro wrong name=Hop][endmacro][Hop]\n[wrong]\n[hop]\n'
+        .. '[macro args=typo][endmacro][typo]')
+    check("macro parameter precedence, exact case and missing names follow the scheduler",
+        #names == 3 and unknown(names, 1, "wrong", 2) and unknown(names, 2, "hop", 3)
+        and unknown(names, 3, "typo", 4))
+
+    local nested = lsp.diagnostics('[macro keep][endmacro]\n[macro outer][macro inner][endmacro]\n'
+        .. '[erasemacro keep][missing_body_cmd][endmacro]\n[keep][inner]\n[outer]')
+    check("nested declarations and erases stay inside the recorded body, typos remain visible",
+        #nested == 2 and unknown(nested, 1, "missing_body_cmd", 3) and unknown(nested, 2, "inner", 4))
+    local incomplete = lsp.diagnostics('[endmacro][macro open_local][macro inner][endmacro]\n[open_local]')
+    check("a nested end cannot complete an unclosed outer macro",
+        #incomplete == 1 and unknown(incomplete, 1, "open_local", 2))
+    local fake = lsp.diagnostics('; [macro ghost][endmacro]\n[ch text="[macro ghost][endmacro]"]\n'
+        .. '[iscript] error("[macro ghost][endmacro]") [endscript]\n[ghost]')
+    check("comments, dialogue and embedded scripts do not declare macros",
+        #fake == 1 and unknown(fake, 1, "ghost", 4))
+    for _, opener in ipairs({ "[iscript]", '"""' }) do
+        local broken = lsp.diagnostics('[macro partial]' .. opener .. '\n[endmacro][partial]\n'
+            .. '[macro ghost][endmacro][ghost]')
+        check("an unfinished " .. opener .. " cannot supply a macro boundary or declaration",
+            #broken == 2 and unknown(broken, 1, "partial", 2) and unknown(broken, 2, "ghost", 3))
+    end
+    local conditional = lsp.diagnostics('[if exp="f.flag"][macro maybe][endmacro][else]\n[maybe]\n[endif][maybe]')
+    check("conditional macro definitions cannot silence unrelated calls",
+        #conditional == 2 and uncertain(conditional, 1, "maybe", 2) and uncertain(conditional, 2, "maybe", 3))
+    local erased = lsp.diagnostics('[macro hop][endmacro][erasemacro args=hop][hop]\n'
+        .. '[while exp="f.flag"][erasemacro hop][endwhile][hop]')
+    check("only a named or positional erase invalidates a prior definition",
+        #erased == 1 and uncertain(erased, 1, "hop", 2))
+    local typo = lsp.diagnostics('[macro hop][playbgm][endmacro]\n[hop][hopp]')
+    check("macro recognition preserves contract errors and near-name warnings",
+        #typo == 2 and typo[1].severity == 1 and typo[1].line == 1
+        and unknown(typo, 2, "hopp", 2) and typo[2].col == 6)
+
+    local keep = '[macro keep][endmacro]\n'
+    local wrap = '[macro wrap][keep][endmacro]\n'
+    local zap = '[macro zap][erasemacro keep][endmacro]\n'
+    local delayed = lsp.diagnostics(keep .. wrap .. '[erasemacro keep][wrap]')
+    check("a delayed call can lose a binding before expansion",
+        #delayed == 1 and uncertain(delayed, 1, "keep", 2) and delayed[1].col == 13)
+    check("an ordinary direct call and a stable wrapped call stay clean",
+        #lsp.diagnostics(keep .. wrap .. '[wrap][keep]') == 0)
+    check("a dormant erase does not invalidate a direct call",
+        #lsp.diagnostics('[erasemacro keep]' .. keep .. zap .. '[keep][keep]') == 0)
+    local indirect = lsp.diagnostics(keep .. zap .. '[zap][keep][erasemacro keep]')
+    check("a called macro can erase a runtime binding",
+        #indirect == 1 and uncertain(indirect, 1, "keep", 3))
+    local nested_call = lsp.diagnostics('[macro outer][macro inner][endmacro][endmacro][outer][inner]')
+    check("a dynamically introduced macro is possible, not certainly missing",
+        #nested_call == 1 and uncertain(nested_call, 1, "inner", 1))
+    local skipped = '[jump target=*go]\n' .. keep .. '*go\n[keep]'
+    local jump = lsp.diagnostics(skipped .. '[erasemacro keep]')
+    check("a jump can bypass registration of a runtime macro",
+        #jump == 1 and uncertain(jump, 1, "keep", 4))
+    check("a jump does not remove a statically inlined call", #lsp.diagnostics(skipped) == 0)
+    for _, action in ipairs({
+        '[call target=*go][keep][end]\n*go\n[erasemacro keep][return]',
+        '[eval exp="ctx.macros.keep=nil"][keep]',
+        '[iscript] ctx.macros={} [endscript][keep]',
+        '[macro zap args=which][erasemacro name=%which%][endmacro][zap which=keep][keep]',
+        '[macro act][endmacro][if exp=true][macro act][erasemacro keep][endmacro][endif][act][keep]',
+    }) do
+        local dynamic = lsp.diagnostics('[erasemacro keep]' .. keep .. action)
+        check("runtime binding needs confirmation after " .. action,
+            #dynamic == 1 and uncertain(dynamic, 1, "keep", 2))
+    end
+    local inner = lsp.diagnostics('[erasemacro keep]' .. keep
+        .. '[macro outer][macro inner][erasemacro keep][endmacro][endmacro][outer][inner][keep]')
+    check("calling a nested macro can change later bindings",
+        #inner == 2 and uncertain(inner, 1, "inner", 2) and uncertain(inner, 2, "keep", 2))
+    local inside = lsp.diagnostics('[erasemacro keep]' .. keep
+        .. '[macro outer][macro zap][erasemacro keep][endmacro][zap][endmacro][outer][keep]')
+    check("a nested call inside its owner can change subsequent runtime bindings",
+        #inside == 2 and uncertain(inside, 1, "zap", 2) and uncertain(inside, 2, "keep", 2))
+    local computed = lsp.diagnostics('[macro declare args=what][macro name=%what%][endmacro][endmacro]\n'
+        .. '[declare what=spark][spark][sparkk]')
+    check("a possible name supplied at a call site does not hide unrelated typos",
+        #computed == 2 and uncertain(computed, 1, "spark", 2) and unknown(computed, 2, "sparkk", 2))
+    local indirect_name = '[erasemacro keep]' .. keep
+        .. '[macro declare args=what][macro name=%what%][erasemacro keep][endmacro][endmacro][declare what=zap]\n'
+        .. '[macro wrap][zap][endmacro]\n'
+    local dormant = lsp.diagnostics(indirect_name .. '[keep]')
+    local called = lsp.diagnostics(indirect_name .. '[wrap][keep]')
+    check("only invoking the wrapper exposes an unresolved command's possible effects",
+        #dormant == 1 and uncertain(dormant, 1, "zap", 3)
+        and #called == 2 and uncertain(called, 1, "zap", 3) and uncertain(called, 2, "keep", 4))
+    local late_name = lsp.diagnostics('[macro wrap][spark][sparkk][endmacro]\n'
+        .. '[macro declare args=what][macro name=%what%][endmacro][endmacro][declare what=spark][wrap]')
+    check("a delayed call can use a name supplied later without hiding the adjacent typo",
+        #late_name == 2 and uncertain(late_name, 1, "spark", 1) and unknown(late_name, 2, "sparkk", 1))
+    for _, transfer in ipairs({
+        '[button target=*go text=go][endbutton]',
+        '[macro hop args=dest][jump target=%dest%][endmacro][hop dest=*go]',
+        '[macro hop][jump target=*go][endmacro][macro via][hop][endmacro][via]',
+    }) do
+        local issues = lsp.diagnostics('[erasemacro keep]' .. transfer .. '\n' .. keep .. '*go\n[keep]')
+        check("an indirect transfer can skip registration: " .. transfer,
+            #issues == 1 and uncertain(issues, 1, "keep", 4))
+    end
+    local many = ('[keep]'):rep(1000)
+    check("ordinary sequential calls stay valid past the inline budget",
+        #lsp.diagnostics(keep .. many .. '[keep]') == 0)
+    local shadow = lsp.diagnostics('[macro skip args=dest][endmacro][skip dest=*go]')
+    check("a macro with a built-in name does not disable the command contract",
+        #shadow == 1 and shadow[1].message:find("unknown param 'dest' for [skip]", 1, true))
+    local exhausted = lsp.diagnostics('[jump target=*go]\n' .. keep .. many .. '\n*go\n[keep]')
+    check("a skipped definition cannot rely on unlimited inlining",
+        #exhausted == 1 and uncertain(exhausted, 1, "keep", 5))
+end
+
+do
+    local assignment = '[set var=f.called value="%exp%"]'
+    local definition = '[macro show args=exp]' .. assignment .. '[endmacro]'
+    local call = '[show exp="a name"]'
+    check("a declared exp stored directly by set accepts plain data",
+        #lsp.diagnostics(definition .. call) == 0)
+    check("exp is a whole member of a declared argument list",
+        #lsp.diagnostics('[macro show args="who, exp"]' .. assignment .. '[endmacro]' .. call) == 0)
+
+    local function checks_expression(text, command)
+        for _, item in ipairs(lsp.diagnostics(text)) do
+            if item.severity == 1 and item.message:find("expression in [" .. command .. "]", 1, true) then
+                return true
+            end
+        end
+    end
+    check("a different argument name does not opt out of expression checks",
+        checks_expression('[macro show args=myexp]' .. assignment .. '[endmacro]' .. call, "show"))
+    check("mixed data and expression uses retain expression diagnostics",
+        checks_expression('[macro show args=exp]' .. assignment ..
+            '[if exp="%exp%"][endif][endmacro]' .. call, "show"))
+    check("a runtime-bound macro retains the original exp check",
+        checks_expression(definition .. call .. '[erasemacro show]', "show"))
+    check("a conditional definition cannot opt out of the exp check",
+        checks_expression('[if exp="f.flag"]' .. definition .. '[endif]' .. call, "show"))
+    check("the data exception is local and does not affect other commands",
+        checks_expression(call, "show") and checks_expression(definition .. '[if exp="a name"][endif]', "if")
+        and checks_expression(definition .. '[eval exp="a name"]', "eval"))
+end
+
 -- ---------------------------------------------------------------------------
 -- 5. json output (what the IDE receives via /api/eval)
 -- ---------------------------------------------------------------------------

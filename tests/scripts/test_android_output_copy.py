@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class AndroidOutputCopyTests(unittest.TestCase):
-    def run_copy(self, *, android, projects, template=False):
+    def run_copy(self, *, android, projects, template=False, late_player=False, late_profile=False, refresh=False):
         cmake = shutil.which('cmake')
         self.assertIsNotNone(cmake, 'Actual CMake is required')
         generator = []
@@ -62,8 +62,10 @@ class AndroidOutputCopyTests(unittest.TestCase):
         for name in ('scripts', 'demo', 'assets', 'web/dist', *(['projects'] if projects else [])):
             relative = name + ('/index.html' if name == 'web/dist' else '/content.txt')
             p = source / relative
-            p.parent.mkdir(parents=True, exist_ok=True)
             expected[relative] = ('retained fixture ' + relative).encode()
+            if name == 'web/dist' and late_player:
+                continue
+            p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(expected[relative])
         maintained = (ROOT / 'CMakeLists.txt').read_text(encoding='utf-8')
         block = maintained.split('# Copy scripts to each config output directory', 1)[1].split('# -- Steam (optional)', 1)[0]
@@ -71,10 +73,34 @@ class AndroidOutputCopyTests(unittest.TestCase):
         (source / 'CMakeLists.txt').write_text(
             'cmake_minimum_required(VERSION 3.21)\nproject(CaesuraOutputFixture LANGUAGES NONE)\n'
             'set(ANDROID ' + ('TRUE' if android else 'FALSE') + ')\n'
-            'add_custom_target(${PROJECT_NAME} ALL)\n' + block, encoding='utf-8')
+            'add_custom_target(${PROJECT_NAME} ALL)\n' + block +
+            'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/verified-stage" CONTENT "$<TARGET_EXISTS:CaesuraEditorWeb>")\n',
+            encoding='utf-8')
         report = dict(source_sha256=hashlib.sha256(maintained.encode()).hexdigest(), commands=[])
-        for name, argv in [('configure', [cmake, '-S', str(source), '-B', str(attempt / 'build'), *generator]),
-                           ('build', [cmake, '--build', str(attempt / 'build'), '--config', 'Debug'])]:
+        build = [cmake, '--build', str(attempt / 'build'), '--config', 'Debug']
+        steps = [('configure', [cmake, '-S', str(source), '-B', str(attempt / 'build'), *generator])]
+        if late_player or late_profile:
+            steps.append(('bootstrap', build))
+        steps.append(('build', build))
+        if refresh:
+            steps.append(('refresh', [*build, '--target', 'CaesuraDesktopScripts']))
+        if late_profile:
+            # Regenerate the build graph, without staging a fake player profile.
+            steps.append(('profile', [*build, '--target', 'CaesuraDesktopScripts']))
+        for name, argv in steps:
+            if name == 'build' and late_player:
+                self.assertFalse((attempt / 'build/output/web/dist/index.html').exists())
+                index = source / 'web/dist/index.html'
+                index.parent.mkdir(parents=True)
+                index.write_bytes(expected['web/dist/index.html'])
+            if name == 'refresh':
+                index = 'web/dist/index.html'
+                self.assertEqual((attempt / 'build/output' / index).read_bytes(), expected[index])
+                expected[index] = b'updated player, no native relink'
+                (source / index).write_bytes(expected[index])
+            if name == 'profile':
+                self.assertEqual((attempt / 'build/verified-stage').read_text(), '0')
+                (source / 'web/dist/capabilities-build.json').write_text('{}', encoding='utf-8')
             result = subprocess.run(argv, cwd=attempt, capture_output=True, timeout=90)
             for stream in ('stdout', 'stderr'):
                 (attempt / (name + '.' + stream)).write_bytes(getattr(result, stream))
@@ -82,6 +108,8 @@ class AndroidOutputCopyTests(unittest.TestCase):
                 stdout_sha256=hashlib.sha256(result.stdout).hexdigest(), stderr_sha256=hashlib.sha256(result.stderr).hexdigest()))
             (attempt / 'commands.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
             self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode(errors='replace'))
+        if late_profile:
+            self.assertEqual((attempt / 'build/verified-stage').read_text(), '1')
         output = attempt / 'build/output'
         actual = {p.relative_to(output).as_posix(): p.read_bytes() for p in output.rglob('*') if p.is_file()}
         self.assertEqual(actual, {} if android else expected)
@@ -96,6 +124,15 @@ class AndroidOutputCopyTests(unittest.TestCase):
 
     def test_desktop_build_keeps_complete_runtime_output(self):
         self.run_copy(android=False, projects=True)
+
+    def test_desktop_build_detects_a_web_player_created_after_configure(self):
+        self.run_copy(android=False, projects=True, late_player=True)
+
+    def test_detached_player_switches_to_verified_staging_when_profile_appears(self):
+        self.run_copy(android=False, projects=True, late_profile=True)
+
+    def test_refreshes_web_inputs_without_a_native_relink(self):
+        self.run_copy(android=False, projects=True, refresh=True)
 
     def test_detached_editor_templates_do_not_overwrite_existing_projects(self):
         self.run_copy(android=False, projects=True, template=True)

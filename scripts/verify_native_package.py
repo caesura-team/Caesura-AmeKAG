@@ -170,7 +170,7 @@ def _trusted_paths() -> list[str]:
              if "validation" not in path.relative_to(SOURCE / "scripts").parts]
     paths += ["LICENSE", "scripts/caesura.py", "scripts/caesura_build.py", "scripts/cubism_assets.py",
               "scripts/caesura_mcp.py", "scripts/studio_diagnostics.py", "scripts/studio_export.py",
-              "scripts/studio_ksn.py", "scripts/player_payload.json",
+              "scripts/studio_ksn.py", "scripts/studio_text_transaction.py", "scripts/player_payload.json",
               "scripts/cubism_opengl_shaders.txt", "scripts/cubism_metal_shaders.txt", "demo/entry.lua",
               "demo/cjk_smoke.Ksn", "assets/fonts/NotoSansCJKsc-Regular.otf",
               "web-editor/dist/index.html", "tools/project_templates/manifest.json"]

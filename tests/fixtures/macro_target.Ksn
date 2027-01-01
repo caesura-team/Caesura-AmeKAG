@@ -1,0 +1,5 @@
+*main
+[macro name=hop][jump target="%dest%"][endmacro]
+[hop dest="*ok"]
+*ok
+[end]

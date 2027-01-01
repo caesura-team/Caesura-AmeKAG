@@ -4,13 +4,17 @@ Caesura (AmeKAG) — Creator Unified Command Line Interface (CLI)
 Unified interface for project scaffolding, doctor diagnostics, story flow, and i18n.
 """
 
-import sys, os, json, subprocess, shutil, argparse
-from datetime import datetime, timezone
-from pathlib import Path
+import sys
 
-# The creator tools run from a read-only installation during offline export.
-if "--offline" in sys.argv:
+# Do this before even importing the standard library helpers. A dry run
+# must not populate a redirected bytecode cache in an author's directory.
+if "--offline" in sys.argv or sys.argv[1:2] == ["import-ks"]:
     sys.dont_write_bytecode = True
+
+import os, json, subprocess, shutil, argparse  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
+from pathlib import Path  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from caesura_build import cmd_build, cmd_package  # noqa: E402
 import caesura_build
@@ -207,28 +211,49 @@ def cmd_duplicate(args):
         return 1
 
 
+def _print_import_report(report):
+    # An undecodable path byte may reach argv via surrogateescape. Escape
+    # lone surrogates as JSON while keeping ordinary Unicode paths readable.
+    line = json.dumps(report, ensure_ascii=False)
+    print(line.encode("utf-8", "backslashreplace").decode("utf-8"))
+
+
 def cmd_import_ks(args):
     from studio_export import ProjectError
-    from studio_ksn import import_ks
+    from studio_ksn import ImportConflict, ImportPlanError, import_ks
     from studio_export import _expect_folder, _studio_folder_key
+    preview = {"dryRun": True, "writeAccessChecked": False}
     try:
+        source = Path(os.path.abspath(args.project))
+        target = Path(args.out) if args.out else source.with_name((source.stem if source.is_file() else source.name) + "-Ksn")
+        if args.dry_run:
+            preview["destination"] = os.path.abspath(target)
+        if args.expect_plan and len(args.expect_plan) != 1:
+            raise ImportPlanError("KSN_PLAN_INVALID")
         if args.native_folder_keys:
             import hashlib
             if not args.expected_source or not args.expected_parent:
                 raise ProjectError("LOCATION_CHANGED")
             args.expected_source = hashlib.sha256(args.expected_source.encode("ascii")).hexdigest()
             args.expected_parent = hashlib.sha256(args.expected_parent.encode("ascii")).hexdigest()
-        source = Path(args.project).absolute()
-        target = Path(args.out) if args.out else source.with_name((source.stem if source.is_file() else source.name) + "-Ksn")
         folder = import_ks(source, target, expected_source=args.expected_source,
-                           expected_parent=args.expected_parent, fresh=args.fresh)
+                           expected_parent=args.expected_parent, fresh=args.fresh, dry_run=args.dry_run,
+                           with_plan_id=args.with_plan_id, expected_plan=args.expect_plan[0] if args.expect_plan else None)
+        if args.dry_run:
+            _print_import_report({"ok": True, **preview, **folder})
+            return 0
         if args.native_folder_keys:
             status = target.stat()
             _expect_folder(status, folder)
             folder = _studio_folder_key(status)
     except (ProjectError, OSError, ValueError, RecursionError, caesura_build.BuildError) as error:
         failure = error if isinstance(error, ProjectError) else ProjectError("KSN_INVALID")
-        print(json.dumps({"ok": False, "code": failure.code, "message": str(failure)}, ensure_ascii=False))
+        result = {"ok": False, "code": failure.code, "message": str(failure)}
+        if args.dry_run:
+            result.update(preview, action="blocked", scenes=[], rewrites=[])
+            if isinstance(error, ImportConflict):
+                result["conflicts"] = error.paths
+        _print_import_report(result)
         return 1
     print(target if args.expected_parent is None else json.dumps({"ok": True, "folderId": folder}))
     return 0
@@ -390,6 +415,12 @@ def main():
     p_import.add_argument("--native-folder-keys", action="store_true", help=argparse.SUPPRESS)
     p_import.add_argument("--expected-parent", help=argparse.SUPPRESS)
     p_import.add_argument("--fresh", action="store_true", help="Require a new directory even for a repeat import")
+    p_import.add_argument("--dry-run", action="store_true",
+                          help="Report planned scenes, rewrites, reuse or conflicts as JSON without writing files")
+    p_import.add_argument("--with-plan-id", action="store_true",
+                          help="Include a planId in a successful --dry-run report")
+    p_import.add_argument("--expect-plan", metavar="ID", action="append",
+                          help="Import only if the current plan matches this reviewed planId")
     p_import.set_defaults(func=cmd_import_ks)
     
     # flow

@@ -20,10 +20,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Studio creates KAG Neo scripts with the exact `.Ksn` suffix. Opening a legacy `.ks` project creates a separate converted copy and preserves the original. The CLI supports `import-ks` for a project or one file.
 - The engine serves a local MCP workspace with `--mcp`. Agents can inspect saved scripts and assets, check a project and explore routes. Revision-checked edits require `--write`.
+- MCP clients can page through scene text, search hits and labels. Use a line number to revise one occurrence of repeated dialogue while preserving the original line endings.
+- Route exploration reports the steps recorded per path. Long stories can opt into up to 2,000 KAG instructions per route. The default remains 500.
 - Desktop and mobile game exports carry the engine license in `assets/licenses/Caesura.txt`.
+- Preview legacy imports with `import-ks --dry-run`. The JSON plan identifies scene destinations, rewrites and existing or conflicting copies without creating a staging directory.
+- Use `import-ks --dry-run --with-plan-id` to review a conversion. Pass its `planId` to `--expect-plan` to catch changed inputs before importing. Reusing the same converted folder keeps the author's edits.
+- Ask `scene_references` which saved chapters point to a file or label. The tool reports dynamic targets separately, retains exact source locations and checks for changes between pages.
+- Use `asset_references` to locate saved KAG commands that use a file from `asset_list`. The tool lists uncertain locations separately and reports the number of author Lua files. It never reads media or author Lua contents.
+- MCP clients can page through saved-project diagnostics with `project_check`. The totals cover the whole report. If the checked project, source, target or page size changes, start a fresh query.
 
 ### Fixed
 
+- Studio previews and editor sessions start with a hidden SDL window. Launching a game normally still shows its window.
+- Exclude system-hidden files and folders from scene and asset reference lookups. Restart a paged lookup when its visible source set changes.
+- KAG lint reports macro parameters as unresolved targets until expansion. The story graph omits speculative edges. A missing literal label still triggers an error.
+- Studio recognizes local KAG macros in its language diagnostics and warns when an earlier definition may have been erased or skipped.
+- Check source and destination folder identities before staging a conversion so aliases cannot create an import inside the original project.
+- `scene_outline` uses the embedded KAG grammar to locate star labels. It handles adjacent labels and skips apparent labels inside dialogue, comments, scripts and macro definitions. Incomplete scenes and analysis limits now return explicit errors.
+- MCP now reports every unvisited position counted by the explorer, including positions beyond the first 200 examples.
+- Legacy imports preserve dialogue, comments and dynamic Lua suffixes while converting literal chapter paths. Three quotation marks in prose no longer hide a later call or jump.
+- Route exploration handles complete multiline dialogue and empty blocks, preserves the source location of the next command and flags unfinished blocks for review.
+- Desktop builds detect a Web player created after configuration and refresh its files even when the native executable does not need to relink.
 - macOS Finder bundles now include the MCP guide. The packager checks its location both during assembly and when restoring the toolkit.
 - Studio preserves each chapter's undo history when a cross-file replacement opens another tab.
 - The Web packer now lets Node finish writing output and shut down normally after a successful export. This avoids forcing an exit after the completion message.

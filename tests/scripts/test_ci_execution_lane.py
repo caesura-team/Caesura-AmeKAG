@@ -726,7 +726,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_ios_uses_a_separate_host_pool_and_checks_the_device_binary(self):
         ios = self.jobs["ios-compile"]
-        self.assertEqual(ios["runs-on"], "macos-26-intel")
+        self.assertEqual(ios["runs-on"], "macos-15-intel")
         self.assertEqual(ios["env"]["EXPECTED_RUNNER_ARCH"], "X64")
         for desktop in ("build-macos", "release-macos"):
             self.assertEqual(self.jobs[desktop]["env"]["EXPECTED_RUNNER_ARCH"], "ARM64")
@@ -740,6 +740,29 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotIn("continue-on-error", step)
             if step.get("uses", "").startswith("actions/cache@"):
                 self.assertIn("runner.arch", step["with"]["key"])
+
+    def test_ios_checks_the_selected_xcode_before_resolving_the_sdk_and_caches(self):
+        ios = self.jobs["ios-compile"]
+        self.assertEqual(ios["env"]["DEVELOPER_DIR"], "/Applications/Xcode_26.3.app/Contents/Developer")
+        for desktop in ("build-macos", "release-macos"):
+            self.assertNotIn("DEVELOPER_DIR", self.jobs[desktop]["env"])
+        steps = ios["steps"]
+        target, = [step for step in steps if step.get("id") == "ios-target"]
+        check = target["run"]
+        self.assertIn("set -euo pipefail", check)
+        self.assertLess(check.index("xcodebuild -version"), check.index('grep -Fxq "Xcode 26.3"'))
+        self.assertLess(check.index('grep -Fxq "Xcode 26.3"'), check.index("scripts/apple_ios_target.py iphoneos"))
+        self.assertIn('echo "xcode_build=$build" >> "$GITHUB_OUTPUT"', check)
+        read_sdk = 'sdk="$(xcrun --sdk iphoneos --show-sdk-version)"'
+        self.assertLess(check.index(read_sdk), check.index('echo "sdk=$sdk" >> "$GITHUB_OUTPUT"'))
+        self.assertIn('[[ "$sdk" =~ ^[0-9]+([.][0-9]+)*$ ]]', check)
+        self.assertNotIn('echo "sdk=$(xcrun', check)
+        caches = [step for step in steps if step.get("uses", "").startswith("actions/cache@")]
+        self.assertEqual({step["id"] for step in caches}, {"cache-sdl3-ios", "cache-openssl-ios"})
+        for cache in caches:
+            self.assertLess(steps.index(target), steps.index(cache))
+            for field in ("xcode_build", "sdk", "minimum"):
+                self.assertIn("steps.ios-target.outputs." + field, cache["with"]["key"])
 
     def test_ios_static_dependency_uses_ninja_without_changing_player_checks(self):
         ios = self.jobs["ios-compile"]

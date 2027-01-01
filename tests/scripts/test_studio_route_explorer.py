@@ -52,7 +52,7 @@ class RouteExplorer(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr[:600])
         report = json.loads(result.stdout)
         self.assertEqual(report["schema"], 1)
-        self.assertEqual(report["entry"], MAIN)
+        self.assertEqual(report["entry"], options.get("entry", MAIN))
         self.assertLessEqual(report["runs"], options.get("maxStates", 500))
         nodes = {n["id"]: n for n in report["nodes"]}
         for node in [*nodes.values(), *report["unvisited"]]:
@@ -76,6 +76,44 @@ class RouteExplorer(unittest.TestCase):
         self.assertEqual(replay["runs"], 1)
         self.assertEqual(replay["results"][0]["proof"], row["proof"])
         return replay
+
+    def test_dialogue_blocks_do_not_turn_literal_commands_into_branches(self):
+        for ext in (".ks", ".Ksn"):
+            with self.subTest(ext=ext):
+                entry = "assets/script/start" + ext
+                last, other = "assets/script/Last" + ext, "assets/script/Chapter" + ext
+                source = ('*start\n*home  """\n海风 🌊\n[jump target="Chapter.ks"]\n"""\n'
+                          f'[jump target="Last{ext}::*done"]')
+                files = {entry: source, last: "*done\n[end]", other: '[assert exp="false"]'}
+                result = self.report(files, entry=entry)
+                self.assertEqual(result["status"], "complete")
+                ending, = result["results"]
+                self.assertEqual((ending["where"]["path"], ending["where"]["label"]), (last, "*done"))
+                self.assertFalse(any(node["path"] == other for node in result["nodes"]))
+                nodes = [node for node in result["nodes"] if node["path"] == entry]
+                dialogue, = (node for node in nodes if node["cmd"] == "ch")
+                jump, = (node for node in nodes if node["cmd"] == "jump")
+                self.assertEqual(dialogue["offset"], source.encode().index(b'"""'))
+                self.assertEqual(jump["offset"], source.encode().rindex(b'[jump'))
+                self.assertEqual(jump["label"], "*home")
+                self.verify(files, ending, entry=entry)
+
+    def test_blank_dialogue_blocks_do_not_shift_the_next_instruction(self):
+        source = '*start\n""""""\n"""\n  \t\n"""\n[ch text="风铃 🌙"]\n[end]\n"""  """'
+        report = self.report(source)
+        self.assertEqual(report["status"], "complete")
+        self.assertEqual(report["results"][0]["status"], "ending")
+        spoken = [node["offset"] for node in report["nodes"] if node["cmd"] == "ch"]
+        self.assertEqual(spoken, [source.encode().index(b"[ch")])
+        self.assertEqual(report["results"][0]["where"]["offset"], source.encode().index(b"[end]"))
+
+    def test_incomplete_dialogue_block_cannot_claim_an_ending(self):
+        result = self.report('*start\n"""未写完\n[end]')
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["unparsed"], [{"path": MAIN, "reason": "syntax"}])
+        self.assertFalse(any(node["cmd"] == "end" for node in result["nodes"]))
+        ordinary = self.report('*start\n演示分隔符 """ 是三个引号。\n[end]')
+        self.assertEqual(ordinary["status"], "complete")
 
     def test_three_chapters_five_qualified_endings_and_replays(self):
         report = self.report(CHAPTERS)

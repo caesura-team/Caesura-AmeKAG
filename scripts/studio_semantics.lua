@@ -243,9 +243,22 @@ end
 
 local function media_edges(source, tokens, result)
     local media = dependencies.collect(tokens, "")
+    local preload_params = {}
     local function append(row, mode)
         local tok = tokens[row.token]
-        local start, value = parameter(source, tok, row.field)
+        local start, value
+        if tok.cmd == "preload" then
+            -- All entries of the same preload share one path parameter.
+            -- Avoid copying and verifying that entire list for every item.
+            local param = preload_params[row.token]
+            if not param then
+                param = {parameter(source, tok, row.field)}
+                preload_params[row.token] = param
+            end
+            start, value = param[1], param[2]
+        else
+            start, value = parameter(source, tok, row.field)
+        end
         local data_bytes, preload
         if tok.cmd == "ui_theme" and start then
             data_bytes = #value
@@ -405,6 +418,71 @@ function M.analyze(source, include_tokens)
     -- (including quotes). Never send those internal tokens to the renderer.
     if include_tokens then return result, tokens end
     return result
+end
+
+-- Batched, pre-authorized buffers from the saved-project MCP adapter.
+-- Project paths are identifiers only. The semantic index owns all parsing.
+local function references(source, path, query)
+    local index = M.analyze(source)
+    local out = {definitions=json.array(), edges=json.array(), partial=false, damaged=false}
+    if path == query.path then
+        for _, def in ipairs(index.definitions) do out.definitions[#out.definitions+1] = def.name end
+    end
+    for _, issue in ipairs(index.issues) do
+        if issue.kind ~= "duplicate" and issue.kind ~= "dynamic" then out.partial = true end
+        if issue.kind == "syntax" or issue.kind == "limit"
+                or (issue.kind == "macro" and issue.cmd == "label") then
+            out.damaged = true
+        end
+    end
+    local line, previous = 1, 0
+    for _, edge in ipairs(index.edges) do
+        local direct = edge.path == query.path
+        local selected = query.label and edge.name == query.label
+            and (direct or (not edge.path and path == query.path))
+        if edge.kind ~= "next" and (edge.mode == "dynamic" or selected or (not query.label and direct)) then
+            -- The target value may be several lines after the command.
+            local start = index.tokens[edge.token].start
+            local _, breaks = source:sub(previous + 1, start):gsub("\n", "")
+            line, previous = line + breaks, start
+            out.edges[#out.edges+1] = {
+                line=line, kind=edge.kind, command=edge.cmd, target=edge.target,
+                label=edge.name or json.null, dynamic=edge.mode == "dynamic",
+            }
+        end
+    end
+    return out
+end
+
+function M.serve_references(analyze)
+    analyze = analyze or references
+    local function read()
+        return assert(json.decode(assert(io.read("l"))))
+    end
+    local query = read()
+    assert(type(query.path) == "string" and #query.path <= 4096)
+    local bytes, output = 0, 0
+    for _ = 1, 1024 do
+        local header = io.read("l")
+        if not header then return end
+        local doc = assert(json.decode(header))
+        assert(type(doc.path) == "string" and #doc.path <= 4096)
+        assert(math.tointeger(doc.parts) and doc.parts >= 1 and doc.parts <= 32)
+        local chunks, size = {}, 0
+        for i = 1, doc.parts do
+            local chunk = read()
+            assert(type(chunk) == "string" and not chunk:find("[%z\r]"))
+            size, bytes = size + #chunk, bytes + #chunk
+            assert(size <= 2097152 and bytes <= 12582912)
+            chunks[i] = chunk
+        end
+        local result = analyze(table.concat(chunks), doc.path, query)
+        local encoded = json.encode(result)
+        if not encoded or output + #encoded + 1 > 8388608 then os.exit(3) end
+        output = output + #encoded + 1
+        io.write(encoded, "\n")
+    end
+    assert(io.read(1) == nil)
 end
 
 function M.serve()

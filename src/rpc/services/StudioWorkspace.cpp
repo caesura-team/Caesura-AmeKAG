@@ -1,5 +1,4 @@
 #include "StudioWorkspace.h"
-#include "McpServer.h"
 
 #include "../RpcServer.h"
 #include "archive/api/ICryptoEngine.h"
@@ -220,6 +219,18 @@ struct FileKey {
     bool operator==(const FileKey&) const = default;
 };
 
+bool hiddenBySystem([[maybe_unused]] const Handle& handle) {
+#if defined(_WIN32)
+    return (attributes(handle) & FILE_ATTRIBUTE_HIDDEN) != 0;
+#elif defined(__APPLE__)
+    struct stat status{};
+    if (::fstat(handle.get(), &status) != 0) openFailed();
+    return (status.st_flags & UF_HIDDEN) != 0;
+#else
+    return false;
+#endif
+}
+
 FileKey fileKey(NativeHandle handle, bool singleLink = false) {
 #if defined(_WIN32)
     BY_HANDLE_FILE_INFORMATION info{};
@@ -290,11 +301,12 @@ public:
     }
 
     template <class Visitor>
-    void forEachChild(Visitor visit) const {
+    void forEachChild(Visitor visit, [[maybe_unused]] bool omitHidden = false) const {
 #if defined(_WIN32)
         for (const auto& entry : fs::directory_iterator(m_path, fs::directory_options::skip_permission_denied)) {
             const DWORD attr = GetFileAttributesW(entry.path().c_str());
             if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_REPARSE_POINT) != 0) continue;
+            if (omitHidden && (attr & FILE_ATTRIBUTE_HIDDEN) != 0) continue;
             visit(entry.path().filename(), (attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
         }
 #else
@@ -322,6 +334,9 @@ public:
             if (name == "." || name == "..") continue;
             struct stat status{};
             if (::fstatat(descriptor(), entry->d_name, &status, AT_SYMLINK_NOFOLLOW) != 0) continue;
+#if defined(__APPLE__)
+            if (omitHidden && (status.st_flags & UF_HIDDEN) != 0) continue;
+#endif
             if (S_ISDIR(status.st_mode) || S_ISREG(status.st_mode)) {
                 visit(fs::path(entry->d_name), S_ISDIR(status.st_mode));
             }
@@ -338,6 +353,26 @@ public:
                              O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
         if (!file) openFailed();
         return file;
+#endif
+    }
+
+    // A reverse lookup needs to validate the leaf, never its media bytes.
+    bool singleRegularFile(const fs::path& leaf) const {
+        // This directory pins every component below the selected root,
+        // including assets/ and its category, which precede collectAssets.
+        if (std::any_of(m_handles.begin(), m_handles.end(), hiddenBySystem)) return false;
+#if defined(_WIN32)
+        const auto file = openWindowsFile(leaf, FILE_READ_ATTRIBUTES,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+        fileKey(file.get(), true);
+        return !hiddenBySystem(file);
+#else
+        struct stat info{};
+        if (::fstatat(descriptor(), leaf.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) return false;
+#if defined(__APPLE__)
+        if ((info.st_flags & UF_HIDDEN) != 0) return false;
+#endif
+        return S_ISREG(info.st_mode) && info.st_nlink == 1;
 #endif
     }
 
@@ -860,7 +895,8 @@ bool isUtf8(const std::string& text) {
 }
 
 void collectDocuments(const Directory& folder, const fs::path& relative, std::size_t depth,
-                      std::vector<std::string>& names, std::size_t& inventoryBytes, bool visibleOnly = false) {
+                      std::vector<std::string>& names, std::size_t& inventoryBytes, bool visibleOnly = false,
+                      bool omitHidden = false) {
     constexpr std::size_t maxInventoryBytes = 2 * 1024 * 1024;
     folder.forEachChild([&](const fs::path& leaf, bool directory) {
         const auto name = utf8(leaf);
@@ -874,7 +910,7 @@ void collectDocuments(const Directory& folder, const fs::path& relative, std::si
             }
             try {
                 collectDocuments(Directory(folder, leaf), relative / leaf, depth + 1,
-                                 names, inventoryBytes, visibleOnly);
+                                 names, inventoryBytes, visibleOnly, omitHidden);
             } catch (const Failure& error) {
                 // A linked, removed or inaccessible subdirectory can never
                 // contribute documents to this snapshot of the project tree.
@@ -891,7 +927,7 @@ void collectDocuments(const Directory& folder, const fs::path& relative, std::si
             throw Failure("TOO_LARGE", "The project contains too many script paths to display.");
         }
         names.push_back(std::move(path));
-    });
+    }, omitHidden);
 }
 
 // Use the sorted, project-confined inventory for both real and proposed
@@ -1055,12 +1091,14 @@ struct Manifest {
     std::string version;
 };
 
-Manifest readManifest(const Directory& folder, const fs::path& root, bool singleLink = false) {
+Manifest readManifest(const Directory& folder, const fs::path& root, bool singleLink = false,
+                      bool omitHidden = false) {
     Manifest result;
     result.name = utf8(root.filename());
     if (result.name.empty()) result.name = utf8(root);
     try {
         auto handle = folder.openFile("caesura.project.json");
+        if (omitHidden && hiddenBySystem(handle)) badPath();
         if (singleLink) fileKey(handle.get(), true);
         const auto manifest = Json::parse(readFile(handle).text, nullptr, false);
         if (!manifest.is_object()) {
@@ -1146,13 +1184,43 @@ private:
             requireWritable();
         }
         if (method == "workspace.info") {
-            auto result = info();
+            const bool references = m_agent && params.value("sceneInventory", false);
+            auto result = info(references);
             if (m_agent) {
                 result["folderId"] = revision(m_crypto, keyText(m_directory.identity()));
+                if (references) {
+                    // Author analysis must see the same sorted, confined KAG
+                    // files as the native workspace. Separate names with NUL.
+                    std::string inventory;
+                    for (const auto& doc : result.at("documents")) {
+                        const auto& name = doc.get_ref<const std::string&>();
+                        if (!asciiLower(name).ends_with(".lua")) {
+                            inventory.append(name);
+                            inventory.push_back('\0');
+                        }
+                    }
+                    result["sceneInventory"] = revision(m_crypto, inventory);
+                }
             }
             return result;
         }
         if (method == "assets.list") return assets();
+        if (m_agent && method == "assets.referenceable") {
+            const auto& path = stringArgument(params, "path");
+            const auto listed = assets();
+            const auto& items = listed.at("assets");
+            if (std::none_of(items.begin(), items.end(), [&](const Json& item) {
+                    return item.at("path") == path;
+                })) return false;
+            const auto relative = relativePath(path);
+            try {
+                const Directory parent(m_directory, relative.parent_path());
+                return parent.singleRegularFile(relative.filename());
+            } catch (const Failure& error) {
+                if (isUnavailablePath(error)) return false;
+                throw;
+            }
+        }
         if (method == "assets.inspectImport" || method == "assets.inspectSource" || method == "assets.import") {
             return importAsset(params, method);
         }
@@ -1174,13 +1242,24 @@ private:
         throw Failure("UNKNOWN_METHOD", "This workspace operation is unavailable.");
     }
 
-    Json info() {
+    Json info(bool references = false) {
         std::vector<std::string> documents;
         std::size_t inventoryBytes = 0;
-        collectDocuments(m_directory, {}, 0, documents, inventoryBytes, m_agent);
+        collectDocuments(m_directory, {}, 0, documents, inventoryBytes, m_agent, references);
         std::sort(documents.begin(), documents.end());
-        auto manifest = readManifest(m_directory, m_root, m_agent);
-        auto entry = chooseWorkspaceEntry(documents, manifest.entry);
+        auto manifest = readManifest(m_directory, m_root, m_agent, references);
+        std::string entry;
+        if (references && manifest.entry && !std::binary_search(documents.begin(), documents.end(), *manifest.entry)) {
+            // A valid explicit entry can itself be OS-hidden. Validate it
+            // against the ordinary inventory without loading the document.
+            std::vector<std::string> ordinary;
+            std::size_t bytes = 0;
+            collectDocuments(m_directory, {}, 0, ordinary, bytes, m_agent);
+            std::sort(ordinary.begin(), ordinary.end());
+            chooseWorkspaceEntry(ordinary, manifest.entry);
+        } else {
+            entry = chooseWorkspaceEntry(documents, manifest.entry);
+        }
         const char* mode = !manifest.present ? "unmanaged" : manifest.entry ? "explicit" : "inferred";
         return {{"root", utf8(m_root)}, {"name", std::move(manifest.name)}, {"entry", std::move(entry)},
                 {"compatibility", {{"entryMode", mode}, {"version", std::move(manifest.version)}}},
@@ -1565,7 +1644,7 @@ std::optional<StudioProjectInfo> inspectStudioProject(const fs::path& root, bool
 }
 
 int runMcpWorkspace(const fs::path& root, const fs::path& tools,
-                    carc::ICryptoEngine& crypto, std::string_view version, bool writable) {
+                    carc::ICryptoEngine& crypto, std::string_view version, bool writable, LabelParser parseLabels) {
     try {
         if (!root.is_absolute() || !fs::is_directory(root)) {
             fprintf(stderr, "[MCP] Select an existing absolute project directory.\n");
@@ -1574,7 +1653,7 @@ int runMcpWorkspace(const fs::path& root, const fs::path& tools,
         Workspace workspace(fs::canonical(root), crypto, true);
         return serveMcp(tools, version, writable, [&workspace](std::string_view line) {
             return workspace.request(line);
-        });
+        }, parseLabels);
     } catch (const std::exception&) {
         fprintf(stderr, "[MCP] The selected workspace could not be opened.\n");
         return 1;

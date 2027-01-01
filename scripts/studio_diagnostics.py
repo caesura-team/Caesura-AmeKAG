@@ -55,18 +55,19 @@ def _asset_path(value):
     return Path(*parts)
 
 
-def _scene_bytes(path):
+def _scene_bytes(path, limit=_MAX_SCENE_BYTES):
     with path.open("rb") as source:
-        return source.read(_MAX_SCENE_BYTES + 1)
+        return source.read(limit + 1)
 
 
-def diagnose(project, target, *, engine=None, visible=False):
+def diagnose(project, target, *, engine=None, visible=False, source_hash=None):
     project = project.resolve()
     rows = []
     scenes = []
     source_digests = {}
     names = {}
     source_bytes = 0
+    scene_count = 0
 
     def emit(severity, code, message, scene=None, line=None, column=None):
         relative = names.get(scene)
@@ -98,12 +99,27 @@ def diagnose(project, target, *, engine=None, visible=False):
         if kind == ".lua":
             emit("info", "AUTHOR_LUA_UNANALYSED", "Verify the behavior of author Lua in preview.", key)
             continue
-        raw = _scene_bytes(file)
+        # Charge reads before decoding and hashing. A broken scene still
+        # consumes the project's file and byte budgets on every check.
+        if kind in (".ksn", ".ks"):
+            scene_count += 1
+        remaining = _MAX_PROJECT_SOURCE_BYTES - source_bytes
+        raw = _scene_bytes(file, min(remaining, _MAX_SCENE_BYTES))
+        if scene_count > _MAX_SCENES or len(raw) > remaining:
+            emit("error", "PROJECT_TOO_LARGE", "Studio diagnostics exceeded the project source limit.")
+            return _result(rows, target)
+        source_bytes += len(raw)
         if len(raw) > _MAX_SCENE_BYTES:
             emit("error", "PROJECT_FILE_TOO_LARGE", "Project scripts and metadata are limited to 2 MiB.", key)
             if file == metadata:
                 return _result(rows, target)
             continue
+        digest = None
+        if source_hash is not None:
+            digest = hashlib.sha256(raw).digest()
+            # Bind a continuation to the same checked scripts and manifest
+            # without reading author Lua, linked files or hidden paths.
+            source_hash.update(names[key].encode() + b"\0" + digest)
         try:
             raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -111,11 +127,7 @@ def diagnose(project, target, *, engine=None, visible=False):
             if file == metadata:
                 return _result(rows, target)
             continue
-        source_bytes += len(raw)
-        if source_bytes > _MAX_PROJECT_SOURCE_BYTES or len(scenes) >= _MAX_SCENES:
-            emit("error", "PROJECT_TOO_LARGE", "Studio diagnostics exceeded the project source limit.")
-            return _result(rows, target)
-        source_digests[file] = hashlib.sha256(raw).digest()
+        source_digests[file] = digest or hashlib.sha256(raw).digest()
         if kind in (".ksn", ".ks"):
             scenes.append(file)
     if not scenes:

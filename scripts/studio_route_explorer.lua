@@ -71,6 +71,33 @@ local function closed_host()
     print=function() end
 end
 
+-- Use the same semantic tokens as stream(). The tooling grammar records
+-- a span without a type for a complete triple-quoted block, including the
+-- blank blocks that the runtime discards. Keep byte offsets in source units.
+local function bind_offsets(source,tokens,timed_out)
+    local count=0
+    for i,span in ipairs(tokenizer.parse_with_offsets(source)) do
+        if i%64==0 and timed_out() then return "time" end
+        local blank=false
+        if not span.type then
+            local block=source:sub(span.offset,span.end_offset)
+            if block:sub(1,3)~='"""' or block:sub(-3)~='"""' then return "source" end
+            blank=block:match('^"""%s*"""$')~=nil
+        elseif span.type=="text" and source:sub(span.offset,span.offset+2)=='"""' then
+            -- Incomplete delimiters fall back to prose. Do not explore the
+            -- apparent commands inside an unfinished dialogue.
+            return "syntax"
+        end
+        if not blank then
+            count=count+1
+            local token=tokens[count]
+            if not token or token.type~=(span.type or "text") or token.cmd~=span.cmd then return "source" end
+            token.offset=span.offset
+        end
+    end
+    if count~=#tokens then return "source" end
+end
+
 local function catalog(files,opts,timed_out)
     local digest=trace.hash(opts.entry.."\0")
     local total=0
@@ -79,16 +106,19 @@ local function catalog(files,opts,timed_out)
         if timed_out() then return digest,"time" end
         digest=trace.hash(file.source.."\0",trace.hash(doc.path.."\0",digest))
         local ok,raw=pcall(tokenizer.parse,file.source)
+        if ok and #raw>0 then
+            total=total+#raw
+            if total > 100000 then return digest,"memory" end
+            local problem=bind_offsets(file.source,raw,timed_out)
+            if problem=="syntax" then ok=false
+            elseif problem then return digest,problem end
+        end
         if not ok or #raw==0 then
             file.error=ok and "empty" or "syntax"
         else
-            total=total+#raw
-            if total > 100000 then return digest,"memory" end
-            local spans=tokenizer.parse_with_offsets(file.source)
-            if #spans~=#raw then return digest,"source" end
             local line,last,label=1,1,nil
             file.positions,file.visuals={},{}
-            for i,token in ipairs(spans) do
+            for i,token in ipairs(raw) do
                 if i%64 == 0 and timed_out() then return digest,"time" end
                 local _,newlines=file.source:sub(last,token.offset-1):gsub("\n","")
                 last,line=token.offset,line+newlines
